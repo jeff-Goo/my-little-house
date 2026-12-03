@@ -1,0 +1,16 @@
+# Build artifacts
+/test_pool
+*.o
+*.d
+
+# Sanitizer builds (make asan / make tsan)
+/.test_pool_asan
+/.test_pool_tsan
+
+# macOS
+.DS_Store
+*.dSYM/
+
+# Crash dumps
+core
+core.*
