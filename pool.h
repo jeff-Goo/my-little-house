@@ -32,10 +32,14 @@ typedef struct pool {
     int             initialized;
 } pool_t;
 
-/* 初始化对象池. 成功返回 POOL_OK, 失败返回 POOL_EINVAL. */
+/* 初始化对象池. 成功返回 POOL_OK, 失败返回 POOL_EINVAL.
+ * 前置条件: pool 必须是未初始化(或已 pool_destroy)的结构体; 对已初始化
+ * 的池再次调用不会回收旧资源, 会泄漏其 slab 与 used 数组. */
 int pool_init(pool_t *pool, size_t obj_size, size_t capacity);
 
-/* 申请一个对象. 池已耗尽时返回 NULL. */
+/* 申请一个对象. 池已耗尽时返回 NULL.
+ * 返回对象的内容不确定: 首次分配时槽位被清零, 但从空闲链表回收的槽位开头
+ * sizeof(void*) 字节保存着链表指针. 调用方需自行初始化所需字段. */
 void *pool_alloc(pool_t *pool);
 
 /* 归还一个对象. 成功返回 POOL_OK;
@@ -43,7 +47,9 @@ void *pool_alloc(pool_t *pool);
  * 重复释放返回 POOL_EDOUBLE (此时池状态保持不变). */
 int pool_free(pool_t *pool, void *obj);
 
-/* 销毁对象池并释放底层内存. 调用时必须保证没有其它线程仍在使用该池.
+/* 销毁对象池并释放底层内存. 调用时必须保证没有其它线程仍在使用该池:
+ * pool_alloc / pool_free / pool_capacity / pool_in_use 均不得与
+ * pool_destroy 并发, 否则构成数据竞争及 slab 的 use-after-free (UB).
  * 对已销毁/未初始化的池重复调用是安全的(空操作). */
 void pool_destroy(pool_t *pool);
 
