@@ -33,8 +33,9 @@ typedef struct pool {
 } pool_t;
 
 /* 初始化对象池. 成功返回 POOL_OK, 失败返回 POOL_EINVAL.
- * 前置条件: pool 必须是未初始化(或已 pool_destroy)的结构体; 对已初始化
- * 的池再次调用不会回收旧资源, 会泄漏其 slab 与 used 数组. */
+ * 前置条件: pool 必须是未初始化(或已 pool_destroy)的结构体.
+ * 对已初始化的池再次调用属未定义行为: 会对仍在使用的 mutex 重复
+ * pthread_mutex_init, 并泄漏旧的 slab 与 used 数组. */
 int pool_init(pool_t *pool, size_t obj_size, size_t capacity);
 
 /* 申请一个对象. 池已耗尽时返回 NULL.
