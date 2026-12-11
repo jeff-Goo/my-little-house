@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Garbage Collector</title>
+<meta name="claude:search" content="An original browser arcade game about computer memory. The player steers a small garbage-collector robot around a dark heap grid, sweeping up growing memory leaks before the heap fills to 100 percent, while dodging bugs that chase it. It has combos, levels, free() power-ups, sound effects and a saved high score, inside a red handheld-console style housing. Works with keyboard or touch.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik+Mono+One&family=Rubik:wght@400;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful arcade, a little nerdy. IDEA: a handheld game console running a heap-memory arcade game.
+   PICTURE: the live game screen itself, big, set in a red console housing. COLOUR: console red, deep teal screen, leak yellow, mint player, pink bugs.
+   TYPE: Rubik Mono One for titles, Rubik for text. LAYOUT: modest title, console with HUD + screen + buttons, then a legend of the cast. */
+:root{color-scheme:light dark;--bg:light-dark(#c8341f,#3a120c);--panel:light-dark(#a3261a,#260b07);--ink:#fff6ea;--soft:light-dark(#ffd9cc,#e9b9ab);--screen:#0e2b2f;--y:#ffd23f;--mint:#8ff0d8;--pink:#ff5c93;--grn:#5be38a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Rubik,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(22px,4vw,56px) max(5vw,16px)}.wrap{max-width:980px;margin:0 auto}
+h1,h2,h3{font-family:"Rubik Mono One",Rubik,sans-serif;font-weight:400;line-height:1.05;margin:0;text-wrap:balance}
+button{font:600 16px Rubik,sans-serif;min-height:44px;padding:0 20px;border-radius:999px;border:0;cursor:pointer;background:var(--y);color:#2a1600}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{padding-bottom:18px}.top h1{font-size:clamp(30px,5vw,46px)}.top p{margin:10px 0 0;color:var(--soft);max-width:62ch}
+</style>
+<header class="band top"><div class="wrap">
+<h1>Garbage Collector</h1>
+<p>An arcade game about memory leaks. Sweep the heap clean, dodge the bugs, and don't run out of memory.</p>
+</div></header>
+
+<style>
+.con{background:var(--panel);border-radius:28px;padding:clamp(12px,2.4vw,22px);box-shadow:inset 0 2px 0 rgba(255,255,255,.18),0 18px 40px rgba(0,0,0,.28)}
+.hud{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:2px 6px 12px}
+.st{display:flex;flex-direction:column;line-height:1.1}.st b{font:400 20px "Rubik Mono One",sans-serif;white-space:nowrap}.st span{font-size:13px;color:var(--soft)}
+.heap{flex:1 1 180px}.bar{height:14px;border-radius:99px;background:rgba(0,0,0,.35);overflow:hidden;margin-top:5px}
+.bar i{display:block;height:100%;width:0;background:var(--y);border-radius:99px;transition:width .15s}.bar.hot i{background:#ff5a3c}
+.lives{display:flex;gap:6px;margin-top:5px}.lives i{width:16px;height:16px;border-radius:50%;border:2px solid var(--mint)}.lives i.on{background:var(--mint)}
+.scr{position:relative;border-radius:16px;overflow:hidden;background:var(--screen);box-shadow:inset 0 0 0 3px rgba(0,0,0,.35)}
+#cv{display:block;width:100%;aspect-ratio:800/560;touch-action:none}
+.ov{position:absolute;inset:0;display:grid;place-items:center;padding:16px;background:rgba(8,28,31,.82);text-align:center}
+.ov[hidden]{display:none}.card{max-width:440px}.card h2{font-size:clamp(24px,4vw,36px);color:var(--y)}
+.card p{margin:12px 0 16px;color:#d7efe9}.stats{display:flex;justify-content:center;gap:20px;flex-wrap:wrap;margin-bottom:18px}
+.stats div{display:flex;flex-direction:column}.stats b{font:400 22px "Rubik Mono One",sans-serif;color:#fff}.stats span{font-size:13px;color:#a9cfc6}
+.keys{font-size:13px!important;color:#a9cfc6!important;margin-top:14px!important}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 4px 2px}
+.ctl .ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px rgba(255,255,255,.5)}
+.ctl small{color:var(--soft);font-size:14px;margin-left:auto}
+@media(max-width:600px){.ctl small{margin-left:0;width:100%}.st b{font-size:17px}}
+</style>
+<main class="band" style="padding-top:0"><div class="wrap">
+<section class="con" aria-label="Game console">
+<div class="hud">
+<div class="st"><b id="hScore">0</b><span>Score</span></div>
+<div class="st"><b id="hBest">0</b><span>Best</span></div>
+<div class="st"><b id="hLvl">1</b><span>Level</span></div>
+<div class="st"><b id="hCombo">x1</b><span>Combo</span></div>
+<div class="st heap"><span>Heap used: <strong id="hHeap">0%</strong></span><div class="bar" id="bar"><i></i></div></div>
+<div class="st"><span>Lives</span><div class="lives" id="hLives"><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
+</div>
+<div class="scr">
+<canvas id="cv" aria-label="Game screen"></canvas>
+<div class="ov" id="ov"><div class="card">
+<h2 id="ovT">Free the heap</h2>
+<p id="ovP">Memory leaks keep piling up. Sweep them up before the heap hits 100%, and stay away from the bugs.</p>
+<div class="stats" id="ovS"></div>
+<button id="go">Start game</button>
+<p class="keys">Arrow keys or WASD to move, or hold and drag on the screen. P pauses.</p>
+</div></div>
+</div>
+<div class="ctl">
+<button id="bPause" class="ghost">Pause</button>
+<button id="bSnd" class="ghost" aria-pressed="true">Sound on</button>
+<small>Chain pickups quickly to build a combo up to x8.</small>
+</div>
+</section>
+</div></main>
+
+<style>
+.how h2{font-size:clamp(22px,3vw,30px);margin-bottom:18px}
+.cast{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px}
+.cast div{background:var(--panel);border-radius:18px;padding:16px;display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;align-items:start}
+.cast svg{width:48px;height:48px;background:var(--screen);border-radius:12px}.cast h3{font-size:15px;margin-bottom:4px}.cast p{margin:0;font-size:15px;color:var(--soft)}
+footer{padding:8px max(5vw,16px) 36px;color:var(--soft);font-size:14px;text-align:center}
+</style>
+<section class="band how" style="padding-top:8px"><div class="wrap">
+<h2>The cast</h2>
+<div class="cast">
+<div><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="13" fill="#8ff0d8"/><circle cx="28" cy="20" r="2.5" fill="#0e2b2f"/><circle cx="28" cy="28" r="2.5" fill="#0e2b2f"/></svg><span><h3>You, the GC</h3><p>A tidy little robot. Touch a leak to reclaim its memory.</p></span></div>
+<div><svg viewBox="0 0 48 48"><rect x="11" y="11" width="26" height="26" rx="8" fill="#ffa531"/><rect x="14" y="14" width="20" height="8" rx="4" fill="rgba(255,255,255,.35)"/></svg><span><h3>Memory leaks</h3><p>They grow while you wait. Bigger leaks fill the heap faster but score more.</p></span></div>
+<div><svg viewBox="0 0 48 48"><g stroke="#ff5c93" stroke-width="2.5" stroke-linecap="round"><path d="M18 16l-6-5M24 15v-6M30 16l6-5M16 24H8M32 24h8M18 32l-6 5M30 32l6 5"/></g><ellipse cx="24" cy="25" rx="9" ry="11" fill="#ff5c93"/><circle cx="24" cy="15" r="5" fill="#c23266"/></svg><span><h3>Bugs</h3><p>They hunt you down. Three hits and it's a segmentation fault.</p></span></div>
+<div><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="13" fill="none" stroke="#5be38a" stroke-width="4"/><circle cx="24" cy="24" r="6" fill="#5be38a"/></svg><span><h3>free() and patches</h3><p>free() sends a shockwave that clears leaks and stuns bugs. A white patch gives back a life.</p></span></div>
+</div>
+</div></section>
+<footer>Your best score is saved in this browser only.</footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d'),W=800,H=560;
+const fit=()=>{const d=Math.min(window.devicePixelRatio||1,2),w=cv.clientWidth||800;cv.width=Math.round(w*d);cv.height=Math.round(w*H/W*d)};
+const ro=new ResizeObserver(fit);ro.observe(cv);fit();
+let S=null,state='menu',last=0,muted=false,ac=null,best=0,ptr=null,hudKey='';
+try{best=+localStorage.getItem('gc-best')||0}catch(e){}
+$('hBest').textContent=best.toLocaleString();
+const keys={};
+const rnd=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+function beep(f,d,type,v,f2){if(muted||!ac)return;try{const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d+.02)}catch(e){}}
+
+function newGame(){S={p:{x:W/2,y:H/2,vx:0,vy:0,r:14,ang:0},leaks:[],bugs:[],parts:[],floats:[],pow:[],waves:[],score:0,level:1,lives:3,inv:0,combo:1,comboT:0,spawnT:.4,bugT:2.5,powT:9,lvlT:0,heap:0,shake:0,time:0,freed:0,banner:{t:2.2,txt:'Level 1',sub:'malloc() is warming up'}};hudKey=''}
+function showOv(t,p,stats,btn){$('ovT').textContent=t;$('ovP').textContent=p;$('ovS').innerHTML=stats.map(s=>`<div><b>${s[1]}</b><span>${s[0]}</span></div>`).join('');$('go').textContent=btn;$('ov').hidden=false;$('go').focus({preventScroll:true})}
+function start(){
+  try{if(!ac)ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+  if(state==='play')return;
+  if(state!=='paused')newGame();
+  state='play';$('ov').hidden=true;$('bPause').textContent='Pause';last=performance.now();
+}
+function togglePause(){
+  if(state==='play'){state='paused';$('bPause').textContent='Resume';showOv('Paused','Take a breath. The leaks will wait.',[['Score',S.score.toLocaleString()],['Level',S.level]],'Resume')}
+  else if(state==='paused')start();
+}
+function gameOver(reason,msg){
+  state='over';const nb=S.score>best;if(nb){best=S.score;try{localStorage.setItem('gc-best',best)}catch(e){}}
+  $('hBest').textContent=best.toLocaleString();
+  beep(400,.6,'sawtooth',.07,60);
+  showOv(reason,(nb?'New best score! ':'')+msg,[['Score',S.score.toLocaleString()],['Level',S.level],['Leaks freed',S.freed],['Best',best.toLocaleString()]],'Run again');
+}
+function burst(x,y,c,n,sp){for(let i=0;i<n;i++){const a=Math.random()*6.283,v=rnd(.3,1)*sp;S.parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1,c,s:rnd(2,4.5)})}if(S.parts.length>450)S.parts.splice(0,S.parts.length-450)}
+const lcol=s=>s<15?'#ffd23f':s<24?'#ffa531':'#ff6a3d';
+function spawnLeak(){for(let i=0;i<14;i++){const x=rnd(40,W-40),y=rnd(40,H-40);if(Math.hypot(x-S.p.x,y-S.p.y)>90&&S.leaks.every(l=>Math.hypot(l.x-x,l.y-y)>50)){S.leaks.push({x,y,s:5,g:2.1+S.level*.38+Math.random(),ph:rnd(0,6)});burst(x,y,'#ffd23f',6,50);return}}}
+function spawnBug(){const e=Math.floor(Math.random()*4);let x,y;if(e<2){x=rnd(0,W);y=e?H+20:-20}else{y=rnd(0,H);x=e===2?-20:W+20}S.bugs.push({x,y,a:Math.atan2(S.p.y-y,S.p.x-x),stun:0,w:rnd(0,6),sp:55+S.level*9+rnd(0,20)})}
+function collect(i){
+  const l=S.leaks[i];S.leaks.splice(i,1);
+  S.combo=S.comboT>0?Math.min(8,S.combo+1):1;S.comboT=1.6;
+  const pts=Math.round((10+l.s*2)*S.combo);S.score+=pts;S.freed++;
+  burst(l.x,l.y,lcol(l.s),14,170);S.floats.push({x:l.x,y:l.y,t:0,txt:'+'+pts+(S.combo>1?'  x'+S.combo:'')});
+  beep(380+S.combo*60,.09,'square',.045,760+S.combo*110);
+}
+function hit(){
+  S.lives--;S.inv=2;S.shake=16;burst(S.p.x,S.p.y,'#ff5c93',26,240);beep(160,.35,'sawtooth',.08,50);
+  S.floats.push({x:S.p.x,y:S.p.y-20,t:0,txt:'Ouch! Bug hit',c:'#ff5c93'});
+  for(const b of S.bugs)if(dist(b,S.p)<120)b.stun=1;
+  if(S.lives<=0)gameOver('Segmentation fault','The bugs caught you. Keep moving and save free() for emergencies.');
+}
+function update(dt){
+  const p=S.p;S.time+=dt;
+  let ix=(keys.arrowright||keys.d?1:0)-(keys.arrowleft||keys.a?1:0),iy=(keys.arrowdown||keys.s?1:0)-(keys.arrowup||keys.w?1:0);
+  if(ptr){const dx=ptr.x-p.x,dy=ptr.y-p.y,d=Math.hypot(dx,dy);ix=iy=0;if(d>4){const k=Math.min(1,d/50);ix=dx/d*k;iy=dy/d*k}}
+  else{const m=Math.hypot(ix,iy);if(m){ix/=m;iy/=m}}
+  const sp=285,k=Math.min(1,dt*12);p.vx+=(ix*sp-p.vx)*k;p.vy+=(iy*sp-p.vy)*k;
+  p.x=clamp(p.x+p.vx*dt,p.r,W-p.r);p.y=clamp(p.y+p.vy*dt,p.r,H-p.r);
+  if(Math.hypot(p.vx,p.vy)>25)p.ang=Math.atan2(p.vy,p.vx);
+  if(S.inv>0)S.inv-=dt;if(S.comboT>0){S.comboT-=dt;if(S.comboT<=0)S.combo=1}
+  S.shake=Math.max(0,S.shake-dt*40);
+  S.lvlT+=dt;if(S.lvlT>=25){S.lvlT=0;S.level++;S.banner={t:2.2,txt:'Level '+S.level,sub:['malloc() is speeding up','More bugs incoming','Leaks grow faster now'][S.level%3]};beep(520,.12,'triangle',.06,1040);setTimeout(()=>beep(780,.18,'triangle',.06,1560),130)}
+  if(S.banner.t>0)S.banner.t-=dt;
+  S.spawnT-=dt;if(S.spawnT<=0){spawnLeak();S.spawnT=Math.max(.42,1.5-S.level*.12)*rnd(.7,1.3)}
+  let u=0;for(const l of S.leaks){l.s=Math.min(32,l.s+l.g*dt);u+=l.s*l.s}
+  const target=u/(32*32*7)*100;S.heap+=(target-S.heap)*Math.min(1,dt*6);
+  if(target>=100){S.heap=100;return gameOver('Out of memory','The heap filled up. Grab leaks while they are small, before they grow.')}
+  for(let i=S.leaks.length-1;i>=0;i--){const l=S.leaks[i];if(dist(l,p)<p.r+l.s*.85)collect(i)}
+  const maxB=Math.min(8,Math.floor(1+S.level*.8));S.bugT-=dt;if(S.bugs.length<maxB&&S.bugT<=0){spawnBug();S.bugT=3.2}
+  for(const b of S.bugs){b.w+=dt*5;if(b.stun>0){b.stun-=dt;continue}
+    let da=Math.atan2(p.y-b.y,p.x-b.x)+Math.sin(b.w*.6)*.55-b.a;da=Math.atan2(Math.sin(da),Math.cos(da));b.a+=da*Math.min(1,dt*3);
+    b.x+=Math.cos(b.a)*b.sp*dt;b.y+=Math.sin(b.a)*b.sp*dt;
+    if(S.inv<=0&&state==='play'&&dist(b,p)<p.r+10)hit()}
+  if(state!=='play')return;
+  S.powT-=dt;if(S.powT<=0&&!S.pow.length){S.pow.push({x:rnd(60,W-60),y:rnd(60,H-60),kind:S.lives<3&&Math.random()<.35?'patch':'free',t:9});S.powT=rnd(11,16)}
+  for(let i=S.pow.length-1;i>=0;i--){const q=S.pow[i];q.t-=dt;if(q.t<=0){S.pow.splice(i,1);continue}
+    if(dist(q,p)<p.r+15){S.pow.splice(i,1);
+      if(q.kind==='free'){S.waves.push({x:p.x,y:p.y,r:0});S.shake=8;beep(200,.5,'sine',.09,1200);S.floats.push({x:p.x,y:p.y-24,t:0,txt:'free()!',c:'#5be38a'})}
+      else{S.lives=Math.min(3,S.lives+1);beep(660,.25,'triangle',.07,1320);S.floats.push({x:p.x,y:p.y-24,t:0,txt:'+1 life',c:'#fff'})}}}
+  for(let i=S.waves.length-1;i>=0;i--){const w=S.waves[i];w.r+=dt*520;
+    for(let j=S.leaks.length-1;j>=0;j--)if(dist(S.leaks[j],w)<w.r)collect(j);
+    for(const b of S.bugs)if(dist(b,w)<w.r&&b.stun<2.5)b.stun=3;
+    if(w.r>320)S.waves.splice(i,1)}
+  for(let i=S.parts.length-1;i>=0;i--){const q=S.parts[i];q.x+=q.vx*dt;q.y+=q.vy*dt;q.vx*=.94;q.vy*=.94;q.l-=dt*1.7;if(q.l<=0)S.parts.splice(i,1)}
+  for(let i=S.floats.length-1;i>=0;i--){const f=S.floats[i];f.t+=dt;f.y-=34*dt;if(f.t>1)S.floats.splice(i,1)}
+}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function draw(){
+  ctx.setTransform(cv.width/W,0,0,cv.height/H,0,0);
+  ctx.fillStyle='#0e2b2f';ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='rgba(143,240,216,.07)';ctx.lineWidth=1;ctx.beginPath();
+  for(let x=0;x<=W;x+=40){ctx.moveTo(x,0);ctx.lineTo(x,H)}for(let y=0;y<=H;y+=40){ctx.moveTo(0,y);ctx.lineTo(W,y)}ctx.stroke();
+  ctx.fillStyle='rgba(143,240,216,.2)';ctx.font='500 10px "JetBrains Mono",monospace';ctx.textAlign='left';
+  for(let y=0;y<H;y+=80)ctx.fillText('0x'+(0x7ff0a000+y*64).toString(16),6,y+14);
+  if(!S)return;
+  ctx.save();if(S.shake>0)ctx.translate(rnd(-.5,.5)*S.shake,rnd(-.5,.5)*S.shake);
+  if(S.heap>70){ctx.fillStyle=`rgba(255,70,50,${((S.heap-70)/30*.2*(.6+.4*Math.sin(S.time*8))).toFixed(3)})`;ctx.fillRect(-20,-20,W+40,H+40)}
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  for(const l of S.leaks){const s=l.s*(1+Math.sin(S.time*5+l.ph)*.05),c=lcol(l.s);
+    ctx.shadowColor=c;ctx.shadowBlur=16;ctx.fillStyle=c;rr(l.x-s,l.y-s,s*2,s*2,s*.35);ctx.fill();ctx.shadowBlur=0;
+    ctx.fillStyle='rgba(255,255,255,.3)';rr(l.x-s*.75,l.y-s*.75,s*1.5,s*.55,s*.25);ctx.fill();
+    if(s>15){ctx.fillStyle='#3a1a00';ctx.font=`700 ${Math.round(s*.5)}px Rubik,sans-serif`;ctx.fillText(Math.round(l.s*l.s/4)+'B',l.x,l.y+s*.2)}}
+  for(const q of S.pow){if(q.t<2&&Math.floor(q.t*8)%2)continue;const y=q.y+Math.sin(S.time*4)*4;
+    if(q.kind==='free'){ctx.strokeStyle='#5be38a';ctx.lineWidth=4;ctx.shadowColor='#5be38a';ctx.shadowBlur=18;ctx.beginPath();ctx.arc(q.x,y,14,0,6.283);ctx.stroke();ctx.shadowBlur=0;ctx.fillStyle='#5be38a';ctx.beginPath();ctx.arc(q.x,y,6,0,6.283);ctx.fill();ctx.font='600 12px "JetBrains Mono",monospace';ctx.fillText('free()',q.x,y-26)}
+    else{ctx.fillStyle='#fff';ctx.shadowColor='#fff';ctx.shadowBlur=16;rr(q.x-13,y-13,26,26,8);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='#e8432e';ctx.fillRect(q.x-3,y-9,6,18);ctx.fillRect(q.x-9,y-3,18,6)}}
+  for(const w of S.waves){ctx.strokeStyle=`rgba(91,227,138,${(1-w.r/320).toFixed(3)})`;ctx.lineWidth=6;ctx.beginPath();ctx.arc(w.x,w.y,w.r,0,6.283);ctx.stroke()}
+  for(const b of S.bugs){ctx.save();ctx.translate(b.x,b.y);ctx.rotate(b.a+Math.PI/2);const st=b.stun>0,col=st?'#8f7a86':'#ff5c93';
+    ctx.strokeStyle=col;ctx.lineWidth=2.5;ctx.lineCap='round';ctx.beginPath();
+    for(let i=-1;i<=1;i++)for(const sd of[-1,1]){const wg=st?0:Math.sin(b.w*3+i+sd)*3;ctx.moveTo(sd*6,i*6);ctx.lineTo(sd*15,i*7+wg)}
+    ctx.moveTo(-3,-12);ctx.lineTo(-7,-19);ctx.moveTo(3,-12);ctx.lineTo(7,-19);ctx.stroke();
+    ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(0,2,8,11,0,0,6.283);ctx.fill();
+    ctx.fillStyle=st?'#6b5a64':'#c23266';ctx.beginPath();ctx.arc(0,-9,5,0,6.283);ctx.fill();
+    ctx.restore();if(st){ctx.fillStyle='#fff';ctx.font='600 13px Rubik,sans-serif';ctx.fillText('zz',b.x+12,b.y-16+Math.sin(S.time*5)*2)}}
+  const p=S.p;
+  if(!(S.inv>0&&Math.floor(S.time*12)%2)){ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.ang);
+    ctx.shadowColor='#8ff0d8';ctx.shadowBlur=20;ctx.fillStyle='#8ff0d8';ctx.beginPath();ctx.arc(0,0,p.r,0,6.283);ctx.fill();ctx.shadowBlur=0;
+    ctx.fillStyle='#4fb9a3';ctx.beginPath();ctx.arc(0,0,p.r,-.5,.5);ctx.lineTo(0,0);ctx.fill();
+    ctx.fillStyle='#0e2b2f';ctx.beginPath();ctx.arc(4,-5,2.6,0,6.283);ctx.arc(4,5,2.6,0,6.283);ctx.fill();ctx.restore()}
+  for(const q of S.parts){ctx.globalAlpha=Math.max(0,q.l);ctx.fillStyle=q.c;ctx.fillRect(q.x-q.s/2,q.y-q.s/2,q.s,q.s)}ctx.globalAlpha=1;
+  ctx.font='700 16px Rubik,sans-serif';
+  for(const f of S.floats){ctx.globalAlpha=1-f.t;ctx.fillStyle=f.c||'#ffd23f';ctx.fillText(f.txt,f.x,f.y-14)}ctx.globalAlpha=1;
+  if(S.banner.t>0&&state==='play'){ctx.globalAlpha=Math.min(1,S.banner.t);ctx.fillStyle='#ffd23f';ctx.font='44px "Rubik Mono One",sans-serif';ctx.fillText(S.banner.txt,W/2,H/2-20);ctx.fillStyle='#d7efe9';ctx.font='600 18px Rubik,sans-serif';ctx.fillText(S.banner.sub,W/2,H/2+24);ctx.globalAlpha=1}
+  ctx.restore();
+}
+function hud(){
+  const h=Math.min(100,Math.round(S.heap)),key=[S.score,S.level,S.lives,S.combo,h].join();if(key===hudKey)return;hudKey=key;
+  $('hScore').textContent=S.score.toLocaleString();$('hLvl').textContent=S.level;$('hCombo').textContent='x'+S.combo;
+  $('hHeap').textContent=h+'%';$('bar').firstElementChild.style.width=h+'%';$('bar').classList.toggle('hot',h>75);
+  $('hLives').innerHTML=[0,1,2].map(i=>`<i class="${i<S.lives?'on':''}"></i>`).join('');
+}
+function loop(t){const dt=Math.min(.05,Math.max(0,(t-last)/1000));last=t;if(state==='play')update(dt);draw();if(S)hud();requestAnimationFrame(loop)}
+requestAnimationFrame(t=>{last=t;loop(t)});
+
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k)&&(state==='play'||e.target===document.body))e.preventDefault();
+  keys[k]=true;
+  if(k==='escape'&&parent!==window)parent.postMessage('arcade:exit','*');
+  if(k==='p'||k==='escape')togglePause();
+  else if(k==='enter'&&state!=='play'&&e.target.tagName!=='BUTTON')start();
+});
+addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false});
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false;ptr=null});
+const toW=e=>{const b=cv.getBoundingClientRect();return{x:(e.clientX-b.left)/b.width*W,y:(e.clientY-b.top)/b.height*H}};
+cv.addEventListener('pointerdown',e=>{ptr=toW(e);try{cv.setPointerCapture(e.pointerId)}catch(_){}});
+cv.addEventListener('pointermove',e=>{if(ptr)ptr=toW(e)});
+const up=()=>{ptr=null};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+$('go').addEventListener('click',start);
+$('bPause').addEventListener('click',()=>{if(state==='play'||state==='paused')togglePause();else start()});
+$('bSnd').addEventListener('click',()=>{muted=!muted;$('bSnd').textContent=muted?'Sound off':'Sound on';$('bSnd').setAttribute('aria-pressed',String(!muted))});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='play')togglePause()});
+}
+</script>
+</body>
+</html>

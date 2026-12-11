@@ -1,0 +1,678 @@
+// The photo side of the world: a hallway with one door per folder, and behind
+// each door a room telling that folder's story. Shares camera and kid with room.js.
+// Photos are chosen on this computer and kept in this browser only.
+'use strict';
+
+const WALL = HALF_W + 1.2;               // the wall between games and photos
+const DOOR0 = -1.5, DOOR1 = 3.5;         // the doorway between them, front to back
+const GZ = -5;                           // the picture wall
+const FIRST = WALL + 6, GAP = 4;         // where doors and pictures stand
+const MAX_ALBUMS = 20, MAX_PHOTOS = 60, PER_PAGE = 12;
+const MAX_VIDEO_MB = 300;
+const IMAGES = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
+const VIDEOS = /\.(mov|mp4|m4v)$/i;
+const EASEL = { x: WALL + 2.2, z: GZ + 1.1 };
+const COLORS = [                         // [door, wall] for each album in turn
+  ['#c0563c', '#f6dfd3'], ['#2f7f74', '#d9ede6'], ['#46649e', '#dde5f4'],
+  ['#a8782a', '#f5e9c8'], ['#7d4f8c', '#ecdff0'], ['#5d7f3a', '#e4edd4'],
+];
+
+let albums = [];                         // { name, story, photos: [{ name, blob, thumb }] }
+let place = -1, page = 0;                // -1 is the hallway, otherwise an album
+let items = [], textures = [];           // what stands along the wall right now
+let roomSign = null;
+let focus = null;                        // the thing the kid is standing at
+let shown = -1;                          // the photo (or story) seen large
+let switching = false, notice = '';
+
+const inRoom = () => place >= 0;
+const galleryEnd = () =>
+  Math.max(WALL + 16, items.length ? items[items.length - 1].x + 4 : 0);
+const plural = n => `${n} photo${n === 1 ? '' : 's'}`;
+
+// ---------------------------------------------------------------- textures
+
+const toPhotos = paint(512, 160, (c, w, h) =>
+  label(c, w, h, [['PHOTOS  ➜', 78, h / 2 + 4]], '#c07a2c'));
+const toGames = paint(512, 160, (c, w, h) =>
+  label(c, w, h, [['⬅  GAMES', 78, h / 2 + 4]], '#7a2ea8'));
+const easelCard = paint(256, 256, (c, w, h) =>
+  label(c, w, h, [['📁', 100, 92], ['add a folder', 30, 190]], '#2c4a52'));
+const playSign = paint(128, 128, c => {
+  c.fillStyle = '#17142e'; c.fillRect(0, 0, 128, 128);
+  c.strokeStyle = '#fff'; c.lineWidth = 8; c.strokeRect(4, 4, 120, 120);
+  c.fillStyle = '#ffd23f';
+  c.beginPath(); c.moveTo(42, 30); c.lineTo(100, 64); c.lineTo(42, 98); c.fill();
+});
+const blankCard = paint(320, 240, (c, w, h) => {
+  const sky = c.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, '#9fd3ff'); sky.addColorStop(1, '#fdf1d6');
+  c.fillStyle = sky; c.fillRect(0, 0, w, h);
+  c.fillStyle = '#6fae62';
+  c.beginPath(); c.moveTo(0, h); c.lineTo(110, 110); c.lineTo(190, 185);
+  c.lineTo(240, 140); c.lineTo(w, h); c.fill();
+  c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(250, 60, 26, 0, 7); c.fill();
+});
+
+// Break text into lines that fit. Works for English words and Chinese characters.
+function wrap(c, text, width) {
+  const lines = [];
+  for (const paragraph of text.split(/\r?\n/)) {
+    let line = '';
+    const parts = paragraph.match(/[\u2E80-\u9FFF\uFF00-\uFFEF]|[^\s\u2E80-\u9FFF\uFF00-\uFFEF]+|\s+/g);
+    for (const part of parts || []) {
+      if (line && c.measureText(line + part).width > width) {
+        lines.push(line.trimEnd());
+        line = part.trimStart();
+      } else line += part;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function storyBoard(story) {
+  return (c, w, h) => {
+    c.fillStyle = '#fdf8ea'; c.fillRect(0, 0, w, h);
+    c.strokeStyle = '#6b4423'; c.lineWidth = 16; c.strokeRect(8, 8, w - 16, h - 16);
+    c.fillStyle = '#3d2c1c'; c.textBaseline = 'top';
+    c.font = '30px "Trebuchet MS", sans-serif';
+    const lines = wrap(c, story, w - 70);
+    const max = 11;
+    if (lines.length > max) lines.splice(max - 1, lines.length, '… press ENTER');
+    lines.forEach((line, i) => c.fillText(line, 35, 40 + i * 40, w - 70));
+  };
+}
+
+async function textureFrom(blob) {
+  const small = await shrink(blob, 512);
+  const tex = paint(small.width, small.height, c => c.drawImage(small, 0, 0));
+  return { tex, w: small.width, h: small.height };
+}
+
+// ---------------------------------------------------------------- arranging
+
+// Decide what stands along the wall, and load its pictures.
+async function arrange(newPlace, newPage) {
+  const list = [], made = [];
+  const keep = tex => (made.push(tex), tex);
+  const door = async (x, to, toPage, title, note, color, cover) => {
+    const d = { type: 'door', x, to, page: toPage, title, color };
+    d.sign = keep(paint(512, 160, (c, w, h) =>
+      label(c, w, h, [[title, 62, 62], [note, 32, 122]], color)));
+    if (cover) {
+      d.cover = await textureFrom(cover);
+      keep(d.cover.tex);
+    }
+    list.push(d);
+  };
+
+  let title = '✿  PHOTO GALLERY  ✿';
+  if (newPlace < 0) {
+    list.push({ type: 'easel', x: EASEL.x });
+    for (const [i, a] of albums.entries()) {
+      await door(FIRST + i * GAP, i, 0, a.name, plural(a.photos.length),
+        COLORS[i % COLORS.length][0], a.photos[0].thumb);
+    }
+    if (!albums.length) {
+      for (let i = 0; i < 3; i++) {
+        await door(FIRST + i * GAP, null, 0, 'Your story', 'one folder = one door', COLORS[i][0]);
+      }
+    }
+  } else {
+    const a = albums[newPlace], color = COLORS[newPlace % COLORS.length][0];
+    title = a.name;
+    let x = WALL + 2.4;
+    const next = () => (x += GAP) - GAP;
+    await door(next(), -1, 0, 'Hallway', 'all the stories', '#6b4423');
+    if (newPage > 0) await door(next(), newPlace, newPage - 1, '⬅ Earlier', `part ${newPage}`, color);
+    if (newPage === 0 && a.story) {
+      list.push({ type: 'story', x: next(), tex: keep(paint(512, 512, storyBoard(a.story))) });
+    }
+    const first = newPage * PER_PAGE;
+    for (const [k, p] of a.photos.slice(first, first + PER_PAGE).entries()) {
+      const picture = await textureFrom(p.thumb);
+      keep(picture.tex);
+      list.push({ type: 'photo', x: next(), i: first + k, video: p.video, ...picture });
+    }
+    if (a.photos.length > first + PER_PAGE) {
+      await door(next(), newPlace, newPage + 1, 'Later ➜', `part ${newPage + 2}`, color);
+    }
+  }
+  const head = keep(paint(1024, 128, (c, w, h) =>
+    label(c, w, h, [[title, 76, h / 2 + 4]], '#8a4b2a')));
+
+  textures.forEach(t => gl.deleteTexture(t));
+  items = list; textures = made; roomSign = head;
+  place = newPlace; page = newPage; focus = null;
+}
+
+const fade = document.getElementById('fade');
+const pause = ms => new Promise(ok => setTimeout(ok, ms));
+
+// Fade out, change rooms, put the kid by the door they came through, fade in.
+async function go(newPlace, newPage) {
+  if (switching) return;
+  switching = true;
+  clearKeys();
+  fade.style.opacity = 1;
+  await pause(220);
+  const from = place, fromPage = page;
+  try {
+    await arrange(newPlace, newPage);
+    let at = items[0];                                     // the Hallway door
+    if (newPlace < 0) at = items.find(d => d.to === from) || items[0];
+    else if (from === newPlace) {
+      // Turning to another part: arrive by the door that leads back.
+      at = items.find(d => d.type === 'door' && d.to === newPlace && d.page === fromPage) || at;
+    }
+    // Seen from behind the kid faces us; through their eyes they look along the wall.
+    const along = from === newPlace && newPage < fromPage ? -2 : 2;
+    Object.assign(kid, { x: at.x, z: GZ + 2.2, face: firstPerson ? along : 0, moving: false });
+    snapCamera = true;
+  } catch (err) {
+    console.error(err);
+    say('Those pictures could not be opened. Choose the folder again.', 6000);
+  }
+  fade.style.opacity = 0;
+  switching = false;
+}
+
+// ---------------------------------------------------------------- drawing
+
+function floorStrip(x0, x1, z0, z1, color, y = -0.1) {
+  box((x0 + x1) / 2, y, (z0 + z1) / 2, x1 - x0, 0.2, z1 - z0, color);
+}
+
+function sign(tex, x, y, z, w, h) {
+  draw(QUAD, mul(translate(x, y, z), scale(w, h, 1)), null, tex, 1);
+}
+
+// The opening between the game room and the hallway.
+function drawDoorway() {
+  // Tall wall behind the door, low wall in front so it never hides the kid.
+  box(WALL, 2.5, (BACK + DOOR0) / 2, 0.4, 5, DOOR0 - BACK, '#4a5aa8');
+  box(WALL, 0.45, (DOOR1 + FRONT_Z) / 2, 0.4, 0.9, FRONT_Z - DOOR1, '#4a5aa8');
+  for (const z of [DOOR0, DOOR1]) {
+    const tall = z === DOOR0 ? 4.4 : 2.2;
+    box(WALL, tall / 2, z, 0.7, tall, 0.5, '#f1d9a0');
+    box(WALL, tall + 0.2, z, 0.5, 0.4, 0.5, '#fff27a', 1);
+  }
+  // A red carpet that leads the way through.
+  floorStrip(WALL - 7, WALL + 5, 0.2, 1.8, '#b23a48', -0.08);
+  for (const z of [0.25, 1.75]) floorStrip(WALL - 7, WALL + 5, z - 0.06, z + 0.06, '#ffd23f', -0.07);
+  if (!firstPerson) sign(toPhotos, WALL - 2, 3.5, DOOR0 + 0.05, 2.8, 0.85);
+  sign(toGames, WALL + 2, 3.9, GZ + 0.03, 2.8, 0.85);
+}
+
+// Fit a picture inside a box of the given size without stretching it.
+function fit(p, maxW, maxH) {
+  const w = Math.min(maxW, maxH * p.w / p.h);
+  return [w, w * p.h / p.w];
+}
+
+function drawDoor(d) {
+  const active = d === focus, x = d.x;
+  box(x, 1.7, GZ + 0.06, 2.6, 3.4, 0.1, active ? '#fff27a' : '#f1d9a0', active ? 1 : 0);
+  box(x, 1.6, GZ + 0.12, 2.2, 3.2, 0.1, d.color);
+  box(x + 0.8, 1.15, GZ + 0.24, 0.16, 0.16, 0.14, '#ffd23f', 1);
+  if (d.cover) {
+    const [w, h] = fit(d.cover, 1.7, 1.4);
+    box(x, 2.2, GZ + 0.18, w + 0.14, h + 0.14, 0.04, '#fbf6ea', 0.6);
+    sign(d.cover.tex, x, 2.2, GZ + 0.21, w, h);
+  } else {
+    box(x, 2.2, GZ + 0.18, 1.3, 1.1, 0.04, '#fbf6ea', 0.6);
+    sign(blankCard, x, 2.2, GZ + 0.21, 1.16, 0.96);
+  }
+  sign(d.sign, x, 3.95, GZ + 0.2, 2.8, 0.875);
+  floorStrip(x - 1, x + 1, GZ + 0.2, GZ + 1.3, active ? '#fff27a' : d.color, -0.08);
+}
+
+function drawPicture(p) {
+  const active = p === focus, y = 2.05;
+  const [w, h] = fit(p, 3, 2.3);
+  box(p.x, y, GZ + 0.08, w + 0.36, h + 0.36, 0.12, active ? '#fff27a' : '#6b4423', active ? 1 : 0);
+  box(p.x, y, GZ + 0.13, w + 0.16, h + 0.16, 0.08, '#fbf6ea', 0.6);
+  sign(p.tex, p.x, y, GZ + 0.18, w, h);
+  if (p.video) sign(playSign, p.x, y, GZ + 0.2, 0.55, 0.55);
+  box(p.x, y + h / 2 + 0.55, GZ + 0.35, 0.7, 0.12, 0.5, '#c9a227');
+  box(p.x, y + h / 2 + 0.48, GZ + 0.45, 0.5, 0.05, 0.25, '#fff6c0', 1);
+  floorStrip(p.x - 1.2, p.x + 1.2, GZ + 0.3, GZ + 1.7, active ? '#f6dca4' : '#d9ad76', -0.085);
+}
+
+function drawStand(it) {
+  const active = it === focus, big = it.type === 'story';
+  const y = big ? 2.1 : 1.55, size = big ? 2.9 : 1.15, z = big ? GZ + 0.1 : EASEL.z;
+  if (!big) for (const dx of [-0.45, 0.45]) box(it.x + dx, 0.6, z, 0.1, 1.2, 0.1, '#6b4423');
+  box(it.x, y, z, size + 0.2, size + 0.2, 0.1, active ? '#fff27a' : '#6b4423', active ? 1 : 0);
+  sign(big ? it.tex : easelCard, it.x, y, z + 0.07, size, size);
+}
+
+function drawGallery() {
+  const end = galleryEnd();
+  const wallColor = inRoom() ? COLORS[place % COLORS.length][1] : '#f3e6cc';
+  for (let z = GZ, i = 0; z < FRONT_Z; z += 1, i++) {
+    floorStrip(WALL, end, z, Math.min(z + 0.96, FRONT_Z), ['#a9713f', '#b57c47', '#9f6838'][i % 3]);
+  }
+  floorStrip(WALL, end, GZ, FRONT_Z, '#6e4525', -0.14);
+  box((WALL + end) / 2, 2.5, GZ - 0.2, end - WALL, 5, 0.4, wallColor);
+  box((WALL + end) / 2, 0.45, GZ + 0.03, end - WALL, 0.9, 0.06, '#8a5a34');
+  box(end + 0.2, 2.5, (GZ + FRONT_Z) / 2, 0.4, 5, FRONT_Z - GZ, '#e4d2b0');
+  if (inRoom()) box(WALL - 0.2, 2.5, (GZ + FRONT_Z) / 2, 0.4, 5, FRONT_Z - GZ, '#e4d2b0');
+  if (roomSign) sign(roomSign, WALL + 8, 4.75, GZ + 0.25, 5.6, 0.7);
+
+  for (const it of items) {
+    if (it.type === 'door') drawDoor(it);
+    else if (it.type === 'photo') drawPicture(it);
+    else drawStand(it);
+  }
+
+  // Plants at both ends.
+  for (const x of [WALL + 0.9, end - 0.8]) {
+    box(x, 0.35, 4.6, 0.6, 0.7, 0.6, '#b5533c');
+    box(x, 1.0, 4.6, 0.9, 0.7, 0.9, '#3f8f4f');
+    box(x, 1.55, 4.6, 0.55, 0.5, 0.55, '#52a862');
+  }
+}
+
+// ---------------------------------------------------------------- walking
+
+// Can the kid stand here? (Machines are checked in room.js.)
+function galleryBlocks(x, z) {
+  if (inRoom() && x < WALL + 0.6) return true;
+  const inDoor = z > DOOR0 + 0.55 && z < DOOR1 - 0.55;
+  if (Math.abs(x - WALL) < 0.55 && !inDoor) return true;
+  if (x > WALL && z < GZ + 0.8) return true;
+  return !inRoom() && Math.abs(x - EASEL.x) < 0.9 && Math.abs(z - EASEL.z) < 0.6;
+}
+
+// Walking up into a door goes through it.
+function galleryStep(dz) {
+  if (dz > -0.5 || kid.z > GZ + 1.15) return;
+  const d = items.find(it => it.type === 'door' && it.to !== null && Math.abs(kid.x - it.x) < 0.8);
+  if (d) go(d.to, d.page);
+}
+
+// Finds what the kid is standing at and returns the message for the bottom of
+// the screen, or null in the game room.
+function galleryPrompt() {
+  const inside = kid.x > WALL;
+  buttons.hidden = !inside;
+  // In the hallway you add doors; inside a room you can remove that one.
+  for (const b of buttons.children) b.hidden = (b.id === 'removeDoor') !== inRoom();
+  focus = null;
+  if (inside) {
+    for (const it of items) {
+      const reach = it.type === 'easel' ? 2 : 1.7;
+      const close = it.type === 'easel'
+        ? Math.hypot(kid.x - it.x, kid.z - EASEL.z) < reach
+        : kid.z < GZ + 3.4 && Math.abs(kid.x - it.x) < reach;
+      if (close && inSight(it.x, it.type === 'easel' ? EASEL.z : GZ) && (!focus || Math.abs(kid.x - it.x) < Math.abs(kid.x - focus.x))) focus = it;
+    }
+  }
+  if (!inside) return null;
+  if (notice) return notice;
+  if (!focus) {
+    if (inRoom()) return 'Walk up to a picture. Hold SHIFT to run, ESC for the hallway.';
+    return albums.length ? 'Walk up into a door to open its story.'
+      : 'Go to the 📁 easel to hang your own photos';
+  }
+  if (focus.type === 'easel') return 'Press ENTER to add a photo folder';
+  if (focus.type === 'story') return 'Press ENTER to read the story';
+  if (focus.type === 'photo') {
+    const verb = focus.video ? 'play' : 'look at';
+    return `Press ENTER to ${verb} ${focus.i + 1} of ${albums[place].photos.length}`;
+  }
+  if (focus.to === null) return 'Press ENTER to add a photo folder';
+  return focus.to < 0 ? 'Walk up to go back to the hallway' : `Walk up to enter: ${focus.title}`;
+}
+
+function galleryEnter() {
+  if (!focus || switching) return;
+  if (focus.type === 'easel' || focus.to === null) folderInput.click();
+  else if (focus.type === 'door') go(focus.to, focus.page);
+  else if (focus.type === 'story') readStory();
+  else show(focus.i);
+}
+
+function galleryEscape() {
+  if (inRoom()) go(-1, 0);
+}
+
+// ---------------------------------------------------------------- big view
+
+const viewer = document.getElementById('viewer');
+const bigImage = document.getElementById('big');
+const storyText = document.getElementById('story');
+const clip = document.getElementById('clip');
+const caption = document.getElementById('caption');
+const buttons = document.getElementById('photoButtons');
+
+function show(i) {
+  const list = albums[place].photos;
+  shown = (i + list.length) % list.length;
+  const item = list[shown];
+  stopClip();
+  URL.revokeObjectURL(bigImage.src);
+  bigImage.removeAttribute('src');
+  const url = URL.createObjectURL(item.blob);
+  bigImage.hidden = !!item.video;
+  clip.hidden = !item.video;
+  storyText.hidden = true;
+  if (item.video) {
+    clip.src = url;
+    clip.play().catch(() => {});         // the play button is there if this fails
+  } else bigImage.src = url;
+  const help = item.video ? 'SPACE to pause, ← → to browse, Esc to close' : '← → to browse, Esc to close';
+  caption.textContent = `${shown + 1} / ${list.length}  ·  ${item.name}   —   ${help}`;
+  viewer.hidden = false;
+  clearKeys();
+}
+
+function stopClip() {
+  if (!clip.getAttribute('src')) return;
+  clip.pause();
+  URL.revokeObjectURL(clip.src);
+  clip.removeAttribute('src');
+  clip.load();
+}
+
+function readStory() {
+  shown = 0;
+  stopClip();
+  clip.hidden = true;
+  storyText.textContent = albums[place].story;
+  storyText.hidden = false;
+  bigImage.hidden = true;
+  caption.textContent = 'Esc to close';
+  viewer.hidden = false;
+  clearKeys();
+}
+
+function hide() {
+  stopClip();
+  shown = -1;
+  viewer.hidden = true;
+}
+
+function viewerKey(e) {
+  e.preventDefault();
+  const step = { ArrowRight: 1, KeyD: 1, ArrowLeft: -1, KeyA: -1 }[e.code];
+  if (step && storyText.hidden) show(shown + step);
+  else if (e.code === 'Space' && !clip.hidden) {
+    if (!e.repeat) clip.paused ? clip.play() : clip.pause();
+  }
+  else if (['Escape', 'Enter', 'Space'].includes(e.code) && !e.repeat) hide();
+}
+
+viewer.addEventListener('click', hide);
+clip.addEventListener('click', e => e.stopPropagation());   // for the video's own buttons
+
+// ---------------------------------------------------------------- loading
+
+// Shrink a picture so that its longer side is at most `max` pixels.
+async function shrink(source, max) {
+  const bmp = await createImageBitmap(source);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k));
+  c.height = Math.max(1, Math.round(bmp.height * k));
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  return c;
+}
+
+const jpeg = canvas_ => new Promise(ok => canvas_.toBlob(ok, 'image/jpeg', 0.87));
+
+// A still from near the start of a video, to hang on the wall.
+async function poster(blob) {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.preload = 'auto';
+  const url = URL.createObjectURL(blob);
+  const wait = event => new Promise((ok, fail) => {
+    const timer = setTimeout(() => fail(new Error('video timed out')), 20000);
+    video.addEventListener(event, () => { clearTimeout(timer); ok(); }, { once: true });
+    video.addEventListener('error', () => { clearTimeout(timer); fail(new Error('video unreadable')); }, { once: true });
+  });
+  try {
+    const loaded = wait('loadeddata');
+    video.src = url;
+    await loaded;
+    if (!video.videoWidth) throw new Error('video has no picture');
+    const seeked = wait('seeked');
+    video.currentTime = Math.min(0.5, (video.duration || 1) / 2);
+    await seeked;
+    const c = document.createElement('canvas');
+    c.width = video.videoWidth;
+    c.height = video.videoHeight;
+    c.getContext('2d').drawImage(video, 0, 0);
+    return c;
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Turn one file into something that can hang on a wall.
+async function prepare(file) {
+  const isVideo = VIDEOS.test(file.name);
+  let source, blob;
+  if (isVideo) {
+    if (file.size > MAX_VIDEO_MB * 1e6) throw new Error('video too big');
+    // iPhone .mov and .mp4 are alike inside; this name lets the browser play both.
+    blob = new Blob([file], { type: 'video/mp4' });
+    source = await poster(blob);
+  } else if (/\.hei[cf]$/i.test(file.name)) {
+    // Safari reads HEIC by itself; other browsers need heic.js.
+    source = await createImageBitmap(file).catch(() => decodeHeic(file));
+  } else source = file;
+  const full = await shrink(source, 1600);
+  if (!isVideo) blob = await jpeg(full);
+  return { name: file.name, video: isVideo, blob, thumb: await jpeg(await shrink(full, 512)) };
+}
+
+// When was it taken? Cameras and phones write the date inside the file.
+async function takenAt(file) {
+  if (VIDEOS.test(file.name)) {
+    // The "mvhd" box counts seconds from 1904; it is near one end of the file.
+    for (const piece of [file.slice(0, 262144), file.slice(-262144)]) {
+      const bytes = new Uint8Array(await piece.arrayBuffer());
+      const at = bytes.findIndex((b, i) => b === 109 && bytes[i + 1] === 118 &&
+        bytes[i + 2] === 104 && bytes[i + 3] === 100);
+      if (at >= 0 && bytes[at + 4] === 0) {
+        const seconds = new DataView(bytes.buffer).getUint32(at + 8);
+        if (seconds) return (seconds - 2082844800) * 1000;
+      }
+    }
+    return file.lastModified;
+  }
+  let head = await file.slice(0, 131072).text();
+  if (/\.hei[cf]$/i.test(file.name)) {
+    try {
+      head = new TextDecoder().decode(readHeic(await file.arrayBuffer()).exif);
+    } catch { /* no camera date: use what the start of the file says */ }
+  }
+  const dates = head.match(/(19|20)\d\d:\d\d:\d\d \d\d:\d\d:\d\d/g);
+  if (dates) {
+    const time = Date.parse(dates.sort()[0].replace(':', '-').replace(':', '-').replace(' ', 'T'));
+    if (time) return time;
+  }
+  return file.lastModified;
+}
+
+function database() {
+  return new Promise((ok, fail) => {
+    const req = indexedDB.open('gameroom-photos', 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      // The first version kept one long list of copies; folders replace it.
+      if (db.objectStoreNames.contains('photos')) db.deleteObjectStore('photos');
+      db.createObjectStore('albums', { autoIncrement: true });
+    };
+    req.onsuccess = () => ok(req.result);
+    req.onerror = () => fail(req.error);
+  });
+}
+
+// Run one transaction and wait until it is finished.
+async function store(mode, work) {
+  const db = await database();
+  return new Promise((ok, fail) => {
+    const tx = db.transaction('albums', mode);
+    const result = work(tx.objectStore('albums'));
+    tx.oncomplete = () => { db.close(); ok(result && result.result); };
+    tx.onerror = tx.onabort = () => { db.close(); fail(tx.error); };
+  });
+}
+
+const save = () => store('readwrite', s => { s.clear(); albums.forEach(a => s.add(a)); });
+
+let noticeTimer = 0;
+function say(text, ms) {
+  clearTimeout(noticeTimer);
+  notice = text;
+  if (ms) noticeTimer = setTimeout(() => { notice = ''; }, ms);
+}
+
+// Sort the chosen files into albums: one for each folder inside the chosen one.
+function group(fileList) {
+  const groups = new Map();
+  for (const file of fileList) {
+    const parts = file.webkitRelativePath ? file.webkitRelativePath.split('/') : [];
+    if (file.name.startsWith('.') || parts.some(p => p.startsWith('.'))) continue;
+    const isStory = /^story\.txt$/i.test(file.name);
+    if (!isStory && !IMAGES.test(file.name) && !VIDEOS.test(file.name)) continue;
+    // parts: chosen folder / album / ... / file
+    const name = parts.length > 2 ? parts[1] : parts[0] || 'Picked photos';
+    if (!groups.has(name)) groups.set(name, { name, files: [], story: null });
+    if (isStory) groups.get(name).story = file;
+    else groups.get(name).files.push(file);
+  }
+  return [...groups.values()].filter(g => g.files.length)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+// New folders are added to the doors already there. A folder with the same name
+// refreshes its door; single picked photos are added to what is behind it.
+function merge(added, picked) {
+  const byName = new Map(albums.map(a => [a.name, a]));
+  for (const album of added) {
+    const old = byName.get(album.name);
+    if (old && picked) {
+      const fresh = new Set(album.photos.map(p => p.name));
+      album.photos = [...old.photos.filter(p => !fresh.has(p.name)), ...album.photos]
+        .sort((a, b) => a.taken - b.taken).slice(-MAX_PHOTOS);
+      album.story = old.story;
+    }
+    byName.set(album.name, album);
+  }
+  return [...byName.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+async function choose(fileList, picked) {
+  if (switching) return;
+  const groups = group(fileList);
+  if (!groups.length) { say('No pictures found there.', 5000); return; }
+  switching = true;
+  const next = [];
+  let skipped = 0, left = 0, count = 0;
+  const names = new Set(albums.map(a => a.name));
+  try {
+    for (const g of groups) {
+      if (!names.has(g.name) && names.size >= MAX_ALBUMS) { left++; continue; }
+      const dated = await Promise.all(g.files.map(async f => [await takenAt(f), f]));
+      dated.sort((a, b) => a[0] - b[0]);
+      const photos = [];
+      let done = 0;
+      // Newest first, so that a very big folder keeps its newest pictures...
+      for (const [taken, file] of dated.reverse()) {
+        if (photos.length === MAX_PHOTOS) break;
+        say(`Hanging “${g.name}”… ${++done}`);
+        try {
+          photos.push({ taken, ...await prepare(file) });
+        } catch (err) {
+          console.warn(file.name, err);
+          skipped++;
+        }
+      }
+      photos.reverse();                  // ...but they hang oldest first.
+      if (!photos.length) continue;
+      const story = g.story ? (await g.story.text()).trim().slice(0, 2000) : '';
+      names.add(g.name);
+      next.push({ name: g.name, story, photos });
+      count += photos.length;
+    }
+    if (!next.length) {
+      say(left ? `All ${MAX_ALBUMS} doors are taken. Remove one first.`
+        : `None of those ${skipped} files could be read.`, 8000);
+      return;
+    }
+    albums = merge(next, picked);
+    let text = `Hung ${plural(count)} behind ${next.length} door${next.length > 1 ? 's' : ''}.`;
+    if (skipped) text += ` ${skipped} could not be read.`;
+    if (left) text += ` ${left} folders did not fit.`;
+    try { await save(); } catch { text += ' (This browser would not save them for next time.)'; }
+    await arrange(-1, 0);
+    say(text, 7000);
+  } catch (err) {
+    console.error(err);
+    say('Something went wrong while reading that folder.', 6000);
+  } finally {
+    switching = false;
+  }
+}
+
+async function removeDoor() {
+  if (switching || !inRoom()) return;
+  const { name } = albums[place];
+  if (!confirm(`Remove the door “${name}”? Your own files are not touched.`)) return;
+  albums.splice(place, 1);
+  await save().catch(() => {});
+  await go(-1, 0);
+  say(`Removed “${name}”.`, 4000);
+}
+
+async function takeDown() {
+  if (switching || !albums.length) return;
+  if (!confirm('Remove every door? Your own files are not touched.')) return;
+  albums = [];
+  await save().catch(() => {});
+  await arrange(-1, 0);
+  say('All pictures taken down. Your files are untouched.', 5000);
+}
+
+function picker(folder) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  if (folder) input.webkitdirectory = true;
+  else input.accept = 'image/*,video/*,.heic,.heif';
+  input.hidden = true;
+  input.id = folder ? 'folderInput' : 'filesInput';
+  input.addEventListener('change', async () => {
+    await choose(input.files, !folder);
+    input.value = '';                    // so the same folder can be chosen again
+  });
+  document.body.appendChild(input);
+  return input;
+}
+
+const folderInput = picker(true), filesInput = picker(false);
+
+for (const [id, action] of [['pickFolder', () => folderInput.click()],
+  ['pickFiles', () => filesInput.click()], ['clearPhotos', takeDown], ['removeDoor', removeDoor]]) {
+  const button = document.getElementById(id);
+  // Drop focus, so that SPACE or ENTER does not press the button again.
+  button.addEventListener('click', () => { button.blur(); clearKeys(); action(); });
+}
+
+// Put back the albums from last time, then start the whole world.
+const galleryReady = store('readonly', s => s.getAll())
+  .then(list => { albums = list || []; })
+  .catch(() => {})
+  .then(() => arrange(-1, 0))
+  .catch(() => { albums = []; return arrange(-1, 0); });
+requestAnimationFrame(loop);

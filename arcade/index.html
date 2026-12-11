@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Game Room</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #17142e;
+    font-family: "Trebuchet MS", sans-serif; color: #fff; }
+  #room { width: 100%; height: 100%; display: block; }
+  #prompt { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: #000b; padding: 10px 22px; border-radius: 30px; font-size: 20px;
+    white-space: nowrap; }
+  #player { position: fixed; inset: 0; background: #111; display: flex; flex-direction: column; }
+  #player[hidden] { display: none; }
+  #bar { display: flex; align-items: center; gap: 16px; padding: 8px 12px; }
+  #back { font: inherit; font-size: 16px; padding: 6px 16px; border-radius: 20px;
+    border: 0; background: #ffd23f; cursor: pointer; }
+  #game { flex: 1; border: 0; width: 100%; }
+  #savesButton { position: fixed; left: 14px; bottom: 24px; font: inherit; font-size: 15px;
+    padding: 8px 16px; border-radius: 20px; border: 0; background: #ffd23f; cursor: pointer; }
+  #menu { position: fixed; inset: 0; background: #17142ed9; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px; }
+  #menu[hidden] { display: none; }
+  #menu h1 { margin: 0; }
+  #menu button { font: inherit; font-size: 16px; padding: 8px 18px; border-radius: 20px; border: 0;
+    background: #e9e4f7; cursor: pointer; }
+  #menu button:focus { outline: 4px solid #ff8a3d; }
+  #menuTop { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  #menuTop button:first-child { background: #ffd23f; font-weight: bold; }
+  #worlds { width: min(640px, 92vw); max-height: 46vh; overflow: auto; }
+  #worlds > div { display: flex; align-items: center; gap: 8px; background: #0007; border-radius: 12px;
+    padding: 8px 14px; margin-bottom: 8px; }
+  #worlds > div > div { flex: 1; display: flex; flex-direction: column; }
+  #worlds small { opacity: .75; }
+  #menuFiles { display: flex; gap: 10px; }
+  #menuNote { min-height: 1.4em; color: #ffd23f; }
+  #viewHint { position: fixed; top: 14px; left: 14px; background: #000b; padding: 7px 14px;
+    border-radius: 20px; font-size: 15px; white-space: pre; pointer-events: none; }
+  #photoButtons { position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; }
+  #photoButtons[hidden], #photoButtons button[hidden] { display: none; }
+  #photoButtons button { font: inherit; font-size: 15px; padding: 7px 14px; border-radius: 20px;
+    border: 0; background: #ffd23f; cursor: pointer; }
+  #viewer { position: fixed; inset: 0; background: #0d0b14f2; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; cursor: zoom-out; }
+  #viewer[hidden] { display: none; }
+  #big, #clip { max-width: 94%; max-height: 86%; border: 10px solid #fbf6ea; border-radius: 4px;
+    box-shadow: 0 20px 60px #000c; }
+  #caption { white-space: pre; font-size: 16px; }
+  #big[hidden], #clip[hidden], #story[hidden] { display: none; }
+  #clip { min-height: 0; background: #000; cursor: default; }
+  #story { max-width: 640px; max-height: 78%; overflow: auto; white-space: pre-wrap;
+    background: #fdf8ea; color: #3d2c1c; padding: 34px 40px; border-radius: 8px;
+    font-size: 22px; line-height: 1.6; }
+  #fade { position: fixed; inset: 0; background: #17142e; opacity: 0; pointer-events: none;
+    transition: opacity .2s; }
+</style>
+</head>
+<body>
+<canvas id="room"></canvas>
+<div id="prompt"></div>
+<div id="viewHint"></div>
+<div id="photoButtons" hidden>
+  <button id="pickFolder">📁 Add folder</button>
+  <button id="pickFiles">🖼 Add photos</button>
+  <button id="clearPhotos">Remove all doors</button>
+  <button id="removeDoor">Remove this door</button>
+</div>
+<div id="viewer" hidden><img id="big" alt=""><video id="clip" controls loop playsinline hidden></video><div id="story" hidden></div><div id="caption"></div></div>
+<div id="fade"></div>
+<button id="savesButton">☰ Saves (M)</button>
+<div id="menu">
+  <h1>🏠 My House 我的小屋</h1>
+  <div id="menuTop"></div>
+  <div id="worlds"></div>
+  <div id="menuFiles">
+    <button id="toFile">💾 Save to file</button>
+    <button id="fromFile">📂 Load from file</button>
+    <input id="saveFile" type="file" accept=".json" hidden>
+  </div>
+  <div id="menuNote"></div>
+</div>
+<div id="player" hidden>
+  <div id="bar">
+    <button id="back">← Back to the room (Esc)</button>
+    <strong id="name"></strong>
+  </div>
+  <iframe id="game" title="game" allow="autoplay"></iframe>
+</div>
+<script src="games.js"></script>
+<script src="room.js"></script>
+<script src="heic.js"></script>
+<script src="view.js"></script>
+<script src="gallery.js"></script>
+<script src="saves.js"></script>
+</body>
+</html>

@@ -1,0 +1,347 @@
+// A small 3D arcade in plain WebGL: no libraries, works straight from disk.
+'use strict';
+
+const canvas = document.getElementById('room');
+const gl = canvas.getContext('webgl');
+const prompt_ = document.getElementById('prompt');
+const player = document.getElementById('player');
+const frameEl = document.getElementById('game');
+if (!gl) prompt_.textContent = 'Sorry, this browser cannot show 3D (WebGL is off).';
+
+// ---------------------------------------------------------------- matrices
+
+const mul = (a, b) => {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++)
+    for (let r = 0; r < 4; r++)
+      for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+  return o;
+};
+const translate = (x, y, z) => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]);
+const scale = (x, y, z) => new Float32Array([x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1]);
+const rotX = a => new Float32Array([1,0,0,0, 0,Math.cos(a),Math.sin(a),0, 0,-Math.sin(a),Math.cos(a),0, 0,0,0,1]);
+const rotY = a => new Float32Array([Math.cos(a),0,-Math.sin(a),0, 0,1,0,0, Math.sin(a),0,Math.cos(a),0, 0,0,0,1]);
+const chain = (...m) => m.reduce(mul);
+
+function perspective(fov, aspect, near, far) {
+  const f = 1 / Math.tan(fov / 2), d = near - far;
+  return new Float32Array([f / aspect,0,0,0, 0,f,0,0, 0,0,(far + near) / d,-1, 0,0,2 * far * near / d,0]);
+}
+
+// Camera that only tilts downward; it never turns, so the controls stay simple.
+function camera(x, y, z, tilt) {
+  return mul(rotX(tilt), translate(-x, -y, -z));
+}
+
+// ---------------------------------------------------------------- GL setup
+
+const VS = `
+attribute vec3 pos, normal; attribute vec2 uv;
+uniform mat4 viewProj, model;
+varying vec3 n; varying vec2 t;
+void main() {
+  n = mat3(model) * normal; t = uv;
+  gl_Position = viewProj * model * vec4(pos, 1.0);
+}`;
+const FS = `
+precision mediump float;
+uniform vec3 color; uniform sampler2D tex; uniform float useTex, glow;
+varying vec3 n; varying vec2 t;
+void main() {
+  vec4 base = useTex > 0.5 ? texture2D(tex, t) : vec4(color, 1.0);
+  float light = 0.55 + 0.45 * max(dot(normalize(n), normalize(vec3(0.3, 0.9, 0.6))), 0.0);
+  gl_FragColor = vec4(base.rgb * mix(light, 1.0, glow), 1.0);
+}`;
+
+const prog = gl.createProgram();
+for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  gl.attachShader(prog, s);
+}
+gl.linkProgram(prog);
+gl.useProgram(prog);
+const U = Object.fromEntries(['viewProj', 'model', 'color', 'tex', 'useTex', 'glow']
+  .map(n => [n, gl.getUniformLocation(prog, n)]));
+
+// Interleaved vertices: position, normal, uv.
+function mesh(faces) {
+  const data = [];
+  for (const [n, c] of faces) {
+    const uv = [[0, 1], [1, 1], [1, 0], [0, 0]];
+    for (const i of [0, 1, 2, 0, 2, 3]) data.push(...c[i], ...n, ...uv[i]);
+  }
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  return { buf, count: data.length / 8 };
+}
+
+const A = 0.5;
+const FRONT = [[0, 0, 1], [[-A,-A,A], [A,-A,A], [A,A,A], [-A,A,A]]];
+const CUBE = mesh([
+  FRONT,
+  [[0, 0, -1], [[A,-A,-A], [-A,-A,-A], [-A,A,-A], [A,A,-A]]],
+  [[1, 0, 0], [[A,-A,A], [A,-A,-A], [A,A,-A], [A,A,A]]],
+  [[-1, 0, 0], [[-A,-A,-A], [-A,-A,A], [-A,A,A], [-A,A,-A]]],
+  [[0, 1, 0], [[-A,A,A], [A,A,A], [A,A,-A], [-A,A,-A]]],
+  [[0, -1, 0], [[-A,-A,-A], [A,-A,-A], [A,-A,A], [-A,-A,A]]],
+]);
+const QUAD = mesh([[[0, 0, 1], [[-A,-A,0], [A,-A,0], [A,A,0], [-A,A,0]]]]);
+
+function draw(m, model, color, tex, glow = 0) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
+  [['pos', 3, 0], ['normal', 3, 12], ['uv', 2, 24]].forEach(([name, size, off]) => {
+    const loc = gl.getAttribLocation(prog, name);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 32, off);
+  });
+  gl.uniformMatrix4fv(U.model, false, model);
+  gl.uniform1f(U.useTex, tex ? 1 : 0);
+  gl.uniform1f(U.glow, glow);
+  if (tex) gl.bindTexture(gl.TEXTURE_2D, tex);
+  else gl.uniform3fv(U.color, color);
+  gl.drawArrays(gl.TRIANGLES, 0, m.count);
+}
+
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+const box = (x, y, z, w, h, d, c, glow) =>
+  draw(CUBE, mul(translate(x, y, z), scale(w, h, d)), rgb(c), null, glow);
+
+// Text and pictures are painted on a 2D canvas, then used as a texture.
+function paint(w, h, fn) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  fn(c.getContext('2d'), w, h);
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+
+function label(x, w, h, lines, bg) {
+  x.fillStyle = bg; x.fillRect(0, 0, w, h);
+  x.strokeStyle = '#fff'; x.lineWidth = 10; x.strokeRect(5, 5, w - 10, h - 10);
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff';
+  for (const [str, size, y] of lines) {
+    x.font = `bold ${size}px "Trebuchet MS", sans-serif`;
+    x.fillText(str, w / 2, y, w - 30);
+  }
+}
+
+// ---------------------------------------------------------------- the room
+
+const SPACING = 4, PER_ROW = 5;
+const slots = [...GAMES, null];                  // null = the "coming soon" spot
+const cols = Math.min(slots.length, PER_ROW);
+const rows = Math.ceil(slots.length / PER_ROW);
+const HALF_W = Math.max(9, cols * SPACING / 2 + 2);
+const BACK = -6 - (rows - 1) * 5, FRONT_Z = 6;
+
+const machines = slots.map((game, i) => {
+  const row = Math.floor(i / PER_ROW);
+  const inRow = Math.min(PER_ROW, slots.length - row * PER_ROW);
+  const x = (i % PER_ROW - (inRow - 1) / 2) * SPACING;
+  const z = -3.5 - row * 5;
+  const color = game ? game.color : '#777788';
+  const title = game ? game.title : 'Coming soon';
+  return {
+    game, x, z, color,
+    sign: paint(512, 128, (c, w, h) => label(c, w, h, [[title, 60, h / 2 + 3]], color)),
+    screen: paint(256, 256, (c, w, h) => label(c, w, h,
+      [[game ? game.icon : '?', 100, 82], [game ? game.subtitle : 'new game here', 28, 168]],
+      game ? '#12122a' : '#2a2a36')),
+  };
+});
+
+const banner = paint(1024, 128, (c, w, h) =>
+  label(c, w, h, [['★  GAME ROOM  ★', 80, h / 2 + 4]], '#7a2ea8'));
+
+const kid = { x: 0, z: 2, face: Math.PI, walk: 0, moving: false };
+let near = null, playing = false, clock = 0;
+let menuOpen = true;                     // the saved-worlds menu (saves.js)
+
+function drawRoom() {
+  const depth = FRONT_Z - BACK;
+  for (let x = -WALL, i = 0; x < WALL; x += 2, i++) {
+    const w = Math.min(2, WALL - x);
+    for (let z = BACK, j = 0; z < FRONT_Z; z += 2, j++) {
+      const d = Math.min(2, FRONT_Z - z);
+      box(x + w / 2, -0.1, z + d / 2, w, 0.2, d, (i + j) & 1 ? '#e8d9b5' : '#c9a66b');
+    }
+  }
+  box(0, 2.5, BACK - 0.2, HALF_W * 2 + 2, 5, 0.4, '#5b6fc4');
+  box(-WALL, 2.5, BACK + depth / 2, 0.4, 5, depth, '#4a5aa8');
+  draw(QUAD, mul(translate(0, 4.2, BACK + 0.02), scale(9, 1.1, 1)), null, banner, 1);
+}
+
+function drawMachine(m) {
+  const active = m === near;
+  box(m.x, 0.06, m.z + 1.4, 2.2, 0.1, 1.2, active ? '#fff27a' : m.color, active ? 1 : 0);
+  box(m.x, 0.55, m.z, 1.8, 1.1, 1.2, m.color);
+  box(m.x, 1.75, m.z - 0.15, 1.8, 1.3, 0.9, '#22222c');
+  draw(QUAD, mul(translate(m.x, 1.75, m.z + 0.32), scale(1.4, 1.1, 1)), null, m.screen, 1);
+  box(m.x, 1.12, m.z + 0.55, 1.8, 0.12, 0.5, '#333340');
+  box(m.x - 0.35, 1.3, m.z + 0.6, 0.08, 0.28, 0.08, '#cccccc');
+  box(m.x - 0.35, 1.46, m.z + 0.6, 0.18, 0.18, 0.18, '#e52521');
+  box(m.x + 0.25, 1.21, m.z + 0.6, 0.18, 0.08, 0.18, '#ffd23f', 1);
+  box(m.x + 0.55, 1.21, m.z + 0.6, 0.18, 0.08, 0.18, '#2fd0ff', 1);
+  box(m.x, 2.75, m.z - 0.15, 2.1, 0.7, 1, m.color);
+  const lift = active ? Math.sin(clock * 6) * 0.06 : 0;
+  draw(QUAD, mul(translate(m.x, 2.75 + lift, m.z + 0.37), scale(2, 0.55, 1)), null, m.sign, 1);
+}
+
+// The kid is a stack of boxes; arms and legs swing from their top ends.
+function drawKid() {
+  const base = chain(translate(kid.x, 0, kid.z), rotY(kid.face));
+  const part = (x, y, z, w, h, d, c) =>
+    draw(CUBE, chain(base, translate(x, y, z), scale(w, h, d)), rgb(c));
+  const limb = (x, y, len, angle, c, end) => {
+    const joint = chain(base, translate(x, y, 0), rotX(angle));
+    draw(CUBE, chain(joint, translate(0, -len / 2, 0), scale(0.2, len, 0.22)), rgb(c));
+    draw(CUBE, chain(joint, translate(0, -len, 0.04), scale(0.22, 0.16, 0.3)), rgb(end));
+  };
+  const swing = kid.moving ? Math.sin(kid.walk) * 0.7 : 0;
+  limb(-0.15, 0.62, 0.55, swing, '#2447c9', '#6b3a12');
+  limb(0.15, 0.62, 0.55, -swing, '#2447c9', '#6b3a12');
+  part(0, 0.92, 0, 0.58, 0.62, 0.34, '#e52521');
+  limb(-0.39, 1.18, 0.48, -swing, '#e52521', '#ffc796');
+  limb(0.39, 1.18, 0.48, swing, '#e52521', '#ffc796');
+  part(0, 1.5, 0, 0.56, 0.52, 0.5, '#ffc796');
+  part(-0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
+  part(0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
+  part(0, 1.39, 0.26, 0.16, 0.04, 0.02, '#b0402a');
+  part(0, 1.72, -0.04, 0.62, 0.2, 0.56, '#6b3a12');
+  part(0, 1.84, 0, 0.6, 0.14, 0.54, '#ffd23f');
+  part(0, 1.8, 0.34, 0.4, 0.05, 0.22, '#ffd23f');
+}
+
+// ---------------------------------------------------------------- playing
+
+function open(machine) {
+  playing = true;
+  clearKeys();
+  document.getElementById('name').textContent = machine.game.title;
+  player.hidden = false;
+  frameEl.src = machine.game.url;
+}
+
+function close() {
+  playing = false;
+  clearKeys();
+  player.hidden = true;
+  frameEl.src = 'about:blank';       // stops the game's sound and loop
+  window.focus();
+}
+
+frameEl.addEventListener('load', () => { if (playing) frameEl.contentWindow.focus(); });
+document.getElementById('back').addEventListener('click', close);
+addEventListener('message', e => {
+  if (playing && e.source === frameEl.contentWindow && e.data === 'arcade:exit') close();
+});
+
+// ---------------------------------------------------------------- movement
+
+const keys = new Set();
+const clearKeys = () => keys.clear();
+addEventListener('blur', clearKeys);
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('keydown', e => {
+  if (playing) { if (e.code === 'Escape') close(); return; }
+  if (menuOpen) { if (e.code === 'Escape') closeMenu(); return; }
+  if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && shown < 0) { showMenu(); return; }
+  if (shown >= 0) { viewerKey(e); return; }
+  if (e.code === 'Escape') galleryEscape();
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  if (e.code === 'Enter') e.preventDefault();
+  if (e.repeat) return;
+  if (e.code === 'KeyV' && !e.metaKey && !e.ctrlKey) { toggleView(); return; }
+  keys.add(e.code);
+  if (e.code !== 'Enter' && e.code !== 'Space') return;
+  if (near && near.game) open(near);
+  else galleryEnter();
+});
+
+const blocked = (x, z) => galleryBlocks(x, z) || machines.some(m => Math.abs(x - m.x) < 1.35 && z > m.z - 1 && z < m.z + 1.1);
+
+function update(dt) {
+  if (switching || menuOpen) return;     // between two rooms, or in the menu
+  const held = (...c) => c.some(k => keys.has(k)) ? 1 : 0;
+  const [dx, dz] = walkDirection(held, dt);
+  kid.moving = !!(dx || dz);
+  if (kid.moving) {
+    const speed = held('ShiftLeft', 'ShiftRight') ? 9 : 4.5;
+    const step = speed * dt / Math.hypot(dx, dz);
+    const nx = Math.max(-HALF_W, Math.min(galleryEnd() - 0.5, kid.x + dx * step));
+    const back = kid.x > WALL ? GZ : BACK;
+    const nz = Math.max(back + 0.8, Math.min(FRONT_Z - 0.5, kid.z + dz * step));
+    if (!blocked(nx, kid.z)) kid.x = nx;
+    if (!blocked(kid.x, nz)) kid.z = nz;
+    // Seen from behind, turn smoothly toward the walking direction, the short way
+    // round. In first person the arrow keys do the turning instead.
+    if (!firstPerson) {
+      const turn = Math.atan2(dx, dz) - kid.face;
+      kid.face += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 14);
+    }
+    kid.walk += dt * 11;
+    galleryStep(dz / Math.hypot(dx, dz));
+  }
+  // The closest machine in front of the kid lights up.
+  const dist = m => Math.hypot(kid.x - m.x, kid.z - m.z - 1.4);
+  const closest = machines.reduce((a, b) => dist(b) < dist(a) ? b : a);
+  near = kid.z > closest.z && dist(closest) < 2.3 && inSight(closest.x, closest.z) ? closest : null;
+  const msg = galleryPrompt() ??
+    (!near ? 'Arrows or WASD to walk. Play a game, or go right to see photos ➜'
+    : near.game ? `Press ENTER to play ${near.game.title}` : 'A new game will go here soon!');
+  if (prompt_.textContent !== msg) prompt_.textContent = msg;
+}
+
+let last = performance.now();
+const mix = (a, b, t) => a + (b - a) * t;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+let camX = 0, snapCamera = false;
+
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  if (!playing) {
+    clock += dt;
+    update(dt);
+    const w = Math.round(canvas.clientWidth * devicePixelRatio);
+    const h = Math.round(canvas.clientHeight * devicePixelRatio);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0.09, 0.08, 0.18, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    const aspect = w / h;
+    // Pull the camera back on narrow windows so the machines stay in view.
+    const dist = 9 * Math.max(1, 1.6 / aspect);
+    // t goes smoothly from 0 (game room) to 1 (gallery) around the doorway.
+    let t = inRoom() ? 1 : clamp((kid.x - (WALL - 4)) / 7, 0, 1);
+    t = t * t * (3 - 2 * t);
+    const inGames = clamp(kid.x, -HALF_W + 6, HALF_W - 6) * 0.8;
+    const inPhotos = clamp(kid.x, WALL + 6.5, Math.max(WALL + 6.5, galleryEnd() - 6.5));
+    camX += (mix(inGames, inPhotos, t) - camX) * (snapCamera ? 1 : Math.min(1, dt * 7));
+    snapCamera = false;
+    // In the gallery the camera comes lower, to look at the pictures.
+    gl.uniformMatrix4fv(U.viewProj, false, firstPerson ? eyeCamera(aspect) : mul(
+      perspective(0.85, aspect, 0.1, 100),
+      camera(camX, 1 + dist * mix(0.55, 0.38, t), kid.z + dist * mix(1, 0.92, t), mix(0.48, 0.3, t))));
+    if (!inRoom()) {                     // a photo room is a place of its own
+      drawRoom();
+      machines.forEach(drawMachine);
+      drawDoorway();
+    }
+    drawGallery();
+    if (firstPerson) drawIndoors();
+    else drawKid();
+  }
+  requestAnimationFrame(loop);
+}
+// gallery.js starts the loop, once both rooms are ready.

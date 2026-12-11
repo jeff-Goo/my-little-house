@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Snake</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; display: grid; place-items: center; }
+  canvas { width: min(100vw, 150vh); aspect-ratio: 600 / 400; }
+</style>
+</head>
+<body>
+<canvas id="screen" width="600" height="400"></canvas>
+<script src="ai.js"></script>
+<script>
+// Web version of games/snake.py.
+const CELL = 20, COLS = 30, ROWS = 20;
+const ctx = document.getElementById('screen').getContext('2d');
+const KEYS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+               KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0] };
+let snake, direction, nextDir, food, score, over, claudeMode = false, respawn = null;
+let best = 0, helped = false;            // helped: Claude played part of this round
+
+// Inside the game room the best score is kept in the saved world.
+const tell = message => { if (parent !== window) parent.postMessage({ game: 'snake', ...message }, '*'); };
+addEventListener('message', e => {
+  if (e.source !== parent || e.data?.arcade !== 'state' || e.data.game !== 'snake') return;
+  best = Math.max(best, Number(e.data.data?.best) || 0);
+});
+tell({ arcade: 'load' });
+
+function newFood() {
+  let pos;
+  do pos = [Math.floor(Math.random() * COLS), Math.floor(Math.random() * ROWS)];
+  while (snake.some(([x, y]) => x === pos[0] && y === pos[1]));
+  return pos;
+}
+
+function reset() {
+  snake = [[COLS / 2, ROWS / 2]];
+  direction = nextDir = [1, 0];
+  food = newFood();
+  score = 0;
+  over = false;
+  helped = claudeMode;
+}
+
+function update() {
+  if (over) {
+    // In Claude mode the snake gets up and tries again by itself.
+    if (claudeMode && Date.now() >= (respawn ??= Date.now() + 1200)) { reset(); respawn = null; }
+    return;
+  }
+  if (claudeMode) nextDir = chooseDirection(snake, direction, food, COLS, ROWS);
+  direction = nextDir;
+  const head = [snake[0][0] + direction[0], snake[0][1] + direction[1]];
+  const hitWall = head[0] < 0 || head[0] >= COLS || head[1] < 0 || head[1] >= ROWS;
+  if (hitWall || snake.some(([x, y]) => x === head[0] && y === head[1])) { over = true; return; }
+  snake.unshift(head);
+  helped ||= claudeMode;
+  if (head[0] === food[0] && head[1] === food[1]) {
+    score++;
+    food = newFood();
+    if (!helped && score > best) { best = score; tell({ arcade: 'save', data: { best } }); }
+  } else snake.pop();
+}
+
+function draw() {
+  ctx.fillStyle = '#191923';
+  ctx.fillRect(0, 0, 600, 400);
+  ctx.fillStyle = '#e64646';
+  ctx.fillRect(food[0] * CELL, food[1] * CELL, CELL, CELL);
+  ctx.fillStyle = '#50c878';
+  for (const [x, y] of snake) ctx.fillRect(x * CELL + 1, y * CELL + 1, CELL - 2, CELL - 2);
+  ctx.font = '24px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(`Score: ${score}   Best: ${best}`, 10, 28);
+  ctx.font = '15px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = claudeMode ? '#d97757' : '#78788c';
+  ctx.fillText(claudeMode ? 'CLAUDE MODE: ON  (C)' : 'C: Claude mode', 590, 26);
+  if (over) {
+    ctx.textAlign = 'center';
+    ctx.font = '26px sans-serif';
+    ctx.fillStyle = '#ffdc50';
+    ctx.fillText('Game over! Press SPACE to restart', 300, 200);
+  }
+}
+
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') parent.postMessage('arcade:exit', '*');
+  const d = KEYS[e.code];
+  if (d || e.code === 'Space') e.preventDefault();
+  if (e.code === 'KeyC') claudeMode = !claudeMode;
+  else if (over && e.code === 'Space') reset();
+  // No turning straight back into your own neck.
+  else if (!claudeMode && d && (d[0] !== -direction[0] || d[1] !== -direction[1])) nextDir = d;
+});
+
+function tick() {
+  update();
+  draw();
+  setTimeout(tick, 1000 / (8 + Math.floor(score / 3)));      // speeds up as you score
+}
+reset();
+tick();
+</script>
+</body>
+</html>
