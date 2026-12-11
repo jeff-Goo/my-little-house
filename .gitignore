@@ -14,3 +14,23 @@
 # Crash dumps
 core
 core.*
+
+# macOS
+.DS_Store
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Compiled files
+*.o
+*.out
+/games/guess
+
+# Node.js
+node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example
