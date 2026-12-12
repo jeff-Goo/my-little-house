@@ -18,7 +18,6 @@ function toggleView() {
   firstPerson = !firstPerson;
   try { localStorage.setItem('gameroom-view', firstPerson ? 'first' : 'third'); } catch {}
   clearKeys();
-  snapCamera = true;
   describeView();
 }
 
@@ -53,22 +52,10 @@ function ceiling(x0, x1, z0, z1, color) {
   }
 }
 
-// A sign on a wall that runs front to back. `turn` says which way it faces.
-function sideSign(tex, x, turn) {
-  draw(QUAD, chain(translate(x, 3.9, (DOOR0 + DOOR1) / 2), rotY(turn), scale(2.8, 0.85, 1)), null, tex, 1);
-}
-
-// The parts you can only see from inside: front walls, ceilings, the wall over the door.
+// Photo gallery front wall and ceiling.
 function drawIndoors() {
   const end = galleryEnd(), mid = FRONT_Z + 0.2;
   const warm = inRoom() ? COLORS[place % COLORS.length][1] : '#f3e6cc';
   box((WALL + end) / 2, 2.5, mid, end - WALL, 5, 0.4, warm);
   ceiling(WALL, end, GZ, FRONT_Z, '#e9dcc0');
-  if (inRoom()) return;
-  box(0, 2.5, mid, WALL * 2, 5, 0.4, '#5b6fc4');
-  ceiling(-WALL, WALL, BACK, FRONT_Z, '#3b4789');
-  box(WALL, 4.1, (DOOR0 + DOOR1) / 2, 0.4, 1.8, DOOR1 - DOOR0, '#4a5aa8');
-  box(WALL, 2.5, (DOOR1 + FRONT_Z) / 2, 0.38, 5, FRONT_Z - DOOR1, '#4a5aa8');
-  sideSign(toPhotos, WALL - 0.22, -Math.PI / 2);
-  sideSign(toGames, WALL + 0.22, Math.PI / 2);
 }

@@ -198,7 +198,8 @@ function drawMachine(m) {
 
 // The kid is a stack of boxes; arms and legs swing from their top ends.
 function drawKid() {
-  const base = chain(translate(kid.x, 0, kid.z), rotY(kid.face));
+  const shirt = world?.shirt || '#e52521';
+  const base = chain(translate(kid.x, kid.moving ? Math.abs(Math.sin(kid.walk))*.06 : 0, kid.z), rotY(kid.face));
   const part = (x, y, z, w, h, d, c) =>
     draw(CUBE, chain(base, translate(x, y, z), scale(w, h, d)), rgb(c));
   const limb = (x, y, len, angle, c, end) => {
@@ -209,9 +210,9 @@ function drawKid() {
   const swing = kid.moving ? Math.sin(kid.walk) * 0.7 : 0;
   limb(-0.15, 0.62, 0.55, swing, '#2447c9', '#6b3a12');
   limb(0.15, 0.62, 0.55, -swing, '#2447c9', '#6b3a12');
-  part(0, 0.92, 0, 0.58, 0.62, 0.34, '#e52521');
-  limb(-0.39, 1.18, 0.48, -swing, '#e52521', '#ffc796');
-  limb(0.39, 1.18, 0.48, swing, '#e52521', '#ffc796');
+  part(0, 0.92, 0, 0.58, 0.62, 0.34, shirt);
+  limb(-0.39, 1.18, 0.48, -swing, shirt, '#ffc796');
+  limb(0.39, 1.18, 0.48, swing, shirt, '#ffc796');
   part(0, 1.5, 0, 0.56, 0.52, 0.5, '#ffc796');
   part(-0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
   part(0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
@@ -248,41 +249,56 @@ addEventListener('message', e => {
 // ---------------------------------------------------------------- movement
 
 const keys = new Set();
-const clearKeys = () => keys.clear();
+let destination = null, projection;
+const clearKeys = () => { keys.clear(); destination = null; };
 addEventListener('blur', clearKeys);
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('keydown', e => {
+  if (document.getElementById('desk').open || switching) return;
   if (playing) { if (e.code === 'Escape') close(); return; }
   if (menuOpen) { if (e.code === 'Escape') closeMenu(); return; }
   if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && shown < 0) { showMenu(); return; }
   if (shown >= 0) { viewerKey(e); return; }
+  destination = null;
+  if (e.code === 'KeyH' && !e.metaKey && !e.ctrlKey) return houseMap();
+  if (scene && e.code === 'Escape') return travel('大厅');
   if (e.code === 'Escape') galleryEscape();
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   if (e.code === 'Enter') e.preventDefault();
   if (e.repeat) return;
   if (e.code === 'KeyV' && !e.metaKey && !e.ctrlKey) { toggleView(); return; }
+  if (['KeyE','Enter','Space'].includes(e.code) && nearbyDoor()) return toggleDoor(nearbyDoor());
   if (galleryKey(e)) return;
   keys.add(e.code);
   if (e.code !== 'Enter' && e.code !== 'Space') return;
+  if (scene) return useScene();
   if (near && near.game) open(near);
   else galleryEnter();
 });
 
-const blocked = (x, z) => galleryBlocks(x, z) || machines.some(m => Math.abs(x - m.x) < 1.35 && z > m.z - 1 && z < m.z + 1.1);
+const machineBlocks = (x,z) => machines.some(m => Math.abs(x - m.x) < 1.35 && z > m.z - 1 && z < m.z + 1.1);
 
 function update(dt) {
-  if (switching || menuOpen) return;     // between two rooms, or in the menu
+  if (switching || menuOpen || desk.open || shown >= 0) return;     // between two rooms, or in the menu
   const held = (...c) => c.some(k => keys.has(k)) ? 1 : 0;
-  const [dx, dz] = walkDirection(held, dt);
+  let [dx, dz] = walkDirection(held, dt);
+  if (destination) {
+    dx = destination.x - kid.x;
+    dz = destination.z - kid.z;
+    if (Math.hypot(dx,dz) < .12) { destination = null; dx = dz = 0; }
+  }
   kid.moving = !!(dx || dz);
   if (kid.moving) {
     const speed = held('ShiftLeft', 'ShiftRight') ? 9 : 4.5;
     const step = speed * dt / Math.hypot(dx, dz);
-    const nx = Math.max(-HALF_W, Math.min(galleryEnd() - 0.5, kid.x + dx * step));
-    const back = kid.x > WALL ? GZ : BACK;
-    const nz = Math.max(back + 0.8, Math.min(FRONT_Z - 0.5, kid.z + dz * step));
-    if (!blocked(nx, kid.z)) kid.x = nx;
-    if (!blocked(kid.x, nz)) kid.z = nz;
+    const oldX = kid.x, oldZ = kid.z;
+    if (inRoom()) {
+      kid.x = clamp(kid.x+dx*step,WALL+.6,galleryEnd()-.5);
+      kid.z = clamp(kid.z+dz*step,GZ+.8,FRONT_Z-.5);
+    } else {
+      walkHouse(dx*step,0);
+      walkHouse(0,dz*step);
+    }
     // Seen from behind, turn smoothly toward the walking direction, the short way
     // round. In first person the arrow keys do the turning instead.
     if (!firstPerson) {
@@ -290,14 +306,16 @@ function update(dt) {
       kid.face += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 14);
     }
     kid.walk += dt * 11;
-    galleryStep(dz / Math.hypot(dx, dz));
+    if (oldX === kid.x && oldZ === kid.z) destination = null;
+    if (!scene && kid.x>WALL) galleryStep(dz / Math.hypot(dx, dz));
   }
+  if (scene) return scenePrompt();
   // The closest machine in front of the kid lights up.
   const dist = m => Math.hypot(kid.x - m.x, kid.z - m.z - 1.4);
   const closest = machines.reduce((a, b) => dist(b) < dist(a) ? b : a);
   near = kid.z > closest.z && dist(closest) < 2.3 && inSight(closest.x, closest.z) ? closest : null;
   const msg = galleryPrompt() ??
-    (!near ? 'Arrows or WASD to walk. Play a game, or go right to see photos ➜'
+    (!near ? 'Arrows or WASD to walk. Play a game, or press H for the map'
     : near.game ? `Press ENTER to play ${near.game.title}` : 'A new game will go here soon!');
   if (prompt_.textContent !== msg) prompt_.textContent = msg;
 }
@@ -305,7 +323,6 @@ function update(dt) {
 let last = performance.now();
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-let camX = 0, snapCamera = false;
 
 function loop(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
@@ -313,6 +330,8 @@ function loop(now) {
   if (!playing) {
     clock += dt;
     update(dt);
+    if (!switching && !menuOpen && !inRoom()) updateDoors(dt);
+    lobbyButton.hidden = menuOpen || scene === '大厅' || shown >= 0;
     const w = Math.round(canvas.clientWidth * devicePixelRatio);
     const h = Math.round(canvas.clientHeight * devicePixelRatio);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -323,25 +342,14 @@ function loop(now) {
     const aspect = w / h;
     // Pull the camera back on narrow windows so the machines stay in view.
     const dist = 9 * Math.max(1, 1.6 / aspect);
-    // t goes smoothly from 0 (game room) to 1 (gallery) around the doorway.
-    let t = inRoom() ? 1 : clamp((kid.x - (WALL - 4)) / 7, 0, 1);
-    t = t * t * (3 - 2 * t);
-    const inGames = clamp(kid.x, -HALF_W + 6, HALF_W - 6) * 0.8;
-    const inPhotos = clamp(kid.x, WALL + 6.5, Math.max(WALL + 6.5, galleryEnd() - 6.5));
-    camX += (mix(inGames, inPhotos, t) - camX) * (snapCamera ? 1 : Math.min(1, dt * 7));
-    snapCamera = false;
-    // In the gallery the camera comes lower, to look at the pictures.
-    gl.uniformMatrix4fv(U.viewProj, false, firstPerson ? eyeCamera(aspect) : mul(
-      perspective(0.85, aspect, 0.1, 100),
-      camera(camX, 1 + dist * mix(0.55, 0.38, t), kid.z + dist * mix(1, 0.92, t), mix(0.48, 0.3, t))));
-    if (!inRoom()) {                     // a photo room is a place of its own
-      drawRoom();
-      machines.forEach(drawMachine);
-      drawDoorway();
-    }
-    drawGallery();
-    if (firstPerson) drawIndoors();
-    else drawKid();
+    projection = firstPerson ? eyeCamera(aspect) : mul(
+      perspective(.94,aspect,.1,150), camera(kid.x,1+dist*.62,kid.z+dist,.55));
+    gl.uniformMatrix4fv(U.viewProj,false,projection);
+    if(inRoom()) {
+      drawGallery();
+      if(firstPerson) drawIndoors();
+    } else drawHouse();
+    if (!firstPerson) drawKid();
   }
   requestAnimationFrame(loop);
 }

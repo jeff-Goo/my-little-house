@@ -13,6 +13,12 @@ let world = null;                        // the world being played
 // ---------------------------------------------------------------- storage
 
 const isWorld = w => w && typeof w.id === 'string' && typeof w.name === 'string';
+const validImport = w => isWorld(w) &&
+  (!w.room || (typeof w.room === 'object' && Number.isFinite(w.room.x) && Number.isFinite(w.room.z) &&
+    Number.isFinite(w.room.face) && Number.isInteger(w.room.page ?? 0) && !(w.room.page < 0))) &&
+  (!w.games || typeof w.games === 'object') &&
+  [w.shirt,w.rug].every(c => c == null || /^#[0-9a-f]{6}$/i.test(c)) &&
+  (w.flowers == null || (Number.isInteger(w.flowers) && w.flowers >= 0 && w.flowers <= 24));
 
 function readSaves() {
   let raw = null;
@@ -57,7 +63,7 @@ function savePosition() {
   const round = v => Math.round(v * 100) / 100;
   const spot = {
     x: round(kid.x), z: round(kid.z), face: round(kid.face),
-    album: inRoom() ? albums[place].name : null, page,
+    scene, album: inRoom() ? albums[place].name : null, page,
   };
   const text = JSON.stringify(spot);
   if (text === lastSpot) return;
@@ -88,31 +94,33 @@ addEventListener('message', e => {
 // ---------------------------------------------------------------- loading a world
 
 // Put the kid back where this world left off.
-async function enterWorld(chosen) {
+async function enterWorld(chosen, startInLobby = false) {
   if (switching) return;
   switching = true;
   try {
     await galleryReady;
-    const spot = chosen.room;
+    const spot = startInLobby || !chosen.room
+      ? { scene: '大厅', x: 0, z: 15, face: Math.PI, page: 0, album: null }
+      : chosen.room;
+    scene = scenes.includes(spot?.scene) ? spot.scene : '';
     const index = spot && spot.album ? albums.findIndex(a => a.name === spot.album) : -1;
     const pages = index < 0 ? 1 : Math.ceil(albums[index].photos.length / PER_PAGE);
     await arrange(index, index < 0 ? 0 : Math.min(spot.page || 0, pages - 1));
 
-    Object.assign(kid, { x: 0, z: 2, face: Math.PI, moving: false });
+    resetDoors();
+    Object.assign(kid, { x: index>=0 ? WALL+3 : 0, z: 2, face: Math.PI, moving: false });
     if (spot && spot.album && index < 0) {
       Object.assign(kid, { x: WALL + 3, z: 1 });       // that door was removed
     } else if (spot) {
-      const back = spot.x > WALL ? GZ : BACK;
-      const fits = Number.isFinite(spot.face) && spot.x >= -HALF_W && spot.x <= galleryEnd() - 0.5 &&
-        spot.z >= back + 0.8 && spot.z <= FRONT_Z - 0.5 && !blocked(spot.x, spot.z);
+      const fits = restorePosition(spot);
       if (fits) Object.assign(kid, { x: spot.x, z: spot.z, face: spot.face });
     }
     world = chosen;
+    world.room = spot;
     world.games ||= {};
     world.played = Date.now();
     lastSpot = '';
     keepWorld();
-    snapCamera = true;
     closeMenu();
   } finally {
     switching = false;
@@ -127,7 +135,7 @@ function newStart() {
 }
 
 function deleteWorld(w) {
-  if (!confirm(`Delete “${w.name}” for good?\nIts position and game progress will be lost. Photos stay.`)) return;
+  if (!confirm(`Delete “${w.name}” for good?\nIts diary, project notes, position and game progress will be lost. Photos stay.`)) return;
   writeSaves(readSaves().filter(other => other.id !== w.id));
   if (world && world.id === w.id) world = null;
   showMenu();
@@ -150,7 +158,7 @@ function saveToFile() {
 async function loadFromFile(file) {
   try {
     const data = JSON.parse(await file.text());
-    const found = data.app === 'gameroom' ? data.worlds.filter(isWorld) : [];
+    const found = data.app === 'gameroom' ? data.worlds.filter(validImport) : [];
     if (!found.length) throw new Error('no worlds');
     const worlds = readSaves();
     let added = 0;
@@ -195,6 +203,7 @@ function element(tag, text, parent, action) {
 }
 
 function showMenu() {
+  if ((switching && !menuOpen) || shown >= 0) return;
   savePosition();
   menuOpen = true;
   menu.hidden = false;
@@ -208,7 +217,11 @@ function showMenu() {
   const first = current
     ? element('button', 'Back to the game', top, closeMenu)
     : worlds.length ? element('button', `Continue 继续 — ${worlds[0].name}`, top, () => enterWorld(worlds[0]))
-      : element('button', 'Start 开始', top, newStart);
+      : element('button', '进入中央大厅', top, newStart);
+  if (worlds.length) {
+    const target = current || worlds[0];
+    element('button', '进入中央大厅', top, () => enterWorld(target, true)).className = 'lobbyLink';
+  }
   if (current || worlds.length) element('button', 'New start 重新开始 (old worlds are kept)', top, newStart);
 
   menuList.textContent = '';

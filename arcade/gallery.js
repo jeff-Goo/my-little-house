@@ -4,10 +4,9 @@
 'use strict';
 
 const WALL = HALF_W + 1.2;               // the wall between games and photos
-const DOOR0 = -1.5, DOOR1 = 3.5;         // the doorway between them, front to back
 const GZ = -5;                           // the picture wall
 const FIRST = WALL + 6, GAP = 4;         // where doors and pictures stand
-const MAX_ALBUMS = 20, MAX_PHOTOS = 60, PER_PAGE = 12;
+const MAX_ALBUMS = 20, PER_PAGE = 12;
 const MAX_VIDEO_MB = 300, MAX_MUSIC_MB = 30;
 const SLIDE_SECONDS = 4;                 // how long each photo shows in a slideshow
 const IMAGES = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
@@ -41,10 +40,6 @@ function captionOf(album, photo) {
 
 // ---------------------------------------------------------------- textures
 
-const toPhotos = paint(512, 160, (c, w, h) =>
-  label(c, w, h, [['PHOTOS  ➜', 78, h / 2 + 4]], '#c07a2c'));
-const toGames = paint(512, 160, (c, w, h) =>
-  label(c, w, h, [['⬅  GAMES', 78, h / 2 + 4]], '#7a2ea8'));
 const easelCard = paint(256, 256, (c, w, h) =>
   label(c, w, h, [['📁', 100, 92], ['add a folder', 30, 190]], '#2c4a52'));
 const playSign = paint(128, 128, c => {
@@ -179,7 +174,6 @@ async function go(newPlace, newPage) {
     // Seen from behind the kid faces us; through their eyes they look along the wall.
     const along = from === newPlace && newPage < fromPage ? -2 : 2;
     Object.assign(kid, { x: at.x, z: GZ + 2.2, face: firstPerson ? along : 0, moving: false });
-    snapCamera = true;
   } catch (err) {
     console.error(err);
     say('Those pictures could not be opened. Choose the folder again.', 6000);
@@ -196,23 +190,6 @@ function floorStrip(x0, x1, z0, z1, color, y = -0.1) {
 
 function sign(tex, x, y, z, w, h) {
   draw(QUAD, mul(translate(x, y, z), scale(w, h, 1)), null, tex, 1);
-}
-
-// The opening between the game room and the hallway.
-function drawDoorway() {
-  // Tall wall behind the door, low wall in front so it never hides the kid.
-  box(WALL, 2.5, (BACK + DOOR0) / 2, 0.4, 5, DOOR0 - BACK, '#4a5aa8');
-  box(WALL, 0.45, (DOOR1 + FRONT_Z) / 2, 0.4, 0.9, FRONT_Z - DOOR1, '#4a5aa8');
-  for (const z of [DOOR0, DOOR1]) {
-    const tall = z === DOOR0 ? 4.4 : 2.2;
-    box(WALL, tall / 2, z, 0.7, tall, 0.5, '#f1d9a0');
-    box(WALL, tall + 0.2, z, 0.5, 0.4, 0.5, '#fff27a', 1);
-  }
-  // A red carpet that leads the way through.
-  floorStrip(WALL - 7, WALL + 5, 0.2, 1.8, '#b23a48', -0.08);
-  for (const z of [0.25, 1.75]) floorStrip(WALL - 7, WALL + 5, z - 0.06, z + 0.06, '#ffd23f', -0.07);
-  if (!firstPerson) sign(toPhotos, WALL - 2, 3.5, DOOR0 + 0.05, 2.8, 0.85);
-  sign(toGames, WALL + 2, 3.9, GZ + 0.03, 2.8, 0.85);
 }
 
 // Fit a picture inside a box of the given size without stretching it.
@@ -286,15 +263,6 @@ function drawGallery() {
 }
 
 // ---------------------------------------------------------------- walking
-
-// Can the kid stand here? (Machines are checked in room.js.)
-function galleryBlocks(x, z) {
-  if (inRoom() && x < WALL + 0.6) return true;
-  const inDoor = z > DOOR0 + 0.55 && z < DOOR1 - 0.55;
-  if (Math.abs(x - WALL) < 0.55 && !inDoor) return true;
-  if (x > WALL && z < GZ + 0.8) return true;
-  return !inRoom() && Math.abs(x - EASEL.x) < 0.9 && Math.abs(z - EASEL.z) < 0.6;
-}
 
 // Walking up into a door goes through it.
 function galleryStep(dz) {
@@ -437,15 +405,20 @@ function stopSlides() {
 
 // Type your own words for a photo. They are kept in this browser, and adding
 // the folder again does not lose them. Empty words mean no caption at all.
-function writeCaption(i) {
+async function writeCaption(i) {
+  if (switching) return;
   stopSlides();
   const album = albums[place], photo = album.photos[i];
   const text = prompt(`Words for ${photo.name}:`, captionOf(album, photo));
   clearKeys();
   if (text === null) return;             // Cancel: nothing changes
-  album.typed = { ...album.typed, [photo.name]: text.trim().slice(0, 200) };
-  showWords();
-  save().catch(() => say('This browser would not keep those words.', 5000));
+  switching = true;
+  try {
+    const typed = { ...album.typed, [photo.name]: text.trim().slice(0, 200) };
+    await commitAlbums(albums.map(a => a === album ? { ...a, typed } : a));
+    if (shown >= 0) showWords();
+  } catch { alert('Caption could not be saved. Previous words kept.'); }
+  finally { switching = false; }
 }
 
 function stopClip() {
@@ -647,13 +620,27 @@ async function store(mode, work) {
   const db = await database();
   return new Promise((ok, fail) => {
     const tx = db.transaction('albums', mode);
-    const result = work(tx.objectStore('albums'));
+    let result;
+    try { result = work(tx.objectStore('albums')); }
+    catch (error) { tx.abort(); db.close(); fail(error); return; }
     tx.oncomplete = () => { db.close(); ok(result && result.result); };
     tx.onerror = tx.onabort = () => { db.close(); fail(tx.error); };
   });
 }
 
-const save = () => store('readwrite', s => { s.clear(); albums.forEach(a => s.add(a)); });
+// Existing doors have numeric keys. New ones use their unique names.
+const doorKeys = new Map();
+let galleryLoaded = false;
+async function commitAlbums(next) {
+  if (!galleryLoaded) throw Error('Gallery unavailable');
+  const remaining = new Set(next.map(a => a.name));
+  await store('readwrite', s => {
+    for (const old of albums) if (!remaining.has(old.name)) s.delete(doorKeys.get(old.name));
+    for (const a of next) if (!albums.includes(a)) s.put(a, doorKeys.get(a.name) ?? a.name);
+  });
+  for (const a of next) if (!doorKeys.has(a.name)) doorKeys.set(a.name, a.name);
+  albums = next;
+}
 
 let noticeTimer = 0;
 function say(text, ms) {
@@ -720,7 +707,7 @@ function merge(added, picked) {
     if (old && picked) {
       const fresh = new Set(album.photos.map(p => p.name));
       album.photos = [...old.photos.filter(p => !fresh.has(p.name)), ...album.photos]
-        .sort((a, b) => a.taken - b.taken).slice(-MAX_PHOTOS);
+        .sort((a, b) => a.taken - b.taken);
       album.story = old.story;
       album.music = old.music;
     }
@@ -743,12 +730,12 @@ async function choose(fileList, picked) {
       if (!names.has(g.name) && names.size >= MAX_ALBUMS) { left++; continue; }
       const found = await readCaptions(g.captions);
       const dated = await Promise.all(g.files.map(async f => [await takenAt(f), f]));
-      dated.sort((a, b) => a[0] - b[0]);
+      dated.sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name, undefined, { numeric: true }));
       const photos = [];
       let done = 0;
-      // Newest first, so that a very big folder keeps its newest pictures...
+
       for (const [taken, file] of dated.reverse()) {
-        if (photos.length === MAX_PHOTOS) break;
+
         say(`Hanging “${g.name}”… ${++done}`);
         try {
           photos.push({ taken, caption: captionFor(found, file.name), ...await prepare(file) });
@@ -769,11 +756,15 @@ async function choose(fileList, picked) {
         : `None of those ${skipped} files could be read.`, 8000);
       return;
     }
-    albums = merge(next, picked);
+    const overlaps = next.filter(a => albums.some(b => b.name === a.name));
+    if (overlaps.length && !confirm((picked ? '同名照片会被替换。' : '将更新以下相册。新文件夹中缺失或无法读取的照片将从展厅移除，原文件不变。') +
+      '\n' + overlaps.map(a => a.name).join('、') + '\n无法读取的文件 ' + skipped + '，继续吗？')) return;
+    try { await commitAlbums(merge(next, picked)); }
+    catch { say('Could not save. Previous albums kept. Check browser storage.', 8000); return; }
     let text = `Hung ${plural(count)} behind ${next.length} door${next.length > 1 ? 's' : ''}.`;
     if (skipped) text += ` ${skipped} could not be read.`;
     if (left) text += ` ${left} folders did not fit.`;
-    try { await save(); } catch { text += ' (This browser would not save them for next time.)'; }
+
     await arrange(-1, 0);
     say(text, 7000);
   } catch (err) {
@@ -788,8 +779,10 @@ async function removeDoor() {
   if (switching || !inRoom()) return;
   const { name } = albums[place];
   if (!confirm(`Remove the door “${name}”? Your own files are not touched.`)) return;
-  albums.splice(place, 1);
-  await save().catch(() => {});
+  switching = true;
+  try { await commitAlbums(albums.filter(a => a.name !== name)); }
+  catch { say('Removal failed. Doors kept.', 5000); return; }
+  finally { switching = false; }
   await go(-1, 0);
   say(`Removed “${name}”.`, 4000);
 }
@@ -797,8 +790,10 @@ async function removeDoor() {
 async function takeDown() {
   if (switching || !albums.length) return;
   if (!confirm('Remove every door? Your own files are not touched.')) return;
-  albums = [];
-  await save().catch(() => {});
+  switching = true;
+  try { await commitAlbums([]); }
+  catch { say('Removal failed. Doors kept.', 5000); return; }
+  finally { switching = false; }
   await arrange(-1, 0);
   say('All pictures taken down. Your files are untouched.', 5000);
 }
@@ -830,9 +825,14 @@ for (const [id, action] of [['pickFolder', () => folderInput.click()],
 }
 
 // Put back the albums from last time, then start the whole world.
-const galleryReady = store('readonly', s => s.getAll())
-  .then(list => { albums = list || []; })
-  .catch(() => {})
-  .then(() => arrange(-1, 0))
-  .catch(() => { albums = []; return arrange(-1, 0); });
-requestAnimationFrame(loop);
+const galleryReady = store('readonly', s => {
+  const keys = s.getAllKeys(), values = s.getAll();
+  return { get result() { return values.result.map((a,i) => {
+    doorKeys.set(a.name, keys.result[i]);
+    return a;
+  }); } };
+}).then(list => {
+  albums = list.sort((a,b) => a.name.localeCompare(b.name, undefined, { numeric:true }));
+  galleryLoaded = true;
+  return arrange(-1, 0);
+}).catch(() => say('Gallery unavailable. Reload before editing.', 10000));

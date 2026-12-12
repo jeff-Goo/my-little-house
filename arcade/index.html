@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Game Room</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的小屋 · 中央大厅</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #17142e;
     font-family: "Trebuchet MS", sans-serif; color: #fff; }
@@ -54,6 +55,28 @@
     font-size: 22px; line-height: 1.6; }
   #fade { position: fixed; inset: 0; background: #17142e; opacity: 0; pointer-events: none;
     transition: opacity .2s; }
+
+  #room { touch-action:none }
+  #menuFiles { flex-wrap:wrap; justify-content:center }
+  #lobbyButton, #menu .lobbyLink { background:#ffd23f; color:#36200d; font-weight:bold }
+  #lobbyButton { position:fixed; right:14px; bottom:72px; border:0; border-radius:18px; padding:10px 16px; font-size:16px; cursor:pointer }
+  #homeButton { position:fixed; bottom:24px; right:14px; background:#fff0c9 }
+  #homeButton, #desk button, #desk input, #desk select { font:inherit; border:0; border-radius:14px; padding:9px 14px; cursor:pointer }
+  #desk { width:min(660px,85vw); max-height:72vh; background:#fff7e6; border:0; border-radius:22px; color:#392e30; padding:24px }
+  #desk::backdrop { background:#151327aa }
+  #desk h2 { margin:0 0 16px }
+  #desk button { background:#e9dfce; margin:4px }
+  #desk button:hover, #desk button:focus { background:#ffcc73 }
+  #desk textarea { display:block; box-sizing:border-box; width:100%; min-height:160px; padding:16px; margin:14px 0; border:1px solid #d6c6ab; font:17px/1.7 sans-serif; border-radius:10px }
+  #desk img { display:block; width:108px; height:76px; object-fit:cover; border-radius:8px; margin:auto }
+  #prompt { max-width:55vw; white-space:normal; text-align:center; pointer-events:none; font-size:16px }
+  #photoButtons { flex-wrap:wrap; max-width:75vw; justify-content:flex-end }
+  @media(max-width:850px) {
+    #viewHint { display:none }
+    #prompt { bottom:124px; max-width:88vw; width:max-content }
+    #photoButtons { max-width:96vw }
+    #caption { white-space:normal }
+  }
 </style>
 </head>
 <body>
@@ -67,11 +90,14 @@
   <button id="removeDoor">Remove this door</button>
   <button id="musicButton" hidden>♪ Music: on</button>
 </div>
+<button id="lobbyButton" hidden>⌂ 进入中央大厅</button>
+<button id="homeButton">⌂ 地图 H</button>
+<dialog id="desk"></dialog>
 <div id="viewer" hidden><img id="big" alt=""><video id="clip" controls loop playsinline hidden></video><div id="story" hidden></div><div id="words" hidden></div><div id="caption"></div></div>
 <div id="fade"></div>
 <button id="savesButton">☰ Saves (M)</button>
 <div id="menu">
-  <h1>🏠 My House 我的小屋</h1>
+  <h1>🏠 我的小屋 · 七扇门</h1>
   <div id="menuTop"></div>
   <div id="worlds"></div>
   <div id="menuFiles">
@@ -79,6 +105,8 @@
     <button id="fromFile">📂 Load from file</button>
     <input id="saveFile" type="file" accept=".json" hidden>
   </div>
+  <div><button id="backup">完整备份 .house</button> <button id="restore">恢复小屋</button>
+    <input id="houseInput" type="file" accept=".house" hidden></div>
   <div id="menuNote"></div>
 </div>
 <div id="player" hidden>
@@ -94,5 +122,8 @@
 <script src="view.js"></script>
 <script src="gallery.js"></script>
 <script src="saves.js"></script>
+<script src="backup.js"></script>
+<script src="house.js"></script>
+<script src="home.js"></script>
 </body>
 </html>

@@ -34,7 +34,7 @@ The room opens on a menu: **Continue**, **New start**, and your list of worlds. 
 - **New start** makes another world. The old ones stay. Only **Delete** removes a world, after asking.
 - **Save to file** writes a backup to Downloads; **Load from file** adds those worlds back.
   Do this now and then: clearing the browser's data removes worlds that are not in a file.
-- Photos are shared by all worlds and are not part of the backup file.
+- The JSON backup excludes shared photos. For media use **完整备份 .house** below.
 
 To let your own game save, send `parent.postMessage({arcade:'save', game:'mygame', data}, '*')`.
 To read it back, send `{arcade:'load', game:'mygame'}` and listen for the `{arcade:'state', data}` reply.
@@ -44,7 +44,7 @@ The room remembers whether you last used first or third person (**V**). The code
 
 ## The photo gallery
 
-Walk right, through the doorway, into the photo hallway next to the game room.
+From the south end of the hall, open the first door on the right (照片厅). You can also use H.
 
 **One folder = one door = one story.** Arrange your pictures like this, then choose the
 outer folder (`MyPhotos`) at the 📁 easel or with **Add folder**:
@@ -75,7 +75,7 @@ outer folder (`MyPhotos`) at the 📁 easel or with **Add folder**:
   in that room, stops in the hallway and while a video plays. The **♪ Music** button turns it
   on or off. Safari may need one press of that button before it plays.
 - Doors are in name order: name folders `1 Spring`, `2 Summer` to choose the order.
-- Limits: 20 doors, and the newest 60 pictures behind each.
+- Up to 20 doors. Browser storage limits the total media size. Replacing a folder requires confirmation.
 - **Add folder** keeps the doors you already have and adds new ones. You can add folders one
   at a time. Adding a folder with the same name again refreshes that door (do this after
   adding photos). **Add photos** puts single pictures behind a door called "Picked photos".
@@ -154,3 +154,15 @@ Reload the room in the browser (Cmd+R) and press **Continue**. Your machine appe
 | Esc does nothing inside your game | The game is missing the Esc lines from step 1. The yellow button still works. |
 
 To remove a game, delete its entry. To change the order, move the entries.
+
+## Exploring the house
+
+- **H** opens the destination map. Choose 大厅 for the central hall. Click a door or walk near it and press E or Enter to swing it open or closed. Walk through with WASD. The garden is at the far end. Click the floor to walk in a straight line. Obstacles can block that route. Drag horizontally in first person to turn.
+- **Enter** uses a desk. **Esc** closes the panel, then returns from a side room to the hall. Use H for direct travel from games or photos.
+- 回忆馆 shows a timeline and 那年今日 finds earlier years on the same local date. Dates can come from file modification times. Select a thumbnail to open its album.
+- 日记室 and 编程室 save one text entry per date per world. Press 保存 before leaving. Deleting a world also deletes these entries, its garden and its chosen colors.
+- 音乐室 has eight playable notes and an album music player. 花园 grows up to 24 flowers. Change shirt and rug colors from H → 换装与地毯.
+- **M → 完整备份 .house** downloads all saved worlds, gallery copies (including captions, music and video), view and music preferences and the shared GC score where available. Keep originals separately. Gallery photos are resized JPEGs. Backups are private and unencrypted.
+- **M → 恢复小屋** adds copies. Matching album names receive a number. The combined count must fit 20 doors and browser storage. Settings are restored and the higher shared score wins. Open only your own trusted backups.
+
+New worlds start in the central hall. **继续** resumes your saved position. **进入中央大厅** takes the current or most recent world directly to the hall without creating another world.
