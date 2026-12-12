@@ -18,7 +18,8 @@ const COLORS = [                         // [door, wall] for each album in turn
   ['#a8782a', '#f5e9c8'], ['#7d4f8c', '#ecdff0'], ['#5d7f3a', '#e4edd4'],
 ];
 
-// { name, story, music, typed: { photo name: words }, photos: [{ name, caption, blob, thumb }] }
+// { name, story, music, typed: { photo name: words }, wall: { photo name: taken time },
+//   photos: [{ name, caption, taken, video, blob, thumb }] }
 let albums = [];
 let place = -1, page = 0;                // -1 is the hallway, otherwise an album
 let items = [], textures = [];           // what stands along the wall right now
@@ -36,6 +37,39 @@ const plural = n => `${n} photo${n === 1 ? '' : 's'}`;
 function captionOf(album, photo) {
   const typed = album.typed || {};
   return photo.name in typed ? typed[photo.name] : photo.caption || '';
+}
+
+// ★ marks a photo for the 回忆馆 walls. Nothing is on a wall until the user stars it.
+// The star is kept per album, like typed words, so adding the folder again keeps it.
+// It needs the same name AND the same taken time: another photo that happens to
+// have the same file name is not starred by mistake.
+function onWall(album, photo) {
+  const wall = album.wall || {};
+  return Object.hasOwn(wall, photo.name) && wall[photo.name] === (photo.taken ?? null);
+}
+
+// Every starred photo, oldest first. memories.js reads only this.
+function wallPhotos() {
+  return albums.flatMap(album => album.photos
+    .map((photo, index) => ({ album, index, photo }))
+    .filter(({ photo }) => onWall(album, photo)))
+    .sort((a, b) => (a.photo.taken ?? 0) - (b.photo.taken ?? 0));
+}
+
+async function toggleWall(i) {
+  if (switching) return;
+  stopSlides();
+  const album = albums[place], photo = album.photos[i];
+  const wall = { ...album.wall };
+  if (onWall(album, photo)) delete wall[photo.name];
+  else wall[photo.name] = photo.taken ?? null;
+  switching = true;
+  try {
+    await commitAlbums(albums.map(a => a === album ? { ...a, wall } : a));
+    say(onWall(albums[place], photo) ? `★ “${photo.name}” will hang in 回忆馆.` : `“${photo.name}” taken off the 回忆馆 wall.`, 3000);
+    if (shown >= 0) showLine();
+  } catch { alert('The star could not be saved. Nothing changed.'); }
+  finally { switching = false; }
 }
 
 // ---------------------------------------------------------------- textures
@@ -303,7 +337,8 @@ function galleryPrompt() {
     const a = albums[place];
     let words = captionOf(a, a.photos[focus.i]);
     if (words.length > 40) words = words.slice(0, 39) + '…';
-    const action = `ENTER to ${verb} ${focus.i + 1} of ${a.photos.length}, C to write words`;
+    const star = onWall(a, a.photos[focus.i]) ? '★ on the wall' : 'F ★';
+    const action = `ENTER to ${verb} ${focus.i + 1} of ${a.photos.length}, C to write words, ${star}`;
     return words ? `“${words}”  ·  ${action}` : action;
   }
   if (focus.to === null) return 'Press ENTER to add a photo folder';
@@ -331,6 +366,10 @@ function galleryKey(e) {
   }
   if (e.code === 'KeyC' && focus && focus.type === 'photo') {
     writeCaption(focus.i);
+    return true;
+  }
+  if (e.code === 'KeyF' && focus && focus.type === 'photo' && !e.repeat) {
+    toggleWall(focus.i);
     return true;
   }
   return false;
@@ -370,14 +409,21 @@ function show(i) {
     bigImage.src = url;
     if (sliding) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
   }
-  let help = item.video ? 'SPACE to pause, ← → to browse, P slideshow, C words, Esc to close'
-    : '← → to browse, P slideshow, C words, Esc to close';
-  if (sliding) help = 'Slideshow  —  any key to stop';
-  caption.textContent = `${shown + 1} / ${list.length}  ·  ${item.name}   —   ${help}`;
+  showLine();
   showWords();
   viewer.hidden = false;
   clearKeys();
   updateMusic();
+}
+
+// The line under a big photo: where we are, the ★, and the keys.
+function showLine() {
+  const album = albums[place], list = album.photos, item = list[shown];
+  const star = onWall(album, item) ? '★ on the 回忆馆 wall (F to take down)' : 'F ★ for the 回忆馆 wall';
+  let help = item.video ? `SPACE to pause, ← → to browse, P slideshow, C words, ${star}, Esc to close`
+    : `← → to browse, P slideshow, C words, ${star}, Esc to close`;
+  if (sliding) help = 'Slideshow  —  any key to stop';
+  caption.textContent = `${shown + 1} / ${list.length}  ·  ${item.name}   —   ${help}`;
 }
 
 function showWords() {
@@ -460,6 +506,7 @@ function viewerKey(e) {
   if (e.metaKey || e.ctrlKey) return;
   if (e.code === 'KeyP' && storyText.hidden && !e.repeat) { sliding = true; show(shown); return; }
   if (e.code === 'KeyC' && storyText.hidden && !e.repeat) { writeCaption(shown); return; }
+  if (e.code === 'KeyF' && storyText.hidden && !e.repeat) { toggleWall(shown); return; }
   const step = { ArrowRight: 1, KeyD: 1, ArrowLeft: -1, KeyA: -1 }[e.code];
   if (step && storyText.hidden) show(shown + step);
   else if (e.code === 'Space' && !clip.hidden) {
@@ -699,6 +746,47 @@ async function readMusic(file) {
 
 // New folders are added to the doors already there. A folder with the same name
 // refreshes its door; single picked photos are added to what is behind it.
+// Before a folder is added again: a ★ moves to the new copy of a photo only if
+// the stored bytes are exactly the same. An edited or different photo with the
+// same name and date stays off the wall (private) until the user stars it again.
+// Returns how many stars were not carried over.
+async function carryStars(added, picked) {
+  let dropped = 0;
+  for (const album of added) {
+    const old = albums.find(a => a.name === album.name);
+    if (!old) continue;
+    const wall = {};
+    for (const before of old.photos) {
+      if (!onWall(old, before)) continue;
+      const after = album.photos.find(p => p.name === before.name);
+      if (!after) {                      // not in the new files
+        if (picked) wall[before.name] = old.wall[before.name];   // the old photo stays, so its star does
+        continue;
+      }
+      if (await sameBytes(before, after)) wall[after.name] = after.taken ?? null;
+      else dropped++;
+    }
+    album.wall = wall;
+  }
+  return dropped;
+}
+
+// Compare two stored photos byte by byte, a few MB at a time (a video can be big).
+async function sameBytes(a, b) {
+  try {
+    for (const [x, y] of [[a.thumb, b.thumb], [a.blob, b.blob]]) {
+      if (!x || !y || x.size !== y.size) return false;
+      const STEP = 4 * 1024 * 1024;
+      for (let at = 0; at < x.size; at += STEP) {
+        const [p, q] = await Promise.all([x.slice(at, at + STEP).arrayBuffer(), y.slice(at, at + STEP).arrayBuffer()]);
+        const u = new Uint8Array(p), v = new Uint8Array(q);
+        for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false;
+      }
+    }
+    return true;
+  } catch { return false; }             // cannot tell: keep it private
+}
+
 function merge(added, picked) {
   const byName = new Map(albums.map(a => [a.name, a]));
   for (const album of added) {
@@ -748,7 +836,7 @@ async function choose(fileList, picked) {
       if (!photos.length) continue;
       const story = g.story ? (await g.story.text()).trim().slice(0, 2000) : '';
       names.add(g.name);
-      next.push({ name: g.name, story, music: await readMusic(g.music), typed: {}, photos });
+      next.push({ name: g.name, story, music: await readMusic(g.music), typed: {}, wall: {}, photos });
       count += photos.length;
     }
     if (!next.length) {
@@ -759,9 +847,11 @@ async function choose(fileList, picked) {
     const overlaps = next.filter(a => albums.some(b => b.name === a.name));
     if (overlaps.length && !confirm((picked ? '同名照片会被替换。' : '将更新以下相册。新文件夹中缺失或无法读取的照片将从展厅移除，原文件不变。') +
       '\n' + overlaps.map(a => a.name).join('、') + '\n无法读取的文件 ' + skipped + '，继续吗？')) return;
-    try { await commitAlbums(merge(next, picked)); }
+    let unstarred = 0;
+    try { unstarred = await carryStars(next, picked); await commitAlbums(merge(next, picked)); }
     catch { say('Could not save. Previous albums kept. Check browser storage.', 8000); return; }
     let text = `Hung ${plural(count)} behind ${next.length} door${next.length > 1 ? 's' : ''}.`;
+    if (unstarred) text += ` ${unstarred} changed photo${unstarred > 1 ? 's were' : ' was'} taken off the 回忆馆 wall; press F to star again.`;
     if (skipped) text += ` ${skipped} could not be read.`;
     if (left) text += ` ${left} folders did not fit.`;
 

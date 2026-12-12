@@ -35,7 +35,10 @@ async function unpackHouse(file) {
   }
   for (const a of data.albums) {
     check((a.story == null || typeof a.story === 'string') &&
-      (a.typed == null || (typeof a.typed === 'object' && Object.values(a.typed).every(t => typeof t === 'string'))));
+      (a.typed == null || (typeof a.typed === 'object' && Object.values(a.typed).every(t => typeof t === 'string'))) &&
+      // ★ stars: { photo name: taken time or null }
+      (a.wall == null || (typeof a.wall === 'object' && !Array.isArray(a.wall) &&
+        Object.values(a.wall).every(t => t === null || Number.isFinite(t)))));
     check(typeof a.name === 'string' && a.name && Array.isArray(a.photos) && a.photos.length);
     if (a.music) a.music = part(a.music, /^audio\//);
     for (const p of a.photos) {

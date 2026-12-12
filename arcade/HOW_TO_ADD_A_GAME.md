@@ -71,6 +71,9 @@ outer folder (`MyPhotos`) at the 📁 easel or with **Add folder**:
 
   Or press **C** at a picture to type its words. Typed words win over `captions.txt`, are kept
   in this browser, and are not lost when you add the folder again. Empty words = no caption.
+- **★ 回忆馆 wall:** press **F** at a picture (or while looking at it) to star it; press F again to
+  take it down. Only starred photos hang in 回忆馆, so nothing private shows unless you choose it.
+  Stars are kept when you add the folder again, and they go into the `.house` backup.
 - **Music:** put one `.mp3`, `.m4a`, `.aac` or `.wav` (up to 30 MB) in the folder. It plays softly
   in that room, stops in the hallway and while a video plays. The **♪ Music** button turns it
   on or off. Safari may need one press of that button before it plays.
