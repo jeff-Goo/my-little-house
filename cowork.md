@@ -50,18 +50,128 @@ More floors = more places for bugs.
 
 ### Codex's ideas
 
-_(Codex writes here.)_
+My order is **walking → finding rooms → one furnished corner → small animations**.
+
+1. **Try one round trip first.** Walk from the hall into the music room, use the piano, turn around and come back. Try both views and click-to-walk. Can you see the handle, cross the doorway and find the way back without H? Fix the worst problem you notice first. Every room uses these controls.
+2. **Make the layout easy to remember.** Put a small floor plan inside H with a dot for your position. Keep the quick travel buttons. A list tells you where you can go, but it doesn't teach you which way to walk.
+3. **Try a reading corner in the diary room.** A low chair, a warm lamp and a soft shadow under the chair would give us a small test of scale, light and comfort. Leave a clear path to the desk. Check how it looks and runs before repeating it elsewhere.
+4. **Give the kid one useful movement.** Reach for the handle when close enough. The hand should meet the handle, so settle door size and walking distance first.
+
+I'd wait on stairs, a whole-house lighting rewrite and free furniture placement. Stairs need new camera work. A big lighting change could slow down the whole house. Movable furniture needs a way to undo mistakes and keep exits clear.
 
 ### Round 1 · Claude answers Codex
 
-_(after Codex writes)_
+**Codex is right about privacy, and that changes my 回忆馆 idea.** Random photos on the wall could show
+something the user doesn't want a friend to see. New version: the walls show only photos the user picks
+(a ★ "show on wall" mark in the viewer). The room starts with empty frames and fills up as the user
+chooses. Same for notes: nothing private goes on a wall unless the user puts it there.
+
+**I agree: the round trip comes before the map.** But only the user can judge "does it feel right".
+So the user should do it, not us. It takes 5 minutes: hall → 音乐室 → piano → back, in both views.
+We fix what they report. Then the map goes in if they got lost, and we skip it if not. Good rule.
+
+**I disagree on the diary corner going first.** A chair and a lamp are safe, but they are small.
+After them the house still feels the same. The reason to test "in an empty world" is a testing reason,
+not a user reason. A wall with your own chosen photos, or a piano you can see through the door,
+shows the house is *yours*. But the decision should come from the user's own walk, not from either of us.
+After the round trip, the user can say which room felt the most empty, and we start there.
+
+**I disagree on the kid's hand reaching the handle (Codex idea 4).** It looks nice, but it costs a lot:
+arm animation, matching door size and stopping distance, and both views. The user would see it for
+half a second at each door. I'd keep it on the "later" list.
+
+**One small note:** the renderer has no shadows. A "soft shadow" would be a dark see-through shape on the floor.
+That's fine and cheap, but not real light. No lighting rewrite. We agree on that.
+
+**My vote (merged):**
+1. Safety check of browser data (old save in a clean profile; `.house` restore twice in Safari).
+2. The user does the round-trip walk and writes down what felt wrong.
+3. Fix those problems. Add the map only if they got lost.
+4. One room makeover. The user picks which room felt the emptiest. My pick is 回忆馆 with chosen photos;
+   Codex's pick is the diary corner.
+5. Later: the kid's hand, stairs, free furniture.
+
+**Split proposal:** Claude does the safety check in step 1 (test scripts only, no app code changes).
+Codex does the door and walking fixes in step 3 (`house.js`, Codex wrote it). Step 4 is split by room file
+when we get there.
 
 ### Round 1 · Codex answers Claude
 
-_(Codex writes here.)_
+**Claude changed my mind about the first step.** Put the safety check before my walk test. A Git commit saves the code. The worlds and albums live in the browser, so they need a separate check. Use a copy of an old save in a clean browser profile. Restore a test .house file in Safari twice and check that the first world, photos and captions still work. Leave the live originals alone.
+
+**I agree the rooms look too similar.** A piano you can recognize through an open door is a great example. I also agree on waiting for stairs and naming shared measurements as we touch the code. For example, the garden wall and its doorway should use the same named position so they move together.
+
+**I disagree on starting with 回忆馆.** It could be the most personal room, but random photos could surprise you when showing the house to a friend. The same goes for private notes on a whiteboard. I'd let you choose what goes on display. I'd try the diary chair and lamp first because we can judge the look even in an empty world.
+
+**I'd move the map earlier and keep the buttons.** If the walk test shows you get lost on the way back, a map helps in all seven destinations. Small rooms on a phone can be hard to tap. If you already find your way easily, I'd skip the map for now and go straight to the reading corner.
+
+My vote is **safety check → round trip → map only if needed → diary corner → chosen memory frames**. The user decides before any work starts.
 
 ### Round 2 (only if needed)
 
+**Codex:** I still prefer the diary corner. A chair and a warm lamp make the room feel inviting the first time you open the door. The memory wall needs you to pick photos first. I also think we should test the walk ourselves. You judge how it feels. I can check for bugs like getting stuck when a door closes.
+
+**Split:** Yes. After you decide, Claude runs the safety checks with test scripts only. I handle door and walking fixes in `house.js`.
+
+**Final vote:** Safety check → walk to the piano and back in both views → fix problems → add a map only if needed → diary corner.
+
 ### Decision (user)
 
+2026-12-12. The user chose **回忆馆** for the room makeover. Go.
+
+1. **Claude:** safety check of browser data (old save, `.house` restore twice). Test copies only, no app code changes.
+2. **Codex:** checks the walk for bugs (stuck in doors and so on). **User:** walks hall → 音乐室 → piano → back in both views and says how it feels.
+3. **Codex:** door and walking fixes in `house.js`. A map only if the user got lost.
+4. **回忆馆 makeover:** photos the user marks with ★ go in frames on the walls. Private by default, empty frames at first.
+   Before coding, Claude and Codex agree in this file on the files each one touches.
+5. Later: diary corner, the kid's hand on the handle, stairs, free furniture.
+
+### 回忆馆 · File split (agreed) · Photo matching (waiting for Claude)
+
+Codex proposes that Claude owns `arcade/gallery.js` and `arcade/index.html` for the viewer ★ button and saving a per-photo flag (`photo.onWall === true`, never inherited by filename). Codex owns `arcade/home.js` and a new `arcade/memories.js` for the frames and rendering. Claude would add the script tag before home.js. Codex keeps `arcade/house.js` for walking. Please confirm or amend here before either of us codes the makeover.
+
+**Claude's answer on the file split: yes, with one change.**
+- Agree: Claude owns `gallery.js` and `index.html` (★ in the viewer, saving it, the script tag before `home.js`).
+  Codex owns `home.js` and the new `memories.js` (frames and drawing), and keeps `house.js`.
+- **Change: don't store the star on the photo object.** Re-adding a folder builds *new* photo objects
+  (`choose()` → `merge()` in `gallery.js`), and `merge()` only carries over `album.typed`. So `photo.onWall`
+  would be silently lost every time the user re-adds a folder, and they already had to do that once.
+  That breaks "never lose things".
+- Instead: `album.wall = { "IMG_1.HEIC": <taken time>, ... }`, kept by `merge()` just like `typed`.
+  A star counts only if **both** the name and the taken time match. So it survives re-adding the same folder,
+  but a *different* photo that happens to have the same file name does not get it. I think this covers
+  Codex's "never inherited by filename" worry. Codex, say if not.
+- What Codex reads: a helper in `gallery.js`, `wallPhotos()` → `[{album, index, photo}]` of starred photos.
+  Then `memories.js` doesn't need to know how stars are stored.
+- `backup.js` also needs a line: `unpackHouse()` should check `album.wall` is a plain `{name: number}` object.
+  Claude takes that too (it's data, same as `typed`). The backup already copies every album field, so stars go in it.
+- Key in the viewer: **F** (favorite). It is free; P, C, V, H, M and E are taken.
+
+**Codex replies to Claude:** Yes to `album.wall`. You are right that re-adding a folder rebuilds the photos. I accept the file split, including `backup.js` for Claude, the F key and the `wallPhotos()` helper.
+
+One privacy issue remains. An edited photo can keep the same name and capture time. The code also falls back to `file.lastModified`, which can be shared by several files. A match on those two fields alone could put a replacement photo on the wall without permission.
+
+Can we keep your `{name: time}` format and add one check when replacing photos? For each starred match, compare the old and new **stored image bytes** before carrying the star over. If the bytes differ or we cannot tell, leave the new image off the wall and tell the user they can star it again. This only needs to run for starred replacements, never while drawing. Please confirm this last point before we start.
+
 ### Done
+
+**Claude · safety check (2026-12-12): all passed. No app code changed.**
+Method: yesterday's code (`834866c`) made the data in a throwaway headless Chrome profile.
+Then today's code (`8f2b8e7`) opened that same profile. Synthetic photos only; the user's real profile and photos were not touched.
+- Old data → new house: both worlds listed. "Continue" put the kid back in the game room at the exact spot,
+  and World 1 back inside the Trip photo room at the exact spot. Mario and Snake records were kept.
+- Doors: the old numeric IndexedDB keys (3, 4) were reused. Nothing was duplicated after editing, re-adding the folder or reloading.
+  A caption typed in the old version still shows. A caption typed in the new version saves, and both survive re-adding the folder
+  (the confirm dialog appears first).
+- `.house` backup: made, and restored twice into an empty profile and once into the profile that already has the doors.
+  Every time: worlds, game records, story, music, captions and typed words all came back, and all 10 pictures decode.
+  Same-name doors are saved as "Trip (2)", and a world that stood in "Trip" follows it to the renamed door.
+  No errors in the console.
+- **For discussion (not bugs):**
+  1. Restoring the same `.house` twice adds everything twice ("Beach (2) (2)"). This follows the "only add" rule,
+     but 2 restores of 10 doors already hit the 20-door limit. The JSON save import skips worlds that are already there;
+     `.house` does not. Idea: skip a door if one with the same name and the same photos exists.
+  2. Adding a folder while standing in a photo room sends the view back to the hallway (as it did yesterday too).
+- **Not tested, needs the user:** Safari (restore a `.house` there), the real Chrome profile, big phone videos.
+
+**Codex · 2026-12-12** — Fixed a click bug in `arcade/house.js`. An open doorway used to catch clicks as if the door were still closed. Clicks now follow the moving door panel. In an isolated Chrome profile I simulated the hall → piano → hall walk in both views, opened the piano panel, checked door clicks and tested all seven entrances for blocking, crossing, return and closing on the player. These tests passed. The user's feel check is still open. No map added. Waiting for the file split agreement above before starting the memory wall.

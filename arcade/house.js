@@ -99,11 +99,27 @@ function restorePosition({x,z,face}) {
   return interior(area,x,z);
 }
 function clickDoor(e) {
-  const a=currentArea();
+  // Follow the moving leaf. A ray through the empty opening should reach the floor.
+  const area=currentArea();
+  const inverse=new DOMMatrix(projection).inverse();
+  const x=2*e.clientX/canvas.clientWidth-1, y=1-2*e.clientY/canvas.clientHeight;
+  function rayPoint(z) {
+    const p=inverse.transformPoint({x,y,z,w:1});
+    return {x:p.x/p.w+area.x,y:p.y/p.w,z:p.z/p.w+area.z};
+  }
+  const start=rayPoint(-1), end=rayPoint(1);
   for(const r of wings) {
-    if(a!==hall && a!==r) continue;
-    const p=r.side?hitPlane(e,'x',7*r.side-a.x):hitPlane(e,'z',-23-a.z);
-    if(p && p.y>0 && p.y<4.6 && Math.abs(doorway(r,p.x+a.x,p.z+a.z)[0])<1.8) {
+    if(area!==hall && area!==r) continue;
+    const c=Math.cos(r.angle), s=Math.sin(r.angle);
+    function local(p) {
+      const [u,v]=doorway(r,p.x,p.z);
+      return {along:(u+1.6)*c+v*s, across:v*c-(u+1.6)*s};
+    }
+    const a=local(start), b=local(end);
+    const t=a.across/(a.across-b.across);
+    if(!(t>0 && t<1)) continue;
+    const along=mix(a.along,b.along,t), height=mix(start.y,end.y,t);
+    if(along>=0 && along<=3.2 && height>=0 && height<=3.9) {
       toggleDoor(r);
       return true;
     }
