@@ -166,6 +166,12 @@ To remove a game, delete its entry. To change the order, move the entries.
 - 日记室 and 编程室 save one text entry per date per world. Press 保存 before leaving. Deleting a world also deletes these entries, its garden and its chosen colors.
 - 音乐室 has eight playable notes and an album music player. 花园 grows up to 24 flowers. Change shirt and rug colors from H → 换装与地毯.
 - **M → 完整备份 .house** downloads all saved worlds, gallery copies (including captions, music and video), view and music preferences and the shared GC score where available. Keep originals separately. Gallery photos are resized JPEGs. Backups are private and unencrypted.
-- **M → 恢复小屋** adds copies. Matching album names receive a number. The combined count must fit 20 doors and browser storage. Settings are restored and the higher shared score wins. Open only your own trusted backups.
+- **M → 恢复小屋** only adds; it never deletes. You can restore again and again (for example Chrome → Safari after adding photos):
+  - A world or door that is already here, exactly the same, is skipped. Restoring the same file twice adds nothing.
+  - A door with the same name but different photos or words asks: **OK** keeps both (the new one becomes "Trip (2)"), **Cancel** skips it.
+  - A world you have not changed here since the last restore is updated to the file's copy.
+    If it changed here *and* in the file, it asks: **OK** keeps both ("World 1 (另一份)"), **Cancel** skips it.
+  - Before anything is written, a message shows how many worlds and doors will be new, updated or already here.
+  - Only new doors count toward the 20. Settings are restored and the higher shared score wins. Open only your own trusted backups.
 
 New worlds start in the central hall. **继续** resumes your saved position. **进入中央大厅** takes the current or most recent world directly to the hall without creating another world.
