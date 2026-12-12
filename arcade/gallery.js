@@ -8,16 +8,19 @@ const DOOR0 = -1.5, DOOR1 = 3.5;         // the doorway between them, front to b
 const GZ = -5;                           // the picture wall
 const FIRST = WALL + 6, GAP = 4;         // where doors and pictures stand
 const MAX_ALBUMS = 20, MAX_PHOTOS = 60, PER_PAGE = 12;
-const MAX_VIDEO_MB = 300;
+const MAX_VIDEO_MB = 300, MAX_MUSIC_MB = 30;
+const SLIDE_SECONDS = 4;                 // how long each photo shows in a slideshow
 const IMAGES = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
 const VIDEOS = /\.(mov|mp4|m4v)$/i;
+const MUSIC = /\.(mp3|m4a|aac|wav)$/i;
 const EASEL = { x: WALL + 2.2, z: GZ + 1.1 };
 const COLORS = [                         // [door, wall] for each album in turn
   ['#c0563c', '#f6dfd3'], ['#2f7f74', '#d9ede6'], ['#46649e', '#dde5f4'],
   ['#a8782a', '#f5e9c8'], ['#7d4f8c', '#ecdff0'], ['#5d7f3a', '#e4edd4'],
 ];
 
-let albums = [];                         // { name, story, photos: [{ name, blob, thumb }] }
+// { name, story, music, typed: { photo name: words }, photos: [{ name, caption, blob, thumb }] }
+let albums = [];
 let place = -1, page = 0;                // -1 is the hallway, otherwise an album
 let items = [], textures = [];           // what stands along the wall right now
 let roomSign = null;
@@ -29,6 +32,12 @@ const inRoom = () => place >= 0;
 const galleryEnd = () =>
   Math.max(WALL + 16, items.length ? items[items.length - 1].x + 4 : 0);
 const plural = n => `${n} photo${n === 1 ? '' : 's'}`;
+
+// Words under a photo: what you typed in this browser wins over captions.txt.
+function captionOf(album, photo) {
+  const typed = album.typed || {};
+  return photo.name in typed ? typed[photo.name] : photo.caption || '';
+}
 
 // ---------------------------------------------------------------- textures
 
@@ -145,6 +154,7 @@ async function arrange(newPlace, newPage) {
   textures.forEach(t => gl.deleteTexture(t));
   items = list; textures = made; roomSign = head;
   place = newPlace; page = newPage; focus = null;
+  updateMusic();
 }
 
 const fade = document.getElementById('fade');
@@ -300,6 +310,7 @@ function galleryPrompt() {
   buttons.hidden = !inside;
   // In the hallway you add doors; inside a room you can remove that one.
   for (const b of buttons.children) b.hidden = (b.id === 'removeDoor') !== inRoom();
+  musicButton.hidden = !(inRoom() && albums[place] && albums[place].music);
   focus = null;
   if (inside) {
     for (const it of items) {
@@ -313,7 +324,7 @@ function galleryPrompt() {
   if (!inside) return null;
   if (notice) return notice;
   if (!focus) {
-    if (inRoom()) return 'Walk up to a picture. Hold SHIFT to run, ESC for the hallway.';
+    if (inRoom()) return 'Walk up to a picture. P for a slideshow, ESC for the hallway.';
     return albums.length ? 'Walk up into a door to open its story.'
       : 'Go to the 📁 easel to hang your own photos';
   }
@@ -321,7 +332,11 @@ function galleryPrompt() {
   if (focus.type === 'story') return 'Press ENTER to read the story';
   if (focus.type === 'photo') {
     const verb = focus.video ? 'play' : 'look at';
-    return `Press ENTER to ${verb} ${focus.i + 1} of ${albums[place].photos.length}`;
+    const a = albums[place];
+    let words = captionOf(a, a.photos[focus.i]);
+    if (words.length > 40) words = words.slice(0, 39) + '…';
+    const action = `ENTER to ${verb} ${focus.i + 1} of ${a.photos.length}, C to write words`;
+    return words ? `“${words}”  ·  ${action}` : action;
   }
   if (focus.to === null) return 'Press ENTER to add a photo folder';
   return focus.to < 0 ? 'Walk up to go back to the hallway' : `Walk up to enter: ${focus.title}`;
@@ -339,6 +354,20 @@ function galleryEscape() {
   if (inRoom()) go(-1, 0);
 }
 
+// Keys that only mean something inside a room. Returns true if the key was used.
+function galleryKey(e) {
+  if (!inRoom() || switching || e.metaKey || e.ctrlKey) return false;
+  if (e.code === 'KeyP') {
+    startSlides(focus && focus.type === 'photo' ? focus.i : 0);
+    return true;
+  }
+  if (e.code === 'KeyC' && focus && focus.type === 'photo') {
+    writeCaption(focus.i);
+    return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- big view
 
 const viewer = document.getElementById('viewer');
@@ -346,9 +375,13 @@ const bigImage = document.getElementById('big');
 const storyText = document.getElementById('story');
 const clip = document.getElementById('clip');
 const caption = document.getElementById('caption');
+const words = document.getElementById('words');
 const buttons = document.getElementById('photoButtons');
 
+let sliding = false, slideTimer = 0;
+
 function show(i) {
+  clearTimeout(slideTimer);
   const list = albums[place].photos;
   shown = (i + list.length) % list.length;
   const item = list[shown];
@@ -359,14 +392,60 @@ function show(i) {
   bigImage.hidden = !!item.video;
   clip.hidden = !item.video;
   storyText.hidden = true;
+  clip.loop = !sliding;                  // in a slideshow a video plays once, then goes on
   if (item.video) {
     clip.src = url;
-    clip.play().catch(() => {});         // the play button is there if this fails
-  } else bigImage.src = url;
-  const help = item.video ? 'SPACE to pause, ← → to browse, Esc to close' : '← → to browse, Esc to close';
+    clip.play().catch(() => {             // the play button is there if this fails
+      if (sliding) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
+    });
+  } else {
+    bigImage.src = url;
+    if (sliding) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
+  }
+  let help = item.video ? 'SPACE to pause, ← → to browse, P slideshow, C words, Esc to close'
+    : '← → to browse, P slideshow, C words, Esc to close';
+  if (sliding) help = 'Slideshow  —  any key to stop';
   caption.textContent = `${shown + 1} / ${list.length}  ·  ${item.name}   —   ${help}`;
+  showWords();
   viewer.hidden = false;
   clearKeys();
+  updateMusic();
+}
+
+function showWords() {
+  const text = shown >= 0 && storyText.hidden ? captionOf(albums[place], albums[place].photos[shown]) : '';
+  words.textContent = text;
+  words.hidden = !text;
+}
+
+const nextSlide = () => { if (sliding) show(shown + 1); };
+clip.addEventListener('ended', nextSlide);
+
+function startSlides(from) {
+  if (!albums[place].photos.length) return;
+  sliding = true;
+  show(from);
+}
+
+function stopSlides() {
+  if (!sliding) return;
+  sliding = false;
+  clearTimeout(slideTimer);
+  clip.loop = true;
+  if (shown >= 0) caption.textContent = caption.textContent.replace(/Slideshow .*$/, 'Slideshow stopped. ← → to browse, Esc to close');
+}
+
+// Type your own words for a photo. They are kept in this browser, and adding
+// the folder again does not lose them. Empty words mean no caption at all.
+function writeCaption(i) {
+  stopSlides();
+  const album = albums[place], photo = album.photos[i];
+  const text = prompt(`Words for ${photo.name}:`, captionOf(album, photo));
+  clearKeys();
+  if (text === null) return;             // Cancel: nothing changes
+  album.typed = { ...album.typed, [photo.name]: text.trim().slice(0, 200) };
+  showWords();
+  save().catch(() => say('This browser would not keep those words.', 5000));
 }
 
 function stopClip() {
@@ -384,19 +463,30 @@ function readStory() {
   storyText.textContent = albums[place].story;
   storyText.hidden = false;
   bigImage.hidden = true;
+  words.hidden = true;
   caption.textContent = 'Esc to close';
   viewer.hidden = false;
   clearKeys();
 }
 
 function hide() {
+  stopSlides();
   stopClip();
   shown = -1;
   viewer.hidden = true;
+  updateMusic();
 }
 
 function viewerKey(e) {
   e.preventDefault();
+  if (sliding) {                         // any key stops the slideshow
+    stopSlides();
+    if (e.code === 'Escape') hide();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey) return;
+  if (e.code === 'KeyP' && storyText.hidden && !e.repeat) { sliding = true; show(shown); return; }
+  if (e.code === 'KeyC' && storyText.hidden && !e.repeat) { writeCaption(shown); return; }
   const step = { ArrowRight: 1, KeyD: 1, ArrowLeft: -1, KeyA: -1 }[e.code];
   if (step && storyText.hidden) show(shown + step);
   else if (e.code === 'Space' && !clip.hidden) {
@@ -406,7 +496,43 @@ function viewerKey(e) {
 }
 
 viewer.addEventListener('click', hide);
+words.addEventListener('click', e => e.stopPropagation());
 clip.addEventListener('click', e => e.stopPropagation());   // for the video's own buttons
+
+// ---------------------------------------------------------------- music
+
+// A room plays the song from its folder, softly and over and over. It is quiet
+// in the hallway and while a video plays. The on/off choice is kept for next time.
+const music = new Audio();
+music.loop = true;
+music.volume = 0.35;
+const musicButton = document.getElementById('musicButton');
+let musicOn = true, song = null, songUrl = '';
+try { musicOn = localStorage.getItem('gameroom-music') !== 'off'; } catch { /* keep it on */ }
+
+function updateMusic() {
+  const album = inRoom() ? albums[place] : null;
+  const wanted = (album && album.music) || null;
+  if (wanted !== song) {                 // a different room: change the song
+    music.pause();
+    if (songUrl) URL.revokeObjectURL(songUrl);
+    song = wanted;
+    songUrl = song ? URL.createObjectURL(song) : '';
+    if (song) music.src = songUrl; else music.removeAttribute('src');
+  }
+  musicButton.textContent = musicOn ? '♪ Music: on' : '♪ Music: off';
+  const videoPlaying = !viewer.hidden && !clip.hidden;
+  if (song && musicOn && !videoPlaying) {
+    // Some browsers (Safari) only start sound right after a click.
+    music.play().catch(() => say('Press the ♪ Music button to hear this room’s song.', 6000));
+  } else music.pause();
+}
+
+function toggleMusic() {
+  musicOn = !musicOn;
+  try { localStorage.setItem('gameroom-music', musicOn ? 'on' : 'off'); } catch { /* only for now */ }
+  updateMusic();
+}
 
 // ---------------------------------------------------------------- loading
 
@@ -543,15 +669,45 @@ function group(fileList) {
     const parts = file.webkitRelativePath ? file.webkitRelativePath.split('/') : [];
     if (file.name.startsWith('.') || parts.some(p => p.startsWith('.'))) continue;
     const isStory = /^story\.txt$/i.test(file.name);
-    if (!isStory && !IMAGES.test(file.name) && !VIDEOS.test(file.name)) continue;
+    const isCaptions = /^captions\.txt$/i.test(file.name);
+    const isMusic = MUSIC.test(file.name);
+    if (!isStory && !isCaptions && !isMusic && !IMAGES.test(file.name) && !VIDEOS.test(file.name)) continue;
     // parts: chosen folder / album / ... / file
     const name = parts.length > 2 ? parts[1] : parts[0] || 'Picked photos';
-    if (!groups.has(name)) groups.set(name, { name, files: [], story: null });
-    if (isStory) groups.get(name).story = file;
-    else groups.get(name).files.push(file);
+    if (!groups.has(name)) groups.set(name, { name, files: [], story: null, captions: null, music: null });
+    const g = groups.get(name);
+    if (isStory) g.story = file;
+    else if (isCaptions) g.captions = file;
+    else if (isMusic) { if (!g.music || file.name < g.music.name) g.music = file; }  // first by name
+    else g.files.push(file);
   }
   return [...groups.values()].filter(g => g.files.length)
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+// captions.txt has one line per photo:   IMG_1234.HEIC: Our first beach day
+// The name may leave out the ending (IMG_1234: ...). Lines starting with # are notes.
+async function readCaptions(file) {
+  const found = new Map();
+  if (!file) return found;
+  for (const line of (await file.text()).split(/\r?\n/)) {
+    const m = line.match(/^\s*([^#:：][^:：]*?)\s*[:：]\s*(.+?)\s*$/);
+    if (m) found.set(m[1].toLowerCase(), m[2].slice(0, 200));
+  }
+  return found;
+}
+
+function captionFor(found, fileName) {
+  const name = fileName.toLowerCase();
+  return found.get(name) ?? found.get(name.replace(/\.[^.]*$/, '')) ?? '';
+}
+
+async function readMusic(file) {
+  if (!file) return null;
+  if (file.size > MAX_MUSIC_MB * 1e6) { console.warn(file.name, 'music too big'); return null; }
+  const type = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav' }[
+    file.name.split('.').pop().toLowerCase()];
+  return new Blob([file], { type });
 }
 
 // New folders are added to the doors already there. A folder with the same name
@@ -560,11 +716,13 @@ function merge(added, picked) {
   const byName = new Map(albums.map(a => [a.name, a]));
   for (const album of added) {
     const old = byName.get(album.name);
+    if (old) album.typed = { ...old.typed, ...album.typed };   // typed words are never lost
     if (old && picked) {
       const fresh = new Set(album.photos.map(p => p.name));
       album.photos = [...old.photos.filter(p => !fresh.has(p.name)), ...album.photos]
         .sort((a, b) => a.taken - b.taken).slice(-MAX_PHOTOS);
       album.story = old.story;
+      album.music = old.music;
     }
     byName.set(album.name, album);
   }
@@ -583,6 +741,7 @@ async function choose(fileList, picked) {
   try {
     for (const g of groups) {
       if (!names.has(g.name) && names.size >= MAX_ALBUMS) { left++; continue; }
+      const found = await readCaptions(g.captions);
       const dated = await Promise.all(g.files.map(async f => [await takenAt(f), f]));
       dated.sort((a, b) => a[0] - b[0]);
       const photos = [];
@@ -592,7 +751,7 @@ async function choose(fileList, picked) {
         if (photos.length === MAX_PHOTOS) break;
         say(`Hanging “${g.name}”… ${++done}`);
         try {
-          photos.push({ taken, ...await prepare(file) });
+          photos.push({ taken, caption: captionFor(found, file.name), ...await prepare(file) });
         } catch (err) {
           console.warn(file.name, err);
           skipped++;
@@ -602,7 +761,7 @@ async function choose(fileList, picked) {
       if (!photos.length) continue;
       const story = g.story ? (await g.story.text()).trim().slice(0, 2000) : '';
       names.add(g.name);
-      next.push({ name: g.name, story, photos });
+      next.push({ name: g.name, story, music: await readMusic(g.music), typed: {}, photos });
       count += photos.length;
     }
     if (!next.length) {
@@ -663,7 +822,8 @@ function picker(folder) {
 const folderInput = picker(true), filesInput = picker(false);
 
 for (const [id, action] of [['pickFolder', () => folderInput.click()],
-  ['pickFiles', () => filesInput.click()], ['clearPhotos', takeDown], ['removeDoor', removeDoor]]) {
+  ['pickFiles', () => filesInput.click()], ['clearPhotos', takeDown], ['removeDoor', removeDoor],
+  ['musicButton', toggleMusic]]) {
   const button = document.getElementById(id);
   // Drop focus, so that SPACE or ENTER does not press the button again.
   button.addEventListener('click', () => { button.blur(); clearKeys(); action(); });

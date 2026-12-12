@@ -261,6 +261,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Enter') e.preventDefault();
   if (e.repeat) return;
   if (e.code === 'KeyV' && !e.metaKey && !e.ctrlKey) { toggleView(); return; }
+  if (galleryKey(e)) return;
   keys.add(e.code);
   if (e.code !== 'Enter' && e.code !== 'Space') return;
   if (near && near.game) open(near);

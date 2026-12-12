@@ -52,6 +52,8 @@ outer folder (`MyPhotos`) at the 📁 easel or with **Add folder**:
     MyPhotos/
       Japan Trip/
         story.txt        (optional: a few words about this story)
+        captions.txt     (optional: words for each photo, see below)
+        song.mp3         (optional: music for this room)
         IMG_001.jpg
       My Family/
       Our Cat/
@@ -59,6 +61,19 @@ outer folder (`MyPhotos`) at the 📁 easel or with **Add folder**:
 - Walk up into a door to enter its room. The **Hallway** door (or Esc) brings you back.
 - Pictures hang oldest first. A room shows 12; **Later** and **Earlier** doors lead to the rest.
 - Press Enter at a picture to see it large (← → to browse), or at the story board to read it.
+- **Slideshow:** press **P** in a room (or while looking at a picture). Each photo shows for
+  4 seconds and videos play to the end. Any key stops it; Esc also closes it.
+- **Captions:** a `captions.txt` in the folder gives each photo its words, one line each:
+
+      IMG_001.jpg: Our first beach day
+      IMG_002: Grandma's cake        (the ending .jpg may be left out)
+      # lines starting with # are notes to yourself
+
+  Or press **C** at a picture to type its words. Typed words win over `captions.txt`, are kept
+  in this browser, and are not lost when you add the folder again. Empty words = no caption.
+- **Music:** put one `.mp3`, `.m4a`, `.aac` or `.wav` (up to 30 MB) in the folder. It plays softly
+  in that room, stops in the hallway and while a video plays. The **♪ Music** button turns it
+  on or off. Safari may need one press of that button before it plays.
 - Doors are in name order: name folders `1 Spring`, `2 Summer` to choose the order.
 - Limits: 20 doors, and the newest 60 pictures behind each.
 - **Add folder** keeps the doors you already have and adds new ones. You can add folders one

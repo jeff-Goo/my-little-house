@@ -46,7 +46,8 @@
   #big, #clip { max-width: 94%; max-height: 86%; border: 10px solid #fbf6ea; border-radius: 4px;
     box-shadow: 0 20px 60px #000c; }
   #caption { white-space: pre; font-size: 16px; }
-  #big[hidden], #clip[hidden], #story[hidden] { display: none; }
+  #big[hidden], #clip[hidden], #story[hidden], #words[hidden] { display: none; }
+  #words { max-width: 80%; text-align: center; font-size: 26px; color: #fdf1d6; cursor: default; }
   #clip { min-height: 0; background: #000; cursor: default; }
   #story { max-width: 640px; max-height: 78%; overflow: auto; white-space: pre-wrap;
     background: #fdf8ea; color: #3d2c1c; padding: 34px 40px; border-radius: 8px;
@@ -64,8 +65,9 @@
   <button id="pickFiles">🖼 Add photos</button>
   <button id="clearPhotos">Remove all doors</button>
   <button id="removeDoor">Remove this door</button>
+  <button id="musicButton" hidden>♪ Music: on</button>
 </div>
-<div id="viewer" hidden><img id="big" alt=""><video id="clip" controls loop playsinline hidden></video><div id="story" hidden></div><div id="caption"></div></div>
+<div id="viewer" hidden><img id="big" alt=""><video id="clip" controls loop playsinline hidden></video><div id="story" hidden></div><div id="words" hidden></div><div id="caption"></div></div>
 <div id="fade"></div>
 <button id="savesButton">☰ Saves (M)</button>
 <div id="menu">
