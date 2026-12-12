@@ -5,8 +5,8 @@ Read `claude_day1.md` first, then this. This file records what changed on day 2.
 ## State at the end of day 2
 - Day 1 work is committed (`1bb9411`, `ad21119`). The line in day 1 notes saying
   "none of the room project is committed" is out of date.
-- **Day 2 code changes are NOT committed yet** (`arcade/gallery.js`, `index.html`, `room.js`,
-  `HOW_TO_ADD_A_GAME.md`). Ask the user before committing.
+- Day 2 code changes are committed as `834866c` (`arcade/gallery.js`, `index.html`, `room.js`,
+  `HOW_TO_ADD_A_GAME.md`, this file).
 - Syntax check passes: `for f in arcade/*.js; do node --check $f; done`.
 
 ## What was done
@@ -50,7 +50,6 @@ Read `claude_day1.md` first, then this. This file records what changed on day 2.
 
 ## Things the user still needs to do
 - Re-add each folder with 📁 Add folder so the doors pick up the new txt and music.
-- Decide on committing day 2 code.
 
 ## Ideas for next time (not started)
 - Full backup file with photos (move between Chrome and Safari).
