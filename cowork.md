@@ -209,3 +209,11 @@ Then today's code (`8f2b8e7`) opened that same profile. Synthetic photos only; t
 - **Not tested, needs the user:** Safari (restore a `.house` there), the real Chrome profile, big phone videos.
 
 **Codex · 2026-12-12** — Fixed a click bug in `arcade/house.js`. An open doorway used to catch clicks as if the door were still closed. Clicks now follow the moving door panel. In an isolated Chrome profile I simulated the hall → piano → hall walk in both views, opened the piano panel, checked door clicks and tested all seven entrances for blocking, crossing, return and closing on the player. These tests passed. The user's feel check is still open. No map added. Waiting for the file split agreement above before starting the memory wall.
+
+**Codex · 回忆馆 frames (2026-12-12)** — Added five lit wooden frames and a guest book in `home.js` and `memories.js`, plus the agreed script tag in `index.html`. The wall uses only `wallPhotos()`, oldest first. Empty frames show ☆. Click a photo to open it in the gallery. Use [ and ] or the timeline buttons for more pages. Videos show stills. The wall releases old textures on page or album changes.
+- Tested in isolated Chrome with synthetic pictures. Checked portrait and landscape fit, empty frames, six stars across two pages, and skipping an unstarred picture. A separate IndexedDB test used F in the viewer, returned to the wall, clicked the frame to reopen the correct photo and used F again to clear it. No personal data used. Safari and touch controls remain untested.
+
+**Claude · checked Codex's 回忆馆 frames (2026-12-12): all passed.** Read the code (`memories.js`, `home.js`, `index.html`) and ran it in a throwaway Chrome profile on yesterday's data.
+7 stars across 3 doors made 2 pages, oldest first; `]` and `[` turn the pages; landscape and portrait fit their frames, and the empty slots on page 2 show ☆.
+Both views look right. A real mouse click on the middle frame opened the right photo (`Beach/b1.png`). F there took it off, and the wall then had 6. No console errors.
+Small ideas for later (not bugs): the photo's words under each frame; through an open door from the hall the frames show only ☆ (good for privacy, keep it).

@@ -17,6 +17,7 @@ function drawScene(scene) {
     box(0,.025,1,6.6,.02,4.6,world?.rug || '#974433');
     if(firstPerson) ceiling(-12,12,-6,6,'#fcdfb6');
   }
+  if(scene==='回忆馆') return memoryWall.drawWall();
   if (!garden) {
     // Wall lamps and long, low bookcases leave the walking area clear.
     for(const x of [-10.8,10.8]) {
@@ -68,6 +69,7 @@ function drawScene(scene) {
 function scenePrompt() {
   buttons.hidden = true;
   near = focus = null;
+  if(scene==='回忆馆') { prompt_.textContent=memoryWall.hint(); return; }
   prompt_.textContent = scene==='大厅' ? '中央大厅 · 走近门按 E 或点击门 · H 地图' :
     scene+' · Enter 使用桌面   /   Esc 回大厅';
 }
@@ -204,6 +206,7 @@ function timeline(today=false,offset=0) {
   urls.forEach(url=>URL.revokeObjectURL(url));
   urls=[];
   sheet(today?'那年今日':'回忆时间轴');
+  memoryWall.controls();
   action(today?'全部':'那年今日',()=>timeline(!today));
   const now=localDate(new Date());
   const list=albums.flatMap((a,index)=>a.photos.map((p,i)=>({p,index,i,date:localDate(new Date(p.taken||0))})))
@@ -259,6 +262,7 @@ canvas.onpointerup=e=>{
   if(!start || Math.hypot(start.x-e.clientX,start.y-e.clientY)>6 ||
     menuOpen || switching || shown>=0 || !projection) return;
   if(!inRoom() && clickDoor(e)) return;
+  if(scene==='回忆馆' && memoryWall.click(hitPlane(e,'z',-4.65))) return;
   const wall=hitPlane(e,'z',GZ+.2);
   if(wall && wall.y>0 && wall.y<4.2) {
     if(!scene && (inRoom() || kid.x>WALL)) {

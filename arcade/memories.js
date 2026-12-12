@@ -1,0 +1,114 @@
+'use strict';
+
+// The wall owns its textures. Gallery page changes release the gallery's own set.
+const memoryWall = (() => {
+  const positions = [-8.6, -4.3, 0, 4.3, 8.6];
+  let source, entries = [], slots = [], pageIndex = 0;
+  const pages = () => Math.max(1, Math.ceil(entries.length / positions.length));
+  const placeholder = paint(256,192,c=>{
+    c.fillStyle='#ded1b5';
+    c.fillRect(0,0,256,192);
+    c.textAlign='center';
+    c.fillStyle='#997445';
+    c.font='60px sans-serif';
+    c.fillText('☆',128,116);
+  });
+
+  function fillPage() {
+    for(const slot of slots) {
+      if(slot.picture) gl.deleteTexture(slot.picture.tex);
+    }
+    const start=pageIndex*positions.length;
+    const visible=entries.slice(start,start+positions.length);
+    const first=Math.floor((positions.length-visible.length)/2);
+    slots=positions.map((x,i)=>({x,entry:visible[i-first]}));
+    for(const slot of slots) {
+      if(!slot.entry) continue;
+      textureFrom(slot.entry.photo.thumb).then(picture=>{
+        // An older request may finish after a page change or an unstar.
+        if(slots.includes(slot)) slot.picture=picture;
+        else gl.deleteTexture(picture.tex);
+      }).catch(()=>{slot.failed=true;});
+    }
+  }
+
+  function refresh() {
+    // commitAlbums replaces the array after a successful save, including F.
+    if(source===albums) return;
+    source=albums;
+    entries=wallPhotos();
+    pageIndex=Math.min(pageIndex,pages()-1);
+    fillPage();
+  }
+
+  function turn(step) {
+    refresh();
+    if(pages()<2) return;
+    pageIndex=(pageIndex+step+pages())%pages();
+    fillPage();
+  }
+
+  function drawWall() {
+    if(scene==='回忆馆') refresh();
+    box(0,2.52,-5.06,23.96,5.04,.12,'#38615e');
+    box(0,.52,-4.95,23.96,1.04,.15,'#724532');
+    box(0,1.08,-4.87,24,.1,.32,'#d59b60');
+    box(0,4.96,-4.92,24,.12,.24,'#c38d56');
+    positions.forEach((x,i)=>{
+      const picture=scene==='回忆馆' && slots[i]?.picture;
+      const [w,h]=picture ? fit(picture,3.32,2.48) : [2.4,1.8];
+      const y=2.92;
+      box(x,y,-4.88,3.88,3.06,.22,'#542f24');
+      box(x,y,-4.75,3.72,2.9,.06,'#d2a363');
+      box(x,y,-4.7,3.62,2.8,.05,'#fff2d6',.55);
+      sign(picture ? picture.tex : placeholder,x,y,-4.65,w,h);
+      box(x,4.67,-4.72,.1,.12,.58,'#996336');
+      box(x,4.61,-4.43,1.54,.13,.2,'#dba451');
+      box(x,4.53,-4.43,1.4,.05,.17,'#ffe5ac',1);
+    });
+    // The existing desk collision area now holds an open guest book.
+    box(0,.95,-2.8,3.52,.17,1.4,'#653e2c');
+    for(const side of [-1,1]) {
+      box(side*1.42,.48,-2.8,.24,.96,1.08,'#895837');
+      box(side*.48,1.1,-2.8,.94,.13,.9,'#fff1c8');
+    }
+    sign(panels[rooms.indexOf('回忆馆')],0,.7,-2.22,1.8,.6);
+  }
+
+  function hint() {
+    refresh();
+    if(!entries.length) return '回忆馆 · 在照片厅打开照片按 F 标星 · Enter 时间轴';
+    const pageText=pages()>1 ? ' · [ ] 翻页 '+(pageIndex+1)+' / '+pages() : '';
+    return '回忆馆 · 点击相框查看 · Enter 时间轴'+pageText+
+      (slots.some(s=>s.failed)?' · 部分缩略图未能加载':'');
+  }
+
+  function click(point) {
+    refresh();
+    if(!point || Math.abs(point.y-2.92)>1.53) return false;
+    const slot=slots.find(s=>Math.abs(s.x-point.x)<1.94);
+    if(!slot) return false;
+    if(slot.entry) {
+      const {album,index}=slot.entry;
+      travel('照片厅',albums.indexOf(album),index);
+    } else sheet('在照片厅打开照片，按 F 加入回忆馆');
+    return true;
+  }
+
+  function controls() {
+    refresh();
+    if(pages()<2) return;
+    for(const step of [-1,1]) action(step<0?'相框上一页':'相框下一页',()=>{
+      turn(step);
+      desk.close();
+    });
+  }
+  return {drawWall,hint,turn,click,controls};
+})();
+
+addEventListener('keydown',e=>{
+  if(scene!=='回忆馆' || menuOpen || switching || desk.open || shown>=0 ||
+     e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if(e.code==='BracketLeft') memoryWall.turn(-1);
+  if(e.code==='BracketRight') memoryWall.turn(1);
+});
