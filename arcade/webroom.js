@@ -9,15 +9,20 @@ const houseWebRoom = (() => {
   const names={youtube:'YouTube',github:'GitHub',bilibili:'Bilibili',custom:'网址 / 书签'};
   const colors=['#c34339','#353642','#4094ac','#b07b4e'];
   const ids=[...Object.keys(sites),'custom'];
-  const screen={id:'screen',group:'webroom-north',dims:[0,3.22,-4.99,6.8,3.4,.09]};
+  const screen={id:'screen',group:'webroom-north',dims:[0,1.95,-4.99,5.6,2.8,.09]};
+  // Two side columns keep the centre wide open: outer pair near the north
+  // corners, inner pair forward. Nothing stands between a centre viewer and
+  // the eye-level screen (tools/b6-sightline-test.mjs).
+  const spots=[[-5.475,-2.62],[-4.1,-.35],[4.1,-.35],[5.475,-2.62]];
   const pedestals=ids.map((id,i)=>({
-    id,dims:[(i-1.5)*3.65,.78,-2.62,1.56,1.56,1.42],
+    id,dims:[spots[i][0],.78,spots[i][1],1.56,1.56,1.42],
   }));
   const obstacles=Object.freeze(pedestals.map(p=>Object.freeze([...p.dims])));
   const part=(x,y,z,w,h,d,color,glow=0,rz=0,ry=0)=>({x,y,z,w,h,d,color,glow,rz,ry});
   const W={walnut:'#3d2a20',walnutHi:'#5c4035',oak:'#c9a27a',brass:'#c9984f',brassHi:'#e0b45a',
     charcoal:'#262c2e',ivory:'#f3e5d0',glow:'#fff6df',warm:'#ffe0ab'};
-  // Pedestals and emblems stay under y = 1.56 so the live wall screen is never covered.
+  // Pedestals and emblems stay under y = 1.56 and outside |x| < 3.3, so no centre
+  // viewer's line of sight to the eye-level wall screen crosses them.
   function pedestalParts() {
     const parts=[];
     for(const [i,p] of pedestals.entries()) {
@@ -84,34 +89,36 @@ const houseWebRoom = (() => {
       parts.push(part(x,.026,z,.24,.012,.24,'#2f5f66',0,0,Math.PI/4));
     for(let z=-3.6;z<=1.41;z+=.6) for(const x of [-7.3,7.3])
       parts.push(part(x,.026,z,.24,.012,.24,'#2f5f66',0,0,Math.PI/4));
-    for(let x=-5.4;x<=5.41;x+=1.8) parts.push(part(x,.032,.4,.5,.01,.5,W.oak,0,0,Math.PI/4),
-      part(x,.036,.4,.22,.01,.22,'#2f5f66',0,0,Math.PI/4));
+    for(let x=-5.4;x<=5.41;x+=1.8) parts.push(part(x,.032,.75,.5,.01,.5,W.oak,0,0,Math.PI/4),
+      part(x,.036,.75,.22,.01,.22,'#2f5f66',0,0,Math.PI/4));
     return parts;
   }
 
-  // North: charcoal & brass bezel, backlit fluted walnut slats. Only a flush
-  // bezel lives in the screen's margin (|x| < 3.55, 1.48 < y < 4.98).
+  // North: charcoal & brass bezel, backlit fluted walnut slats. The screen sits
+  // at eye level (y .55-3.35); only a flush bezel lives in its margin
+  // (|x| < 2.95, .49 < y < 3.42) and the low media ledge stays below y .53.
   function northParts() {
     const parts=[
-      part(-3.475,3.22,-5.0,.15,3.56,.09,W.charcoal),part(3.475,3.22,-5.0,.15,3.56,.09,W.charcoal),
-      part(0,4.955,-5.0,7.1,.06,.09,W.charcoal),part(0,1.5,-5.0,7.1,.08,.09,W.charcoal),
-      part(-3.53,3.22,-4.992,.025,3.5,.09,W.brassHi,.45),part(3.53,3.22,-4.992,.025,3.5,.09,W.brassHi,.45),
-      part(-3.68,3.0,-4.93,.26,4.0,.14,W.charcoal),part(3.68,3.0,-4.93,.26,4.0,.14,W.charcoal),
-      part(-3.57,3.0,-4.855,.03,3.9,.02,W.brass,.3),part(3.57,3.0,-4.855,.03,3.9,.02,W.brass,.3),
-      part(0,1.37,-4.88,7.62,.18,.24,W.walnut),                               // media ledge
-      part(0,1.455,-4.755,7.62,.025,.025,W.brassHi,.45),
-      part(0,1.3,-4.77,6.6,.03,.02,W.warm,1),                                  // under-ledge glow
+      part(-2.875,1.95,-5.0,.15,2.96,.09,W.charcoal),part(2.875,1.95,-5.0,.15,2.96,.09,W.charcoal),
+      part(0,3.385,-5.0,5.9,.06,.09,W.charcoal),part(0,.53,-5.0,5.9,.08,.09,W.charcoal),
+      part(-2.93,1.95,-4.992,.025,2.9,.09,W.brassHi,.45),part(2.93,1.95,-4.992,.025,2.9,.09,W.brassHi,.45),
+      part(-3.08,1.95,-4.93,.26,3.8,.14,W.charcoal),part(3.08,1.95,-4.93,.26,3.8,.14,W.charcoal),
+      part(-2.97,1.95,-4.855,.03,3.7,.02,W.brass,.3),part(2.97,1.95,-4.855,.03,3.7,.02,W.brass,.3),
+      part(0,3.9,-4.93,6.42,.08,.14,W.charcoal),                              // header cap
+      part(0,.44,-4.88,6.42,.18,.24,W.walnut),                                // low media ledge
+      part(0,.525,-4.755,6.42,.025,.025,W.brassHi,.45),
+      part(0,.34,-4.77,5.6,.03,.02,W.warm,1),                                  // under-ledge glow
     ];
     for(const s of [-1,1]) {
-      parts.push(part(s*5.95,2.5,-5.135,4.1,4.7,.02,'#ffcf86',.38),           // backlit cove
-        part(s*5.95,4.86,-5.0,4.2,.06,.22,W.brass,.3),part(s*5.95,.12,-5.0,4.2,.24,.24,W.walnut));
+      parts.push(part(s*5.35,2.5,-5.135,4.1,4.7,.02,'#ffcf86',.38),           // backlit cove
+        part(s*5.35,4.86,-5.0,4.2,.06,.22,W.brass,.3),part(s*5.35,.12,-5.0,4.2,.24,.24,W.walnut));
       for(let k=0;k<21;k++) {
-        const x=s*(3.95+k*.2);
+        const x=s*(3.35+k*.2);
         parts.push(part(x,2.5,-5.06,.1,4.6,.14,k%2?W.walnutHi:'#6a4a3a'));
         if(k%4===2) parts.push(part(x+s*.1,2.5,-5.1,.022,4.6,.06,W.brassHi,.45));
       }
-      parts.push(part(s*10.2,2.5,-5.12,3.2,4.9,.04,'#8f6f58'),                // corner panel
-        part(s*10.2,2.6,-5.07,1.7,2.3,.06,W.walnut));
+      parts.push(part(s*9.6,2.5,-5.12,4.4,4.9,.04,'#8f6f58'),                // corner panel
+        part(s*9.6,2.6,-5.07,1.7,2.3,.06,W.walnut));
     }
     return parts;
   }
@@ -213,7 +220,7 @@ const houseWebRoom = (() => {
     mediaRooms.drawShell('webroom',{floor:'#86634d',wall:'#ad8a6e',north:'#544940'});
     const canPaint=typeof paint==='function' && typeof draw==='function' && typeof QUAD!=='undefined';
     mediaRooms.group('webroom-north',()=>{
-      box(0,3.22,-5.072,7.24,3.74,.15,'#262c2e');
+      box(0,1.95,-5.072,6.04,3.14,.15,'#262c2e');
       box(...screen.dims, (wallDocked || wallParked) ? '#11191c' : '#6d9d9a', (wallDocked || wallParked) ? 0.12 : .65);
       scenery('north',northParts,{layer:'upper'});
     });
@@ -229,7 +236,7 @@ const houseWebRoom = (() => {
       for(const s of [-1,1]) mediaRooms.group(s<0?'webroom-west':'webroom-east',()=>{
         for(const z of [.75,4.2]) addLight(QUAD,chain(translate(s*11.81,2.9,z),rotY(-s*Math.PI/2),scale(1.3,1.6,1)),rgb('#ffd9a0'),.09);
       });
-      mediaRooms.group('webroom-north',()=>addLight(QUAD,chain(translate(0,1.24,-4.6),rotX(-Math.PI/2.6),scale(6.6,.5,1)),rgb('#ffe0ab'),.08));
+      mediaRooms.group('webroom-north',()=>addLight(QUAD,chain(translate(0,.3,-4.6),rotX(-Math.PI/2.6),scale(5.6,.5,1)),rgb('#ffe0ab'),.08));
     }
     scenery('studio',pedestalParts);
     if(!canPaint) return;
@@ -295,8 +302,8 @@ const houseWebRoom = (() => {
   let ui, observer, bridge, history=[], cursor=-1, current='', focusBefore, bookmarks;
   let wallDocked=false, wallParked=false, keepAudio=true, wallFill=false, wallOpenSent=false, lastWallRect=null, lastQuad=null;
   let lastVP=null, lastVW=0, lastVH=0;
-  const DOCK_EYE = { x: 0, y: 3.18, z: 1.15 };
-  const DOCK_TARGET = { x: 0, y: 3.18, z: -4.94 };
+  const DOCK_EYE = { x: 0, y: 1.95, z: 0.10 };
+  const DOCK_TARGET = { x: 0, y: 1.95, z: -4.94 };
   const DOCK_FOV = 0.85;
   const isOpen=()=>!!ui?.dialog.open || wallDocked;
   const isWallDocked=()=>wallDocked;

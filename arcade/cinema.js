@@ -1,31 +1,37 @@
 'use strict';
 
 const houseCinema = (() => {
-  const screen={id:'screen',group:'cinema-north',dims:[0,2.92,-4.99,9.25,3.65,.09]};
-  // Private screening lounge: six sittable velvet seats. Seat (x, z) is the
-  // cushion centre where the kid sits facing the screen (-z); legs reach ~.55 m
-  // forward. y is the cushion top; stand spots are on open floor.
-  const SOFA_Z=2.62, SOFA_TOP=.76, FRONT_TOP=.52, FLANK_TOP=.54;
+  const screen={id:'screen',group:'cinema-north',dims:[0,2.12,-4.99,6.4,3.0,.09]};
+  // Private screening lounge: six sittable velvet seats on three tiers, so
+  // every eye clears the row in front (tools/b6-sightline-test.mjs). Seat (x, z)
+  // is the cushion centre where the kid sits facing the screen (-z); y is the
+  // cushion top; stand spots are on open floor.
+  //   Row A  floor        low-back recliners   cushion .52  eye 1.44
+  //   Row B  +.45 riser   velvet armchairs     cushion .99  eye 1.91
+  //   Row C  +.85 riser   loveseat             cushion 1.37 eye 2.29
+  const RISER_B=.45, RISER_C=.85, FRONT_TOP=.52, FLANK_TOP=RISER_B+.54, SOFA_TOP=RISER_C+.52;
+  const FRONT_Z=-.2, FLANK_Z=1.5, SOFA_Z=3.2;
   const seat=(i,label,x,z,y,standX,standZ,hitDims)=>Object.freeze({id:'seat-'+i,label,x,z,y,eyeY:+(y+.92).toFixed(2),
     standX,standZ,hitDims:Object.freeze(hitDims)});
   const seats=Object.freeze([
-    seat(0,'前排左座',-2.35,-.35,FRONT_TOP,-1.0,-.35,[-2.35,.6,-.58,1.35,1.2,1.6]),
-    seat(1,'前排右座',2.35,-.35,FRONT_TOP,1.0,-.35,[2.35,.6,-.58,1.35,1.2,1.6]),
-    seat(2,'侧畔左座',-4.1,1.15,FLANK_TOP,-2.9,1.15,[-4.1,.6,1.3,1.3,1.2,1.0]),
-    seat(3,'侧畔右座',4.1,1.15,FLANK_TOP,2.9,1.15,[4.1,.6,1.3,1.3,1.2,1.0]),
-    seat(4,'双人沙发左',-.68,SOFA_Z,SOFA_TOP,-.68,1.72,[-.775,.8,2.75,1.55,1.1,.95]),
-    seat(5,'双人沙发右',.68,SOFA_Z,SOFA_TOP,.68,1.72,[.775,.8,2.75,1.55,1.1,.95]),
+    seat(0,'前排左座',-2.2,FRONT_Z,FRONT_TOP,-1.0,FRONT_Z,[-2.2,.6,-.43,1.35,1.2,1.6]),
+    seat(1,'前排右座',2.2,FRONT_Z,FRONT_TOP,1.0,FRONT_Z,[2.2,.6,-.43,1.35,1.2,1.6]),
+    seat(2,'侧畔左座',-3.6,FLANK_Z,FLANK_TOP,-2.25,FLANK_Z,[-3.6,1.05,1.65,1.3,1.2,1.0]),
+    seat(3,'侧畔右座',3.6,FLANK_Z,FLANK_TOP,2.25,FLANK_Z,[3.6,1.05,1.65,1.3,1.2,1.0]),
+    seat(4,'双人沙发左',-.68,SOFA_Z,SOFA_TOP,-.68,1.85,[-.775,1.41,3.33,1.55,1.1,.95]),
+    seat(5,'双人沙发右',.68,SOFA_Z,SOFA_TOP,.68,1.85,[.775,1.41,3.33,1.55,1.1,.95]),
   ]);
   const seatTargets=seats.map(s=>Object.freeze({id:s.id,dims:s.hitDims}));
-  // Footprints: armchairs (with ottoman), side tables, flank chairs, floor lamps
-  // and the rear riser. The centre aisle |x| < 1.3 stays clear from the stage
-  // to z = 1.5, and the arrival spot (0, 2) stays walkable.
+  // Footprints: front recliners (with ottoman), side tables, the Row B riser
+  // (it also covers the old flank spot (-4.1, 1.15)), floor lamps and the Row C
+  // riser. The centre aisle |x| < 1.3 stays clear from the stage to z = 1.5,
+  // and the arrival spots (0, 2) and (0, 1.2) stay walkable.
   const obstacles=Object.freeze([
-    [-2.35,.7,-.625,1.35,1.4,1.65],[2.35,.7,-.625,1.35,1.4,1.65],
-    [-3.65,.4,-.35,.62,.8,.62],[3.65,.4,-.35,.62,.8,.62],
-    [-4.1,.6,1.3,1.3,1.2,1.0],[4.1,.6,1.3,1.3,1.2,1.0],
-    [-5.2,.8,1.6,.44,1.6,.44],[5.2,.8,1.6,.44,1.6,.44],
-    [0,.6,2.97,3.9,1.2,1.06],
+    [-2.2,.65,-.475,1.35,1.3,1.65],[2.2,.65,-.475,1.35,1.3,1.65],
+    [-3.55,.5,-.2,.62,1.0,.62],[3.55,.5,-.2,.62,1.0,.62],
+    [-3.8,.95,1.5,2.1,1.9,1.5],[3.8,.95,1.5,2.1,1.9,1.5],
+    [-5.3,.8,2.6,.44,1.6,.44],[5.3,.8,2.6,.44,1.6,.44],
+    [0,.425,3.2,3.9,.85,1.5],[0,1.3,3.28,3.0,.9,.9],[0,2.0,3.64,3.0,.5,.25],  // Row C riser, loveseat, back
   ].map(Object.freeze));
   const part=(x,y,z,w,h,d,color,glow=0,rz=0,ry=0)=>({x,y,z,w,h,d,color,glow,rz,ry});
   const C={velvet:'#6e1b28',velvetDeep:'#521420',velvetHi:'#8a2634',walnut:'#4a2a1e',walnutHi:'#6b4029',
@@ -36,34 +42,37 @@ const houseCinema = (() => {
   const shine=(dim,on,off=on*.3)=>dim?off:on;
   const medallion=(x,y,z)=>({...part(x,y,z,.014,.15,.15,C.brassHi,.6),rx:Math.PI/4});
 
-  // A tufted velvet armchair facing the screen; cushion centre (x, z), top y.
-  function armchair(parts,x,z,top,w,ottoman) {
+  // A tufted velvet armchair facing the screen; cushion centre (x, z), top y,
+  // standing on a floor or riser at height b. lowBack keeps the headrest at
+  // top + .78 so the tier behind sees over it.
+  function armchair(parts,x,z,top,w,ottoman,b=0,lowBack=false) {
     const half=w/2, arm=half-.08;
+    const back=lowBack ? [top+.33,.66,top+.33,.5,top+.705] : [top+.36,.84,top+.38,.62,top+.84];
     parts.push(
-      part(x,.07,z+.06,w-.12,.14,.84,C.base),                               // kick plinth
-      part(x,(.14+top-.12)/2,z+.04,w-.2,top-.26,.8,C.velvetDeep),           // seat body
+      part(x,b+.07,z+.06,w-.12,.14,.84,C.base),                             // kick plinth
+      part(x,(b+.14+top-.12)/2,z+.04,w-.2,top-.26-b,.8,C.velvetDeep),       // seat body
       part(x,top-.06,z,w-.36,.12,.68,C.cushion),                            // plush cushion
       part(x,top-.15,z-.36,w-.3,.16,.1,C.velvetHi),                         // front roll
-      part(x,top+.36,z+.44,w-.16,.84,.2,C.velvetDeep),                      // backrest shell
-      part(x,top+.38,z+.315,w-.44,.62,.07,C.velvetHi),                      // tufted back panel
-      part(x,top+.84,z+.44,w-.26,.15,.26,C.cushion),                        // headrest roll
-      part(x,top+.22,z+.278,w-.5,.02,.012,C.tuft),part(x,top+.52,z+.278,w-.5,.02,.012,C.tuft));
-    for(const k of [-1,0,1]) parts.push(part(x+k*(w-.6)/3,top+.37,z+.276,.035,.035,.012,C.brass,.35),
+      part(x,back[0],z+.44,w-.16,back[1],.2,C.velvetDeep),                  // backrest shell
+      part(x,back[2],z+.315,w-.44,back[3],.07,C.velvetHi),                  // tufted back panel
+      part(x,back[4],z+.44,w-.26,.15,.26,C.cushion),                        // headrest roll
+      part(x,top+.2,z+.278,w-.5,.02,.012,C.tuft),part(x,top+(lowBack?.44:.52),z+.278,w-.5,.02,.012,C.tuft));
+    for(const k of [-1,0,1]) parts.push(part(x+k*(w-.6)/3,top+(lowBack?.33:.37),z+.276,.035,.035,.012,C.brass,.35),
       part(x+k*(w-.6)/3,top+.003,z,.04,.006,.04,C.tuft));
     for(const s of [-1,1]) {
       const ax=x+s*arm;
-      parts.push(part(ax,(.14+top+.2)/2,z+.04,.16,top+.06,.88,C.velvetDeep),  // velvet arm
+      parts.push(part(ax,(b+.14+top+.2)/2,z+.04,.16,top+.06-b,.88,C.velvetDeep),  // velvet arm
         part(ax,top+.22,z+.02,.2,.05,.94,C.walnutHi),                       // walnut cap
         part(ax,top+.1,z-.43,.19,.2,.09,C.walnut),                          // rolled scroll
         medallion(ax+s*.085,top-.02,z-.12));
-      for(const fz of [-.34,.44]) parts.push(part(x+s*(half-.12),.025,z+fz,.08,.05,.08,C.brass,.35));
+      for(const fz of [-.34,.44]) parts.push(part(x+s*(half-.12),b+.025,z+fz,.08,.05,.08,C.brass,.35));
     }
     if(ottoman) {                                                           // rolled footrest pouf
       const oz=z-.88;
-      parts.push(part(x,.2,oz,w-.34,.34,.44,C.velvetDeep),
-        part(x,.4,oz,w-.4,.07,.4,C.cushion),
-        part(x,.25,oz-.224,w-.36,.025,.01,C.brass,.35),
-        part(x,.44,oz,.05,.006,.05,C.tuft));
+      parts.push(part(x,b+.2,oz,w-.34,.34,.44,C.velvetDeep),
+        part(x,b+.4,oz,w-.4,.07,.4,C.cushion),
+        part(x,b+.25,oz-.224,w-.36,.025,.01,C.brass,.35),
+        part(x,b+.44,oz,.05,.006,.05,C.tuft));
     }
   }
   // Octagonal walnut & brass side table with treats and a little lamp.
@@ -93,7 +102,23 @@ const houseCinema = (() => {
       part(x,1.75,z,.4,.025,.4,C.brassHi,.6),part(x,1.45,z,.4,.025,.4,C.brassHi,.6));
   }
 
-  // Floor: woven lounge carpet, six velvet seats, rear riser and the stage apron.
+  // A carpeted stadium riser with a brass nose and an amber step light on each
+  // open edge: x/z ranges, height, and which edges face the room.
+  function riser(parts,x0,x1,z0,z1,h,edges) {
+    const cx=(x0+x1)/2, cz=(z0+z1)/2, w=x1-x0, d=z1-z0;
+    parts.push(part(cx,h/2,cz,w,h,d,C.riser),part(cx,h+.006,cz,w-.1,.012,d-.1,'#3a1c26'));
+    for(const e of edges) {
+      if(e==='front') parts.push(part(cx,h-.015,z0-.005,w+.02,.03,.03,C.brass,.35),
+        part(cx,h-.1,z0-.012,w-.3,.04,.02,C.amber,1));
+      else {
+        const ex=e==='left' ? x0 : x1, o=e==='left' ? -1 : 1;
+        parts.push(part(ex+o*.005,h-.015,cz,.03,.03,d+.02,C.brass,.35),
+          part(ex+o*.012,h-.1,cz,.02,.04,Math.max(d-.3,d*.6),C.amber,1));
+      }
+    }
+  }
+
+  // Floor: woven lounge carpet, three seating tiers and the stage apron.
   function floorParts() {
     const parts=[];
     // Burgundy-and-gold woven carpet x ∈ [-5.6, 5.6], z ∈ [-3.6, 4.6].
@@ -103,27 +128,27 @@ const houseCinema = (() => {
       parts.push(part(0,.03,-3.6+inset,11.2-2*inset,.012,.04,color,glow),part(0,.03,4.6-inset,11.2-2*inset,.012,.04,color,glow),
         part(-5.6+inset,.03,.5,.04,.012,8.2-2*inset,color,glow),part(5.6-inset,.03,.5,.04,.012,8.2-2*inset,color,glow));
     }
-    for(let x=-4.4;x<=4.41;x+=1.1) for(let z=-2.7;z<=3.8;z+=1.3)            // woven diamond lattice
+    for(let x=-4.4;x<=4.41;x+=1.1) for(let z=-2.7;z<=1.3;z+=1.3)            // woven diamond lattice
       parts.push(part(x,.03,z,.22,.01,.22,C.gold,.2,0,Math.PI/4),part(x,.034,z,.08,.01,.08,'#4e1520',0,0,Math.PI/4));
     for(const z of [-3.3,-2.2,-1.1,0,1.1]) for(const s of [-1,1])           // low aisle step lights
       parts.push(part(s*1.3,.04,z,.06,.02,.14,C.amber,1));
     for(const [x,z] of [[-5.45,-3.45],[5.45,-3.45],[-5.45,4.45],[5.45,4.45]]) parts.push(part(x,.04,z,.1,.02,.1,C.amber,1));
-    // Front VIP recliners with ottomans and side tables; flank chairs with lamps.
     for(const s of [-1,1]) {
-      armchair(parts,s*2.35,-.35,FRONT_TOP,1.35,true);
-      sideTable(parts,s*3.65,-.35,s<0);
-      armchair(parts,s*4.1,1.15,FLANK_TOP,1.3,false);
-      floorLamp(parts,s*5.2,1.6);
+      // Row A: low-back recliners with ottomans and side tables on the floor.
+      armchair(parts,s*2.2,FRONT_Z,FRONT_TOP,1.35,true,0,true);
+      sideTable(parts,s*3.55,FRONT_Z,s<0);
+      // Row B: velvet armchairs on brass-edged side risers.
+      riser(parts,s<0?-4.85:2.75,s<0?-2.75:4.85,.75,2.25,RISER_B,['front',s<0?'right':'left']);
+      armchair(parts,s*3.6,FLANK_Z,FLANK_TOP,1.3,false,RISER_B);
+      floorLamp(parts,s*5.3,2.6);
     }
-    // Low illuminated rear riser with a wide velvet loveseat.
-    const rz=2.85, top=SOFA_TOP, z=SOFA_Z;
-    parts.push(part(0,.12,rz,3.9,.24,1.3,C.riser),
-      part(0,.246,rz,3.8,.012,1.2,'#3a1c26'),                                // carpet tread
-      part(0,.225,2.2,3.92,.03,.03,C.brass,.35),                              // brass nose
-      part(0,.11,2.196,3.4,.04,.02,C.amber,1));                              // amber step strip
-    parts.push(part(0,.3,z+.08,3.0,.12,.86,C.base),
-      part(0,.5,z+.06,2.7,.28,.82,C.velvetDeep),
-      part(0,.6,z-.36,2.76,.16,.1,C.velvetHi),                                // front roll
+    // Row C: two-step stadium riser with a wide velvet loveseat.
+    riser(parts,-1.95,1.95,2.45,2.75,RISER_C/2,['front','left','right']);
+    riser(parts,-1.95,1.95,2.75,3.95,RISER_C,['front','left','right']);
+    const top=SOFA_TOP, z=SOFA_Z, b=RISER_C;
+    parts.push(part(0,b+.06,z+.08,3.0,.12,.86,C.base),
+      part(0,b+.26,z+.06,2.7,.28,.82,C.velvetDeep),
+      part(0,b+.36,z-.36,2.76,.16,.1,C.velvetHi),                              // front roll
       part(0,top+.38,z+.44,3.0,.84,.22,C.velvetDeep),                         // backrest shell
       part(0,top+.84,z+.44,2.9,.15,.27,C.cushion));                           // headrest roll
     for(const s of [-1,1]) {
@@ -131,57 +156,64 @@ const houseCinema = (() => {
       parts.push(part(cx,top-.06,z,1.3,.12,.66,C.cushion),                    // seat cushion
         part(cx,top+.4,z+.31,1.28,.6,.08,C.velvetHi),                        // back cushion
         part(cx,top+.22,z+.268,1.16,.02,.012,C.tuft),part(cx,top+.5,z+.268,1.16,.02,.012,C.tuft),
-        part(ax,.66,z+.04,.26,.6,.9,C.velvetDeep),                            // rolled arm
-        part(ax,.985,z+.02,.3,.05,.96,C.walnutHi),
-        part(ax,.88,z-.43,.28,.2,.09,C.walnut),
-        medallion(ax+s*.136,.74,z-.12),
+        part(ax,b+.42,z+.04,.26,.6,.9,C.velvetDeep),                          // rolled arm
+        part(ax,b+.745,z+.02,.3,.05,.96,C.walnutHi),
+        part(ax,b+.64,z-.43,.28,.2,.09,C.walnut),
+        medallion(ax+s*.136,b+.5,z-.12),
         part(s*1.2,top+.18,z+.22,.32,.32,.1,C.pillow,0,s*.28),               // golden throw pillow
         part(s*1.2,top+.18,z+.214,.06,.06,.1,C.brassHi,.6,s*.28));
       for(const k of [-1,0,1]) parts.push(part(cx+k*.36,top+.36,z+.267,.035,.035,.012,C.brass,.35),
         part(cx+k*.36,top+.003,z,.04,.006,.04,C.tuft));
-      for(const fz of [-.34,.44]) parts.push(part(s*1.42,.265,z+fz,.08,.05,.08,C.brass,.35));
+      for(const fz of [-.34,.44]) parts.push(part(s*1.42,b+.025,z+fz,.08,.05,.08,C.brass,.35));
     }
-    // Stage apron under the screen: shallow, below the screen opening.
-    parts.push(part(0,.29,-4.97,10.6,.58,.36,'#2a141c'),
-      part(0,.585,-4.79,10.6,.03,.05,C.brass,.35),
-      part(0,.3,-4.785,10.2,.04,.02,C.amber,1));
+    // Stage apron under the screen: shallow, top at y .50 below the opening.
+    parts.push(part(0,.25,-4.97,10.6,.5,.36,'#2a141c'),
+      part(0,.485,-4.79,10.6,.03,.05,C.brass,.35),
+      part(0,.25,-4.785,10.2,.04,.02,C.amber,1));
     return parts;
   }
 
-  // North: proscenium. Nothing may stand in front of the screen opening
-  // (|x| < 4.86, .93 < y < 4.91); the inner bevel sits flush behind its glass.
+  // North: proscenium hugging the eye-level screen (|x| < 3.2, .62 < y < 3.62).
+  // Nothing stands in front of the opening; the inner bevel sits flush behind
+  // its glass, and curtains, pelmet and crest frame it from y .5 to 4.6.
   function northParts(dim) {
+    const B=shine(dim,.35,.15);
     const parts=[
-      part(-4.74,2.92,-5.0,.2,3.95,.09,C.brass,shine(dim,.35,.15)),            // flush inner bevel
-      part(4.74,2.92,-5.0,.2,3.95,.09,C.brass,shine(dim,.35,.15)),
-      part(0,4.83,-5.0,9.68,.12,.09,C.brass,shine(dim,.35,.15)),
-      part(0,1.01,-5.0,9.68,.14,.09,C.brass,shine(dim,.35,.15)),
-      part(-5.0,2.9,-4.93,.26,4.1,.2,C.walnut),part(5.0,2.9,-4.93,.26,4.1,.2,C.walnut),
-      part(0,4.955,-4.93,10.26,.08,.2,C.walnut),part(0,.86,-4.93,10.26,.14,.2,C.walnut),
-      part(-4.88,2.9,-4.83,.03,4.0,.03,C.brassHi,shine(dim,.6)),part(4.88,2.9,-4.83,.03,4.0,.03,C.brassHi,shine(dim,.6)),
-      part(0,4.955,-4.77,10.6,.075,.14,C.velvetDeep),                          // valance band
-      part(0,4.955,-4.69,3.2,.05,.02,C.brassHi,shine(dim,.9,.5)),             // marquee strip
+      part(-3.31,2.12,-5.0,.2,3.3,.09,C.brass,B),                              // flush inner bevel
+      part(3.31,2.12,-5.0,.2,3.3,.09,C.brass,B),
+      part(0,3.705,-5.0,6.82,.12,.09,C.brass,B),
+      part(0,.59,-5.0,6.82,.06,.09,C.brass,B),
+      part(-3.58,2.17,-4.93,.26,3.34,.2,C.walnut),part(3.58,2.17,-4.93,.26,3.34,.2,C.walnut),
+      part(0,3.8,-4.93,7.42,.08,.2,C.walnut),part(0,.53,-4.93,7.42,.06,.2,C.walnut),
+      part(-3.45,2.17,-4.83,.03,3.26,.03,C.brassHi,shine(dim,.6)),part(3.45,2.17,-4.83,.03,3.26,.03,C.brassHi,shine(dim,.6)),
+      part(0,4.07,-4.77,9.9,.46,.14,C.velvetDeep),                             // valance band
+      part(0,3.86,-4.69,9.9,.03,.02,C.brassHi,shine(dim,.6)),
+      part(0,4.07,-4.69,3.2,.05,.02,C.brassHi,shine(dim,.9,.5)),              // marquee strip
     ];
+    // Marquee crest above the valance: walnut lozenge, brass rays, amber jewel.
+    parts.push(part(0,4.6,-5.08,.4,.4,.06,C.walnut,0,Math.PI/4));
+    for(const a of [-1.2,-.6,0,.6,1.2]) parts.push(part(Math.sin(a)*.16,4.6+Math.cos(a)*.16,-5.04,.04,.26,.03,C.brassHi,shine(dim,.6),-a));
+    parts.push(part(0,4.6,-5.03,.12,.12,.04,C.amber,shine(dim,1,.6),Math.PI/4));
     for(const s of [-1,1]) {
       // Pleated curtains: alternating depth and tone read as deep folds.
       for(let i=0;i<9;i++) {
-        const x=s*(5.2+i*.13), deep=i%2;
-        parts.push(part(x,2.33,deep?-4.9:-4.98,.15,4.55,deep?.22:.16,i%3===1?C.velvetHi:deep?C.velvet:C.velvetDeep));
+        const x=s*(3.8+i*.13), deep=i%2;
+        parts.push(part(x,2.15,deep?-4.9:-4.98,.15,4.3,deep?.22:.16,i%3===1?C.velvetHi:deep?C.velvet:C.velvetDeep));
       }
-      parts.push(part(s*5.72,1.55,-4.78,1.18,.11,.06,C.brass,shine(dim,.5,.2)),     // tieback
-        part(s*6.26,1.42,-4.76,.08,.28,.08,C.brassHi,shine(dim,.6)),
-        part(s*6.26,1.24,-4.76,.12,.1,.1,C.brass,shine(dim,.5,.2)));
-      // Stepped scalloped pelmet over each curtain.
-      [[.36,5.08],[.52,5.38],[.66,5.68],[.52,5.98],[.36,6.24]].forEach(([h,x])=>{
-        parts.push(part(s*x,5-h/2,-4.76,.3,h,.16,C.velvetDeep),
-          part(s*x,5-h-.015,-4.68,.28,.03,.02,C.brassHi,shine(dim,.6)));
+      parts.push(part(s*4.32,1.3,-4.78,1.18,.11,.06,C.brass,shine(dim,.5,.2)),      // tieback
+        part(s*4.86,1.17,-4.76,.08,.28,.08,C.brassHi,shine(dim,.6)),
+        part(s*4.86,.99,-4.76,.12,.1,.1,C.brass,shine(dim,.5,.2)));
+      // Stepped scalloped pelmet over each curtain, flush with the valance top.
+      [[.36,3.68],[.52,3.98],[.66,4.28],[.52,4.58],[.36,4.84]].forEach(([h,x])=>{
+        parts.push(part(s*x,4.3-h/2,-4.76,.3,h,.16,C.velvetDeep),
+          part(s*x,4.3-h-.015,-4.68,.28,.03,.02,C.brassHi,shine(dim,.6)));
       });
-      // Art-deco sunburst crest in each upper corner.
-      parts.push(part(s*6.75,4.5,-5.08,.6,.6,.06,C.walnut,0,Math.PI/4));
-      for(const a of [-.9,-.45,0,.45,.9]) parts.push(part(s*6.75+Math.sin(a)*.18,4.5+Math.cos(a)*.18,-5.04,.04,.36,.03,C.brassHi,shine(dim,.6),-a));
-      parts.push(part(s*6.75,4.5,-5.03,.14,.14,.04,C.amber,shine(dim,1,.6),Math.PI/4));
-      // Poster frame + picture light.
-      parts.push(...posterFrame(s*7.8,2.6,-5.1,0,dim));
+      // Art-deco sunburst beside each curtain, level with the screen top.
+      parts.push(part(s*5.6,3.4,-5.08,.6,.6,.06,C.walnut,0,Math.PI/4));
+      for(const a of [-.9,-.45,0,.45,.9]) parts.push(part(s*5.6+Math.sin(a)*.18,3.4+Math.cos(a)*.18,-5.04,.04,.36,.03,C.brassHi,shine(dim,.6),-a));
+      parts.push(part(s*5.6,3.4,-5.03,.14,.14,.04,C.amber,shine(dim,1,.6),Math.PI/4));
+      // Poster frame + picture light, centred on the screen's height.
+      parts.push(...posterFrame(s*7.2,2.12,-5.1,0,dim));
     }
     return parts;
   }
@@ -336,7 +368,7 @@ const houseCinema = (() => {
     });
   }
   // [x, y, z, facing side (0 = north wall), group]
-  const posterSpots=[[-7.8,2.6,-5.035,0,'cinema-north'],[7.8,2.6,-5.035,0,'cinema-north'],
+  const posterSpots=[[-7.2,2.12,-5.035,0,'cinema-north'],[7.2,2.12,-5.035,0,'cinema-north'],
     [-11.765,2.6,.5,-1,'cinema-west'],[11.765,2.6,.5,1,'cinema-east']];
   let posters, scenery;
   function drawPoster(i,dimmed) {
@@ -360,7 +392,7 @@ const houseCinema = (() => {
       north: dimmed ? '#120e16' : '#241d26',
     });
     mediaRooms.group('cinema-north',()=>{
-      box(0,2.92,-5.074,9.65,3.98,.15,'#85583f');
+      box(0,2.12,-5.074,6.8,3.33,.15,'#85583f');
       if (wallDocked || wallParked) {
         box(...screen.dims,'#09070b',0);
       } else {
@@ -393,14 +425,14 @@ const houseCinema = (() => {
           addLight(QUAD, chain(translate(0, 0.04, -2.2), rotX(-Math.PI / 2), scale(8.6, 4.6, 1)), rgb('#d6e3f5'), 0.14));
         // Projector beam: two crossed soft planes from the booth lens to the screen.
         if (!hidden?.has('cinema-south') && !hidden?.has('cinema-north')) {
-          const tilt=Math.atan2(3.36-2.92,5.69+4.94), length=Math.hypot(3.36-2.92,5.69+4.94);
-          addLight(QUAD, chain(translate(0, 3.14, 0.375), rotX(Math.PI / 2 - tilt), scale(1.1, length, 1)), rgb('#ffdca0'), 0.045);
-          addLight(QUAD, chain(translate(0, 3.14, 0.375), rotX(-tilt), rotY(Math.PI / 2), scale(length, 0.9, 1)), rgb('#ffdca0'), 0.04);
+          const sy=screen.dims[1], tilt=Math.atan2(3.36-sy,5.69+4.94), length=Math.hypot(3.36-sy,5.69+4.94);
+          addLight(QUAD, chain(translate(0, (3.36 + sy) / 2, 0.375), rotX(Math.PI / 2 - tilt), scale(1.1, length, 1)), rgb('#ffdca0'), 0.045);
+          addLight(QUAD, chain(translate(0, (3.36 + sy) / 2, 0.375), rotX(-tilt), rotY(Math.PI / 2), scale(length, 0.9, 1)), rgb('#ffdca0'), 0.04);
           addLight(QUAD, chain(translate(0, 0.05, 1.2), rotX(-Math.PI / 2), scale(1.9, 7.4, 1)), rgb('#ffd8a8'), 0.06);
         }
       }
       if (!dimmed) mediaRooms.group('cinema-north',()=>
-        addLight(QUAD, chain(translate(0, 0.05, -4.1), rotX(-Math.PI / 2), scale(10, 1.2, 1)), rgb('#ffc27a'), 0.08));
+        addLight(QUAD, chain(translate(0, 0.05, -4.1), rotX(-Math.PI / 2), scale(8, 1.2, 1)), rgb('#ffc27a'), 0.08));
     }
     scenery('floor',floorParts);
   }
@@ -529,10 +561,11 @@ const houseCinema = (() => {
 
   let ui, files=[], active=-1, videoURL, subtitleURL, track, subtitleTicket=0, session=0, focusBefore;
   let wallDocked=false, wallParked=false, lightsDim=true, lastDockKey='', lastQuadKey='';
-  const DOCK_EYE = { x: 0, y: 2.86, z: 2.45 };
-  const DOCK_TARGET = { x: 0, y: 2.86, z: -4.94 };
+  const DOCK_EYE = { x: 0, y: 2.12, z: 0.25 };
+  const DOCK_TARGET = { x: 0, y: 2.12, z: -4.94 };
   const DOCK_FOV = 0.85;
-  const WALL_BASE_W = 1280, WALL_BASE_H = 498;
+  const FRAME_TOP = 3.84;   // walnut header bar over the screen (northParts)
+  const WALL_BASE_W = 1280, WALL_BASE_H = 592;  // = inner screen 6.32 × 2.92 m
   const isOpen=()=>!!ui?.dialog.open || wallDocked;
   const isWallDocked=()=>wallDocked;
   const isWallProjecting=()=>wallParked && !!videoURL;
@@ -656,7 +689,10 @@ const houseCinema = (() => {
         ui.wallStage.style.transform = 'none';
         ui.wallStage.hidden = false;
         if (ui.wallBar) {
-          const topBar = Math.max(12, Math.round(y - 68));
+          // Float the control bar just above the walnut frame (top y 3.84), not over it.
+          const frameTop = projectPoint(vp, 0, FRAME_TOP, -4.83, vw, vh)?.y ?? y - 56;
+          const barH = ui.wallBar.offsetHeight || 40;
+          const topBar = Math.max(12, Math.round(frameTop - barH - 6));
           ui.wallBar.style.top = topBar + 'px';
         }
       }
