@@ -293,7 +293,7 @@ const houseWebRoom = (() => {
   }
 
   let ui, observer, bridge, history=[], cursor=-1, current='', focusBefore, bookmarks;
-  let wallDocked=false, wallParked=false, keepAudio=true, wallOpenSent=false, lastWallRect=null, lastQuad=null;
+  let wallDocked=false, wallParked=false, keepAudio=true, wallFill=false, wallOpenSent=false, lastWallRect=null, lastQuad=null;
   let lastVP=null, lastVW=0, lastVH=0;
   const DOCK_EYE = { x: 0, y: 3.18, z: 1.15 };
   const DOCK_TARGET = { x: 0, y: 3.18, z: -4.94 };
@@ -419,7 +419,7 @@ const houseWebRoom = (() => {
       if (!wallOpenSent) {
         wallOpenSent = true;
         lastWallRect = rect;
-        if (bridge) sendRect('open', rect, current);
+        if (bridge) sendRect('open', rect, current, { fillVideo: wallFill });
       } else if (changed) {
         lastWallRect = rect;
         if (bridge) sendRect('resize', rect, current);
@@ -444,7 +444,8 @@ const houseWebRoom = (() => {
     const immediateQuad = projectWallQuad(lastVP, lastVW, lastVH);
     lastQuad = immediateQuad;
     if (ui?.wallBar) ui.wallBar.hidden = true;
-    if (bridge) bridge.postMessage({ action: 'park', keepAudio, quad: immediateQuad });
+    // Automatically go full-bleed inside the 3D wall screen when a video is playing during 3D roaming!
+    if (bridge) bridge.postMessage({ action: 'park', keepAudio, fillVideo: true, quad: immediateQuad });
     if (typeof clearKeys === 'function') clearKeys();
   }
 
@@ -614,7 +615,7 @@ const houseWebRoom = (() => {
       message:get('Message'),tryFrame:get('TryFrame'),url:get('URL'),popup:get('Popup'),cardPopup:get('CardPopup'),
       bookmarks:get('Bookmarks'),back:get('Back'),forward:get('Forward'),star:get('Star'),status:get('Status'),
       dockBtn:get('DockBtn'),wallBar:wget('Bar'),wallUrl:wget('URL'),wallBack:wget('Back'),wallForward:wget('Forward'),
-      wallAudio:wget('Audio')};
+      wallAudio:wget('Audio'),wallFill:wget('Fill')};
     ui.dialog.addEventListener('cancel',e=>{ e.preventDefault(); close(); });
     ui.dialog.addEventListener('keydown',e=>{ if(e.code==='Escape') { e.preventDefault(); close(); } });
     get('Form').addEventListener('submit',e=>{ e.preventDefault(); navigate(ui.url.value); });
@@ -652,6 +653,12 @@ const houseWebRoom = (() => {
         keepAudio=!keepAudio;
         ui.wallAudio.setAttribute('aria-pressed',String(keepAudio));
         ui.wallAudio.textContent=keepAudio?'♪ 留声':'♪ 静音';
+      });
+      ui.wallFill?.addEventListener('click',()=>{
+        wallFill=!wallFill;
+        ui.wallFill.setAttribute('aria-pressed',String(wallFill));
+        ui.wallFill.textContent=wallFill?'📺 退出满屏':'📺 墙幕满屏';
+        if(bridge) bridge.postMessage({ action: 'fill', fillVideo: wallFill });
       });
       wget('Expand')?.addEventListener('click',expandToModal);
       wget('Park')?.addEventListener('click',parkWall);

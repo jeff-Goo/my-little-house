@@ -149,6 +149,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private var commandURL: URL?
     private var parked = false
     private var keepAudioActive = true
+    private var fillVideoActive = false
     private var parkToken = 0
     private let wallBaseSize = NSSize(width: 1120, height: 560)
     private let portKey = "house-desktop-loopback-port"
@@ -271,6 +272,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
 
     private func closeScreen() {
         parked = false
+        fillVideoActive = false
         parkToken &+= 1
         guard let screen else { return }
         self.screen = nil
@@ -365,13 +367,123 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         CATransaction.commit()
     }
 
-    private func parkScreen(keepAudio: Bool, quad: [String: Double]?) {
+    /// Full-bleed video mode inside the 3D wall screen (hides YouTube/Bilibili search bar & page chrome
+    /// while preserving subtitles & controls, and leaves non-video pages like GitHub / YouTube Home untouched).
+    private func applyWallFill(_ web: WallWebView, active: Bool) {
+        fillVideoActive = active
+        let js = """
+        (() => {
+          const active = \(active ? "true" : "false");
+          let style = document.getElementById('__houseWallFillCSS');
+          if (!style) {
+            style = document.createElement('style');
+            style.id = '__houseWallFillCSS';
+            style.textContent = `
+              html.__houseWallFill, html.__houseWallFill body {
+                overflow: hidden !important; background: #000 !important;
+              }
+              html.__houseWallFill ytd-masthead,
+              html.__houseWallFill #masthead-container,
+              html.__houseWallFill #below,
+              html.__houseWallFill #secondary,
+              html.__houseWallFill #guide,
+              html.__houseWallFill tp-yt-app-drawer,
+              html.__houseWallFill ytd-mini-guide-renderer { display: none !important; }
+              html.__houseWallFill ytd-watch-flexy,
+              html.__houseWallFill #page-manager,
+              html.__houseWallFill #primary,
+              html.__houseWallFill #player,
+              html.__houseWallFill #player-container-outer,
+              html.__houseWallFill #player-container-inner,
+              html.__houseWallFill #player-container,
+              html.__houseWallFill ytd-player,
+              html.__houseWallFill #container.ytd-player {
+                transform: none !important; contain: none !important; overflow: visible !important;
+              }
+              html.__houseWallFill #movie_player,
+              html.__houseWallFill .html5-video-player {
+                position: fixed !important; inset: 0 !important;
+                width: 100vw !important; height: 100vh !important;
+                max-width: none !important; max-height: none !important;
+                margin: 0 !important; padding: 0 !important;
+                z-index: 2147483647 !important; background: #000 !important;
+              }
+              html.__houseWallFill #movie_player .html5-video-container,
+              html.__houseWallFill .html5-video-player .html5-video-container {
+                width: 100% !important; height: 100% !important;
+              }
+              html.__houseWallFill #movie_player video,
+              html.__houseWallFill .html5-video-player video {
+                position: absolute !important; inset: 0 !important;
+                width: 100% !important; height: 100% !important;
+                left: 0 !important; top: 0 !important;
+                object-fit: contain !important;
+              }
+              html.__houseWallFill .bili-header,
+              html.__houseWallFill .right-container,
+              html.__houseWallFill #commentapp { display: none !important; }
+              html.__houseWallFill .bpx-player-container {
+                position: fixed !important; inset: 0 !important;
+                width: 100vw !important; height: 100vh !important;
+                max-width: none !important; max-height: none !important;
+                z-index: 2147483647 !important; background: #000 !important;
+              }
+              html.__houseWallFill .bpx-player-video-wrap video {
+                width: 100% !important; height: 100% !important;
+                object-fit: contain !important;
+              }
+              video.__houseWallFillVideo {
+                position: fixed !important; inset: 0 !important;
+                width: 100vw !important; height: 100vh !important;
+                max-width: none !important; max-height: none !important;
+                z-index: 2147483647 !important; background: #000 !important;
+                object-fit: contain !important;
+              }
+            `;
+            (document.head || document.documentElement).appendChild(style);
+          }
+          document.querySelectorAll('video.__houseWallFillVideo').forEach(v => v.classList.remove('__houseWallFillVideo'));
+          if (!active) {
+            document.documentElement.classList.remove('__houseWallFill');
+            window.dispatchEvent(new Event('resize'));
+            return;
+          }
+          const host = location.hostname || '', path = location.pathname || '';
+          const isYT = /(^|\\.)youtube\\.com$/i.test(host);
+          const isBili = /(^|\\.)bilibili\\.com$/i.test(host);
+          if (isYT && !/^\\/(watch|shorts|live|embed)\\b/i.test(path)) {
+            document.documentElement.classList.remove('__houseWallFill');
+            return;
+          }
+          if (isBili && !/^\\/(video|bangumi|cheese|festival)\\b/i.test(path) && !/^live\\./i.test(host)) {
+            document.documentElement.classList.remove('__houseWallFill');
+            return;
+          }
+          const vids = [...document.querySelectorAll('video')].filter(v => (v.videoWidth >= 160 && v.videoHeight >= 90) || !v.paused);
+          if (!vids.length) {
+            document.documentElement.classList.remove('__houseWallFill');
+            return;
+          }
+          const hasKnown = !!document.querySelector('#movie_player, .html5-video-player, .bpx-player-container');
+          document.documentElement.classList.add('__houseWallFill');
+          if (!hasKnown) {
+            const best = vids.sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight))[0];
+            best.classList.add('__houseWallFillVideo');
+          }
+          window.dispatchEvent(new Event('resize'));
+        })();
+        """
+        web.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func parkScreen(keepAudio: Bool, fillVideo: Bool, quad: [String: Double]?) {
         guard let screen else { return }
         parked = true
         keepAudioActive = keepAudio
         parkToken &+= 1
         let token = parkToken
         screen.passThrough = true
+        applyWallFill(screen, active: fillVideo)
         if keepAudio {
             // Capture playing videos before transition; retry only if this park token is still active.
             screen.evaluateJavaScript("""
@@ -444,7 +556,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         if action == "close" { closeScreen(); return }
         if action == "park" {
             let keepAudio = (data["keepAudio"] as? Bool) ?? false
-            parkScreen(keepAudio: keepAudio, quad: data["quad"] as? [String: Double])
+            let fillVideo = (data["fillVideo"] as? Bool) ?? true
+            parkScreen(keepAudio: keepAudio, fillVideo: fillVideo, quad: data["quad"] as? [String: Double])
+            return
+        }
+        if action == "fill" {
+            if let screen { applyWallFill(screen, active: (data["fillVideo"] as? Bool) ?? false) }
             return
         }
         if action == "quad" {
@@ -460,6 +577,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             parked = false
             parkToken &+= 1
             web.passThrough = false
+            applyWallFill(web, active: (data["fillVideo"] as? Bool) ?? false)
+        } else if action == "open", let fill = data["fillVideo"] as? Bool {
+            applyWallFill(web, active: fill)
         }
         if let rect = data["rect"] as? [String: Double] { placeScreen(web, rect: rect) }
         switch action {
@@ -556,7 +676,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView === screen { commandURL = nil; sendState(webView) }
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sendState(webView) }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        sendState(webView)
+        if let web = screen, webView === web, fillVideoActive { applyWallFill(web, active: true) }
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         showError(error, in: webView)
     }
