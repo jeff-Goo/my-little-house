@@ -369,11 +369,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
 
     /// Full-bleed video mode inside the 3D wall screen (hides YouTube/Bilibili search bar & page chrome
     /// while preserving subtitles & controls, and leaves non-video pages like GitHub / YouTube Home untouched).
-    private func applyWallFill(_ web: WallWebView, active: Bool) {
+    private func applyWallFill(_ web: WallWebView, active: Bool, isParked: Bool? = nil) {
         fillVideoActive = active
+        let parkedNow = isParked ?? parked
         let js = """
         (() => {
           const active = \(active ? "true" : "false");
+          const isParked = \(parkedNow ? "true" : "false");
           let style = document.getElementById('__houseWallFillCSS');
           if (!style) {
             style = document.createElement('style');
@@ -419,20 +421,30 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
                 left: 0 !important; top: 0 !important;
                 object-fit: contain !important;
               }
+              /* Bilibili: hide top header, comments AND the bottom white danmaku-send bar */
               html.__houseWallFill .bili-header,
               html.__houseWallFill .right-container,
-              html.__houseWallFill #commentapp { display: none !important; }
+              html.__houseWallFill #commentapp,
+              html.__houseWallFill .bpx-player-sending-area,
+              html.__houseWallFill .bpx-player-sending-bar,
+              html.__houseWallFill .bpx-player-dm-root-sending { display: none !important; }
               html.__houseWallFill .bpx-player-container {
                 position: fixed !important; inset: 0 !important;
                 width: 100vw !important; height: 100vh !important;
                 max-width: none !important; max-height: none !important;
                 z-index: 2147483647 !important; background: #000 !important;
               }
+              html.__houseWallFill .bpx-player-primary-area,
+              html.__houseWallFill .bpx-player-video-area,
+              html.__houseWallFill .bpx-player-video-perch,
+              html.__houseWallFill .bpx-player-video-wrap {
+                width: 100% !important; height: 100% !important;
+              }
               html.__houseWallFill .bpx-player-video-wrap video {
                 width: 100% !important; height: 100% !important;
                 object-fit: contain !important;
               }
-              /* Netflix, iQIYI, Douyin full-bleed players */
+              /* Netflix, iQIYI, Douyin full-bleed players + strip danmaku/comment input & login nudges */
               html.__houseWallFill .watch-video,
               html.__houseWallFill .NFPlayer,
               html.__houseWallFill .iqp-player,
@@ -449,6 +461,26 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
                 width: 100% !important; height: 100% !important;
                 object-fit: contain !important;
               }
+              html.__houseWallFill .xgplayer xg-danmu-send,
+              html.__houseWallFill .xgplayer [class*="danmaku-input"],
+              html.__houseWallFill .xgplayer [class*="danmu-input"],
+              html.__houseWallFill .xgplayer [class*="danmu-send"],
+              html.__houseWallFill .xgplayer [class*="DanmakuInput"],
+              html.__houseWallFill .xgplayer [class*="login-guide"],
+              html.__houseWallFill .xgplayer [class*="LoginGuide"],
+              html.__houseWallFill .xgplayer [class*="clarity-tip"],
+              html.__houseWallFill .xgplayer [class*="quality-tip"],
+              html.__houseWallFill .xgplayer .xg-center-grid,
+              html.__houseWallFill .iqp-barrage-input { display: none !important; }
+              /* While parked in 3D roaming: pure uninterrupted cinema (hide bottom control bars, keep subtitles) */
+              html.__houseWallFill.__houseWallParked xg-controls,
+              html.__houseWallFill.__houseWallParked .xgplayer-controls,
+              html.__houseWallFill.__houseWallParked .bpx-player-control-wrap,
+              html.__houseWallFill.__houseWallParked .ytp-chrome-bottom,
+              html.__houseWallFill.__houseWallParked .ytp-chrome-top,
+              html.__houseWallFill.__houseWallParked .ytp-gradient-bottom,
+              html.__houseWallFill.__houseWallParked .ytp-gradient-top,
+              html.__houseWallFill.__houseWallParked .iqp-bottom { opacity: 0 !important; pointer-events: none !important; }
               video.__houseWallFillVideo {
                 position: fixed !important; inset: 0 !important;
                 width: 100vw !important; height: 100vh !important;
@@ -460,8 +492,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             (document.head || document.documentElement).appendChild(style);
           }
           document.querySelectorAll('video.__houseWallFillVideo').forEach(v => v.classList.remove('__houseWallFillVideo'));
+          document.querySelectorAll('[data-house-hidden]').forEach(el => {
+            el.style.removeProperty('display');
+            el.removeAttribute('data-house-hidden');
+          });
           if (!active) {
-            document.documentElement.classList.remove('__houseWallFill');
+            document.documentElement.classList.remove('__houseWallFill', '__houseWallParked');
             window.dispatchEvent(new Event('resize'));
             return;
           }
@@ -472,33 +508,45 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
           const isIqiyi = /(^|\\.)iqiyi\\.com$/i.test(host);
           const isDouyin = /(^|\\.)douyin\\.com$/i.test(host);
           if (isYT && !/^\\/(watch|shorts|live|embed)\\b/i.test(path)) {
-            document.documentElement.classList.remove('__houseWallFill');
+            document.documentElement.classList.remove('__houseWallFill', '__houseWallParked');
             return;
           }
           if (isBili && !/^\\/(video|bangumi|cheese|festival)\\b/i.test(path) && !/^live\\./i.test(host)) {
-            document.documentElement.classList.remove('__houseWallFill');
+            document.documentElement.classList.remove('__houseWallFill', '__houseWallParked');
             return;
           }
           if (isNetflix && !/^\\/watch\\b/i.test(path)) {
-            document.documentElement.classList.remove('__houseWallFill');
+            document.documentElement.classList.remove('__houseWallFill', '__houseWallParked');
             return;
           }
           if (isIqiyi && !/^\\/(v_|w_)/i.test(path)) {
-            document.documentElement.classList.remove('__houseWallFill');
+            document.documentElement.classList.remove('__houseWallFill', '__houseWallParked');
             return;
           }
           if (isDouyin && !/^\\/(video|jingxuan|discover|user|follow)/i.test(path) && path === '/') {
-            // Douyin homepage already plays a live feed video; allow only when actively playing.
             const playing = [...document.querySelectorAll('video')].some(v => !v.paused && v.videoWidth >= 160);
-            if (!playing) { document.documentElement.classList.remove('__houseWallFill'); return; }
+            if (!playing) { document.documentElement.classList.remove('__houseWallFill', '__houseWallParked'); return; }
           }
           const vids = [...document.querySelectorAll('video')].filter(v => (v.videoWidth >= 160 && v.videoHeight >= 90) || !v.paused);
           if (!vids.length) {
-            document.documentElement.classList.remove('__houseWallFill');
+            document.documentElement.classList.remove('__houseWallFill', '__houseWallParked');
             return;
           }
           const hasKnown = !!document.querySelector('#movie_player, .html5-video-player, .bpx-player-container, .watch-video, .NFPlayer, .iqp-player, .xgplayer');
           document.documentElement.classList.add('__houseWallFill');
+          document.documentElement.classList.toggle('__houseWallParked', isParked);
+          // Hide Douyin dynamic login-quality toast & danmaku-send box (which use hashed class names).
+          if (isDouyin) {
+            document.querySelectorAll('.xgplayer div, .xgplayer span, .xgplayer button').forEach(el => {
+              if (el.children.length > 4) return;
+              const txt = (el.textContent || '').trim();
+              if (/^(登录后可发布弹幕|当前观看.+1080P|发条弹幕)/.test(txt)) {
+                const box = el.closest('div') || el;
+                box.setAttribute('data-house-hidden', '1');
+                box.style.setProperty('display', 'none', 'important');
+              }
+            });
+          }
           if (!hasKnown) {
             const best = vids.sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight))[0];
             best.classList.add('__houseWallFillVideo');
@@ -516,7 +564,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         parkToken &+= 1
         let token = parkToken
         screen.passThrough = true
-        applyWallFill(screen, active: fillVideo)
+        applyWallFill(screen, active: fillVideo, isParked: true)
         if keepAudio {
             // Capture playing videos before transition; retry only if this park token is still active.
             screen.evaluateJavaScript("""
@@ -616,9 +664,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             parked = false
             parkToken &+= 1
             web.passThrough = false
-            applyWallFill(web, active: (data["fillVideo"] as? Bool) ?? false)
+            applyWallFill(web, active: (data["fillVideo"] as? Bool) ?? false, isParked: false)
         } else if action == "open", let fill = data["fillVideo"] as? Bool {
-            applyWallFill(web, active: fill)
+            applyWallFill(web, active: fill, isParked: false)
         }
         if let rect = data["rect"] as? [String: Double] { placeScreen(web, rect: rect) }
         switch action {

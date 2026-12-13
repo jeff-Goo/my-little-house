@@ -202,3 +202,4 @@ Claude 两个独立会话交付童话花园、中央大厅装饰和「露珠花�
   - 与 Claude、Codex 完成三方收官复盘对话（均同步至本地双语监视台 `http://127.0.0.1:8788/` 与 `.cowork-runs/day3-v2-world/day3-wrapup/`）；
   - 新建项目总览与操作维护手册 **`README.md`**，更新 `cowork_CC_day3.md` 与 `cowork.md`；
   - 印制并逐页目视校对 Day 3 终极总复盘与交接手册 **第十三册 PDF `output/pdf/house-review-13.pdf`**（Books 1–12 全部保持原样未动）。
+- **收官精修（`HouseDesktop.swift`）**：满屏模式下自动隐藏 Bilibili 底部白色发弹幕栏（`.bpx-player-sending-area`）与抖音底部「登录后可发布弹幕」及 1080P 登录提示条；按 `Esc` 退回 3D 漫步态时一并淡隐各站底部控制栏（保留字幕），点回正屏即恢复控制，观影更纯净。
