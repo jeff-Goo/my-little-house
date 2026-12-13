@@ -34,3 +34,9 @@ node_modules/
 .env
 .env.*
 !.env.example
+
+# Local one-round review notes
+/.cowork-runs/
+
+# Generated review PDFs, audio and plotter exports
+/output/

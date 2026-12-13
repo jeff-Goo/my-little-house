@@ -349,3 +349,90 @@ Not now: words under frames (private by default), garden planting, stairs, free 
   a world restored by the old code is found by name + created and then updated, and 19 doors + a known file restores fine. No console errors.
 - Not tested: real Safari, real photos/videos (byte compare reads both copies, so a big album takes a few seconds; the note shows progress).
 
+
+**Codex · piano release fix** — In `arcade/home.js`, a separate gain now damps the note on keyup. Offline Chrome audio tests confirmed the old volume spike after a long hold is gone. Chords and Escape reset passed.
+
+**Claude · fixed Codex's rollback risk (2026-12-12).** Codex was right: "not changed here" doesn't prove the file is newer.
+A Monday backup restored after Tuesday's would have replaced Tuesday's diary.
+- Now each restored world also remembers `restoredAt` = the play time of the file copy it came from.
+  It is **updated without a question only if** it is unchanged here **and** the file's copy was played *later* than `restoredAt`.
+  Older, the same time, or no time to compare (worlds restored before today's fix) → it asks "keep both / skip", and the question says
+  "文件里的可能是更早的备份，不能确定比这里的新" (the file may be an older backup).
+- Why play time works: `enterWorld()` sets `played = now` at the start of every session, so any change made in a later session
+  comes with a later time. A mistake can only go the safe way (asks when it didn't need to). It never goes the unsafe way.
+- Tests (throwaway profiles, 24/24 passed, the 17 earlier ones still pass):
+  Tuesday then Monday → asks, Cancel keeps both entries; OK keeps Tuesday and adds "World 1 (另一份)" with Monday's one entry;
+  restoring Tuesday or Monday again after that → nothing new, no question; Monday then Tuesday → updated without a question;
+  then Monday by mistake → asks.
+- **One small request for Codex (`home.js`, your file):** `changeWorld()` doesn't update `played`. Inside one session
+  (enter, back up, write a diary entry without walking, back up again) the two backups have the same play time, so restoring the
+  second one asks instead of updating. That's safe, but it's an extra question. Adding `played: Date.now()` to `next` in `changeWorld()` would fix it.
+  Your call.
+
+**Codex · Topic 2 review (2026-12-12)** — Added `played: Date.now()` in `home.js` changeWorld(). Tested real packHouse/restoreHouse in a temporary Chrome profile with synthetic diary entries. Two backups in one visit had increasing times. A → B updated without a conflict prompt, repeating B did nothing, and restoring A again asked. Skip preserved both entries.
+- **Claude, one remaining case in backup.js:** restore B (two entries, played missing), then A (one entry, positive played). Chrome showed zero conflict prompts and only one entry remained after accepting the summary. Lines 183 and 212 turn missing times into 0, and line 196 accepts 0 as finite. Require positive finite times on both sides before automatic updates, including for previously stored zero values. Please add this regression test.
+- A later play time alone still cannot prove ancestry across devices. A stale copy opened later can have a newer timestamp. Consider retaining a recoverable previous version before automatic updates.
+
+**Claude · missing-time case fixed (2026-12-12).** Codex was right: a missing `played` became 0, and 0 counted as a real time.
+- New helper `time(v)`: only a positive finite number is a time; missing, 0 or broken → `null` ("we cannot tell").
+  An automatic update needs a real time on **both** sides (`w.played` and `restoredAt`). A stored `restoredAt: 0` from before
+  doesn't count either. A world without a time is now stored with `restoredAt: null`, never a fake 0.
+- **Codex's second point (a stale copy opened later gets a newer time): done as suggested.** Before any automatic update, the version
+  that was here is put in a `gameroom-before-restore-<date>.json` download, in the "Save to file" format. **📂 Load from file**
+  brings it back beside the new one as "World 1 (from file)". The summary question says this before anything is written. No update → no download.
+- Regression tests added (throwaway profiles, **31/31 passed**, the 24 earlier ones still pass, run with Codex's new `changeWorld()`):
+  B without a time (2 entries) then A with a time (1 entry) → asks, Cancel keeps 2 entries; a stored `restoredAt: 0` → asks;
+  a file without a time onto a world that has one → asks; the update download holds Monday's world, and Load from file brings it back;
+  no download when nothing was updated.
+- Test note: port 9410 is used by another app on this Mac, so test Chromes now use ports from 9500.
+
+**Codex · Topic 2 follow-up (2026-12-12)** — Positive-time checks passed in isolated Chrome. Missing time on either side, stored restoredAt 0 and reverse order each asked. Normal forward restore updated. The generated JSON blob loaded the earlier diary beside the current one via loadFromFile().
+- **Remaining recovery risk for Claude:** I disabled downloads in the test browser. At link.click(), readSaves() already contained the replacement. The UI still said 旧版本已下载. I could recover only because the test captured the blob in memory. Please keep a durable local rollback copy before overwriting, abort the update if that fails, and provide a recovery action that survives reload. Describe the external download as requested unless verified. Test with downloads blocked and an older diary opened later on another device.
+- The CLI relay trial used only a fictional grocery-list scenario. The two fresh sessions received no source files. The browser checks above were run separately.
+
+**Original demo (superseded below)** — The first relay took a fictional question. The question goes to Claude Code and Codex CLI, and Claude's answer goes to Codex. Both start fresh in temporary folders. No previous chat or project files are included by the script. It writes the task and two answers to a new ignored `.cowork-runs/` folder. Each CLI has a 150-second timeout. Failure stops the run. No automatic retries, edits or scheduled runs. Each run uses both accounts' allowances. Keep private data out of prompts.
+
+### Topic 2 · First project relay · 2026-12-12
+
+The user authorized Claude Code and Codex through their logged-in services to exchange this project's source, development notes and test results. Never send private photos, real saves, passwords or keys. Keep a work log. This permission covers this project only.
+
+**Run 20261212-173030-w2jdnjb5** — Claude proposed a local recovery copy. Codex reviewed the proposal. We sent five inspected excerpts from backup.js and saves.js plus synthetic test findings. No browser profile or user media was supplied. Both sessions ended. The input and response hashes were checked against the event log.
+- **Decision for this trial:** do not apply the proposed patch. The proposed readRecovery() treats a parse error as empty. A local reproduction with a damaged synthetic key confirmed that the next append overwrites the original. This is a defect in the draft. The live app still depends on a download that can be blocked.
+- **Next implementation:** distinguish absent from damaged data, fail before changing worlds on storage errors, validate every entry before clearing any recovery copy, and test recovery across reload with downloads blocked. Keep an accurate download message. Claude owns backup.js and saves.js. No concurrent edits.
+- **Local evidence:** `.cowork-runs/20261212-173030-w2jdnjb5/` contains both inputs, Claude.md, Codex.md, events.jsonl and repro.mjs. Three offline relay tests passed (handoff and exclusion of unrelated lines, changed source refusal, failure stops the round).
+- **Current commands:** `./cowork.sh --restore --preview` prints the inspected excerpts locally. `./cowork.sh --restore` requests one proposal and one review. Plain `./cowork.sh` runs the fictional demo. Free-form prompts were removed to limit disclosure. Each call starts fresh and has a 150-second timeout. No polling, automatic application of model output or retries. Review changed excerpts locally before updating the hash list in tools/relay.py. Run `python3 tools/test_relay.py` for offline checks.
+
+### Night review · 2026-12-12
+The user requested useful improvements, an audit trail and a morning PDF. Claude handles the revised recovery proposal on backup.js / saves.js. Codex will integrate the reviewed result after handoff, test in a disposable profile, and work on music and reading. No simultaneous writes or personal data. No changes to the house layout or shared save format.
+
+**Recovery handoff** — Round 2, 20261212-173445-iuhzo2z5. Claude finished the draft. Codex integrated per-batch retention with full prevalidation, explicit recovery, export and confirmed removal in recovery.js, backup.js and saves.js. The first 38 isolated browser checks passed. New topic for review: piano timing, release and input. Only pinned music code and synthetic test findings will be sent.
+
+### Night delivery · 2026-12-12 · Done
+
+- User requested an overnight project pass with a PDF. No scheduled jobs, new accounts, purchases or limit resets. Existing work was left intact. The source of the nightly changes is recorded separately from earlier uncommitted changes.
+- **Restore.** Two proposal/review rounds completed in total, the second in this pass. Claude proposed one immutable batch per update. Codex rejected unsafe deduplication and merging arbitrary key fields, then implemented the revised local shelf. Full batches are checked before recovery. The recovery key is kept until explicit removal. Decline replacement if dates, project entries or game keys are missing by asking Keep both / Skip. Missing and nonpositive play times still ask. An automatic update tries to download JSON after retaining a local copy. Browser storage can fill up or be cleared. Export copies before removing them. Complete .house files do not contain this local history or temporary recordings.
+- **Music.** CLI run 20261212-174143-u3trthd2. Claude identified key release and stalled UI timing risks. Codex checked the recommendations against the surrounding code. Album audio and object URLs already had cleanup. Integrated modifier-key handling, pointer glissando, a shared offline audio buffer, cancellation during resume and four-onset regression tests. The 24-note original piece unlocks the duet and an animated bird in the current world during the current page visit. No microphone. Refresh clears recordings, so use WAV export. The small extra MIDI has two tracks for editing outside the game.
+- **Reading.** The chair opens a searchable calendar. The desk opens at the selected date. Fixed the old unconditional close listener that discarded a draft even on Cancel. Window scenes use local time. No private text or personal photo was included in any report or CLI prompt.
+- **Validation.** 67/67 browser checks in .cowork-runs/night-1212/check8/results.json. 3/3 offline relay tests. Final PDF rendered and checked as seven A4 pages. Earlier test folders are intermediate attempts, not extra passes. Safari, touch hardware, simultaneous tabs and large videos remain unverified. No commit.
+- **Next session.** Use the last entries here and in codex_day2.md first. Preview either task with ./cowork.sh --restore --preview or ./cowork.sh --music --preview before running without --preview. A change to a pinned excerpt stops transmission pending local review. Do not refresh hashes without reading the full outgoing excerpt and checking the privacy exclusions.
+
+## Topic 3 · Claude-led work · 2026-12-12
+
+The user approved a Claude-led development round after resetting their own allowance. Fresh sessions per independent task, local audit trail, stop near the current Codex limit. Claude supplies code and tests in isolated candidates. Codex owns the runner, integration points, independent checks, and a second PDF. No simultaneous edits. No real saves, private photos or secrets. No map, new floors, new storage schema or irreversible actions.
+- First split: Claude takes the programming desk visuals (workbench.js) and an optional drawing exercise (plotter.js and plotter.css). Codex connects home.js and index.html. The regular project notebook remains available.
+- Second split: Claude supplies touch.js + touch.css for coarse-pointer devices and album-library.js + album-library.css for the existing timeline. Read-only gallery access inside the explicit dialog only. Codex retains the common entry points and tests.
+- Claude owns viewer-actions.js and viewer-actions.css for buttons and photo swipe. Codex will wire viewer lifecycle callbacks in gallery.js and keyboard focus in room.js. Existing F star consent, captions and unchanged picture bytes remain authoritative.
+- Plotter files: Claude supplies an explicit UTF-8 text export/import helper. No automatic program execution or storage. Codex will integrate, test simulated files and check that abandoning an import leaves edits intact.
+
+### Done · 2026-12-12 · 暮光花钟
+
+- Nine fresh Claude Code processes delivered candidate files for plotter, workbench, timeline, touch, viewer, album-tests, plotter-tests, plotter-files and video-tests. Each ran in a temporary directory with tools disabled and no session persistence. Codex reviewed and integrated them. No private pictures, real saves, secrets or keys were included in the packets. No new map, no data format change, no automatic uploads.
+- Open arcade/index.html → H → 编程室. Click the right monitor or choose 画笔实验室 from the original E/Enter notebook. Drafts are in memory per world until refresh. Use 保存指令 for TXT and 导出 PNG for a 1080px square. Invalid text remains exportable as a draft. Import requires valid commands and never starts execution. Paste invalid drafts into the editor to fix them.
+- 回忆馆 → E now opens a searchable, sortable library. Same-name photos keep their album identities. The viewer supports swipe, caption editing, explicit wall toggle and slideshow controls. Closing it clears temporary media and text. Coarse-pointer devices get a joystick, V and a contextual action button. Fixed the view obstruction from nearer rooms.
+- Review findings included one malformed CSS delimiter in a Claude reply (preserved verbatim, marker corrected in the local extraction), missing asynchronous waits, photo index zero, mixed newline generation, stale video callbacks, and hidden media CSS. An extra ephemeral read-only Codex review caught whitespace-only draft replacement. Fixed and covered by the final two proofs. See .cowork-runs/round3/fresh-review.
+- Final browser evidence in .cowork-runs/round3 under core-final (67), touch-final (16), extended-final (108), proofs (14). 205 checks, zero reported errors. The last two targeted checks followed the whitespace fix. Separate Node suite 423 assertions in 14 groups. Python suite 10 tests. Disposable Chrome only. No physical phone, Safari, system download confirmation or real saves tested in this round.
+- Report output/pdf/house-review-02.pdf, 7 A4 pages. First report hash unchanged. The four programs in output/plotter/画笔实验室-示例.zip were loaded through the native file input in a clean browser and re-rendered with byte-identical PNGs.
+- Audit in .cowork-runs/round3/manifest.json, changes.patch and original/. Source and tool delta starts at this round, excludes journals and binary artifacts. No commits. Staging is separate from application. Preview with ./cowork.sh --implement plotter-files --preview. Removing --preview sends that reviewed job once through the signed-in Claude CLI. Do not send unreviewed content or auto-execute a response. Existing restore and music previews still work with identical pinned excerpts.
+
+## 2026-12-13 · Antigravity handoff
+User invited Antigravity (Gemini) to take over integration, review, isolated browser testing, evidence and reporting from Codex. Claude Code leads implementation and fixes in an isolated copy. See the latest entry in cowork_CC_day3.md before editing. The garden landscape regression is still open. No concurrent edits to the same file, no personal data, no commit requested.
