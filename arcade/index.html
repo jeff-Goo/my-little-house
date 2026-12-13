@@ -77,7 +77,69 @@
     #photoButtons { max-width:96vw }
     #caption { white-space:normal }
   }
+  #desk.instrument { margin:auto auto 2vh; padding:14px; width:min(600px,88vw) }
+  #desk.instrument::backdrop { background:#15132733 }
+  .keyboard { position:relative; height:clamp(105px,19vh,154px); background:#302129; border:5px solid #302129; border-radius:9px; touch-action:none; user-select:none }
+  #desk .keyboard button { position:absolute; top:0; width:12.5%; height:100%; margin:0; padding:0 0 7px; border:1px solid #47373a; border-radius:0 0 6px 6px; background:ivory; color:#392e30; font:bold 14px sans-serif; display:flex; flex-direction:column; justify-content:end; align-items:center; box-shadow:inset 0 -5px #0002 }
+  #desk .keyboard .sharp { z-index:1; height:58%; width:8%; color:white; background:#302733 }
+  #desk .keyboard .down, #desk .keyboard .sounding { background:#f6bf55; color:#412617; transform:translateY(4px) }
+  #desk .keyboard small { opacity:.72 }
+  .studioBar { display:flex; flex-wrap:wrap; gap:5px }
+  #desk .studioBar button { margin:0; padding:7px 12px; font-size:14px; border-radius:9px }
+  #desk .studioBar button:first-child { background:#235855; color:white }
+  #desk .studioBar button.recording { background:#a4352e; color:white }
+  #desk button:disabled { opacity:.5; cursor:default }
+  .studioLine { font-size:14px; margin:9px 0 5px; color:#65504a }
+  .scoreStrip { display:flex; align-items:end; gap:2px; height:45px; margin:0 0 8px; background:repeating-linear-gradient(#ebe0ca 0 1px, transparent 1px 11px) }
+  .scoreStrip span { flex:1; text-align:center; font:bold 12px/18px sans-serif; color:#674b41; background:#ecdcc1; border-radius:4px; margin-bottom:calc(var(--pitch)*2px) }
+  .scoreStrip span.passed { background:#b3d8c8 }
+  .scoreStrip span.now, #desk .keyboard button.hint:not(.down) { color:white; background:#23786c }
+  @media(max-width:520px) {
+    #desk .studioBar button { flex:auto; padding:8px 4px; font-size:13px }
+    .scoreStrip span { font-size:10px }
+    .studioLine { font-size:12px }
+  }
+  #menu { overflow:auto; justify-content:safe center; padding:16px; }
+  #menuFiles { flex-wrap:wrap; justify-content:center }
+  #menuNote { max-width:700px; text-align:center; line-height:1.55 }
+  #worlds { flex-shrink:0; }
+  #worlds .recoveryRow { flex-wrap:wrap; }
+  #worlds .recoveryRow div { min-width:155px; overflow-wrap:anywhere }
+  #menu #recoveryButton, #menu .recoveryRow button:first-of-type { background:#abe2d0 }
+  @media(max-width:600px) {
+    #menu { gap:8px; padding:10px }
+    #menuTop, #menuFiles { gap:6px }
+    #menu button { font-size:14px; padding:8px 10px }
+    #worlds > div > div { min-width:0; overflow-wrap:anywhere }
+  }
+  .readingBook { display:grid; grid-template-columns: minmax(210px, 42%) 1fr; gap:20px; font-size:15px; }
+  .readingBook > * { min-width:0 }
+  #desk .readingBook input { width:100%; box-sizing:border-box; border:1px solid #d5bd98; cursor:text }
+  .readingBook small { color:#785644; display:block; line-height:1.6 }
+  .monthBar, .readingNav { display:flex; align-items:center; justify-content:space-between; margin-block:8px; flex-wrap:wrap }
+  .monthGrid { display:grid; grid-template-columns:repeat(7,1fr); gap:3px; margin-bottom:12px; text-align:center }
+  .monthGrid span { color:#927862; line-height:33px; font-variant-numeric:tabular-nums }
+  #desk .readingBook button { margin:0; border-radius:9px; font-size:14px; padding:8px 11px }
+  #desk .monthGrid button { background:#c7e2d4; color:#194c47; padding:0; min-height:33px; font-weight:bold }
+  #desk .monthGrid [aria-current], #desk .monthGrid button:hover, #desk .readingNav button:last-child { background:#225c56; color:white }
+  .readingBook article { padding:18px; border:1px solid #ead9b9; border-radius:5px 16px 16px 5px; background:#fffef8; box-shadow:inset 7px 0 12px #925a2110 }
+  .readingBook h3 { margin:6px 0 14px; font: bold 24px serif; color:#235953 }
+  .journalPage { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; height:clamp(128px,31vh,256px); font:17px/32px serif; background:repeating-linear-gradient(transparent 0 31px,#efe3cc 31px 32px); margin-bottom:16px }
+  @media(max-width:680px) {
+    .readingBook { grid-template-columns:1fr; gap:10px }
+    #desk { padding:16px; max-height:84dvh }
+    .monthGrid span { line-height:26px }
+    .readingBook article { padding:12px }
+    .journalPage { height:128px }
+  }
+  #desk:has(> .hm-root) { max-height:calc(100dvh - 68px); padding:16px; }
 </style>
+<link rel="stylesheet" href="album-library.css">
+<link rel="stylesheet" href="touch.css">
+<link rel="stylesheet" href="viewer-actions.css">
+<link rel="stylesheet" href="plotter.css">
+<link rel="stylesheet" href="plotter-mobile.css">
+<link rel="stylesheet" href="magic.css">
 </head>
 <body>
 <canvas id="room"></canvas>
@@ -121,10 +183,21 @@
 <script src="heic.js"></script>
 <script src="view.js"></script>
 <script src="gallery.js"></script>
+<script src="recovery.js"></script>
 <script src="saves.js"></script>
 <script src="backup.js"></script>
 <script src="house.js"></script>
 <script src="memories.js"></script>
+<script src="windows.js"></script>
+<script src="reading.js"></script>
+<script src="studio.js"></script>
+<script src="workbench.js"></script>
+<script src="album-library.js"></script>
+<script src="touch.js"></script>
+<script src="viewer-actions.js"></script>
+<script src="plotter-files.js"></script>
+<script src="plotter.js"></script>
+<script src="magic.js"></script>
 <script src="home.js"></script>
 </body>
 </html>

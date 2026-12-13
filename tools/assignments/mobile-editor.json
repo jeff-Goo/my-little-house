@@ -1,0 +1,15 @@
+{
+  "outputs": [
+    "arcade/plotter-mobile.css",
+    "tools/mobile-check.mjs"
+  ],
+  "brief": "Own a mobile usability improvement for the Chinese plotter. Diagnose 13px textarea and 34px buttons at 320 width, easy-to-miss small draft warning. Return ONLY the additive scoped CSS patch in arcade/plotter-mobile.css to append after current CSS, plus tools/mobile-check.mjs. At <=640px make all plotter buttons >=44px tall, avoid awkward wrapping and overflow even 320px, font textarea 16px keep line-height 20px, visually group existing small draft warning and file actions, make 保存指令 distinct. Preserve DOM order, stage above code, don't change desktop. DOM .plotter > section.plotter-code contains .plotter-tabs(3 buttons), .plotter-editor > textarea, details, small (刷新会清空草稿，请先保存指令为 TXT。), .plotter-bar.plotter-files (保存指令 and 打开指令 buttons + hidden input + p). section.plotter-stage contains canvas/status, .plotter-bar with 4 buttons and .plotter-bar.plotter-foot with 2. Export async function mobileCheck({run,check,view,shot,wait}) invoked in disposable Chrome with plotter open. await view(w,h); await run(jsString) evaluates browser JS; await check(label,jsString,expected=true) deepStrictEqual; await shot('name'). Test 320x568,390x844 and desktop 1280x850 unchanged. Scroll #desk to bottom, take shot('editor') at 390 before any assertions so baseline can be compared, then test. Verify real geometry/visible warning, no overflow, button size, textarea font, draft intact. Keep code concise <45 lines JS. Export const summary='...' as 100 Chinese character PDF draft, no claims of tests run. Do not use global variable desk except document.querySelector. No imports.",
+  "sources": [
+    [
+      "arcade/plotter.css",
+      1,
+      73,
+      "65d0a0ee8104cceede75dc21f809640b2797ac71eba014f5930c4b0b65a17966"
+    ]
+  ]
+}

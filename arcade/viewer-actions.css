@@ -1,0 +1,129 @@
+/* Viewer layout and action bar. All rules are scoped to #viewer. */
+#viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  box-sizing: border-box;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+  overflow: hidden;
+  background: rgba(10, 10, 12, 0.94);
+  color: #fff;
+  font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+#viewer[hidden] { display: none; }
+
+#viewer #big,
+#viewer #clip {
+  display: block;
+  flex: 0 1 auto;
+  min-height: 0;
+  width: auto;
+  height: auto;
+  max-width: 94%;
+  max-height: 86%;
+  object-fit: contain; /* natural aspect, even when flex shrinks the box */
+  box-sizing: border-box;
+  border: 10px solid #fff;
+  background: #000;
+}
+#viewer #big {
+  touch-action: pan-y; /* horizontal moves reach pointer events */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  cursor: pointer;
+}
+
+#viewer #caption {
+  flex: none;
+  max-width: 94%;
+  overflow-x: auto;
+  white-space: pre;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.75;
+}
+#viewer #words {
+  flex: none;
+  max-width: min(40em, 94%);
+  max-height: 22vh;
+  overflow: auto;
+  font-size: 26px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#viewer #story {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: min(42em, 94%);
+  max-height: 78%;
+  overflow: auto;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+#viewer .viewer-count {
+  display: none;
+  flex: none;
+  max-width: 94%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  opacity: 0.8;
+}
+#viewer .viewer-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 94%;
+}
+#viewer .viewer-actions button {
+  min-width: 44px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#viewer .viewer-actions button:hover { background: rgba(255, 255, 255, 0.22); }
+#viewer .viewer-actions button:focus-visible { outline: 3px solid #ffd54a; outline-offset: 2px; }
+#viewer .viewer-actions button:disabled { opacity: 0.4; cursor: default; }
+#viewer .viewer-actions button[aria-pressed="true"] { background: rgba(255, 213, 74, 0.25); border-color: #ffd54a; }
+#viewer .viewer-actions [hidden],
+#viewer .viewer-count[hidden] { display: none; }
+
+/* Phones: 390x844 portrait and 844x390 landscape */
+@media (max-width: 600px), (max-height: 500px) {
+  #viewer { gap: 8px; padding: 8px 8px max(8px, env(safe-area-inset-bottom)); }
+  #viewer #big, #viewer #clip { border-width: 5px; }
+  #viewer #caption { display: none; }
+  #viewer .viewer-count { display: block; }
+  #viewer #words { font-size: 18px; max-height: 14vh; }
+  #viewer .viewer-actions button { min-height: 36px; padding: 4px 10px; font-size: 14px; }
+}
+
+/* ID rules above must never reveal an inactive media element. */
+#viewer [hidden] { display:none !important }
+#viewer #story { box-sizing:border-box; }
+#viewer #big { touch-action:pan-y pinch-zoom; }
+
+@media(max-width:600px) {
+  #viewer .viewer-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:min(340px,96%); }
+  #viewer .viewer-actions button { min-height:42px; white-space:nowrap; padding:5px 4px }
+  #viewer .viewer-actions:has(.viewer-prev[hidden]) .viewer-close { grid-column:1/-1 }
+}

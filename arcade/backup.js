@@ -58,8 +58,9 @@ async function unpackHouse(file) {
 // 恢复小屋 can be done again and again (Chrome → Safari and back). It only adds:
 // - a world or door that is exactly the same as one here is skipped;
 // - a door that changed asks: keep both, or skip. It never replaces a door;
-// - a world that changed only in the file (not here since the last restore) is updated;
-//   if it changed in both places, it asks: keep both, or skip.
+// - a world is updated without a question only when it is not changed here since the last
+//   restore AND the file's copy was played later. A clock cannot prove ancestry,
+//   so the local copy is retained before replacing content.
 
 // The same text for the same data, whatever order the keys were written in.
 function stable(v) {
@@ -72,7 +73,7 @@ function stable(v) {
 // A short fingerprint of what matters in a world: not its name (a kept copy is renamed),
 // where the kid stands or when it was played.
 function worldPrint(w) {
-  const { id, name, played, room, restored, from, ...rest } = w;
+  const { id, name, played, room, restored, restoredAt, from, ...rest } = w;
   rest.games ||= {};
   const text = stable(rest);
   let h = 0x811c9dc5;                    // FNV-1a hash
@@ -82,6 +83,9 @@ function worldPrint(w) {
 
 // Is this world from the file one we have here? Same id, a copy of it, or (restored before
 // ids were kept) the same name and the same start time.
+// A play time we can trust: a positive number. Missing, 0 or broken means "we cannot tell".
+const time = v => Number.isFinite(v) && v > 0 ? v : null;
+
 const sameWorld = (here, w) => here.id === w.id || here.from === w.id ||
   (here.name === w.name && here.created != null && here.created === w.created);
 
@@ -137,7 +141,11 @@ const escapeRe = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 async function restoreHouse(file) {
   const data = await unpackHouse(file);
-  const here = readSaves();
+  const old=localStorage.getItem(SAVE_KEY);
+  const here=checkedWorlds(old);
+  const guard=()=>{
+    if(localStorage.getItem(SAVE_KEY)!==old) throw Error('存档已在别处更改，请刷新后重试。');
+  };
   const current = world && here.find(w => w.id === world.id);
 
   // Doors first: the worlds need to know where each door ended up.
@@ -171,6 +179,7 @@ async function restoreHouse(file) {
   const worlds = here.map(w => ({ ...w }));
   const usedIds = new Set(worlds.map(w => w.id));
   let added = 0, updated = 0, sameWorlds = 0, skippedWorlds = 0, marked = 0;
+  const before = [];                     // worlds as they were here, before an update
   for (const w of data.worlds) {
     if (w.room?.album) w.room.album = names.get(w.room.album) || w.room.album;
     const print = worldPrint(w);
@@ -178,30 +187,50 @@ async function restoreHouse(file) {
     const same = matches.find(x => worldPrint(x) === print);
     if (same) {                          // nothing new in it; maybe it was played further on there
       sameWorlds++;
-      if (same.restored !== print) { same.restored = print; marked++; }
-      if ((w.played || 0) > (same.played || 0) && same.id !== current?.id) {
+      // Remember which copy it matches and how far that copy was played.
+      const known = [time(w.played), same.restored === print ? time(same.restoredAt) : null].filter(Boolean);
+      const at = known.length ? Math.max(...known) : null;
+      if (same.restored !== print || same.restoredAt !== at) { same.restored = print; same.restoredAt = at; marked++; }
+      if (time(w.played) && time(w.played) > (time(same.played) || 0) && same.id !== current?.id) {
         Object.assign(same, { room: w.room, played: w.played });
         updated++; sameWorlds--;
       }
       continue;
     }
-    // Not changed here since it last came from a file: the file's copy is simply newer.
+    // Require a later timestamp and an unchanged local baseline.
     // If a kept copy of it is here, that copy is the one to bring up to date.
     const untouched = matches.filter(x => x.restored && x.restored === worldPrint(x));
-    const behind = untouched.find(x => x.from === w.id) || (matches.length === 1 ? untouched[0] : null);
+    // Both times must be real (positive) to compare; a stored 0 or a missing time never counts.
+    const newer = x => time(w.played) !== null && time(x.restoredAt) !== null && w.played > x.restoredAt;
+    const candidate = untouched.find(x => x.from === w.id) || (matches.length === 1 ? untouched[0] : null);
+    // Opening a stale device can advance played without adding the missing
+    // diary days or game records. Keep those out of the automatic path.
+    const missing=candidate && ['journal','projects','games'].some(field=>
+      Object.keys(candidate[field]||{}).some(key=>!Object.hasOwn(w[field]||{},key)));
+    const behind = candidate && newer(candidate) && !missing ? candidate : null;
     if (behind) {
-      const { restored, from, ...rest } = w;
-      Object.assign(behind, rest, { id: behind.id, name: behind.name, restored: print },
-        behind.id === current?.id ? { room: behind.room, played: behind.played } : {});
+      // A later time still can't prove the file came from this copy (a stale copy opened later on
+      // another computer gets a new time). Keep the old contents in the local recovery shelf.
+      before.push(JSON.parse(JSON.stringify(behind)));
+      const { restored, restoredAt, from, ...rest } = w;
+      // Use the exact incoming payload so a repeat import remains idempotent.
+      const replacement={...rest,id:behind.id,name:behind.name,restored:print,restoredAt:w.played};
+      if(behind.from) replacement.from=behind.from;
+      if(behind.id===current?.id) {
+        replacement.room=behind.room;
+        replacement.played=Math.max(time(behind.played)||0,w.played);
+      }
+      worlds[worlds.indexOf(behind)]=replacement;
       updated++;
       continue;
     }
-    if (matches.length && !confirm('世界 “' + w.name + '” 在这里和文件里都改过了。\n\n' +
+    const why = missing ? '文件里缺少这里已有的日记、笔记或游戏记录。' : candidate ? '文件里的可能是更早的备份，不能确定比这里的新。' : '在这里和文件里都改过了。';
+    if (matches.length && !confirm('世界 “' + w.name + '”：' + why + '\n\n' +
       '确定 OK = 两个都保留（文件里的另存为 “' + w.name + ' (另一份)”）\n取消 Cancel = 跳过')) {
       skippedWorlds++;
       continue;
     }
-    const copy = { ...w, restored: print };
+    const copy = { ...w, restored: print, restoredAt: time(w.played) };
     if (usedIds.has(copy.id) || matches.length) {
       copy.from = w.id;
       copy.id = newId();
@@ -212,8 +241,10 @@ async function restoreHouse(file) {
     added++;
   }
 
+  guard();
   if (!added && !updated && !newAlbums.length) {
-    if (marked) writeSaves(worlds);      // only remembers they match, changes nothing you see
+    if (marked && !writeSaves(worlds)) return;      // only remembers they match, changes nothing you see
+    if(marked && current) world=worlds.find(x=>x.id===current.id)||world;
     menuNote.textContent = '都已经在这里了，没有新内容 · Everything is already here.' +
       (skippedDoors + skippedWorlds ? '（跳过 ' + (skippedDoors + skippedWorlds) + ' 项）' : '');
     return;
@@ -221,20 +252,51 @@ async function restoreHouse(file) {
   if (!confirm('恢复小屋：\n' +
     '世界：新加 ' + added + ' · 更新 ' + updated + ' · 已有 ' + sameWorlds + (skippedWorlds ? ' · 跳过 ' + skippedWorlds : '') + '\n' +
     '相册：新加 ' + newAlbums.length + ' · 已有 ' + sameDoors + (skippedDoors ? ' · 跳过 ' + skippedDoors : '') + '\n\n' +
-    '不会删除任何东西。也恢复视角和音乐设置，保留较高的游戏纪录。继续？')) return;
-  const old = localStorage.getItem(SAVE_KEY);
-  if (!writeSaves(worlds)) return;
+    '不会删除任何东西。' + (before.length ? '更新前的 ' + before.length + ' 个世界会先保存在本浏览器，可在菜单找回。也会尝试下载 JSON。' : '') +
+    '也恢复视角和音乐设置，保留较高的游戏纪录。继续？')) return;
+  guard();
+  if(before.length) {
+    try { recoveryShelf.keep(before); }
+    catch {
+      menuNote.textContent='无法安全保存旧版本，已停止恢复。请检查浏览器空间。';
+      return;
+    }
+  }
+  if(!writeSaves(worlds)) {
+    const failure=menuNote.textContent;
+    showMenu();
+    menuNote.textContent=failure;
+    return;
+  }
+  const written=JSON.stringify({version:1,worlds});
   try {
     await commitAlbums(albums.concat(newAlbums));
-  } catch (error) {
-    if (old === null) localStorage.removeItem(SAVE_KEY);
-    else localStorage.setItem(SAVE_KEY, old);
-    throw error;
+  } catch {
+    let rolledBack=false;
+    try {
+      if(localStorage.getItem(SAVE_KEY)===written) {
+        if(old===null) localStorage.removeItem(SAVE_KEY);
+        else localStorage.setItem(SAVE_KEY,old);
+        rolledBack=localStorage.getItem(SAVE_KEY)===old;
+      }
+    } catch { /* The separate copy remains available. */ }
+    if(!rolledBack) world=null;
+    showMenu();
+    menuNote.textContent=rolledBack?'相册写入失败，世界已还原。':
+      '相册写入失败，无法确认世界是否还原。请先核对存档。';
+    return;
   }
-  if (current) world = worlds.find(w => w.id === current.id) || world;
-  menu.inert = false;
+  if(current) world=worlds.find(w=>w.id===current.id)||world;
+  menu.inert=false;
   showMenu();
-  menuNote.textContent = '恢复完成 · Restored';
+  menuNote.textContent='恢复完成 · Restored';
+  if(before.length) {
+    menuNote.textContent+='。旧版本保存在本浏览器，点击「找回旧版本」。';
+    try {
+      recoveryShelf.download(JSON.stringify({app:'gameroom',version:1,worlds:before}));
+      menuNote.textContent+=' 已请求下载 JSON，请检查下载目录。';
+    } catch { menuNote.textContent+=' 未能请求下载，可稍后手动导出。'; }
+  }
   try {
     if (firstPerson !== data.firstPerson) toggleView();
     if (musicOn !== data.musicOn) toggleMusic();

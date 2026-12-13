@@ -1,0 +1,15 @@
+{
+  "outputs": [
+    "arcade/plotter-files.js",
+    "tools/draft-check.mjs"
+  ],
+  "sources": [
+    [
+      "arcade/plotter-files.js",
+      1,
+      85,
+      "6439d4bc7307b129ca63b61f941c21efb87f75130668611822bf89fd9454728f"
+    ]
+  ],
+  "brief": "Own a focused improvement: a user can save unfinished instructions but cannot reopen to edit. Based on existing source, deliver full minimally changed plotter-files.js and a concise integration check tools/draft-check.mjs. On compile error or comment-only .txt, preserve existing status fragments 无法打开 or 没有, offer separate visible button 作为草稿打开. Never auto-apply, never auto-run. Keep validation incl blank/controls/size/extension unchanged. Preserve prompt incl whitespace, race guards. Clear stale offers on edits, tab switch (.plotter-tabs button), new selection, close. Protect other drafts. No innerHTML. Existing element helper buttons, .plotter-files flex/grid contains two buttons + input + status. Existing editor input listener revalidates, saves session draft and stops drawing. compile throws on invalid. Plotter dialog id desk. Test export async function draftCheck({run,check,wait,view,shot}) entered fresh with editor mounted. run(jsString) CDP evaluate async JSON; check(label,jsString,expected=true) deepStrictEqual; view(width,height); shot(name) png. Use DataTransfer synthetic .txt and change input event, verify offer, cancellation, acceptance with syntax error (.plotter-status.is-error), no execution, stale protection, comment case, control reject, valid import; use 390x844, scroll #desk bottom before shot('offer') before first assertion to compare baseline and shot('draft') after accepting. No imports. Also export const summary with brief Chinese PDF copy, no unsupported claims. No unrelated changes. Avoid variable collisions with global script names via unique window.__draftCheck. Tests under 65 lines."
+}

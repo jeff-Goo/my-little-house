@@ -67,7 +67,7 @@ async function toggleWall(i) {
   try {
     await commitAlbums(albums.map(a => a === album ? { ...a, wall } : a));
     say(onWall(albums[place], photo) ? `★ “${photo.name}” will hang in 回忆馆.` : `“${photo.name}” taken off the 回忆馆 wall.`, 3000);
-    if (shown >= 0) showLine();
+    if (shown >= 0) { showLine(); viewerActions.refresh(); }
   } catch { alert('The star could not be saved. Nothing changed.'); }
   finally { switching = false; }
 }
@@ -393,8 +393,7 @@ function show(i) {
   shown = (i + list.length) % list.length;
   const item = list[shown];
   stopClip();
-  URL.revokeObjectURL(bigImage.src);
-  bigImage.removeAttribute('src');
+  releasePhoto();
   const url = URL.createObjectURL(item.blob);
   bigImage.hidden = !!item.video;
   clip.hidden = !item.video;
@@ -403,7 +402,7 @@ function show(i) {
   if (item.video) {
     clip.src = url;
     clip.play().catch(() => {             // the play button is there if this fails
-      if (sliding) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
+      if (sliding && clip.getAttribute('src')===url) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
     });
   } else {
     bigImage.src = url;
@@ -412,6 +411,7 @@ function show(i) {
   showLine();
   showWords();
   viewer.hidden = false;
+  viewerActions.refresh();
   clearKeys();
   updateMusic();
 }
@@ -433,7 +433,7 @@ function showWords() {
 }
 
 const nextSlide = () => { if (sliding) show(shown + 1); };
-clip.addEventListener('ended', nextSlide);
+clip.addEventListener('ended', () => { if (!clip.hidden && clip.ended) nextSlide(); });
 
 function startSlides(from) {
   if (!albums[place].photos.length) return;
@@ -446,6 +446,7 @@ function stopSlides() {
   sliding = false;
   clearTimeout(slideTimer);
   clip.loop = true;
+  viewerActions.refresh();
   if (shown >= 0) caption.textContent = caption.textContent.replace(/Slideshow .*$/, 'Slideshow stopped. ← → to browse, Esc to close');
 }
 
@@ -467,6 +468,12 @@ async function writeCaption(i) {
   finally { switching = false; }
 }
 
+function releasePhoto() {
+  const url=bigImage.getAttribute('src');
+  if (url) URL.revokeObjectURL(url);
+  bigImage.removeAttribute('src');
+}
+
 function stopClip() {
   if (!clip.getAttribute('src')) return;
   clip.pause();
@@ -476,6 +483,8 @@ function stopClip() {
 }
 
 function readStory() {
+  stopSlides();
+  releasePhoto();
   shown = 0;
   stopClip();
   clip.hidden = true;
@@ -485,18 +494,34 @@ function readStory() {
   words.hidden = true;
   caption.textContent = 'Esc to close';
   viewer.hidden = false;
+  viewerActions.refresh();
   clearKeys();
 }
 
 function hide() {
   stopSlides();
   stopClip();
+  releasePhoto();
+  words.textContent = caption.textContent = storyText.textContent = '';
+  words.hidden = storyText.hidden = clip.hidden = bigImage.hidden = true;
   shown = -1;
   viewer.hidden = true;
+  viewerActions.refresh();
   updateMusic();
 }
 
 function viewerKey(e) {
+  if(e.code==='Tab') {
+    // Limit Tab to the open viewer. Enter and Space activate the focused button.
+    const controls=[...viewer.querySelectorAll('video:not([hidden]),button:not([hidden]):not(:disabled)')];
+    if(controls.length) {
+      e.preventDefault();
+      const i=controls.indexOf(document.activeElement);
+      controls[i<0?(e.shiftKey?controls.length-1:0):(i+(e.shiftKey?-1:1)+controls.length)%controls.length].focus();
+    }
+    return;
+  }
+  if(e.target?.closest?.('.viewer-actions button') && ['Enter','Space'].includes(e.code)) return;
   e.preventDefault();
   if (sliding) {                         // any key stops the slideshow
     stopSlides();

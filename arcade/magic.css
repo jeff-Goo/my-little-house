@@ -1,0 +1,124 @@
+/* 童话花园 · 露珠花圃 —— 所有规则都限定在 #desk .hm-* 之内 */
+#desk .hm-root { --hm-ink:#3d3035; display:grid; gap:12px; color:var(--hm-ink); font-size:15px; line-height:1.45; text-align:left }
+#desk .hm-root button { margin:3px }
+
+/* 种花区（原有功能） */
+#desk .hm-bed { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:10px 14px; border-radius:16px;
+  background:linear-gradient(120deg,#effbe2,#fff0f4); box-shadow:inset 0 0 0 1px #e2d6c0 }
+#desk .hm-count { margin:0; font-weight:700; color:#46703a }
+#desk .hm-note { font-size:.88em; color:#7a6a62 }
+#desk .hm-bed button.hm-plant { background:#79b356; color:#fff; box-shadow:0 3px 0 #568a3b }
+#desk .hm-bed button.hm-plant:hover, #desk .hm-bed button.hm-plant:focus-visible { background:#8cc766 }
+
+/* 小游戏外框 */
+#desk .hm-game { position:relative; padding:14px; border-radius:20px;
+  background:radial-gradient(120% 90% at 15% 0%,#fffaf0 0 40%,#f4ecff 100%); box-shadow:inset 0 0 0 1px #e6d8f0 }
+#desk .hm-title { margin:0; font-size:1.2em; color:#6a3c78; letter-spacing:.04em }
+#desk .hm-title::after { content:" ✦"; color:#7cc4f2 }
+#desk .hm-rule { margin:4px 0 8px; font-size:.92em }
+#desk .hm-legend { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; margin-bottom:6px; font-size:.82em; color:#6c5a60 }
+#desk .hm-leg { display:inline-flex; align-items:center; gap:3px }
+#desk .hm-cell.hm-mini { display:inline-block; position:relative; flex:none; width:26px; height:26px; border-radius:7px;
+  background:radial-gradient(circle at 50% 75%,#6c4b33,#523827 75%) }
+#desk .hm-levels { display:flex; flex-wrap:wrap; gap:2px }
+#desk .hm-levels button { padding:6px 11px; font-size:.9em; background:#efe4f5 }
+#desk .hm-levels button[aria-pressed="true"] { background:#9b6bb8; color:#fff }
+#desk .hm-info { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:6px 0 2px }
+#desk .hm-meter { flex:1 1 110px; height:10px; border-radius:6px; background:#eadff0; overflow:hidden }
+#desk .hm-fill { display:block; height:100%; width:var(--hm-p,0%); border-radius:6px;
+  background:linear-gradient(90deg,#9ee08a,#ffd36b,#f59ac0); transition:width .35s ease }
+#desk .hm-stat { flex:1 1 180px; margin:0; min-height:1.4em; font-size:.9em }
+
+/* 花圃棋盘 */
+#desk .hm-board { --hm-n:4; display:grid; grid-template-columns:repeat(var(--hm-n),minmax(0,1fr)); gap:6px;
+  box-sizing:border-box; width:min(100%,320px); margin:8px auto; padding:9px; border-radius:18px;
+  background:linear-gradient(#8a6544,#6f4f35); box-shadow:inset 0 2px 0 #a17a55,0 4px 0 #563c28; transition:background .6s }
+#desk .hm-board button.hm-cell { position:relative; display:block; aspect-ratio:1; min-width:0; margin:0; padding:0;
+  border-radius:12px; overflow:hidden; cursor:pointer;
+  background:radial-gradient(circle at 50% 75%,#6c4b33,#523827 75%); box-shadow:inset 0 -3px 0 #3f2a1d }
+#desk .hm-board button.hm-cell:hover { filter:brightness(1.12) }
+#desk .hm-board button.hm-cell:focus-visible { outline:3px solid #ffd36b; outline-offset:1px; z-index:1 }
+#desk .hm-board button.hm-cell[data-s="3"], #desk .hm-cell.hm-mini[data-s="3"] {
+  background:radial-gradient(circle at 50% 40%,#f8ffe8 0 25%,#a6d47f 60%,#7fb35a) }
+
+/* 四个生长阶段：纯 CSS 手绘 */
+#desk .hm-sprite { position:absolute; inset:0; pointer-events:none; transform-origin:50% 85% }
+#desk .hm-sprite::before, #desk .hm-sprite::after { content:""; position:absolute; display:block }
+#desk .hm-cell[data-s="0"] .hm-sprite::before { left:28%; right:28%; bottom:14%; height:12%; border-radius:50%; background:#3e2a1d }
+#desk .hm-cell[data-s="0"] .hm-sprite::after { left:40%; width:20%; bottom:21%; height:17%; border-radius:50% 50% 45% 45%;
+  background:radial-gradient(circle at 35% 30%,#f3d29a,#b98448) }
+#desk .hm-cell[data-s="1"] .hm-sprite::before { left:47%; width:6%; bottom:16%; height:34%; border-radius:3px; background:#5fae4a }
+#desk .hm-cell[data-s="1"] .hm-sprite::after { left:22%; right:22%; top:28%; height:28%;
+  background:radial-gradient(34% 40% at 28% 62%,#86d264 0 90%,transparent 100%),
+             radial-gradient(34% 40% at 72% 40%,#73c454 0 90%,transparent 100%) }
+#desk .hm-cell[data-s="2"] .hm-sprite::before { left:47%; width:6%; bottom:14%; height:44%; border-radius:3px; background:#4f9e41 }
+#desk .hm-cell[data-s="2"] .hm-sprite::after { left:35%; width:30%; top:15%; height:37%;
+  border-radius:50% 50% 46% 46% / 60% 60% 40% 40%;
+  background:radial-gradient(22% 18% at 38% 30%,#ffffffaa 0 80%,transparent 100%),
+             linear-gradient(transparent 72%,#4f9e41 72%),var(--c,#f28cb1) }
+#desk .hm-cell[data-s="3"] .hm-sprite::before { left:47%; width:6%; bottom:6%; height:40%; border-radius:3px; background:#4f9e41 }
+#desk .hm-cell[data-s="3"] .hm-sprite::after { left:12%; width:76%; top:5%; height:76%;
+  background:radial-gradient(14% 14% at 50% 50%,#ffe27a 0 72%,#f2a93b 78% 92%,transparent 100%),
+    radial-gradient(18% 18% at 50% 21%,var(--c,#f28cb1) 0 90%,transparent 100%),
+    radial-gradient(18% 18% at 75% 35.5%,var(--c,#f28cb1) 0 90%,transparent 100%),
+    radial-gradient(18% 18% at 75% 64.5%,var(--c,#f28cb1) 0 90%,transparent 100%),
+    radial-gradient(18% 18% at 50% 79%,var(--c,#f28cb1) 0 90%,transparent 100%),
+    radial-gradient(18% 18% at 25% 64.5%,var(--c,#f28cb1) 0 90%,transparent 100%),
+    radial-gradient(18% 18% at 25% 35.5%,var(--c,#f28cb1) 0 90%,transparent 100%) }
+
+/* 反馈动画 */
+#desk .hm-cell.hm-grow .hm-sprite { animation:hm-pop .45s cubic-bezier(.3,1.6,.5,1) }
+@keyframes hm-pop { 0% { transform:scale(.5) } 100% { transform:scale(1) } }
+#desk .hm-board button.hm-cell.hm-hint { box-shadow:0 0 0 3px #bfe9ff,0 0 16px 5px #8fd3ffcc; animation:hm-glow 1.1s ease-in-out infinite alternate }
+@keyframes hm-glow { to { box-shadow:0 0 0 3px #eef9ff,0 0 24px 8px #8fd3ff } }
+#desk .hm-board.hm-won { background:linear-gradient(#9cc97a,#6f9e55); box-shadow:inset 0 2px 0 #b9e09a,0 4px 0 #4f7a3c,0 0 26px #ffe7a0 }
+#desk .hm-board.hm-won .hm-sprite { animation:hm-sway 1.8s ease-in-out infinite alternate; animation-delay:calc(var(--hm-i,0) * -90ms) }
+@keyframes hm-sway { from { transform:rotate(-6deg) } to { transform:rotate(6deg) } }
+
+#desk .hm-tools { display:flex; flex-wrap:wrap; justify-content:center; gap:2px }
+#desk .hm-tools button { padding:7px 12px; font-size:.92em }
+#desk .hm-tools button:disabled { opacity:.45; cursor:default }
+
+/* 棋盘下方的返回按钮（普通文档流，不悬浮遮挡） */
+#desk .hm-foot { display:flex; justify-content:center; margin-top:10px; padding-top:8px; border-top:1px dashed #e0cfe6 }
+#desk .hm-foot button.hm-back { background:#dff0d4; color:#3f6b32; padding:8px 18px }
+#desk .hm-foot button.hm-back:hover, #desk .hm-foot button.hm-back:focus-visible { background:#c8e6b4 }
+
+/* 胜利面板 */
+#desk .hm-win { margin-top:8px; padding:12px; border-radius:16px; text-align:center;
+  background:linear-gradient(#fff6d6,#ffe4f0); box-shadow:inset 0 0 0 1px #f3d6a8; animation:hm-rise .5s ease-out }
+#desk .hm-win[hidden] { display:none }
+#desk .hm-win h4 { margin:0 0 4px; font-size:1.1em; color:#9b4f7a }
+#desk .hm-win p { margin:4px 0 }
+#desk .hm-win .hm-stars { font-size:1.5em; letter-spacing:.2em; color:#f08bb4 }
+#desk .hm-win button { background:#ffd36b }
+@keyframes hm-rise { from { opacity:0; transform:translateY(8px) } to { opacity:1; transform:none } }
+
+/* 窄屏（320 宽） */
+@media (max-width:420px) {
+  #desk .hm-root { gap:8px; font-size:14px }
+  #desk .hm-game, #desk .hm-bed { padding:9px }
+  #desk .hm-board { gap:4px; padding:6px; border-radius:14px }
+  #desk .hm-board button.hm-cell { border-radius:9px }
+  #desk .hm-legend { font-size:.76em; gap:2px 5px }
+  #desk .hm-cell.hm-mini { width:20px; height:20px }
+  #desk .hm-root button { padding:7px 10px }
+}
+/* 低高度（横屏手机） */
+@media (max-height:520px) {
+  #desk .hm-root { gap:8px; font-size:14px }
+  #desk .hm-board { width:min(100%,58vh) }
+  #desk .hm-rule { margin:2px 0 4px }
+}
+/* 横屏两栏：右列给明确宽度（不用 auto，避免与棋盘百分比宽互相依赖导致 5×5 格子宽 0），左列 minmax(0,1fr) 可收缩 */
+@media (max-height:520px) and (min-width:560px) {
+  #desk .hm-game { --hm-bw:min(58vh,300px,56%); display:grid; grid-template-columns:minmax(0,1fr) var(--hm-bw);
+    column-gap:12px; align-items:start; box-sizing:border-box; max-width:100% }
+  #desk .hm-game > * { grid-column:1; min-width:0; overflow-wrap:anywhere }
+  #desk .hm-game > .hm-board { grid-column:2; grid-row:1 / span 7; width:100%; max-width:none;
+    margin:0; gap:4px; padding:6px; border-radius:14px }
+  #desk .hm-game > .hm-board button.hm-cell { border-radius:9px }
+}
+@media (prefers-reduced-motion:reduce) {
+  #desk .hm-root *, #desk .hm-root *::before, #desk .hm-root *::after { animation:none !important; transition:none !important }
+}

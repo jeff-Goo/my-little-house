@@ -7,18 +7,15 @@ const colors = ['#a44b32','#327275','#91633f','#704e71','#3a587c','#b36a31','#56
 const panels = rooms.map((name,i) => paint(384,128,(c,w,h) =>
   label(c,w,h,[[name,65,68]],colors[i])));
 function drawScene(scene) {
-  const garden = scene === '花园';
-  const night = new Date().getHours() < 7 || new Date().getHours() >= 18;
-  for(let i=-6;i<6;i++) box(i*2+1,-.1,0,2,.2,12,garden ?
-    (i%2 ? '#74974e':'#799f53') : (i%2 ? '#ba8557':'#ca9766'));
-  box(0,2.7,-5.3,24,5.4,.4,garden ? (night?'#263055':'#96dafa') : '#f1dab0');
-  if (!garden) {
-    box(0,.01,1,7,.02,5,'#fed597');
-    box(0,.025,1,6.6,.02,4.6,world?.rug || '#974433');
-    if(firstPerson) ceiling(-12,12,-6,6,'#fcdfb6');
-  }
+  const hour=new Date().getHours();
+  if(scene==='花园') return houseMagic.garden(hour);
+  for(let i=-6;i<6;i++) box(i*2+1,-.1,0,2,.2,12,i%2 ? '#ba8557':'#ca9766');
+  box(0,2.7,-5.3,24,5.4,.4,'#f1dab0');
+  box(0,.01,1,7,.02,5,'#fed597');
+  box(0,.025,1,6.6,.02,4.6,world?.rug || '#974433');
+  if(firstPerson) ceiling(-12,12,-6,6,'#fcdfb6');
   if(scene==='回忆馆') return memoryWall.drawWall();
-  if (!garden) {
+  {
     // Wall lamps and long, low bookcases leave the walking area clear.
     for(const x of [-10.8,10.8]) {
       box(x,3,-4.65,.16,1.1,.24,'#93572f');
@@ -36,44 +33,61 @@ function drawScene(scene) {
   }
   const i = rooms.indexOf(scene);
   sign(panels[i],0,3.6,-5,4,1.33);
-  for(const x of [-7,7]) {
-    if(garden) {
-      box(x,1.5,-4.8,.55,3,.5,'#815434');
-      box(x,3.5,-4.8,3,2.4,1.1,'#426b41');
-      box(x+.6,4.6,-4.8,1.6,1.1,1,'#639849');
-    } else {
-      box(x,2.7,-4.94,4,3,.15,night?'#283760':'#93ceeb',.8);
-      box(x+.92,3.48,-4.8,.55,.55,.1,'#fff5b3',1);
-      box(x,2.7,-4.7,.14,3,.2,'#87512e');
-      box(x,2.7,-4.7,4,.14,.2,'#87512e');
-    }
-  }
-  box(.15,.024,-2.68,3.85,.02,1.7,garden?'#557839':'#916644');
+  for(const x of [-7,7]) windowView(x,hour);
+  if(scene==='音乐室'||scene==='日记室') visitor(scene);
+  if(scene==='音乐室') return upright();
+  if(scene==='日记室') readingCorner();
+  if(scene==='编程室') return codingBench.draw();
+  box(.15,.024,-2.68,3.85,.02,1.7,'#916644');
   box(0,1,-2.8,3.5,.18,1.4,'#613c31');
   for(const x of [-1.4,1.4]) box(x,.5,-2.8,.22,1,1,'#774636');
-  if(scene==='音乐室') {
-    for(let k=0;k<8;k++) box((k-3.5)*.4,1.2,-2.8,.37,.22,1,'#fffbe9');
-    for(const k of [1,2,4,5,6]) box((k-4)*.4,1.38,-3,.16,.17,.6,'#251d29');
-  } else if(garden) {
-    for(let k=0;k<Math.min(24,world?.flowers||0);k++) {
-      const x=(k%8-3.5)*.4, z=-3.3+Math.floor(k/8)*.45;
-      box(x,1.32,z,.05,.5,.05,'#255535');
-      box(x,1.6+.06*Math.sin(clock+k),z,.25,.25,.25,colors[k%7]);
-    }
-  } else {
-    box(0,1.75,-3,2,1.3,.15,'#352e36');
-    box(0,1.75,-2.9,1.85,1.12,.06,colors[i],.8);
-    box(0,1.15,-2.42,1.4,.08,.42,'#fff3da');
+  box(0,1.75,-3,2,1.3,.15,'#352e36');
+  box(0,1.75,-2.9,1.85,1.12,.06,colors[i],.8);
+  box(0,1.15,-2.42,1.4,.08,.42,'#fff3da');
+}
+const chairX=-6.5, chairZ=-2.65;
+const inReadingCorner=(x,z)=>x>chairX-2.25 && x<chairX+1.55 && z<chairZ+1.35;
+const byChair=()=>scene==='日记室' && Math.hypot(kid.x-chairX,kid.z-chairZ)<2.7;
+function readingCorner() {
+  const x=chairX,z=chairZ;
+  box(x-.55,.014,z,3.8,.025,2.55,'#895638');
+  box(x-.55,.03,z,3.56,.015,2.33,'#daa365');
+  box(x,.05,z,2.27,.02,1.66,'#855137');
+  for(const side of [-1,1]) {
+    box(x+side*.76,.22,z,.16,.4,1.2,'#59352c');
+    box(x+side*.89,.72,z,.36,.78,1.55,'#225457');
+    box(x+side*.89,1.12,z,.37,.09,1.56,'#48817b');
   }
+  box(x,.49,z,1.54,.4,1.55,'#34726f');
+  box(x,1.19,z-.58,1.72,1.48,.45,'#296361');
+  box(x,1.25,z-.34,1.45,1.16,.22,'#458682');
+  box(x+.29,1.02,z-.1,.69,.66,.29,'#eda14d');
+  // Open book with a ribbon, no journal text on display.
+  for(const side of [-1,1]) {
+    box(x+side*.2,.71,z+.39,.41,.06,.5,'#803630');
+    box(x+side*.2,.76,z+.39,.37,.05,.46,'#fff2cb');
+  }
+  box(x,.8,z+.47,.04,.02,.48,'#bd4637');
+  const lamp=x-1.6;
+  box(lamp,.11,z,.58,.14,.58,'#573433');
+  box(lamp,1.3,z,.085,2.5,.085,'#a86d31');
+  box(lamp,2.32,z,.9,.16,.9,'#ffcb71',1);
+  box(lamp,2.66,z,.76,.55,.76,'#ffe7a6',1);
 }
 function scenePrompt() {
   buttons.hidden = true;
   near = focus = null;
   if(scene==='回忆馆') { prompt_.textContent=memoryWall.hint(); return; }
+  if(scene==='花园') { prompt_.textContent='花园 · E / Enter 种花或玩露珠花圃 · Esc 回大厅'; return; }
+  if(byChair()) { prompt_.textContent='窗边阅读 · E / Enter 读日记'; return; }
+  if(scene==='日记室') { prompt_.textContent='日记室 · 点击窗边座椅读日记 · Enter 写日记'; return; }
+  if(scene==='编程室') { prompt_.textContent='编程室 · E / Enter 写笔记 · 点击右屏画图'; return; }
+  if(scene==='音乐室') { prompt_.textContent='音乐室 · E / Enter 弹琴 · Esc 回大厅'; return; }
   prompt_.textContent = scene==='大厅' ? '中央大厅 · 走近门按 E 或点击门 · H 地图' :
     scene+' · Enter 使用桌面   /   Esc 回大厅';
 }
 function useScene() {
+  if(byChair()) return readDiary();
   if(scene==='大厅') houseMap();
   else workstation();
 }
@@ -94,7 +108,10 @@ async function travel(name, index=-1, photo=-1) {
 function sheet(title) {
   clearKeys();
   desk.replaceChildren();
-  const exit = element('button','关闭 ×',desk,()=>desk.close());
+  // A notebook replaces this handler with a discard check. Do not leave a
+  // second listener that closes the dialog before that check runs.
+  const exit = element('button','关闭 ×',desk);
+  exit.onclick=()=>desk.close();
   exit.style.float='right';
   element('h2',title,desk);
   if(!desk.open) desk.showModal();
@@ -122,7 +139,7 @@ lobbyButton.onclick = () => {
 };
 
 function changeWorld(changes) {
-  const next = {...world,...changes};
+  const next = {...world,...changes,played:Date.now()};
   const saved=readSaves();
   if(!saved.some(w=>w.id===world.id) || !writeSaves(saved.map(w=>w.id===world.id?next:w))) {
     alert('保存失败，请检查浏览器空间。');
@@ -144,13 +161,15 @@ function decorate() {
   }
 }
 const localDate = date => new Date(+date-date.getTimezoneOffset()*60000).toISOString().slice(0,10);
-function notebook() {
+function notebook(initialDay) {
   const key=scene==='日记室'?'journal':'projects';
   const entries=world[key]||{};
   const date=element('input','',desk);
   date.type='date';
-  date.value=localDate(new Date());
+  date.setAttribute('aria-label','记录日期');
+  date.value=initialDay||localDate(new Date());
   const note=element('textarea','',desk);
+  note.setAttribute('aria-label',key==='journal'?'日记正文':'编程笔记');
   note.placeholder=key==='journal'?'今天发生了什么？':'项目名称、代码位置、遇到的问题和解决方法…';
   let current=date.value;
   const dirty=()=>note.value!==(entries[current]||'');
@@ -158,30 +177,152 @@ function notebook() {
   const select=value=>{
     if(value && discard()) { current=value; note.value=entries[value]||''; }
     date.value=current;
+    update();
   };
   note.value=entries[current]||'';
   date.onchange=()=>select(date.value);
   desk.oncancel=e=>{ if(!discard()) e.preventDefault(); };
   desk.firstChild.onclick=()=>{ if(discard()) desk.close(); };
-  action('保存',()=>{
+  if(key==='projects') {
+    const draw=action('画笔实验室',()=>{
+      if(!discard()) return;
+      desk.oncancel=null;
+      plotter.open();
+    });
+    draw.className='openPlotter';
+    desk.insertBefore(draw,date);
+  }
+  const save=action('保存',()=>{
     if(changeWorld({[key]:{...entries,[current]:note.value}})) desk.close();
   });
+  const state=element('small','',desk);
+  const update=()=>{state.textContent=Array.from(note.value).length+' 字 · '+(dirty()?'未保存':'与存档一致');};
+  note.oninput=update;
+  note.onkeydown=e=>{
+    if((e.metaKey||e.ctrlKey)&&e.code==='KeyS'&&!e.isComposing) {
+      e.preventDefault();
+      save.click();
+    }
+  };
+  update();
+  element('hr','',desk);
   for(const day of Object.keys(entries).sort().reverse()) action(day,()=>select(day));
+}
+const pianoLetters='AWSEDFTGYHUJK';
+const whiteNotes=[0,2,4,5,7,9,11,12];
+const heldNotes=new Map();
+function upright() {
+  const wood='#39232a', gold='#dba955';
+  box(0,.015,-3.35,4,.02,2.95,'#895737');
+  box(0,1.31,-4,3.8,2.62,1,wood);
+  box(0,2.64,-4,3.96,.1,1.12,'#603834');
+  box(0,2.53,-3.48,3.8,.035,.05,gold);
+  box(0,1.14,-3.13,3.8,.16,.84,wood);
+  box(0,1.07,-2.7,3.78,.035,.04,gold);
+  for(const side of [-1,1]) {
+    box(side*1.79,.72,-2.9,.2,1.44,.42,wood);
+    box(side*1.79,.09,-2.9,.25,.12,.46,gold);
+    box(side*.73,.3,-2.19,.12,.6,.44,wood);
+    // Open score on the music stand.
+    box(side*.34,1.94,-3.41,.66,.77,.07,'#fff0c8');
+    for(let i=0;i<5;i++) box(side*.34,1.84+i*.055,-3.365,.54,.016,.02,wood);
+    for(let i=0;i<3;i++) box(side*(.17+i*.16),1.85+((i+side+1)%3)*.07,-3.34,.064,.06,.03,wood);
+  }
+  box(0,1.53,-3.4,1.56,.065,.24,gold);
+  for(const x of [-.22,0,.22]) box(x,.14,-3.29,.12,.07,.45,gold);
+  box(0,.58,-2.19,1.8,.21,.6,'#7a3535');
+  box(0,.45,-2.19,1.78,.055,.58,wood);
+  let white=0;
+  for(let n=0;n<13;n++) {
+    const down=heldNotes.has(n)||pianoStudio.lit.has(n);
+    if(whiteNotes.includes(n))
+      box((white++-3.5)*.416,down?1.22:1.28,-3.11,.397,.12,.8,down?gold:'#fff9e6');
+    else box((white-4)*.416,down?1.34:1.4,-3.25,.21,.14,.48,down?gold:'#171421');
+  }
 }
 let synth;
 function piano() {
-  element('p','点击琴键演奏，或播放相册里的音乐。',desk);
-  ['Do','Re','Mi','Fa','Sol','La','Si','Do ↑'].forEach((label,i)=>action(label,()=>{
+  desk.classList.add('instrument');
+  const board=element('div','',desk);
+  board.className='keyboard';
+  const buttons=[];
+  const sources=new Map();
+  function press(id,n) {
+    if(sources.has(id)) return;
+    sources.set(id,n);
+    if(heldNotes.has(n)) return;
+    buttons[n].classList.add('down');
     synth ||= new AudioContext();
     synth.resume();
-    const o=synth.createOscillator(), gain=synth.createGain(), t=synth.currentTime;
-    o.frequency.value=261.63*2**([0,2,4,5,7,9,11,12][i]/12);
-    gain.gain.setValueAtTime(0,t);
-    gain.gain.linearRampToValueAtTime(.24,t+.012);
-    gain.gain.exponentialRampToValueAtTime(.0001,t+1.4);
-    o.connect(gain).connect(synth.destination);
-    o.start(); o.stop(t+1.5);
-  }));
+    heldNotes.set(n,pianoStudio.strike(synth,n));
+    studio.down(n);
+  }
+  function release(id) {
+    const n=sources.get(id);
+    if(!sources.delete(id) || [...sources.values()].includes(n)) return;
+    buttons[n].classList.remove('down');
+    const damper=heldNotes.get(n);
+    heldNotes.delete(n);
+    studio.up(n);
+    if(damper) damper.gain.setTargetAtTime(0,synth.currentTime,.055);
+  }
+  let white=0;
+  [...pianoLetters].forEach((letter,n)=>{
+    const natural=whiteNotes.includes(n);
+    const label=natural?['Do','Re','Mi','Fa','Sol','La','Si','Do↑'][white]:'♯';
+    const b=element('button',label,board);
+    buttons.push(b);
+    b.dataset.pitch=n;
+    b.setAttribute('aria-label',['Do','Do 升','Re','Re 升','Mi','Fa','Fa 升','Sol','Sol 升','La','La 升','Si','高音 Do'][n]+' · '+letter);
+    b.style.left=(natural?white++:white-.32)*12.5+'%';
+    if(!natural) b.className='sharp';
+    element('small',letter,b);
+    b.onpointerdown=e=>{
+      if(e.button!==0) return;
+      b.setPointerCapture(e.pointerId);
+      press(e.pointerId,n);
+    };
+    b.onpointermove=e=>{
+      if(!b.hasPointerCapture(e.pointerId)) return;
+      const key=document.elementFromPoint(e.clientX,e.clientY)?.closest('button');
+      const pitch=key && board.contains(key)?Number(key.dataset.pitch):undefined;
+      if(pitch===sources.get(e.pointerId)) return;
+      release(e.pointerId);
+      if(pitch!==undefined) press(e.pointerId,pitch);
+    };
+    b.onlostpointercapture=b.onpointercancel=b.onpointerup=e=>release(e.pointerId);
+    b.onclick=e=>{
+      if(e.detail) return;
+      const id=Symbol();
+      press(id,n);
+      setTimeout(()=>release(id),220);
+    };
+  });
+  const studio=pianoStudio.mount(board,buttons);
+  const events=new AbortController();
+  const listen=(name,fn)=>window.addEventListener(name,fn,{signal:events.signal});
+  // A modifier shortcut can consume the letter's keyup. Release keyboard
+  // sources only. A pointer may still be holding the same note.
+  const releaseKeyboard=()=>[...sources.keys()].filter(k=>typeof k==='string').forEach(release);
+  listen('keydown',e=>{
+    if(e.key==='Meta'||e.key==='Control'||e.key==='Alt') return releaseKeyboard();
+    if(!desk.open || e.ctrlKey || e.metaKey || e.altKey || !e.code.startsWith('Key')) return;
+    const n=pianoLetters.indexOf(e.code.slice(3));
+    if(n>=0 && !e.repeat) {
+      release(e.code);
+      press(e.code,n);
+    }
+  });
+  listen('keyup',e=>e.key==='Meta'?releaseKeyboard():release(e.code));
+  const reset=()=>{ studio.stop(); [...sources.keys()].forEach(release); };
+  listen('blur',reset);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden) reset();},{signal:events.signal});
+  desk.addEventListener('close',()=>{
+    events.abort();
+    reset();
+    desk.classList.remove('instrument');
+  },{once:true});
+  if(!albums.some(a=>a.music)) return;
   const audio=element('audio','',desk);
   audio.controls=true;
   audio.style.display='block';
@@ -202,35 +343,12 @@ desk.onclose=()=>{
   urls=[];
   desk.oncancel=null;
 };
-function timeline(today=false,offset=0) {
-  urls.forEach(url=>URL.revokeObjectURL(url));
-  urls=[];
-  sheet(today?'那年今日':'回忆时间轴');
-  memoryWall.controls();
-  action(today?'全部':'那年今日',()=>timeline(!today));
-  const now=localDate(new Date());
-  const list=albums.flatMap((a,index)=>a.photos.map((p,i)=>({p,index,i,date:localDate(new Date(p.taken||0))})))
-    .filter(r=>!today || (r.date<now && r.date.slice(5)===now.slice(5)))
-    .sort((a,b)=>b.p.taken-a.p.taken);
-  if(offset) action('上一页',()=>timeline(today,offset-12));
-  if(offset+12<list.length) action('下一页',()=>timeline(today,offset+12));
-  element('p',list.length+' 项 · 缺少拍摄时间时可能使用文件日期',desk);
-  for(const {p,index,i,date} of list.slice(offset,offset+12)) {
-    const b=action(date,()=>travel('照片厅',index,i));
-    b.title=albums[index].name+' · '+p.name;
-    element('img','',b).src=localURL(p.thumb);
-  }
-}
 function workstation() {
+  if(scene==='回忆馆') return timeline();
   sheet(scene);
-  if(scene==='回忆馆') timeline();
-  else if(scene==='音乐室') piano();
-  else if(scene==='花园') {
-    element('p','花台 · '+(world?.flowers||0)+' / 24',desk);
-    if(!(world.flowers>=24)) action('种一朵花',()=>{
-      if(changeWorld({flowers:(world?.flowers||0)+1})) desk.close();
-    });
-  } else notebook();
+  if(scene==='音乐室') piano();
+  else if(scene==='花园') houseMagic.open();
+  else notebook();
 }
 
 // Intersect the pointer ray with a floor or wall using the active camera.
@@ -262,6 +380,10 @@ canvas.onpointerup=e=>{
   if(!start || Math.hypot(start.x-e.clientX,start.y-e.clientY)>6 ||
     menuOpen || switching || shown>=0 || !projection) return;
   if(!inRoom() && clickDoor(e)) return;
+  if(scene==='编程室') {
+    const screen=hitPlane(e,'z',-3.198);
+    if(screen && Math.abs(screen.y-1.58)<.48 && Math.abs(screen.x-.78)<.73) return plotter.open();
+  }
   if(scene==='回忆馆' && memoryWall.click(hitPlane(e,'z',-4.65))) return;
   const wall=hitPlane(e,'z',GZ+.2);
   if(wall && wall.y>0 && wall.y<4.2) {
@@ -271,7 +393,11 @@ canvas.onpointerup=e=>{
     }
   }
   if(scene && scene!=='大厅') {
-    const table=hitPlane(e,'z',-2.6);
+    if(scene==='日记室') {
+      const seat=hitPlane(e,'z',chairZ);
+      if(seat && Math.abs(seat.x-chairX)<1.12 && seat.y>0 && seat.y<2) return readDiary();
+    }
+    const table=hitPlane(e,'z',scene==='音乐室'?-3.3:-2.6);
     if(table && Math.abs(table.x)<2 && table.y>0 && table.y<2.6) return workstation();
   }
   const floor=hitPlane(e,'y',0);

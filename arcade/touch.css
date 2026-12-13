@@ -1,0 +1,93 @@
+/* 触控操作层：仅在 body.touchActive 时显示；隐藏时 display:none，不遮挡任何内容 */
+#touchPad{
+  position:fixed;inset:0;z-index:30;pointer-events:none;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+}
+#touchPad[hidden]{display:none!important}
+#touchPad>*{
+  position:absolute;pointer-events:auto;touch-action:none;
+  -webkit-tap-highlight-color:transparent;box-sizing:border-box;margin:0;padding:0;
+}
+
+/* 摇杆：位于存档按钮(#savesButton bottom24 高38)上方 */
+#touchPad #touchStick{
+  left:calc(16px + env(safe-area-inset-left,0px));
+  bottom:calc(76px + env(safe-area-inset-bottom,0px));
+  width:108px;height:108px;border-radius:50%;
+  background:rgba(18,110,106,.16);
+  border:1px solid rgba(120,220,208,.38);
+  box-shadow:inset 0 0 18px rgba(0,0,0,.18);
+}
+#touchPad #touchStick.active{
+  background:rgba(18,124,118,.26);border-color:rgba(150,236,224,.62);
+}
+#touchPad #touchKnob{
+  position:absolute;left:50%;top:50%;
+  width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;
+  background:rgba(54,172,162,.55);border:1px solid rgba(200,250,244,.6);
+  box-shadow:0 2px 8px rgba(0,0,0,.25);
+  pointer-events:none;transition:transform .12s ease-out;
+}
+#touchPad #touchStick.active #touchKnob{transition:none}
+
+/* 情境按钮：位于大厅按钮(#lobbyButton bottom72 高40)上方 */
+#touchPad #touchAction,#touchPad #touchView{
+  border-radius:50%;cursor:pointer;touch-action:manipulation;
+  color:#e8fffb;font-family:system-ui,-apple-system,"PingFang SC","Noto Sans SC",sans-serif;
+  background:rgba(18,110,106,.42);border:1px solid rgba(150,236,224,.55);
+  box-shadow:0 2px 10px rgba(0,0,0,.22);
+}
+#touchPad #touchAction{
+  right:calc(14px + env(safe-area-inset-right,0px));
+  bottom:calc(124px + env(safe-area-inset-bottom,0px));
+  width:64px;height:64px;font-size:15px;font-weight:600;line-height:1;
+}
+#touchPad #touchView{
+  right:calc(88px + env(safe-area-inset-right,0px));
+  bottom:calc(136px + env(safe-area-inset-bottom,0px));
+  width:40px;height:40px;font-size:14px;font-weight:700;line-height:1;
+  background:rgba(18,110,106,.30);
+}
+#touchPad #touchAction:active,#touchPad #touchView:active{background:rgba(30,150,142,.65)}
+#touchPad #touchAction:focus-visible,#touchPad #touchView:focus-visible{
+  outline:2px solid rgba(200,250,244,.9);outline-offset:2px;
+}
+
+/* 竖屏：提示文字抬到摇杆与按钮之上 */
+@media (orientation:portrait),(max-width:560px){
+  body.touchActive #prompt{bottom:calc(200px + env(safe-area-inset-bottom,0px))}
+}
+
+/* 横屏矮屏（如 844x390）：缩小控件，提示留在中间并限制宽度 */
+@media (orientation:landscape) and (max-height:480px){
+  #touchPad #touchStick{
+    left:calc(20px + env(safe-area-inset-left,0px));
+    bottom:calc(70px + env(safe-area-inset-bottom,0px));
+    width:96px;height:96px;
+  }
+  #touchPad #touchKnob{width:42px;height:42px;margin:-21px 0 0 -21px}
+  #touchPad #touchAction{
+    right:calc(16px + env(safe-area-inset-right,0px));
+    bottom:calc(120px + env(safe-area-inset-bottom,0px));
+    width:58px;height:58px;font-size:14px;
+  }
+  #touchPad #touchView{
+    right:calc(84px + env(safe-area-inset-right,0px));
+    bottom:calc(129px + env(safe-area-inset-bottom,0px));
+    width:38px;height:38px;
+  }
+  body.touchActive #prompt{
+    max-width:calc(100vw - 300px - 2 * max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px)));
+  }
+}
+
+@media (prefers-reduced-motion:reduce){
+  #touchPad #touchKnob{transition:none}
+}
+body.touchActive #prompt { font-size:14px; padding:8px 12px; box-sizing:border-box; }
+body.touchActive #viewHint { display:none }
+@media(orientation:landscape) and (max-width:850px) {
+  body.touchActive #prompt { max-width:min(52vw,calc(100vw - 280px)); bottom:18px }
+}
+#touchPad #touchAction,#touchPad #touchView { background:#134f4ee6 }
+#touchPad #touchView { width:44px; height:44px }

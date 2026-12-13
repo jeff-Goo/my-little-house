@@ -1,0 +1,49 @@
+/* Mobile usability patch for the plotter: append after arcade/plotter.css. Scoped to <=640px; desktop untouched. */
+@media (max-width:640px){
+  /* Touch targets: every plotter button at least 44px tall, single line, never overflowing */
+  #desk .plotter button{
+    min-height:44px;min-width:0;padding:8px 10px;line-height:1.3;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+
+  /* 定位按钮：窄屏铺满一行，便于点按 */
+  #desk .plotter .plotter-jump{align-self:stretch;min-height:44px;font-size:14px}
+
+  /* 常见错误列表：窄屏字号不小于 13px，长行可折行 */
+  #desk .plotter .plotter-mistakes li{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+
+  /* Tabs: one even row instead of ragged wrapping */
+  #desk .plotter .plotter-tabs{flex-wrap:nowrap;gap:6px}
+  #desk .plotter .plotter-tabs button{flex:1 1 0;padding:8px 4px}
+
+  /* Action bars: tidy two-column grid (4 buttons -> 2x2, 2 buttons -> 1 row) */
+  #desk .plotter .plotter-bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  #desk .plotter .plotter-bar > p{grid-column:1/-1}
+
+  /* Editor: 16px avoids iOS focus zoom; keep 20px rows so .plotter-mark stays aligned */
+  #desk .plotter textarea{font-size:16px;line-height:20px}
+
+  /* Draft warning + file actions read as one card */
+  #desk .plotter .plotter-code > small{
+    display:block;margin:0 0 -10px;padding:10px 12px 6px;
+    background:#fbecd2;color:#5a3a0a;border:1px solid rgba(201,138,44,.55);border-bottom:0;
+    border-radius:12px 12px 0 0;font-size:13px;line-height:1.45;font-weight:600;overflow-wrap:anywhere;
+  }
+  #desk .plotter .plotter-code > small::before{content:"⚠ ";color:#b06d12}
+  #desk .plotter .plotter-code > .plotter-files{
+    padding:6px 12px 12px;background:#fbecd2;
+    border:1px solid rgba(201,138,44,.55);border-top:0;border-radius:0 0 12px 12px;
+  }
+  #desk .plotter .plotter-files p{color:#5a3a0a}
+
+  /* 保存指令 (first file button) stands apart from 打开指令 */
+  #desk .plotter .plotter-files > button:first-of-type{
+    background:var(--jade);border-color:var(--jade);color:#fffaf0;
+    box-shadow:0 2px 6px rgba(35,107,92,.28);
+  }
+  #desk .plotter .plotter-files > button:first-of-type:hover{background:#1b5649;border-color:#1b5649}
+}
+
+@media (max-width:360px){
+  #desk .plotter .plotter-tabs button{font-size:13px;padding:8px 2px}
+}

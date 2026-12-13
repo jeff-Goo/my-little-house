@@ -1,0 +1,14 @@
+{
+  "outputs": [
+    "tools/plotter-check.mjs"
+  ],
+  "brief": "Write automated offline unit tests for the supplied drawing interpreter in a standalone Node test file. Exception to the generic no-import instruction: this test must use only built-in node:fs/promises, node:assert/strict and node:vm, no other imports. Read only new URL('../arcade/plotter.js',import.meta.url), run in a fresh empty vm context with timeout and expose plotter.compile, no DOM. The source continues after given parser with function open() using DOM called only on demand; closure ends with return {open,compile};})();. Cover syntax, precise line numbers incl CRLF/errors, rejected commands, values, Unicode, decimal and range checks, color case, number of operations, 4 levels, loop limit boundary, extreme empty loops, one generated property sweep, ensure original op line numbers, sample geometry fits 360 square starting center heading up. No timing assumptions. For samples extract literal SAMPLES by source slice before const HELP from within module (not exported) and evaluate solely that declaration in empty vm; if impossible use independent sample logic. Use JSON reserialization before deep equal across realms. Print PASS per named group and a final count. Test must not edit files. Keep <145 lines.",
+  "sources": [
+    [
+      "arcade/plotter.js",
+      1,
+      103,
+      "477607adb7e0311324c63ca12095148429abb8f47c2db16226cc03291c09cf3c"
+    ]
+  ]
+}

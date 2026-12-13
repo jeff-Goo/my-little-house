@@ -33,6 +33,15 @@ function readSaves() {
   }
 }
 
+// A recovery operation must not treat a damaged or unreadable save as empty.
+function checkedWorlds(raw=localStorage.getItem(SAVE_KEY)) {
+  if(raw===null) return [];
+  const data=JSON.parse(raw);
+  if(!Array.isArray(data?.worlds) || !data.worlds.every(isWorld))
+    throw Error('本地存档无法完整读取，已停止恢复。');
+  return data.worlds;
+}
+
 function writeSaves(worlds) {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({ version: 1, worlds }));
@@ -224,6 +233,7 @@ function showMenu() {
   }
   if (current || worlds.length) element('button', 'New start 重新开始 (old worlds are kept)', top, newStart);
 
+  recoveryShelf.menuButton(top);
   menuList.textContent = '';
   for (const w of worlds) {
     const row = element('div', '', menuList);

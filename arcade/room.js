@@ -268,6 +268,7 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   if (e.code === 'KeyV' && !e.metaKey && !e.ctrlKey) { toggleView(); return; }
   if (['KeyE','Enter','Space'].includes(e.code) && nearbyDoor()) return toggleDoor(nearbyDoor());
+  if (e.code==='KeyE' && (scene==='音乐室' || scene==='编程室' || scene==='花园' || byChair())) return useScene();
   if (galleryKey(e)) return;
   keys.add(e.code);
   if (e.code !== 'Enter' && e.code !== 'Space') return;
@@ -280,7 +281,7 @@ const machineBlocks = (x,z) => machines.some(m => Math.abs(x - m.x) < 1.35 && z 
 
 function update(dt) {
   if (switching || menuOpen || desk.open || shown >= 0) return;     // between two rooms, or in the menu
-  const held = (...c) => c.some(k => keys.has(k)) ? 1 : 0;
+  const held = (...c) => c.some(k => keys.has(k) || touchPad.held(k)) ? 1 : 0;
   let [dx, dz] = walkDirection(held, dt);
   if (destination) {
     dx = destination.x - kid.x;
@@ -327,6 +328,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function loop(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
+  touchPad.refresh();
   if (!playing) {
     clock += dt;
     update(dt);

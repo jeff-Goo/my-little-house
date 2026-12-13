@@ -55,6 +55,7 @@ function updateDoors(dt) {
 function interior(area,x,z) {
   if(area===hall) return ![-21,-8,6,18].some(row=>Math.abs(z-row)<.85 && Math.abs(Math.abs(x)-5.6)<.85) &&
     Math.abs(x)<=6.45 && z>=-22.45 && z<=20.45;
+  if(area.name==='日记室' && inReadingCorner(x,z)) return false;
   if(area.name==='游戏室') return x>=-WALL+.6 && x<=WALL-.55 &&
     z>=BACK+.8 && z<=5.4 && !machineBlocks(x,z);
   if(area.name==='照片厅') return x>=WALL+.55 && x<=galleryEnd()-.5 &&
@@ -194,6 +195,7 @@ function drawHall(xEye,zEye) {
     if(r.side || !cutGarden) drawEntrance(r,r.side && cutSide(r.side) && Math.abs(zEye-r.row)<1.8);
     else box(0,.04,-23,3.2,.08,.54,'#efbb63');
   }
+  houseMagic.hall(new Date().getHours());
 }
 function drawHouse() {
   const a=currentArea();
@@ -201,6 +203,9 @@ function drawHouse() {
   gl.uniformMatrix4fv(U.viewProj,false,base);
   drawHall(kid.x+a.x,kid.z+a.z);
   for(const r of wings) {
+    // The third-person camera looks north. A room farther south on this
+    // side can put its entire back wall in front of the current room.
+    if(!firstPerson && a.side && r.side===a.side && r.row>a.row) continue;
     if(firstPerson && r!==a && !r.angle) continue;
     if(!firstPerson && a===hall && !r.angle && r.side && Math.abs(kid.x-r.side*7)>5) continue;
     if(!firstPerson && Math.abs(kid.z+a.z-r.z)>29 && r!==a) continue;
