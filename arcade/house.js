@@ -562,8 +562,35 @@ function footprint(r) {
 // Parts of the hall plan. Turned parts go through draw(); their bounds are the
 // plan's axis-aligned boxes. Proxies are colliders only (hall-court.js draws them).
 const turnZ=a=>new Float32Array([Math.cos(a),Math.sin(a),0,0, -Math.sin(a),Math.cos(a),0,0, 0,0,1,0, 0,0,0,1]);
+const hallBatches = new WeakMap();
 function drawParts(parts) {
   const tint=typeof hallCourt!=='undefined' ? hallCourt.tint : null;
+  // Visible plan groups share batches. Sliced walls and structure capture
+  // still need the individual models.
+  if(typeof createStaticBatch==='function' && typeof drawBatch==='function' &&
+    typeof structureLog!=='undefined' && !structureLog && !cutaway()?.hiddenGroups.has(parts[0].group)) {
+    let batches=hallBatches.get(parts);
+    if(!batches) {
+      const byTint=new Map();
+      for(const p of parts) {
+        if(p.proxy) continue;
+        const key=p.tint ? p.color : null;
+        if(!byTint.has(key)) byTint.set(key,[]);
+        byTint.get(key).push(p);
+      }
+      const built=[...byTint].map(([color,items])=>({color,batch:createStaticBatch(items)}));
+      if(built.every(entry=>entry.batch)) {
+        batches=built;
+        hallBatches.set(parts,batches);
+      }
+    }
+    if(batches) {
+      for(const {color,batch} of batches) {
+        drawBatch(batch,undefined,0,color && tint ? {override:rgb(tint(color))} : undefined);
+      }
+      return;
+    }
+  }
   for(const p of parts) {
     if(p.proxy) continue;
     const color=p.tint && tint ? tint(p.color) : p.color;
@@ -637,6 +664,7 @@ function drawHouse() {
   drawHall(kid.x+a.x,kid.z+a.z);
   drawBase(-7,7,-23,21);
   if(typeof hallCourt!=='undefined') hallCourt.plaque();
+  if(typeof houseTown!=='undefined') houseTown.draw();
   for(const r of wings) {
     if(!roomShown(r,a) || sealedOff(r,a)) continue;
     const id=areaIds[r.name];

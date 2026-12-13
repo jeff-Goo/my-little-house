@@ -178,14 +178,15 @@ function mesh(faces) {
 
 const A = 0.5;
 const FRONT = [[0, 0, 1], [[-A,-A,A], [A,-A,A], [A,A,A], [-A,A,A]]];
-const CUBE = mesh([
+const BOX_FACES = [
   FRONT,
   [[0, 0, -1], [[A,-A,-A], [-A,-A,-A], [-A,A,-A], [A,A,-A]]],
   [[1, 0, 0], [[A,-A,A], [A,-A,-A], [A,A,-A], [A,A,A]]],
   [[-1, 0, 0], [[-A,-A,-A], [-A,-A,A], [-A,A,A], [-A,A,-A]]],
   [[0, 1, 0], [[-A,A,A], [A,A,A], [A,A,-A], [-A,A,-A]]],
   [[0, -1, 0], [[-A,-A,-A], [A,-A,-A], [A,-A,A], [-A,-A,A]]],
-]);
+];
+const CUBE = mesh(BOX_FACES);
 const QUAD = mesh([[[0, 0, 1], [[-A,-A,0], [A,-A,0], [A,A,0], [-A,A,0]]]]);
 
 // ---------------------------------------------------------------- cut-away (B1b)
@@ -296,7 +297,7 @@ function draw(m, model, color, tex, glow = 0, opts) {
   if (group) drawStructure(m, model, color, tex, glow, group, opts && opts.layer);
   else emit(m, model, color, tex, glow);
 }
-function emit(m, model, color, tex, glow, group) {
+function emit(m, model, color, tex, glow, group, first = 0, count = m.count) {
   if (glCache.mesh !== m) {
     gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
     for (const a of ATTRIBS) if (a.loc >= 0) gl.vertexAttribPointer(a.loc, a.size, gl.FLOAT, false, 32, a.off);
@@ -314,14 +315,8 @@ function emit(m, model, color, tex, glow, group) {
       c[0] = color[0]; c[1] = color[1]; c[2] = color[2];
     }
   }
-  gl.drawArrays(gl.TRIANGLES, 0, m.count);
-  const tris = m.count / 3, ph = perfNow.phases[perfNow.phase];
-  perfNow.draws++; perfNow.tris += tris;
-  if (ph) { ph.draws++; ph.tris += tris; }
-  if (group) {
-    const g = perfNow.groups[group] ||= { draws: 0, tris: 0 };
-    g.draws++; g.tris += tris;
-  }
+  gl.drawArrays(gl.TRIANGLES, first, count);
+  perfCount(count / 3, group);
 }
 
 // ---------------------------------------------------------------- light (B3)
@@ -382,6 +377,82 @@ function drawLight() {
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 const box = (x, y, z, w, h, d, c, glow, opts) =>
   draw(CUBE, mul(translate(x, y, z), scale(w, h, d)), rgb(c), null, glow, opts);
+
+// Static scenery shares the main shader. Each material occupies a contiguous
+// vertex range in one buffer. Faces use the same CCW winding as CUBE.
+const BATCH_BOX = BOX_FACES.map(([, points]) => points);
+const BATCH_ROOF = [
+  [[-A,-A,A], [A,-A,A], [0,A,A]],
+  [[A,-A,-A], [-A,-A,-A], [0,A,-A]],
+  [[-A,-A,-A], [-A,-A,A], [0,A,A], [0,A,-A]],
+  [[A,-A,A], [A,-A,-A], [0,A,-A], [0,A,A]],
+  BOX_FACES[5][1],
+];
+const BATCH_IDENTITY = translate(0, 0, 0);
+
+function createStaticBatch(items) {
+  if (!Array.isArray(items)) throw new TypeError('createStaticBatch expects an array');
+  if (!items.length || !gl?.createBuffer || !gl.bindBuffer || !gl.bufferData) return null;
+  const materials = new Map();
+  for (const { type = 'box', x, y, z, w, h, d, color, rx = 0, ry = 0, rz = 0, glow = 0 } of items) {
+    const faces = type === 'box' ? BATCH_BOX : type === 'roof' || type === 'gable' ? BATCH_ROOF : null;
+    const tint = typeof color === 'string' && /^#[\da-f]{6}$/i.test(color) ? rgb(color) :
+      (Array.isArray(color) || ArrayBuffer.isView(color)) && color.length === 3 ? Array.from(color) : [];
+    if (!faces || ![x, y, z, w, h, d, rx, ry, rz, glow].every(Number.isFinite) ||
+        Math.min(w, h, d) <= 0 || glow < 0 || glow > 1 ||
+        tint.length !== 3 || !tint.every(v => Number.isFinite(v) && v >= 0 && v <= 1)) {
+      throw new TypeError('Invalid static batch item');
+    }
+
+    const key = [...tint, glow].join(',');
+    if (!materials.has(key)) materials.set(key, { color: tint, glow, data: [] });
+    const { data } = materials.get(key);
+    const c = Math.cos(rz), s = Math.sin(rz);
+    const rotation = chain(new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]), rotY(ry), rotX(rx));
+    for (const face of faces) {
+      const points = face.map(([px, py, pz]) => {
+        const a = px * w, b = py * h, c = pz * d;
+        return [rotation[0]*a + rotation[4]*b + rotation[8]*c,
+          rotation[1]*a + rotation[5]*b + rotation[9]*c,
+          rotation[2]*a + rotation[6]*b + rotation[10]*c];
+      });
+      const [a, b, c] = points;
+      const u = b.map((v, i) => v - a[i]), v = c.map((v, i) => v - a[i]);
+      const normal = [u[1]*v[2] - u[2]*v[1], u[2]*v[0] - u[0]*v[2], u[0]*v[1] - u[1]*v[0]];
+      const len = Math.hypot(...normal);
+      const n = normal.map(v => v / len);
+      const uv = [[0, 1], [1, 1], [1, 0], [0, 0]];
+      for (const i of points.length === 3 ? [0, 1, 2] : [0, 1, 2, 0, 2, 3]) {
+        const p = points[i];
+        data.push(p[0] + x, p[1] + y, p[2] + z, ...n, ...uv[i]);
+      }
+    }
+  }
+  const ranges = [];
+  const vertices = new Float32Array(Array.from(materials.values()).reduce((size, m) => size + m.data.length, 0));
+  let offset = 0;
+  for (const { color, glow, data } of materials.values()) {
+    vertices.set(data, offset);
+    ranges.push({ color, glow, first: offset / 8, count: data.length / 8 });
+    offset += data.length;
+  }
+  const buf = gl.createBuffer();
+  if (!buf) return null;
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  return { buf, count: vertices.length / 8, ranges };
+}
+
+function drawBatch(batch, model = BATCH_IDENTITY, glow = 0, opts) {
+  if (!batch?.buf || !gl?.drawArrays || structureLog) return 0;
+  const group = opts?.group || activeGroup;
+  if (group && opts?.layer !== 'base' && cutawayState?.hiddenGroups.has(group)) return 0;
+  for (const range of batch.ranges) {
+    emit(batch, model, silhouetteColor || opts?.override || range.color, null,
+      silhouetteColor ? 1 : range.glow + (1 - range.glow) * glow, group, range.first, range.count);
+  }
+  return batch.ranges.length;
+}
 
 const anisotropy = gl?.getExtension?.('EXT_texture_filter_anisotropic') ||
   gl?.getExtension?.('WEBKIT_EXT_texture_filter_anisotropic') ||

@@ -91,7 +91,7 @@ const houseSky = (() => {
   // world, 3x3). No matrix inversion on the GPU, no texture.
   const VS = `
 attribute vec2 aPos;
-varying vec2 vNdc;
+varying mediump vec2 vNdc;
 void main() {
   vNdc = aPos;
   gl_Position = vec4(aPos, 0.0, 1.0);
@@ -105,7 +105,7 @@ precision mediump float;
 uniform mat3 uCamRot;
 uniform float uTanHalf, uAspect, uTime, uStars, uCloudAmt, uSunVis, uMoonVis;
 uniform vec3 uZenith, uHorizon, uSunDir, uMoonDir, uSunColor, uCloud, uVoid;
-varying vec2 vNdc;
+varying mediump vec2 vNdc;
 
 float hash2(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -125,49 +125,88 @@ float noise(vec2 p) {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Sample direction on a circle instead of an azimuth coordinate. Both endpoints
+// of a full turn see the same ridges, including across the south oculus.
+float mountainRidge(vec2 bearing, float scale, vec2 offset) {
+  vec2 p = bearing * scale + offset;
+  float massif = noise(p);
+  float peaks = 1.0 - abs(2.0 * noise(p * 2.7 + 4.0) - 1.0);
+  return 0.62 * massif + 0.27 * peaks + 0.11 * noise(p * 6.1);
+}
+
+float starLayer(vec3 p, float threshold, float radius) {
+  vec3 cell = floor(p);
+  float h = hash3(cell);
+  if (h <= threshold) return 0.0;
+  vec3 jitter = vec3(hash3(cell + 1.7), hash3(cell + 3.1), hash3(cell + 5.3)) - 0.5;
+  float d = length(p - (cell + 0.5 + jitter * 0.44)) * (0.17 / radius);
+  float twinkle = 0.77 + 0.23 * sin(uTime * (1.2 + h * 2.4) + h * 40.0);
+  return (1.0 - smoothstep(0.0, 0.17, d)) * twinkle * (h - threshold) / (1.0 - threshold);
+}
+
 void main() {
   vec3 dir = normalize(uCamRot * vec3(vNdc.x * uTanHalf * uAspect, vNdc.y * uTanHalf, -1.0));
   float y = dir.y;
-  vec3 col;
-  if (y < 0.0) {
-    // Below the horizon: a soft haze that settles into the old night-purple void,
-    // so the third-person view from above keeps its calm frame.
-    vec3 haze = mix(uHorizon, uVoid, 0.45);
-    col = mix(haze, uVoid, smoothstep(0.0, 0.28, -y));
-  } else {
-    col = mix(uHorizon, uZenith, smoothstep(0.0, 0.85, pow(y, 0.6)));
+  float up = max(y, 0.0);
+  float night = smoothstep(0.10, 0.95, uStars);
+  float twilight = (1.0 - smoothstep(0.08, 0.48, uSunDir.y)) * (1.0 - night);
+  vec3 haze = mix(uHorizon, vec3(1.0, 0.86, 0.71), twilight * 0.18);
+  vec3 middle = mix(uZenith, uHorizon, 0.30) + vec3(0.014, 0.010, 0.032) * night;
+  vec3 col = mix(haze, middle, smoothstep(0.0, 0.38, up));
+  col = mix(col, uZenith, smoothstep(0.16, 0.98, up));
+  col = mix(col, uVoid, smoothstep(0.0, 0.28, -y));
+
+  if (y > -0.07) {
     float sd = max(dot(dir, uSunDir), 0.0);
-    col += uSunColor * (pow(sd, 6.0) * 0.16 + pow(sd, 48.0) * 0.3) * uSunVis;
+    float aboveGround = smoothstep(-0.07, 0.01, y);
+    col += uSunColor * (pow(sd, 5.0) * 0.13 + pow(sd, 42.0) * 0.29) * uSunVis * aboveGround;
+    float sdisc = smoothstep(0.99955, 0.99975, sd);
+    col = mix(col, uSunColor * 0.81 + 0.16, sdisc * uSunVis * aboveGround);
 
-    if (uStars > 0.01) {
-      vec3 p = dir * 90.0;
-      vec3 cell = floor(p);
-      float h = hash3(cell);
-      if (h > 0.975) {
-        vec3 jitter = vec3(hash3(cell + 1.7), hash3(cell + 3.1), hash3(cell + 5.3)) - 0.5;
-        float d = length(p - (cell + 0.5 + jitter * 0.6));
-        float twinkle = 0.75 + 0.25 * sin(uTime * (1.5 + h * 3.0) + h * 40.0);
-        float bright = (h - 0.975) * 40.0;
-        col += vec3(1.0, 0.96, 0.85) * (1.0 - smoothstep(0.0, 0.17, d)) * twinkle * bright
-          * uStars * smoothstep(0.03, 0.2, y);
-      }
+    if (uStars > 0.0 && y > 0.025) {
+      float smallStars = starLayer(dir * 108.0 + vec3(4.0, 7.0, 2.0), 0.93, 0.19);
+      float brightStars = starLayer(dir * 52.0, 0.96, 0.23);
+      col += (vec3(0.66, 0.78, 1.0) * smallStars * 0.64 +
+        vec3(1.0, 0.94, 0.81) * brightStars) * uStars * smoothstep(0.025, 0.24, y);
     }
 
-    float md = dot(dir, uMoonDir);
-    float disc = smoothstep(0.99945, 0.9997, md);
-    float bite = smoothstep(0.99945, 0.9997, dot(dir, normalize(uMoonDir + vec3(0.016, 0.011, 0.0))));
-    col += vec3(0.7, 0.75, 1.0) * pow(max(md, 0.0), 300.0) * 0.18 * uMoonVis;
-    col = mix(col, vec3(1.0, 0.96, 0.82), disc * (1.0 - bite * 0.94) * uMoonVis);
-
-    float sdisc = smoothstep(0.99955, 0.99975, dot(dir, uSunDir));
-    col = mix(col, uSunColor * 0.9 + 0.12, sdisc * uSunVis);
-
-    if (uCloudAmt > 0.01) {
-      vec2 uv = dir.xz / (y + 0.12) * 1.6 + vec2(uTime * 0.012, uTime * 0.004);
-      float n = noise(uv) * 0.55 + noise(uv * 2.1 + 7.3) * 0.3 + noise(uv * 4.3 + 1.1) * 0.15;
-      float band = smoothstep(0.5, 0.78, n) * smoothstep(0.02, 0.22, y) * (1.0 - 0.5 * smoothstep(0.75, 0.98, y));
-      col = mix(col, uCloud, band * uCloudAmt * 0.85);
+    if (uMoonVis > 0.0) {
+      float md = max(dot(dir, uMoonDir), 0.0);
+      float disc = smoothstep(0.99938, 0.99960, md);
+      vec3 moonRight = normalize(cross(vec3(0.0, 1.0, 0.0), uMoonDir));
+      float bite = smoothstep(0.99938, 0.99960, dot(dir, normalize(uMoonDir + moonRight * 0.018)));
+      float crescent = 1.0 - smoothstep(0.24, 0.78, uMoonDir.y);
+      col += vec3(0.57, 0.65, 1.0) * (pow(md, 44.0) * 0.055 + pow(md, 280.0) * 0.20) * uMoonVis * aboveGround;
+      col = mix(col, vec3(1.0, 0.965, 0.865), disc * (1.0 - bite * crescent) * uMoonVis * aboveGround);
     }
+
+    if (uCloudAmt > 0.01 && y > 0.015) {
+      vec2 uv = dir.xz / (y + 0.20) * vec2(1.05, 1.65) + vec2(uTime * 0.011, uTime * 0.004);
+      float n = noise(uv) * 0.61 + noise(uv * 2.12 + 7.3) * 0.28 + noise(uv * 4.45 + 1.1) * 0.11;
+      float cloudMask = smoothstep(0.49, 0.66, n) * smoothstep(0.015, 0.19, y);
+      vec3 cloudShade = mix(uCloud * 0.75, haze, 0.26);
+      vec3 cloudLight = mix(uCloud, uSunColor, twilight * (0.20 + 0.35 * pow(sd, 4.0)));
+      vec3 cloud = mix(cloudShade, cloudLight, smoothstep(0.53, 0.71, n));
+      col = mix(col, cloud, cloudMask * uCloudAmt * mix(1.28, 0.37, night));
+    }
+  }
+
+  if (y > -0.22 && y < 0.17) {
+    vec2 bearing = normalize(dir.xz);
+    vec3 alpine = mix(vec3(0.30, 0.50, 0.57), vec3(0.57, 0.39, 0.56), twilight);
+    alpine = mix(alpine, vec3(0.115, 0.13, 0.25), night);
+    float distanceFog = smoothstep(-0.22, -0.046, y);
+    float farRidge = 0.046 + 0.110 * mountainRidge(bearing, 3.0, vec2(1.7, 9.0));
+    float midRidge = 0.010 + 0.110 * mountainRidge(bearing, 4.2, vec2(13.0, 2.2));
+    float nearRidge = -0.020 + 0.094 * mountainRidge(bearing, 5.4, vec2(5.5, 23.0));
+    col = mix(col, mix(alpine, haze, 0.64), distanceFog * (1.0 - smoothstep(-0.003, 0.003, y - farRidge)));
+    col = mix(col, mix(alpine, haze, 0.40), distanceFog * (1.0 - smoothstep(-0.002, 0.002, y - midRidge)));
+    col = mix(col, mix(alpine, haze, 0.20), distanceFog * (1.0 - smoothstep(-0.002, 0.002, y - nearRidge)));
+
+    float hills = -0.036 + 0.062 * noise(bearing * 4.8 + vec2(29.0, 9.0));
+    float treeline = hills + 0.008 * noise(bearing * 111.0) + 0.004 * noise(bearing * 211.0 + 1.7);
+    vec3 trees = mix(vec3(0.21, 0.41, 0.39), mix(alpine * 0.76, haze, 0.09), max(twilight, night));
+    col = mix(col, trees, distanceFog * (1.0 - smoothstep(-0.003, 0.002, y - treeline)));
   }
   col += (hash2(gl_FragCoord.xy) - 0.5) / 255.0;    // dither: no banding in the gradient
   gl_FragColor = vec4(col, 1.0);
@@ -211,7 +250,7 @@ void main() {
     if (p === undefined) { p = build(gl); programs.set(gl, p); }
     if (!p) return false;
     const s = skyState(opts.hour === undefined ? hourNow() : opts.hour);
-    const time = opts.reduced ? 0 : (finite(opts.time) ? opts.time % 3600 : 0);
+    const time = opts.reduced ? 0 : (finite(opts.time) ? opts.time : 0);
     gl.useProgram(p.prog);
     for (let i = 0; i < p.attribs; i++) if (i !== p.loc) gl.disableVertexAttribArray(i);
     gl.bindBuffer(gl.ARRAY_BUFFER, p.buf);
