@@ -1,12 +1,18 @@
 'use strict';
 const desk = document.getElementById('desk');
-const scenes = ['大厅','回忆馆','日记室','编程室','音乐室','花园'];
-const rooms = ['游戏室','照片厅', ...scenes.slice(1)];
+const scenes = ['大厅','回忆馆','日记室','编程室','音乐室','花园','影院','网络房'];
+const rooms = ['游戏室','照片厅', ...scenes.slice(1,-2)];
 let scene = '大厅';
 const colors = ['#a44b32','#327275','#91633f','#704e71','#3a587c','#b36a31','#56713d'];
 const panels = rooms.map((name,i) => paint(384,128,(c,w,h) =>
   label(c,w,h,[[name,65,68]],colors[i])));
 function drawScene(scene) {
+  const media=typeof mediaRooms!=='undefined' && mediaRooms.engine(scene);
+  if(media) {
+    media.drawRoom();
+    if(roofShown(areaIds[scene]+'-ceil')) inGroup(areaIds[scene]+'-ceil',media.drawCeiling);
+    return;
+  }
   // Fractional hour (sky.js): 16:30-16:59 is dusk for the sky, windows and garden alike.
   const hour=houseSky.hourNow();
   if(scene==='花园') return houseMagic.garden(hour);
@@ -86,6 +92,10 @@ function readingCorner() {
 function scenePrompt() {
   buttons.hidden = true;
   near = focus = null;
+  const media=typeof mediaRooms!=='undefined' && mediaRooms.engine(scene);
+  if(media) { prompt_.textContent=media.prompt(kid); return; }
+  const portal=scene==='大厅' && typeof mediaRooms!=='undefined' && mediaRooms.nearbyPortal(kid.x,kid.z);
+  if(portal) { prompt_.textContent=portal.name+' · E / Enter 进入'; return; }
   if(scene==='回忆馆') { prompt_.textContent=memoryWall.hint(); return; }
   if(scene==='花园') { prompt_.textContent='花园 · E / Enter 种花或玩露珠花圃 · Esc 回大厅'; return; }
   if(byChair()) { prompt_.textContent='窗边阅读 · E / Enter 读日记'; return; }
@@ -96,6 +106,10 @@ function scenePrompt() {
     scene+' · Enter 使用桌面   /   Esc 回大厅';
 }
 function useScene() {
+  const media=typeof mediaRooms!=='undefined' && mediaRooms.engine(scene);
+  if(media) return media.use(kid);
+  const portal=scene==='大厅' && typeof mediaRooms!=='undefined' && mediaRooms.nearbyPortal(kid.x,kid.z);
+  if(portal) return travel(portal.name);
   if(byChair()) return readDiary();
   if(scene==='大厅') houseMap();
   else workstation();
@@ -129,10 +143,12 @@ function sheet(title) {
 }
 const action = (name,fn) => element('button',name,desk,fn);
 function houseMap() {
-  if(menuOpen || switching || shown>=0 || playing) return;
+  if(menuOpen || switching || shown>=0 || playing || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;
   sheet('我的小屋 · '+world.name);
   const here = scene || (kid.x>WALL?'照片厅':'游戏室');
   for(const name of ['大厅',...rooms]) action((name===here?'● ':'')+name,()=>travel(name));
+  if(typeof mediaRooms!=='undefined') for(const name of Object.keys(mediaRooms.areas))
+    action((name===here?'● ':'')+name,()=>travel(name));
   if(albums.length) {
     element('h3','相册直达',desk);
     albums.forEach((a,i)=>action(a.name,()=>travel('照片厅',i)));
@@ -382,6 +398,8 @@ function clickWorld(e) {
   if(!hit) return;
   const {type,target,point}=hit;
   if(type==='door') toggleDoor(target);
+  else if(type==='portal') travel(target);
+  else if(type==='media') mediaRooms.engine(scene)?.open(target);
   else if(type==='tuanzi') companion.poke();
   else if(type==='machine') {
     if(target.game) open(target);
@@ -414,7 +432,7 @@ for(const type of ['pointerup','pointercancel']) {
 const pointers=new Map();
 let drag=null, pinch=null;
 const TAP_SLOP={mouse:6,pen:6,touch:12}, TOUCH_BAND=12, TURN_PER_PX=.006;
-const cameraInput=()=>!menuOpen && !switching && shown<0 && !playing && !desk.open;
+const cameraInput=()=>!menuOpen && !switching && shown<0 && !playing && !desk.open && !(typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen());
 const band=v=>Math.sign(v)*Math.max(0,Math.abs(v)-TOUCH_BAND);
 const fingerSpan=()=>{
   const [a,b]=[...pointers.values()];

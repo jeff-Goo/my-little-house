@@ -11,7 +11,7 @@ const touchPad=(()=>{
 
   // 任一界面占用时隐藏；若某全局尚未就绪，宁可隐藏也不让渲染循环抛错
   function blocked(){
-    try{return !!(menuOpen||playing||switching||shown>=0||(desk&&desk.open));}
+    try{return !!(menuOpen||playing||switching||shown>=0||(desk&&desk.open)||(typeof mediaRooms!=='undefined'&&mediaRooms.overlayOpen()));}
     catch(err){return true;}
   }
   function clearKeys(){for(const k in KEYS)KEYS[k]=false;}
@@ -75,6 +75,10 @@ const touchPad=(()=>{
     if(scene==='回忆馆')return '相册';
     if(scene==='编程室')return '笔记';
     if(scene==='花园')return '花台';
+    if(typeof mediaRooms!=='undefined'){
+      if(mediaRooms.engine(scene))return '打开屏幕';
+      if(scene==='大厅'&&mediaRooms.nearbyPortal(kid.x,kid.z))return '进入';
+    }
     if(scene==='大厅')return '去处';
     if(near?.game)return '游玩';
     if(!focus)return inRoom()?'返回':'去处';

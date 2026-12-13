@@ -7,7 +7,7 @@ const houseColliders = (() => {
   const CUT_MARGIN = .3, CUT_DELAY = .16;
   const roomIds = {
     '大厅': 'hall', '音乐室': 'music', '日记室': 'diary', '游戏室': 'game',
-    '编程室': 'code', '照片厅': 'gallery', '回忆馆': 'memory', '花园': 'garden',
+    '编程室': 'code', '照片厅': 'gallery', '回忆馆': 'memory', '花园': 'garden', '影院': 'cinema', '网络房': 'webroom',
   };
   const idOf = area => {
     const name = typeof area === 'string' ? area : area?.id ?? area?.name;
@@ -396,6 +396,14 @@ const houseColliders = (() => {
         for (const x of [-.78, .78]) furniture(a, x, 1.58, -3.25, 1.46, .95, .06);
       }
     }
+    if(typeof mediaRooms!=='undefined') for(const area of Object.values(mediaRooms.areas)) {
+      areas.push({...area});
+      for(const [side,...dims] of mediaRooms.shell) {
+        if(side==='floor') floor(area,-12,12,-6,6);
+        else structure(area,side,...dims);
+      }
+      for(const dims of mediaRooms.engine(area.name)?.obstacles ?? []) furniture(area,...dims);
+    }
     // Additional area-local silhouette proxies for dynamic props.
     for (const [area, ...dims] of opts.furniture ?? []) furniture(areas.find(a => a.id === area), ...dims);
 
@@ -455,6 +463,8 @@ const houseColliders = (() => {
   // Keep the hall and plausible adjacent rooms. The music/game shells overlap
   // at z=-11. Only the occupied shell participates on that shared boundary.
   function areaVisible(area, activeArea) {
+    const annex = id => id === 'cinema' || id === 'webroom';
+    if(annex(area) || annex(activeArea)) return area===activeArea;
     return !(activeArea === 'game' && area === 'music' || activeArea === 'music' && area === 'game');
   }
 

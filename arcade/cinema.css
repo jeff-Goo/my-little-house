@@ -1,0 +1,51 @@
+.media-overlay {
+  --panel: #251b21;
+  --control: #3d2930;
+  --edge: #6f4a42;
+  --accent: #ffce90;
+  box-sizing: border-box;
+  width: min(94vw, 1220px);
+  max-width: none;
+  max-height: 94dvh;
+  padding: clamp(10px, 1.65vw, 24px);
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  background: var(--panel);
+  color: #fff3e5;
+  box-shadow: 0 25px 100px #000b;
+  color-scheme: dark;
+}
+.media-overlay::backdrop { background: #0e0a10be; }
+.media-overlay [hidden] { display: none !important; }
+.media-overlay .media-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.media-overlay h2 { font-size: clamp(1.05rem, 2.5vw, 1.4rem); margin: 0 auto 0 0; }
+.media-overlay button, .media-overlay select, .media-overlay input {
+  box-sizing: border-box;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--control);
+  color: inherit;
+  font: inherit;
+  min-height: 2rem;
+  padding: .3rem .6rem;
+}
+.media-overlay button, .media-overlay select { cursor: pointer; }
+.media-overlay button:disabled { opacity: .46; cursor: default; }
+.media-overlay :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#cinemaOverlay .cinema-screen {
+  margin: 12px 0;
+  display: grid;
+  place-items: center;
+  background: #0c090d;
+  border: 2px solid #6b423a;
+  border-radius: 12px;
+  box-shadow: inset 0 0 40px #5f293d55;
+}
+#cinemaVideo { display: block; width: 100%; height: min(57dvh, 60vw); background: #0c090d; object-fit: contain; }
+#cinemaHud { color: var(--accent); font-variant-numeric: tabular-nums; }
+#cinemaPlaylist { max-width: min(34vw, 18rem); }
+.cinema-subtitles input { max-width: min(45vw, 13rem); }
+#cinemaStatus, .cinema-hint { color: #e6bab2; font-size: .82em; margin: .55rem 0 0; }
+#cinemaStatus:empty { display: none; }
+#cinemaOverlay.dim { --panel: #160f14; --edge: #523640; }
+#cinemaOverlay.dim::backdrop { background: #070509f5; }

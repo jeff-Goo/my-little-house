@@ -143,6 +143,8 @@
 <link rel="stylesheet" href="magic.css">
 <link rel="stylesheet" href="companion.css">
 <link rel="stylesheet" href="starcatch.css">
+<link rel="stylesheet" href="cinema.css">
+<link rel="stylesheet" href="webroom.css">
 </head>
 <body>
 <canvas id="room"></canvas>
@@ -160,6 +162,69 @@
 <button id="lobbyButton" hidden>⌂ 进入中央大厅</button>
 <button id="homeButton">⌂ 地图 H</button>
 <dialog id="desk"></dialog>
+<dialog id="cinemaOverlay" class="media-overlay" aria-labelledby="cinemaTitle">
+  <header class="media-bar">
+    <h2 id="cinemaTitle">私人影院</h2>
+    <output id="cinemaHud" aria-live="polite"></output>
+    <button id="cinemaClose" type="button" aria-label="关闭影院">关闭 ×</button>
+  </header>
+  <div class="cinema-screen">
+    <video id="cinemaVideo" controls playsinline preload="metadata" tabindex="0" aria-label="本地视频播放器"></video>
+  </div>
+  <div class="media-bar cinema-controls">
+    <button id="cinemaPick" type="button">选择影片</button>
+    <input id="cinemaFiles" type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple hidden>
+    <label>片单 <select id="cinemaPlaylist"></select></label>
+    <label class="cinema-subtitles">字幕 <input id="cinemaSubtitles" type="file" accept=".vtt,.srt,text/vtt"></label>
+    <label>速度 <select id="cinemaSpeed">
+      <option value="0.75">0.75×</option><option value="1" selected>1×</option>
+      <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+    </select></label>
+    <button id="cinemaFullscreen" type="button">全屏 F</button>
+    <button id="cinemaDim" type="button" aria-pressed="false">调暗灯光</button>
+  </div>
+  <p id="cinemaStatus" role="status"></p>
+  <p class="cinema-hint">可拖入影片和字幕 · 空格播放 / 暂停 · ← → 快退 / 快进 10 秒 · ↑ ↓ 音量 · M 静音 · Esc 关闭</p>
+</dialog>
+<dialog id="webRoomOverlay" class="media-overlay" aria-labelledby="webRoomTitle">
+  <header class="media-bar">
+    <h2 id="webRoomTitle">网络房</h2>
+    <div id="webRoomSites" role="group" aria-label="站点">
+      <button type="button" data-site="youtube">YouTube</button>
+      <button type="button" data-site="github">GitHub</button>
+      <button type="button" data-site="bilibili">Bilibili</button>
+      <button type="button" data-site="custom">自定义网址</button>
+    </div>
+    <select id="webRoomBookmarks" aria-label="书签"></select>
+    <button id="webRoomClose" type="button" aria-label="关闭网络房">关闭 ×</button>
+  </header>
+  <form id="webRoomForm" class="media-bar">
+    <button id="webRoomBack" type="button" aria-label="后退">←</button>
+    <button id="webRoomForward" type="button" aria-label="前进">→</button>
+    <button id="webRoomReload" type="button" aria-label="重新加载">↻</button>
+    <input id="webRoomURL" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="网址" placeholder="输入网址后按 Enter">
+    <button type="submit">打开</button>
+    <button id="webRoomStar" type="button" aria-label="添加书签">★</button>
+    <button id="webRoomPopup" type="button" aria-label="在独立窗口打开">↗</button>
+  </form>
+  <div class="web-room-bezel">
+    <div id="webRoomFrame">
+      <iframe id="webRoomBrowser" title="网络房屏幕" referrerpolicy="strict-origin-when-cross-origin"
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+        sandbox="allow-scripts allow-same-origin allow-presentation" allowfullscreen hidden></iframe>
+      <section id="webRoomCard">
+        <h3 id="webRoomSite"></h3>
+        <p id="webRoomMessage"></p>
+        <div class="media-bar">
+          <button id="webRoomCardPopup" type="button">在独立窗口打开 ↗</button>
+          <button id="webRoomTryFrame" type="button">尝试在屏幕内嵌入</button>
+        </div>
+        <p class="web-room-launch">macOS 桌面版 · <code>./desktop/mac/run.sh</code></p>
+      </section>
+    </div>
+  </div>
+  <p id="webRoomStatus" role="status"></p>
+</dialog>
 <div id="viewer" hidden><img id="big" alt=""><video id="clip" controls loop playsinline hidden></video><div id="story" hidden></div><div id="words" hidden></div><div id="caption"></div></div>
 <div id="fade"></div>
 <button id="savesButton">☰ Saves (M)</button>
@@ -212,6 +277,9 @@
 <script src="gameroom-decor.js"></script>
 <script src="companion.js"></script>
 <script src="starcatch.js"></script>
+<script src="media-rooms.js"></script>
+<script src="cinema.js"></script>
+<script src="webroom.js"></script>
 <script src="home.js"></script>
 </body>
 </html>

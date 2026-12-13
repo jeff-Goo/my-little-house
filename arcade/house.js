@@ -12,8 +12,9 @@ const wings = [
 });
 function currentArea(x=kid.x) {
   const name=scene || (x>WALL?'照片厅':'游戏室');
-  return name===hall.name ? hall : wings.find(r=>r.name===name);
+  return name===hall.name ? hall : wings.find(r=>r.name===name) || mediaArea(name);
 }
+const mediaArea = name => typeof mediaRooms!=='undefined' ? mediaRooms.areas[name] : undefined;
 // u runs across a doorway, v points into the room.
 function doorway(r,x,z) {
   return r.side ? [z-r.row,r.side*x-7] : [x,-23-z];
@@ -28,7 +29,7 @@ function pointAtDoor(r) {
   return doorway(r,kid.x+area.x,kid.z+area.z);
 }
 function nearbyDoor() {
-  if(inRoom()) return;
+  if(inRoom() || mediaArea(currentArea().name)) return;
   return wings.find(r=>{
     const [u,v]=pointAtDoor(r);
     return Math.abs(u)<2 && Math.abs(v)<2.9;
@@ -42,6 +43,7 @@ function resetDoors() {
   for(const r of wings) {r.open=false;r.angle=0;}
 }
 function updateDoors(dt) {
+  if(mediaArea(currentArea().name)) return;
   for(const r of wings) {
     const next=clamp(r.angle+(r.open?1:-1)*dt*2.6,0,Math.PI/2);
     if(next===r.angle) continue;
@@ -65,6 +67,11 @@ function interior(area,x,z) {
 }
 function walkHouse(dx,dz) {
   const old=currentArea();
+  if(mediaArea(old.name)) {
+    const x=kid.x+dx,z=kid.z+dz;
+    if(mediaRooms.walkable(old.name,x,z)) Object.assign(kid,{x,z});
+    return;
+  }
   const x=kid.x+old.x+dx,z=kid.z+old.z+dz;
   let area=old, passage=false;
   for(const r of wings) {
@@ -91,6 +98,7 @@ function restorePosition({x,z,face}) {
   if(![x,z,face].every(Number.isFinite)) return false;
   if(inRoom()) return x>=WALL+.5 && x<=galleryEnd()-.5 && z>=GZ+.8 && z<=5.5;
   const area=currentArea(x);
+  if(mediaArea(area.name)) return mediaRooms.walkable(area.name,x,z);
   for(const r of wings) {
     if(area!==hall && area!==r) continue;
     const [u,v]=doorway(r,x+area.x,z+area.z);
@@ -190,7 +198,15 @@ function pickScene(e) {
     }
   }
 
-  const cat=!album && typeof companion!=='undefined' && companion.spot?.();
+  if(typeof mediaRooms!=='undefined' && !album) {
+    const ray={origin:{x:from.x-a.x,y:from.y,z:from.z-a.z},direction:dir};
+    const annex=mediaRooms.engine(a.name)?.hit(ray);
+    if(annex) offer('media',annex.id,annex.t,{target:annex.id});
+    const portal=a===hall && mediaRooms.hitPortal(ray);
+    if(portal) offer('portal',portal.id,portal.t,{target:portal.id});
+  }
+
+  const cat=!album && !mediaArea(a.name) && typeof companion!=='undefined' && companion.spot?.();
   if(cat) local('tuanzi','团子',[cat.x-.45,cat.y,cat.z-.45],[cat.x+.45,cat.y+.8,cat.z+.45]);
 
   if(!album && a.name==='游戏室' && typeof machines!=='undefined')
@@ -240,7 +256,7 @@ function clickDoor(e) {
 // ---------------------------------------------------------------- cut-away
 // Wall groups are named '<area>-<side>' (colliders.js). These helpers fall back
 // to plain drawing when room.js is not there (geometry verifier, bare VMs).
-const areaIds = {大厅:'hall',游戏室:'game',照片厅:'gallery',回忆馆:'memory',日记室:'diary',编程室:'code',音乐室:'music',花园:'garden'};
+const areaIds = {大厅:'hall',游戏室:'game',照片厅:'gallery',回忆馆:'memory',日记室:'diary',编程室:'code',音乐室:'music',花园:'garden',影院:'cinema',网络房:'webroom'};
 const inGroup = (group,fn) => typeof cutGroup==='function' ? cutGroup(group,fn) : fn();
 const drawingAt = (x,z) => { if(typeof setDrawOrigin==='function') setDrawOrigin(x,z); };
 const cutaway = () => typeof getCutawayState==='function' ? getCutawayState() : null;
@@ -273,7 +289,8 @@ const houseCutaway = (() => {
 
   // Collision and occlusion see exactly the areas that are drawn.
   function layoutFor(a,album) {
-    const shown=new Set(album ? ['gallery'] : ['hall',...wings.filter(r=>roomShown(r,a)).map(r=>areaIds[r.name])]);
+    const shown=new Set(album ? ['gallery'] : mediaArea(a.name) ? [a.id]
+      : ['hall',...wings.filter(r=>roomShown(r,a)).map(r=>areaIds[r.name])]);
     const exhibits=typeof items!=='undefined' ? items : null;
     const key=[album,[...shown],wings.map(r=>r.angle),
       exhibits && [exhibits.length,typeof place!=='undefined' && place,typeof page!=='undefined' && page]].join('|');
@@ -295,7 +312,7 @@ const houseCutaway = (() => {
       names=['west','east','north','south'].map(side=>id+'-'+side);
       // The wall shared with the hall belongs to the hall.
       if(!album && a.side) names[a.side<0?1:0]=doorGroup(a);
-      if(!album && !a.side) names[3]='hall-north';
+      if(!album && !a.side && !mediaArea(a.name)) names[3]='hall-north';
     }
     return names.filter((_,i)=>[eye.x<x0,eye.x>x1,eye.z<z0,eye.z>z1][i]);
   }
@@ -304,7 +321,7 @@ const houseCutaway = (() => {
   // and the kid on the other comes down to its plinths, like a wall in between:
   // arches beyond the kid frame the view, never the one the camera looks through.
   function archesBetween(eye,target,album) {
-    const plan=!album && houseColliders.hallPlan ? houseColliders.hallPlan() : null;
+    const plan=!album && !mediaArea(currentArea().name) && houseColliders.hallPlan ? houseColliders.hallPlan() : null;
     return plan ? Object.keys(plan.arches).filter(g=>(eye.z-plan.arches[g])*(target.z-plan.arches[g])<0) : [];
   }
 
@@ -429,7 +446,7 @@ const houseCutaway = (() => {
           gl.colorMask(false,false,false,false);
           try {
             drawScenery();
-            if(!inRoom() && typeof companion!=='undefined') companion.draw();
+            if(!inRoom() && !mediaArea(currentArea().name) && typeof companion!=='undefined') companion.draw();
           } finally { gl.colorMask(true,true,true,true); }
         }
         drawFlat([1,0,1],()=>drawKid(only));
@@ -652,10 +669,18 @@ function drawHall(xEye,zEye) {
   }
   drawMats();
   if(typeof hallCourt!=='undefined') hallCourt.draw(xEye,zEye);
+  if(typeof mediaRooms!=='undefined') mediaRooms.drawPortals();
   houseMagic.hall(houseSky.hourNow());
 }
 function drawHouse() {
   const a=currentArea();
+  if(mediaArea(a.name)) {
+    drawingAt(0,0);
+    if(typeof setLightView==='function') setLightView(projection);
+    drawBase(-12,12,-6,6);
+    drawScene(a.name);
+    return;
+  }
   const base=mul(projection,translate(-a.x,0,-a.z));
   if(typeof setLightView==='function') setLightView(base);
   const cut=cutaway();

@@ -623,7 +623,7 @@ const clearKeys = () => {
 addEventListener('blur', clearKeys);
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('keydown', e => {
-  if (document.getElementById('desk').open || switching) return;
+  if (document.getElementById('desk').open || switching || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;
   if (playing) { if (e.code === 'Escape') close(); return; }
   if (menuOpen) { if (e.code === 'Escape') closeMenu(); return; }
   if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && shown < 0) { showMenu(); return; }
@@ -646,6 +646,8 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   if (e.code === 'KeyV' && !e.metaKey && !e.ctrlKey) { toggleView(); return; }
   if (['KeyE','Enter','Space'].includes(e.code) && nearbyDoor()) return toggleDoor(nearbyDoor());
+  if (['KeyE','Enter','Space'].includes(e.code) && typeof mediaRooms!=='undefined' &&
+    (mediaRooms.engine(scene) || scene==='大厅' && mediaRooms.nearbyPortal(kid.x,kid.z))) return useScene();
   if (e.code==='KeyE' && (scene==='音乐室' || scene==='编程室' || scene==='花园' || byChair())) return useScene();
   if (galleryKey(e)) return;
   if ((e.code === 'KeyP' || e.code === 'KeyE') && typeof companion !== 'undefined' && companion.tryPet()) return;
@@ -659,7 +661,7 @@ addEventListener('keydown', e => {
 const machineBlocks = (x,z) => machines.some(m => Math.abs(x - m.x) < 1.35 && z > m.z - 1 && z < m.z + 1.1);
 
 function update(dt) {
-  if (switching || menuOpen || desk.open || shown >= 0) return;     // between two rooms, or in the menu
+  if (switching || menuOpen || desk.open || shown >= 0 || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;     // between two rooms, or in the menu
   const held = (...c) => c.some(k => keys.has(k) || touchPad.held(k)) ? 1 : 0;
   // Q looks up, Z looks down (first person: pitch, third person: elevation).
   cameraRig.lookUp((held('KeyQ') - held('KeyZ')) * cameraRig.LOOK_SPEED * dt, firstPerson);
@@ -741,7 +743,7 @@ function drawScenery() {
 const TUANZI_SHADE = [0.98, 0.76, 0.54];
 const kidShade = () => rgb(world?.shirt || '#e52521').map((v, i) => mix(v, [1, 0.87, 0.64][i], 0.55));
 function drawCharacters() {
-  const tuanzi = !inRoom() && typeof companion !== 'undefined';
+  const tuanzi = !inRoom() && !mediaArea(currentArea().name) && typeof companion !== 'undefined';
   // With the camera pulled in to the kid's head, the kid is left out.
   const showKid = !firstPerson && !cutawayState?.nearHidden;
   if (showKid && cutawayState?.furnitureOccluded) {
@@ -762,7 +764,7 @@ function loop(now) {
     clock += dt;
     perfPhase('ui', () => {
       update(dt);
-      if (typeof companion !== 'undefined') companion.tick(dt);
+      if (typeof companion !== 'undefined' && !mediaArea(currentArea().name)) companion.tick(dt);
       if (!switching && !menuOpen && !inRoom()) updateDoors(dt);
       lobbyButton.hidden = menuOpen || scene === '大厅' || shown >= 0;
       cameraRig.setReducedMotion(reducedMotion());
