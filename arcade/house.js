@@ -258,6 +258,15 @@ function roomShown(r,a) {
   return r===a || Math.abs(kid.z+a.z-r.z)<=29;
 }
 
+// Seen from the hall with the eye below the 5 m wall top, a shut wing behind a
+// standing wall cannot show. Drawing only: collision and the spring arm keep
+// roomShown(), so the cull never feeds back into which walls come down.
+function sealedOff(r,a) {
+  const cut=cutaway();
+  return !firstPerson && a===hall && !r.angle && !!cut?.eye && cut.eye.y<5 &&
+    !cut.hiddenGroups.has(doorGroup(r));
+}
+
 // Cut-away and spring arm for each frame (room.js calls apply() before drawing).
 const houseCutaway = (() => {
   let cache=null, history=null, last=null;
@@ -291,6 +300,14 @@ const houseCutaway = (() => {
     return names.filter((_,i)=>[eye.x<x0,eye.x>x1,eye.z<z0,eye.z>z1][i]);
   }
 
+  // The hall's arches (B3) stand across the walkway. One with the eye on one side
+  // and the kid on the other comes down to its plinths, like a wall in between:
+  // arches beyond the kid frame the view, never the one the camera looks through.
+  function archesBetween(eye,target,album) {
+    const plan=!album && houseColliders.hallPlan ? houseColliders.hallPlan() : null;
+    return plan ? Object.keys(plan.arches).filter(g=>(eye.z-plan.arches[g])*(target.z-plan.arches[g])<0) : [];
+  }
+
   // One frame's solution. prior = the previous frame's {cut, arm}, or null.
   function solve(cam,dt,prior) {
     const C=houseColliders, album=inRoom(), a=currentArea();
@@ -306,7 +323,7 @@ const houseCutaway = (() => {
     const settings={layout,area,dt,aspect:cam.aspect,fov:cam.fov,near:cam.near};
     const target=at(cam.target), wanted=at(cam.eyeWorld);
     const asked=C.solveCutaway(wanted,target,person,{...settings,previous:prior?.cut});
-    for(const group of wallsBehind(wanted,a,album)) asked.hiddenGroups.add(group);
+    for(const group of [...wallsBehind(wanted,a,album),...archesBetween(wanted,target,album)]) asked.hiddenGroups.add(group);
     const dir={x:wanted.x-target.x,y:wanted.y-target.y,z:wanted.z-target.z};
     const safe=C.solveSpringArm(target,dir,cam.armLength,asked.hiddenGroups,settings);
     const arm=C.stepSpringArm(prior?.arm,safe,dt,{reducedMotion:cam.reduced});
@@ -376,7 +393,7 @@ const houseCutaway = (() => {
       setCutawayState(state);
       projection=cam.viewProj;
       gl.uniformMatrix4fv(U.viewProj,false,projection);
-      return fn();
+      return typeof withoutLights==='function' ? withoutLights(fn) : fn();
     } finally {
       projection=before.projection;
       setCutawayState(before.state);
@@ -542,6 +559,18 @@ function footprint(r) {
   if(r.name==='照片厅') return [WALL,galleryEnd()+.4,GZ-.4,6];
   return [-12,12,-6,6];
 }
+// Parts of the hall plan. Turned parts go through draw(); their bounds are the
+// plan's axis-aligned boxes. Proxies are colliders only (hall-court.js draws them).
+const turnZ=a=>new Float32Array([Math.cos(a),Math.sin(a),0,0, -Math.sin(a),Math.cos(a),0,0, 0,0,1,0, 0,0,0,1]);
+function drawParts(parts) {
+  const tint=typeof hallCourt!=='undefined' ? hallCourt.tint : null;
+  for(const p of parts) {
+    if(p.proxy) continue;
+    const color=p.tint && tint ? tint(p.color) : p.color;
+    if(!p.ry && !p.rz) box(p.x,p.y,p.z,p.w,p.h,p.d,color,p.glow);
+    else draw(CUBE,chain(translate(p.x,p.y,p.z),p.ry ? rotY(p.ry) : turnZ(p.rz),scale(p.w,p.h,p.d)),rgb(color),null,p.glow);
+  }
+}
 function drawHall(xEye,zEye) {
   // With a cut state the walls come down in layers (groups). Without one, keep
   // the old whole-piece culling.
@@ -552,7 +581,9 @@ function drawHall(xEye,zEye) {
     for(let i=0;i<14;i++) box(i-6.5,-.11,-1,1,.22,44,i%2?'#dca978':'#d5a171');
     box(0,.01,-1,5,.02,40,'#ffdea3');
     box(0,.025,-1,4.72,.02,39.7,world?.rug || '#42736c');
-    for(const x of [-2.14,2.14]) box(x,.04,-1,.04,.01,39.3,'#f1cb92');
+    // The court medallion (hall-court.js) carries these lines across 光之庭 itself.
+    const spans=typeof hallCourt!=='undefined' ? [[-20.65,-8],[6,18.65]] : [[-20.65,18.65]];
+    for(const x of [-2.14,2.14]) for(const [z0,z1] of spans) box(x,.04,(z0+z1)/2,.04,.01,z1-z0,'#f1cb92');
   });
   for(const s of [-1,1]) {
     const side=s<0?'hall-west':'hall-east';
@@ -564,8 +595,6 @@ function drawHall(xEye,zEye) {
         box(s*7,2.5,z,.36,5,d,'#ffeace');
         box(s*6.79,.19,z,.1,.38,d,'#895737');
         box(s*6.79,4.84,z,.14,.32,d,'#ae774c');
-        box(s*6.65,3,z,.22,1,.44,'#ffd895',1);
-        for(const y of [2.46,3.54]) box(s*6.65,y,z,.32,.1,.54,'#986239');
       });
       start=end+3.68;
     }
@@ -578,27 +607,38 @@ function drawHall(xEye,zEye) {
         .73,.72,.72,j%2?'#62874c':'#416845');
     }
   }
+  // B3 「七色光庭」: arches, ceilings, lantern and the oculus wall come from the
+  // shared plan (colliders.js), so they are drawn exactly where they collide.
+  // Without it (bare VM) the old flat ceiling and plain south wall stand in.
+  const plan=typeof houseColliders!=='undefined' && houseColliders.hallPlan ? houseColliders.hallPlan() : null;
+  if(plan) for(const [group,row] of Object.entries(plan.arches)) {
+    // No cut state: arches between the camera (south) and the kid stay out.
+    if(cut || firstPerson || row<zEye-1) inGroup(group,()=>drawParts(plan.byGroup[group]));
+  }
   if(firstPerson || cut) {
-    if(roofShown('hall-ceil')) inGroup('hall-ceil',()=>ceiling(-7,7,-23,21,'#ffeace'));
-    inGroup('hall-south',()=>box(0,2.5,21,14,5,.36,'#ffeace'));
+    if(roofShown('hall-ceil')) inGroup('hall-ceil',()=>plan ? drawParts(plan.byGroup['hall-ceil']) : ceiling(-7,7,-23,21,'#ffeace'));
+    inGroup('hall-south',()=>plan ? drawParts(plan.byGroup['hall-south']) : box(0,2.5,21,14,5,.36,'#ffeace'));
   }
   for(const r of wings) {
     if(r.side || !cutGarden) drawEntrance(r,r.side && cutSide(r.side) && Math.abs(zEye-r.row)<1.8);
     else inGroup('hall-north',()=>box(0,.04,-23,3.2,.08,.54,'#efbb63'));
   }
   drawMats();
+  if(typeof hallCourt!=='undefined') hallCourt.draw(xEye,zEye);
   houseMagic.hall(houseSky.hourNow());
 }
 function drawHouse() {
   const a=currentArea();
   const base=mul(projection,translate(-a.x,0,-a.z));
+  if(typeof setLightView==='function') setLightView(base);
   const cut=cutaway();
   gl.uniformMatrix4fv(U.viewProj,false,base);
   drawingAt(0,0);
   drawHall(kid.x+a.x,kid.z+a.z);
   drawBase(-7,7,-23,21);
+  if(typeof hallCourt!=='undefined') hallCourt.plaque();
   for(const r of wings) {
-    if(!roomShown(r,a)) continue;
+    if(!roomShown(r,a) || sealedOff(r,a)) continue;
     const id=areaIds[r.name];
     gl.uniformMatrix4fv(U.viewProj,false,mul(base,translate(r.x,0,r.z)));
     drawingAt(r.x,r.z);

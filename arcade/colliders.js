@@ -19,6 +19,152 @@ const houseColliders = (() => {
   );
   const delta = (a, b) => vec(b.x - a.x, b.y - a.y, b.z - a.z);
 
+  // ---------------------------------------------------------------- B3 hall plan
+  // 「七色光庭」: the hall's built architecture as plain boxes, in hall space.
+  // drawHall() (house.js) draws exactly these parts and buildLayout() collides
+  // with exactly these parts, so what is on screen is what the camera avoids.
+  //   part: { group, x, y, z, w, h, d, color, glow, ry, rz, tint, proxy }
+  //   ry / rz turn the box about y / z; the collider is its axis-aligned bound.
+  //   tint 'sky': the plaster takes the hour's light (hall-court.js).
+  //   proxy: collider only; the fitting inside it is drawn by hall-court.js.
+  // Bays: 花之厅 z -23..-8 (pergola), 光之庭 z -8..6 (9.5 m lantern),
+  // 星之厅 z 6..18 (coffers), 南门厅 z 18..21 (oculus). Arches stand on the
+  // plant rows; their pilasters hide behind the plants (x 6.15..6.82, |z-row| <= .37),
+  // out of reach of the kid's .49 m shoulders anywhere interior() lets the kid stand.
+  const ARCH_ROWS = Object.freeze({ 'hall-portico': -21, 'hall-arch1': -8, 'hall-arch2': 6, 'hall-arch3': 18 });
+  const LANTERN = Object.freeze({ z0: -8, z1: 6, cz: -1, top: 9.5, apothem: 3.6 });
+  const OCULUS = Object.freeze({ cy: 2.75, r: 1.55, z: 21 });
+  let plan = null;
+  function aabb(p) {
+    const c = Math.abs(Math.cos(p.ry || p.rz || 0)), s = Math.abs(Math.sin(p.ry || p.rz || 0));
+    if (p.ry) return { w: c * p.w + s * p.d, h: p.h, d: s * p.w + c * p.d };
+    if (p.rz) return { w: c * p.w + s * p.h, h: s * p.w + c * p.h, d: p.d };
+    return { w: p.w, h: p.h, d: p.d };
+  }
+  function hallPlan() {
+    if (plan) return plan;
+    const parts = [];
+    const put = (group, x, y, z, w, h, d, color, more) => parts.push({ group, x, y, z, w, h, d, color, glow: 0, ...more });
+    const PLASTER = '#fff0d4', TIMBER = '#8a5a34', OAK = '#a8754a', GOLD = '#f3c25a', LAMP = '#ffe2a1';
+
+    // Three formal arches: timber plinth and capital, cream plaster shaft and a
+    // stepped span (soffit 3.42 at the walls, 4.35 over the walkway), timber
+    // soffit boards, a gold keystone and a lamp on each pilaster.
+    for (const group of ['hall-arch1', 'hall-arch2', 'hall-arch3']) {
+      const z = ARCH_ROWS[group];
+      for (const s of [-1, 1]) {
+        put(group, s * 6.485, .21, z, .67, .42, .68, TIMBER);
+        put(group, s * 6.525, 1.6, z, .59, 3.2, .62, PLASTER, { glow: .12 });
+        put(group, s * 6.46, 3.31, z, .72, .22, .74, '#9a6a3f');
+        put(group, s * 5.86, 4.21, z, 1.92, 1.58, .5, PLASTER, { glow: .12 });
+        put(group, s * 3.95, 4.475, z, 1.9, 1.05, .5, PLASTER, { glow: .12 });
+        put(group, s * 5.5, 3.38, z, 1.2, .08, .56, OAK);
+        put(group, s * 3.95, 3.91, z, 1.9, .08, .56, OAK);
+        put(group, s * 6.13, 2.75, z, .2, .5, .22, TIMBER);
+        put(group, s * 5.95, 2.95, z, .26, .4, .26, LAMP, { glow: 1 });
+      }
+      put(group, 0, 4.675, z, 6, .65, .5, PLASTER, { glow: .12 });
+      put(group, 0, 4.31, z, 6, .08, .56, OAK);
+      put(group, 0, 4.62, z, .56, .62, .62, GOLD, { glow: .35 });
+    }
+    // 花之厅 portico: two oak posts behind the plants, a double lintel and knee
+    // braces. Vines and blossoms are houseMagic.hall()'s, in the same group.
+    for (const s of [-1, 1]) {
+      put('hall-portico', s * 6.5, .2, -21, .62, .4, .62, TIMBER);
+      put('hall-portico', s * 6.52, 1.95, -21, .5, 3.9, .5, OAK);
+      put('hall-portico', s * 5.86, 4.02, -21, 1.05, .16, .22, OAK, { rz: s * Math.PI / 4 });
+    }
+    put('hall-portico', 0, 4.6, -21, 13.64, .36, .44, OAK);
+    put('hall-portico', 0, 4.86, -21, 13.64, .22, .3, '#c08a58');
+
+    const C = LANTERN, ceil = 'hall-ceil';
+    // 花之厅 pergola: a plaster frame round an open timber lattice.
+    for (const s of [-1, 1]) put(ceil, s * 6.2, 5.1, -15.59, 1.6, .2, 14.82, '#fbe7c6');
+    put(ceil, 0, 5.1, -22.3, 10.8, .2, 1.4, '#fbe7c6');
+    put(ceil, 0, 5.1, -8.89, 10.8, .2, 1.42, '#fbe7c6');
+    for (let k = 1; k < 8; k++) put(ceil, 0, 5.05, -21.6 + 1.5 * k, 11.2, .3, .16, OAK);
+    for (const x of [-4.05, -1.35, 1.35, 4.05]) put(ceil, x, 5.12, -15.6, .14, .16, 12.4, '#9a6a3f');
+    // 星之厅 + 南门厅: one slab, a coffer grid of beams under the star panels.
+    put(ceil, 0, 5.1, 13.59, 14, .2, 14.82, '#fbe7c6');
+    for (const z of [9, 12, 15, 18]) put(ceil, 0, 4.88, z, 13.64, .24, .3, '#e9c98f');
+    for (const x of [-3.5, 0, 3.5]) put(ceil, x, 4.88, 12.09, .3, .24, 11.82, '#e9c98f');
+    for (const s of [-1, 1]) put(ceil, s * 6.67, 4.88, 12.09, .3, .24, 11.82, '#e9c98f');
+    // The star chandelier (z 12) and four little star lamps: proxies only.
+    put(ceil, 0, 4.3, 12, 2.4, .92, 2.4, LAMP, { proxy: true });
+    for (const x of [-3.5, 3.5]) for (const z of [9, 15]) put(ceil, x, 4.55, z, .7, .42, .7, LAMP, { proxy: true });
+
+    // 光之庭 lantern: clerestory walls 5 .. 9.5 m on the hall walls and on arches
+    // 1 and 2, four windows a side and three in each end, a roof with an
+    // octagonal skylight (apothem 3.6) over the centre of the court.
+    const lit = { tint: 'sky', glow: .3 };
+    const winLong = [-5.968, -2.656, .656, 3.968], pierLong = [-7.624, -4.312, -1, 2.312, 5.624];
+    const winEnd = [-3.96, 0, 3.96], pierEnd = [-5.94, -1.98, 1.98, 5.94];
+    for (const s of [-1, 1]) {
+      const x = s * 7;
+      put(ceil, x, 5.65, C.cz, .36, 1.3, 14.36, '#fff0d6', lit);
+      put(ceil, x, 9.1, C.cz, .36, .8, 14.36, '#fff0d6', lit);
+      for (const z of pierLong) put(ceil, x, 7.5, z, .36, 2.4, 1.112, '#fff0d6', lit);
+      for (const z of winLong) {
+        put(ceil, s * 6.72, 6.35, z, .3, .1, 2.3, OAK);
+        put(ceil, x, 7.5, z, .36, 2.4, .1, TIMBER);
+      }
+      put(ceil, s * 6.74, 5.06, C.cz, .2, .12, 13.64, OAK);
+    }
+    for (const z of [C.z0, C.z1]) {
+      put(ceil, 0, 5.65, z, 13.64, 1.3, .36, '#fff0d6', lit);
+      put(ceil, 0, 9.1, z, 13.64, .8, .36, '#fff0d6', lit);
+      for (const x of pierEnd) put(ceil, x, 7.5, z, 1.76, 2.4, .36, '#fff0d6', lit);
+      for (const x of winEnd) {
+        put(ceil, x, 6.35, z + (z < C.cz ? .2 : -.2), 2.3, .1, .3, OAK);
+        put(ceil, x, 7.5, z, .1, 2.4, .36, TIMBER);
+      }
+    }
+    const a = C.apothem, edge = 2 * a * Math.tan(Math.PI / 8);
+    put(ceil, 0, 9.6, (C.z0 - .18 + C.cz - a) / 2, 14.36, .2, C.cz - a - C.z0 + .18, '#fff6e4', lit);
+    put(ceil, 0, 9.6, (C.z1 + .18 + C.cz + a) / 2, 14.36, .2, C.z1 + .18 - C.cz - a, '#fff6e4', lit);
+    for (const s of [-1, 1]) put(ceil, s * (7.18 + a) / 2, 9.6, C.cz, 7.18 - a, .2, 2 * a, '#fff6e4', lit);
+    // Corners of the octagon: turned slabs sharing the roof's underside (same
+    // colour, so the overlap never shows) and a hair below its top.
+    const leg = a - edge / 2, mid = a - leg / 4;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      put(ceil, sx * mid, 9.595, C.cz + sz * mid, edge, .19, leg / Math.SQRT2,
+        '#fff6e4', { ...lit, ry: Math.PI / 4 * (sx * sz > 0 ? 1 : -1) });
+    }
+    for (let k = 0; k < 8; k++) {
+      const phi = k * Math.PI / 4, r = a + .15;
+      put(ceil, r * Math.sin(phi), 9.55, C.cz + r * Math.cos(phi), edge + .1, .5, .3, OAK, { ry: phi });
+    }
+
+    // 南门厅 oculus: the south wall in strips round a round opening, and an
+    // oak ring over the steps. The middle stays open to the sky (B4's town).
+    const O = OCULUS, south = 'hall-south', bottom = O.cy - O.r, top = O.cy + O.r;
+    put(south, 0, bottom / 2, O.z, 14, bottom, .36, '#ffeace');
+    put(south, 0, (top + 5) / 2, O.z, 14, 5 - top, .36, '#ffeace');
+    const strips = 10, step = (top - bottom) / strips;
+    for (let i = 0; i < strips; i++) {
+      const y0 = bottom + i * step, y1 = y0 + step;
+      const near = y0 <= O.cy && O.cy <= y1 ? 0 : Math.min(Math.abs(y0 - O.cy), Math.abs(y1 - O.cy));
+      const e = Math.sqrt(O.r * O.r - near * near);
+      // A hair taller than the step: neighbouring strips overlap, no sky shows between.
+      for (const s of [-1, 1]) put(south, s * (7 + e) / 2, (y0 + y1) / 2, O.z, 7 - e, step + .01, .35, '#ffeace');
+    }
+    const ring = 24, rIn = O.r - .04, rOut = O.r + .3;
+    for (let j = 0; j < ring; j++) {
+      const t = (j + .5) * 2 * Math.PI / ring, r = (rIn + rOut) / 2;
+      put(south, r * Math.cos(t), O.cy + r * Math.sin(t), O.z, 2 * Math.PI * rOut / ring + .01, rOut - rIn, .5,
+        '#9a6438', { rz: t + Math.PI / 2 });
+    }
+    put(south, 0, bottom - .25, O.z - .38, 1.7, .1, .42, '#c58d5a');
+
+    for (const p of parts) { p.box = Object.freeze(aabb(p)); Object.freeze(p); }
+    const byGroup = {};
+    for (const p of parts) (byGroup[p.group] ||= []).push(p);
+    for (const g of Object.keys(byGroup)) Object.freeze(byGroup[g]);
+    plan = Object.freeze({ parts: Object.freeze(parts), byGroup: Object.freeze(byGroup),
+      arches: ARCH_ROWS, lantern: LANTERN, oculus: OCULUS });
+    return plan;
+  }
+
   // The vm fallback is the shipped layout. Browser callers can use live dimensions.
   function buildLayout(opts = {}) {
     const w = opts.gameHalfWidth ?? (typeof WALL !== 'undefined' ? WALL : 13.2);
@@ -74,8 +220,8 @@ const houseColliders = (() => {
 
     const hallArea = areas[0];
     floor(hallArea, -7, 7, -23, 21);
-    ceiling(hallArea, -7, 7, -23, 21);
-    structure(hallArea, 'south', 0, 2.5, 21, 14, 5, .36);
+    // Ceilings, lantern, arches and the south wall: the B3 hall plan.
+    for (const p of hallPlan().parts) add(hallArea, p.group, 'structure', p.x, p.y, p.z, p.box.w, p.box.h, p.box.d);
     for (const side of [-1, 1]) {
       const suffix = side < 0 ? 'west' : 'east';
       let start = -23;
@@ -85,8 +231,6 @@ const houseColliders = (() => {
         structure(hallArea, suffix, side * 7, 2.5, z, .36, 5, depth);
         structure(hallArea, suffix, side * 6.79, .19, z, .1, .38, depth);
         structure(hallArea, suffix, side * 6.79, 4.84, z, .14, .32, depth);
-        structure(hallArea, suffix, side * 6.65, 3, z, .22, 1, .44);
-        for (const y of [2.46, 3.54]) structure(hallArea, suffix, side * 6.65, y, z, .32, .1, .54);
         start = end + 3.68;
       }
       structure(hallArea, 'north', side * 4.42, 2.5, -23, 5.16, 5, .36);
@@ -394,6 +538,6 @@ const houseColliders = (() => {
   }
 
   return Object.freeze({ KID_OUTER_HALF_WIDTH, BASE_HEIGHT, NEAR_PLANE, NEAR_HIDDEN_ARM,
-    buildLayout, rayBox, segmentHitsBox, pointOnSegment, kidSamples, solveCutaway,
+    buildLayout, hallPlan, rayBox, segmentHitsBox, pointOnSegment, kidSamples, solveCutaway,
     solveSpringArm, stepSpringArm, checkFurnitureOcclusion, nearPlaneRadius, isVisible, areaVisible });
 })();

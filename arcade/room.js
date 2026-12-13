@@ -324,6 +324,61 @@ function emit(m, model, color, tex, glow, group) {
   }
 }
 
+// ---------------------------------------------------------------- light (B3)
+// Light that adds instead of covering: sunbeams, stained glass, pools of colour
+// on the floor. addLight() queues a draw (area-local model, like draw()); the
+// loop draws the queue after the characters, depth-tested, without depth
+// writes, colour added at `alpha` strength and the framebuffer's alpha kept at 1
+// (the canvas never turns see-through). A queued piece follows its cut-away
+// group and is left out of silhouettes, structure logs and offscreen passes.
+const lightQueue = [];
+let lightView = null;                    // world-space viewProj of this frame
+let lightsMuted = false;                 // offscreen passes never draw the queue
+function withoutLights(fn) {
+  const before = lightsMuted;
+  lightsMuted = true;
+  try { return fn(); } finally { lightsMuted = before; }
+}
+function setLightView(m) { lightView = m || null; }
+// filter = true: stained glass. What is behind is multiplied by the colour
+// (white at alpha 0, the full colour at alpha 1) instead of having light added.
+function addLight(m, model, color, alpha, group, filter = false) {
+  if (lightsMuted || silhouetteColor || structureLog || !(alpha > 0)) return false;
+  const g = group || activeGroup;
+  if (g && cutawayState && cutawayState.hiddenGroups.has(g)) return false;
+  const a = Math.min(1, alpha);
+  lightQueue.push({ m, model, x: drawOrigin.x, z: drawOrigin.z, filter: !!filter,
+    color: filter ? color.map(v => 1 - a + a * v) : color, alpha: a });
+  return true;
+}
+function drawLight() {
+  if (!lightQueue.length || !lightView || !gl) { lightQueue.length = 0; return; }
+  let at = null;
+  gl.enable(gl.BLEND);
+  gl.depthMask(false);
+  try {
+    // Glass first (it filters what is behind it), then the light it lets through.
+    for (const filter of [true, false]) {
+      if (filter) gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);
+      else gl.blendFuncSeparate(gl.CONSTANT_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
+      for (const l of lightQueue) {
+        if (l.filter !== filter) continue;
+        const key = l.x + ',' + l.z;
+        if (key !== at) { gl.uniformMatrix4fv(U.viewProj, false, mul(lightView, translate(l.x, 0, l.z))); at = key; }
+        if (!filter) gl.blendColor(0, 0, 0, l.alpha);
+        emit(l.m, l.model, l.color, null, 1, 'light');
+      }
+    }
+  } finally {
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ZERO);
+    gl.blendColor(0, 0, 0, 0);
+    if (projection) gl.uniformMatrix4fv(U.viewProj, false, projection);
+    lightQueue.length = 0;
+  }
+}
+
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 const box = (x, y, z, w, h, d, c, glow, opts) =>
   draw(CUBE, mul(translate(x, y, z), scale(w, h, d)), rgb(c), null, glow, opts);
@@ -660,8 +715,11 @@ function loop(now) {
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.uniformMatrix4fv(U.viewProj,false,projection);
+    lightQueue.length = 0;
+    lightView = null;
     perfPhase(inRoom() ? 'scene' : 'house', drawScenery);
     perfPhase('kid', drawCharacters);
+    perfPhase(inRoom() ? 'scene' : 'house', drawLight);
   }
   perfEnd(performance.now() - frameStart);
   requestAnimationFrame(loop);
