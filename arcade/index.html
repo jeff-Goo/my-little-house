@@ -148,6 +148,13 @@
 </head>
 <body>
 <canvas id="room"></canvas>
+<div id="cinemaWallStage" hidden aria-label="3D 影院墙幕">
+  <div id="cinemaWallEmpty" role="button" tabindex="0">
+    <div class="cinema-empty-icon">🎬</div>
+    <div class="cinema-empty-title">点击选择或拖入本地 4K 影片 / 字幕</div>
+    <div class="cinema-empty-sub">支持 MP4 · MOV · MKV · WebM · SRT / VTT · 原画 60fps 硬件直出</div>
+  </div>
+</div>
 <div id="prompt"></div>
 <div id="viewHint"></div>
 <div id="photoButtons" hidden>
@@ -187,6 +194,24 @@
   <p id="cinemaStatus" role="status"></p>
   <p class="cinema-hint">可拖入影片和字幕 · 点「投射到 3D 墙幕」即可在 3D 影院里边逛边看 · 空格播放/暂停 · F 全屏 4K 原画 · Esc 关闭</p>
 </dialog>
+<div id="cinemaWallBar" class="cinema-wall-bar" hidden role="region" aria-label="影院 3D 墙幕控制条">
+  <button id="cinemaWallPick" type="button" class="cinema-wall-accent">📁 选片</button>
+  <select id="cinemaWallPlaylist" aria-label="影院片单" hidden></select>
+  <button id="cinemaWallSubBtn" type="button" title="加载 SRT / VTT 字幕">💬 字幕</button>
+  <button id="cinemaWallPlay" type="button" aria-label="播放或暂停">▶</button>
+  <button id="cinemaWallBack" type="button" aria-label="快退 10 秒">-10s</button>
+  <button id="cinemaWallFwd" type="button" aria-label="快进 10 秒">+10s</button>
+  <select id="cinemaWallSpeed" aria-label="播放速度">
+    <option value="0.75">0.75×</option><option value="1" selected>1×</option>
+    <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+  </select>
+  <button id="cinemaWallMute" type="button" aria-label="静音">🔊</button>
+  <span id="cinemaWallHud" class="cinema-wall-hud"></span>
+  <button id="cinemaWallDim" type="button" aria-pressed="true" title="切换影厅灯光">💡 暗场</button>
+  <button id="cinemaWallFull" type="button" title="4K 全屏播放">⛶ 全屏</button>
+  <button id="cinemaWallPark" type="button" class="cinema-wall-park" title="退回 3D 影院自由漫步，银幕保持 60fps 原画播放">退回漫步 Esc</button>
+  <button id="cinemaWallClose" type="button" aria-label="关闭影院播放">×</button>
+</div>
 <div id="cinemaDock" class="media-dock" hidden role="region" aria-label="3D 影院墙幕放映控制">
   <span id="cinemaDockTitle" class="dock-title"></span>
   <span id="cinemaDockHud" class="dock-hud"></span>
@@ -195,7 +220,7 @@
   <button id="cinemaDockFwd" type="button" aria-label="快进 10 秒">+10s</button>
   <button id="cinemaDockMute" type="button" aria-label="静音">🔊</button>
   <button id="cinemaDockFull" type="button">⛶ 4K 全屏</button>
-  <button id="cinemaDockConsole" type="button">控台</button>
+  <button id="cinemaDockConsole" type="button">回到正屏</button>
   <button id="cinemaDockStop" type="button" aria-label="结束放映">×</button>
 </div>
 <dialog id="webRoomOverlay" class="media-overlay" aria-labelledby="webRoomTitle">
