@@ -186,3 +186,19 @@ Claude 两个独立会话交付童话花园、中央大厅装饰和「露珠花�
 - **三方灵感留档（供后续选做）**：
   - Claude：① 影院「正在热映」自动取首帧换海报；② 网络房悬浮书架把用户真实书签变成可点击彩色书脊；
   - Codex：③ 影院按播放画面低频采样动态渲染环境反光色；④ 网络房展台随人物走近亮起克制的柔和呼吸光。
+
+
+### 2026-12-13 · 16:37–17:55 CET · B5 Part 3–5 真机打磨收官、三方复盘对话、README 建档与第十三册终极总结 PDF
+
+- **B5 Part 3 · 用户 4 项真机反馈闭环（Claude `opus` + Codex `gpt-6.3-astra` + Antigravity，`85ea3d2`）**：
+  - **更近第三人称**（Antigravity）：`camera-rig.js` 默认臂长 `11.22 m → 8.6 m`（保持屋顶与侧墙自动切墙）、最小缩放 `5 m → 2.2 m`、最低俯角 `15° → 8°`；同步更新 `b1a`/`b2`/`l1-camera-verify` 并全绿。
+  - **YouTube/Bilibili 原生全屏 + 退回漫步零暂停**（Antigravity）：`HouseDesktop.swift` 为 `WallWebView` 开启 `isElementFullscreenEnabled = true` 与 `allowsAirPlayForMediaPlayback = true`；`parkWall` 同步传出当前 `quad`、隐藏态改用 `layer.opacity = 0` 保活 `PageVisibility`，配会话令牌防误触续播守卫。
+  - **私享影院 6 座丝绒沙发 + 真正可入座**（Claude `opus` 主创 + Antigravity 姿态/视角打磨）：24 座商业排椅重塑为 6 座温馨私享沙发/躺椅（配八角茶几、条纹爆米花桶、饮品杯与落地灯），支持点击/按 `E` 入座（3P 曲腿落座无多余剪影、1P 降低视线并自动朝向银幕中心、点击地板一步起身并走向目标）。Codex 6.3 Astra 50 秒盲审揪出 2 项边界问题（起身保留 `destination` + 续播令牌防误唤醒），由 Antigravity 当场闭环。
+- **B5 墙幕满屏补充（Antigravity，`f28734e`）**：响应用户「全屏后无法在 3D 房间漫步」反馈，新增 **`📺 墙幕满屏`** 与退回漫步自动满屏视频模式（隐去 YouTube/Bilibili 搜索栏与白边，保留字幕，GitHub/主页零误伤）。
+- **B5 Part 4 · 眼平屏幕与三层阶梯零遮挡联合改造（Claude `opus` × Antigravity，`3bca652`）**：
+  - 针对「仰角偏高 + 影院后座被前座挡视野」，先请 Claude Opus 做视线几何会诊，联合敲定方案并落地：网络房屏幕降至眼平 `y = 1.95`（`5.6×2.8 m` 精确 2:1）配两翼错列展台，站立仰角降至 `2.0°–3.6°`、9 站位零遮挡；影院银幕降至 `y = 2.12`（`6.4×3.0 m`，`WALL_BASE = 1280×592` 消除拉伸）并升级为三层发光阶梯 6 座（A 排低背躺椅 `+7.4°`、B 排 `+0.45 m` 台阶 `+1.6°` / 净空 `+0.33 m`、C 排 `+0.85 m` 双级台阶双人沙发 `-1.2°` / 净空 `+0.48 m`），新增自动化视线测试 `tools/b6-sightline-test.mjs`（4/4）与 6 张 Chrome 逐座 1P 实机验收。
+- **B5 Part 5 · 私人影院在线影源浏览器（Antigravity，`c00be8e`）**：影院升级为「本地 4K + 在线 5 站（YouTube / Bilibili / Netflix / 爱奇艺 / 抖音 + 自定义网址）」双模式，复用原生 60fps Display-P3 `CATransform3D` 硬件墙幕（按 `1280×592` 精确比例零拉伸贴合），支持坐着后排双人沙发按 `Esc` 满屏 60fps 观影。
+- **Day 3 收官善后**：
+  - 与 Claude、Codex 完成三方收官复盘对话（均同步至本地双语监视台 `http://127.0.0.1:8788/` 与 `.cowork-runs/day3-v2-world/day3-wrapup/`）；
+  - 新建项目总览与操作维护手册 **`README.md`**，更新 `cowork_CC_day3.md` 与 `cowork.md`；
+  - 印制并逐页目视校对 Day 3 终极总复盘与交接手册 **第十三册 PDF `output/pdf/house-review-13.pdf`**（Books 1–12 全部保持原样未动）。

@@ -1,0 +1,130 @@
+# 我的小屋 · 七扇门（My Little House · Seven Doors）
+
+一个**零外部 JS/npm 依赖**、纯原生 WebGL 1 + HTML/CSS + 零第三方依赖 macOS Swift 原生壳打造的 3D 离线绘本小屋。支持在 Mac 桌面端沉浸观影（本地 4K + 在线影视站 60fps 硬件墙幕）、浏览器直接打开与多端触控漫步。
+
+---
+
+## 一、快速启动与游玩指南（最重要！）
+
+### 1. Mac 原生桌面版（推荐 · 完整支持 3D 墙屏 60fps YouTube / Bilibili / Netflix / 爱奇艺 / 抖音 / GitHub）
+项目内置了零第三方依赖的 Swift `WKWebView` 原生桌面壳（仅使用 macOS 自带 `/usr/bin/swiftc`，**严格仅监听本机 `127.0.0.1`**）：
+
+```zsh
+# 启动（首次自动编译至 desktop/mac/.build/HouseDesktop，后续秒开）
+/Users/gjeff/claude_test/desktop/mac/run.sh
+```
+
+> **重启提醒**：若改过 `arcade/` 或 `desktop/mac/HouseDesktop.swift`，请先在旧的小屋窗口按 **`Command + Q`** 彻底退出，再重新运行 `run.sh`。
+
+### 2. 纯浏览器模式（零依赖 · 支持离线本地 4K 影院与全部七扇门房间）
+- **最简方式**：直接双击打开 `arcade/index.html`（`file://` 完全可用）；
+- **推荐本机静态服**（需要本地 `127.0.0.1` 协议时，如部分音频/视频特性）：
+  ```zsh
+  python3 -m http.server 8080 --bind 127.0.0.1 --directory /Users/gjeff/claude_test/arcade
+  # 浏览器访问 http://127.0.0.1:8080/
+  ```
+- **三方实时协作双语监视台**（本地只读查看协作记录与历史归档）：
+  ```zsh
+  # 若未在后台运行，可手动启动（仅监听 127.0.0.1:8788）
+  node /Users/gjeff/claude_test/.cowork-runs/monitor/server.mjs
+  # 实时窗口：http://127.0.0.1:8788/
+  # 早期统筹历史归档：http://127.0.0.1:8788/?channel=archive
+  ```
+
+---
+
+## 二、空间一览与操作速查
+
+### 小屋空间地图
+| 空间 | 特色与核心体验 |
+|---|---|
+| **中央大厅 · 七色光庭** | 花之厅门廊与花藤、9.5 m 八角天窗 + 14 扇高侧彩窗 + 七瓣随时间流转光花、星之厅星空藻井、南门厅真实镂空大圆窗（远眺山脚绘本小镇、旋转红风车、团子面包房与路灯）、4 大彩蛋 |
+| **七扇门经典房间** | 游戏室（星夜街机）、照片厅（1024–1280px 高清画册 + FLAC 无损音频 + 独立选歌 + 暖色毛玻璃查看器）、回忆馆（留言簿与回忆墙）、日记室（窗边阅读座椅 + 日记本）、编程室（笔记与像素画板）、音乐室（13 键钢琴 + 引导合奏）、花园（种花 + 露珠花圃） |
+| **私人影院（4K + 在线影源）** | 眼平 `6.4×3.0 m` 银幕、三层发光阶梯 6 座可坐丝绒躺椅/双人沙发（全员零遮挡、A 排 7.4° / B 排 1.6° / C 排 -1.2°）、爆米花茶几、4 幅小屋手绘海报、35mm 复古放映室、64 颗暗场繁星；**双模式**：支持本地 4K（MP4/MOV/MKV/WebM + `.srt/.vtt` 字幕，CSS `matrix3d` 60fps 硬件直出）与在线站点（YouTube / Bilibili / Netflix / 爱奇艺 / 抖音，Mac 端原生 60fps `CATransform3D` 硬件墙幕） |
+| **网络房（Digital Atelier）** | 眼平 `5.6×2.8 m` 2:1 墙屏、21 道胡桃木黄铜背光竖纹板、随昼夜变色的百叶天窗、左右两翼错列 4 座精雕 3D 品牌展台（YouTube / GitHub / Bilibili / 书签罗盘）、悬浮书架；Mac 端 60fps 无损浏览，按 `Esc` 自动「3D 墙幕满屏」漫步不断播 |
+
+### 常用按键与交互
+- **移动与视角**：`WASD` / 方向键行走 · 鼠标拖拽 360° 环绕 / 上下看 · 滚轮 / 双指缩放（第三人称默认 `8.6 m`，最近可贴近至 **`2.2 m`**，俯角 `8°–70°`）· `Q / Z` 抬头低头 · `X / Home` 视角回正 · **`V`** 切换第一/第三人称
+- **房间与菜单**：`E` / `Enter` 或鼠标点击交互 · **`H`** 打开地图直达任意房间 · **`M`** 存档/换衣/备份 `.house` · **`Esc`** 逐级退回（墙屏停靠 → 3D 漫步 → 起身 → 返回中央大厅）
+- **私享影院专属**：点击任意丝绒座椅或走近按 `E` 入座；坐着按 `E` 选片/控屏，`F` 键 4K 全屏，移动 / `Esc` / 点击地板一步起身并走向点击位置；把本地视频/字幕直接拖到 3D 银幕即播。
+- **网络房专属**：点击展台/墙屏直连网页（持久化 Cookie 登录态）；点 **`📺 墙幕满屏`** 或按 **`Esc` 退回漫步** 自动隐去搜索栏与白边，保留字幕在 3D 墙屏满帧播放；视频自带全屏按钮可切系统整屏全屏。
+- **移动端触控**：左侧浮动虚拟摇杆（随手指落点生成）、右侧拖拽转视角、双指捏合缩放、`◎` 一键回正。
+
+---
+
+## 三、工程架构与核心文件索引
+
+```text
+arcade/
+  index.html          # 主页面与经典脚本加载顺序（严禁随意打乱！）
+  world-core.js       # 共享时间/昼夜/世界状态工具
+  camera-rig.js       # 统一第一/第三人称相机（pitch/elevation/yaw/arm/eyeY）
+  colliders.js        # 结构碰撞盒、四层动态切墙（45 cm 墙根+暖木帽）、安全弹簧臂
+  sky.js              # GLSL ES 1.00 全屏三层远山/树线/云海/星空着色器
+  room.js             # WebGL 渲染引擎、静态 VBO 合批（createStaticBatch/drawBatch）、主角绘制（含坐姿）
+  house.js            # 建筑核心逻辑与统一最近命中拾取
+  hall-court.js       # 「七色光庭」中央大厅四段空间与四大彩蛋
+  town.js             # 「山脚下的绘本小镇」（38 draws 静态合批）
+  media-rooms.js      # 影院 & 网络房隔离空间管理、光庭传送框、staticScenery/sceneryCache
+  cinema.js / .css    # 私人影院（本地 4K + 在线 5 站浏览器 + 三层 6 座可坐沙发布局）
+  webroom.js / .css   # 3D 网络房（Digital Atelier 精装 + 墙屏停靠/漫步协议）
+  home.js / touch.js / gallery.js / memories.js / magic.js / companion.js / ...
+
+desktop/mac/
+  HouseDesktop.swift  # 零依赖 macOS Swift WKWebView 原生壳（CATransform3D 单应投影、墙幕满屏、127.0.0.1 静态服）
+  run.sh              # 自动增量编译并启动桌面端
+
+tools/                # 全套零依赖 Node/Chrome 自动化回归与视线校验套件
+output/pdf/           # 第 1–13 册完整开发复盘 PDF（Books 1–12 归档只读）
+cowork.md             # 简洁英文总交接单
+cowork_CC_day3.md     # Day 3 详细三方协作中文日志
+```
+
+---
+
+## 四、后续开发必读：注意事项与工程红线（Gotchas）
+
+1. **安全与隐私红线**：
+   - 桌面壳静态服（`HouseDesktop.swift`）与监视台（`127.0.0.1:8788`）**严禁**改为 `0.0.0.0` 或对外暴露局域网；
+   - 不要把任何个人本地 IP、邮箱、账号、真实私人照片或真实存档写入代码、日志或提交记录；离线测试只用合成数据。
+2. **核心引擎契约（切勿破坏！）**：
+   - `arcade/` 保持 **100% 零外部 JS/npm 依赖** 且 `file://` 可运行，所有模块必须兼容无 DOM/无 GL 的 bare-VM 单元测试；
+   - **`addLight(m, model, color, alpha)`** 的 `color` 必须是 `rgb('#...')` 返回的 `[r,g,b]` 数组，绝不能直接传十六进制字符串；
+   - 墙面装饰物必须包在对应 `mediaRooms.group(id + '-' + side, ...)` 内，静态合批回退路径须传 `{ layer: 'upper' }`，避免切墙时装饰浮空；
+   - 严禁改动 `arcade/house.js` 中 `const hall = ...` 与 `function interior(area,x,z)` 的签名形态，严禁改动 `arcade/room.js` 中 `cameraRig.frame({ ... })` 调用签名（测试正则锚点）。
+3. **相机、切墙与座椅高度强耦合**：
+   - 任何涉及 `camera-rig.js`、`colliders.js`、屏幕高度或影院/网络房家具的改动，都必须重跑 `l1-camera-verify.mjs` 与 `b6-sightline-test.mjs` 并抓 Chrome 截图目视确认。
+4. **真机与流媒体边界**：
+   - 无头 Chrome 通过不等于真机通过：触控摇杆与音频（尤其 FLAC）请在 iPhone Safari 实测；Mac 桌面壳的 60fps 墙屏、全屏与退回漫步续播请在真实 macOS 窗口中实测；
+   - Netflix 等强 DRM 站点在自定义 `WKWebView` 中可能受 FairPlay/EME 限制，如遇受限可改在外部浏览器打开；YouTube / Bilibili / 爱奇艺 / 抖音均已做墙幕满屏适配。
+5. **全套回归验证命令**（改完代码一键自检）：
+   ```zsh
+   node tools/b1a-test.mjs
+   node tools/b1b-test.mjs
+   node tools/b2-test.mjs
+   node tools/b3-test.mjs
+   node tools/b4-test.mjs
+   node tools/b5-part1-test.mjs          # 含真实 Apple swiftc -warnings-as-errors 编译
+   node tools/b6-sightline-test.mjs      # 影院 6 座 & 网络房 9 站位数学视线断言
+   node tools/l1-camera-verify.mjs       # 相机防穿模几何验证
+   ```
+
+---
+
+## 五、下次继续三方协作的建议节奏
+
+- **模型分级省额度**：常规工程与验证交轻量档（`gpt-6.2-sol` / `sonnet`），只读盲审用 `gpt-6.3-astra`，核心 3D 美术与空间设计用 `opus`；
+- **隔离副本 + 盲审闭环**：由一位 Agent 在 `.cowork-runs/...` 隔离副本实施，另一位 Agent 做只读盲审，最后由集成者统一合并、Chrome 实机截图验收、跑全套回归并提交；
+- **复盘日志与监视**：所有关键协作对话继续以双语推送至 `http://127.0.0.1:8788/`，并归档原始记录于 `.cowork-runs/`。
+
+---
+
+## 六、下一阶段创新展望（三方精选灵感库）
+
+| 优先级 | 创意方向 | 来源 | 核心体验设想 |
+|---|---|---|---|
+| **★ 高乐趣 · 情感连接** | **🏮 回忆灯笼（Memory Lanterns）** | Claude & Codex | 在花之厅或任意门后放一盏灯笼，存入照片、语音/FLAC 歌单或便签；来年同一天灯笼自动点亮并缓缓飘落问候。 |
+| **★ 高沉浸 · 影院联动** | **🎬 热映自动换海报 + Ambilight 环境反光** | Claude & Codex | 影院播放影片时自动截取首帧绘成复古电影海报挂上北墙，并低频采样画面主色调动态映亮过道地面与丝绒帷幕。 |
+| **★ 高实用 · 空间交互** | **📚 书签变真书架 + 展台呼吸微光** | Claude & Codex | 网络房侧墙悬浮书架上的每本彩色小书直接对应你收藏的真实书签（印域名、点击即在墙屏打开）；人物走近展台时底座黄铜圈泛起克制呼吸光。 |
+| **★ 活起来的小镇** | **🏘 小镇来信与天台惊喜放映** | Claude & Codex | 信箱收到山脚邻居来信、团子面包房随四季换装、风车光影掠过光庭地板，最常去的房间会在山脚点亮同色小窗并在夏夜触发天台惊喜露天放映。 |
+| **★ 跨端打磨** | **📱 iPhone 真机手感 + Mac 独立 `.app` 打包** | Antigravity | 根据 iPhone 真机实测继续微调浮动摇杆阻尼与 FLAC 外放体验，并为 Mac 桌面壳补图标与 `.app` 双击应用包，彻底告别终端敲命令。 |
