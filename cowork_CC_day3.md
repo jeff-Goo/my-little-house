@@ -122,3 +122,21 @@ Claude 两个独立会话交付童话花园、中央大厅装饰和「露珠花�
   - 隔离 Chrome（**303 项**，输出在 `.cowork-runs/day3-creative/after-b3/` 与 `reg-b3/`）：团子接星星专项 `qa-starcatch.mjs` **21/21**（含 320×568 竖屏与 560–932 五个横屏视口实测零溢出）、团子六房 `qa-tuanzi.mjs` **10/10**、花园与露珠花圃 `day3-magic/qa.mjs` **50/50**、`tools/house-check.mjs` `core` **67/67**、`--extended` **108/108**、`--touch` **16/16**、`--mobile-editor` **14/14**、`--draft` **17/17**。
 - **未验证项**：真机 Safari / iOS / Android 触屏与系统软键盘、真机外放音频、系统下载确认弹窗及大容量真实相册/视频仍未实测。全程未触碰私人照片、真实存档、密码或密钥，前八册 PDF 均未改动。
 - **交付与证据**：3 页 A4 报告 [.cowork-runs/day3-creative/review-09.html](.cowork-runs/day3-creative/review-09.html) 与目视校样 [第九册](output/pdf/house-review-09.pdf)（2.6 MB，三页完整无截断）；三方协议与对话索引见 [protocol-and-retro.md](.cowork-runs/day3-creative/trilateral/protocol-and-retro.md)；文件哈希见 [accepted-b3.sha256](.cowork-runs/day3-creative/accepted-b3.sha256)。
+
+### 2026-12-13 · 05:33–06:41 CET · 新一轮世界升级（B0a + B1a/B0b 已提交验收，B1b 因 Claude 额度暂停）
+
+- **权责升级与两轮深度讨论定案**：用户明确将架构、创意与执行主导权交由 **Claude Code × Codex CLI** 共同决策，并在休息前授权由 Claude 代为把关审美与构图品味；Antigravity 专注隔离传话、完整对话归档、真机 Chrome 回归与出册。围绕 4 个议题（上下俯仰视角、第三人称防穿模与验证、大厅布局美化、天空环境与街道），双方完成两轮只读源码核验与互审并正式签字冻结 8 项技术契约与 **B0a → B0b → B1a → B1b → B2 → B3 → B4** 路线，全部原始提示词、JSON/JSONL 事件流与回复归档于 [.cowork-runs/day3-v2-world/discussion/joint-plan.md](.cowork-runs/day3-v2-world/discussion/joint-plan.md)（用户已回复「按推荐开工」）。
+- **B0a · 性能与零差基线地基（已提交 `62e1034`）**：
+  - Claude Code 在隔离副本实现 `arcade/world-core.js`（`areaOffset/toWorld/toLocal`、统一可注入时钟 `houseCore.clock`、装饰随机源）、`arcade/room.js` 初始化属性/uniform 缓存 + `resetGlCache()` + `draw(..., opts{override,group})` + 冻结只读 `window.__perf`（`Object.create(null)` groups），以及 `tools/b0a-test.mjs`、`tools/b0-baseline.mjs`。
+  - Codex CLI 只读盲审（48s）确认 GL 与 uniform 缓存逻辑正确，抓出 `b0-baseline.mjs` 未校验 manifest 与 24 图完整性的阻断项 + 3 条建议；Claude 闭环修复后 `b0a-test.mjs` 升至 **27/27**。
+  - 真机隔离 Chrome 实测：未改动旧 `HEAD` 双拍自对比 **24/24 张 0 像素差异**，集成 B0a 后新旧对比 **24/24 张 0 像素差异**；软件渲染游戏室单步耗时由 89 ms 降至 **3.5 ms**，实测真实 draw 基线：大厅 **503**、游戏室 **773**、花园 **1,146**；全套 1,600 离线 + 303 Chrome 全绿。
+- **B1a + B0b · 上下俯仰视角、全屏天空 Shader 与手机构图/DPR 封顶（已提交 `56e9e09`）**：
+  - Claude Code 实现 `arcade/camera-rig.js`（严格区分第一人称 `pitch` + 抬头与第三人称 `elevation` + 俯视、真实臂长 `L=11.2167`、四向 `moveBasis`、世界坐标平滑与跨门/传送快照、第一人称 1.2s 轻柔回平、第三人称保持仰角、B0b 窄屏 `arm≤13`/`FOV≤1.25`）、`arcade/sky.js`（7 关键帧跨午夜连续 `skyState(hour)` 统一天空/窗景/花园、GLSL ES 1.00 全屏天空 Shader 无 `inverse()`）、键鼠触全端操控（`Q/Z` 俯仰、`X/Home` 与触屏 `◎` 回中、鼠标拖动与滚轮缩放、`pointerId` 最大位移防误点、DPR 默认封顶 2）与 `tools/b1a-test.mjs`。
+  - Codex CLI 只读盲审（44s）独立复验 1,080 组天空光线重投影（最大 NDC 误差 `1.23×10⁻⁷`），精准抓出 3 个阻断项（B1 16:30–16:59 整数小时导致天空/窗景脱节、B2 捏合未取消 `goal.arm` 缓动、B3 GLSL `smoothstep(0.17, 0.0, d)` 反向边界未定义）+ 3 条建议（`shiftKey`、`cameraInput()`、`lostpointercapture`）；Claude 全部闭环并将 `b1a-test.mjs` 扩充至 **30/30**。
+  - 真机隔离 Chrome 实测：`qa-b1a.mjs` **14/14 全过**，目视核对白昼/黄昏/夜晚三时段花园抬头天空与 390×844 竖屏实拍均清晰美观、WebGL 0 报错。
+- **当前 `HEAD`（`56e9e09`）全套回归总账（共 1,947 项全部通过，0 报错）**：
+  - 离线 Node / Python（**1,630 项**）：`b1a-test` **30/30**、`b0a-test` **27/27**、`starcatch-test` **37/37**、`gameroom-test` **13/13**、`companion-test` **16/16**、`magic-test` **20/20**、`plotter-check` **30 组 / 1,477 项**、`unittest` **10/10**。
+  - 隔离 Chrome（**317 项**）：`qa-b1a` **14/14**、`qa-starcatch` **21/21**、`qa-tuanzi` **10/10**、`magic/qa` **50/50**、`house-check` 全五模式 **222/222**（含 `--touch` 16/16）。
+- **B1b 暂停点（Claude 5 小时额度达上限）**：启动 B1b（`colliders.js`、按组动态剖切、安全弹簧臂、家具剪影与 Codex 独立 L1 验证器）时，Claude CLI 返回 5 小时额度上限（会话 `83e93078-929a-4593-b528-a90a7c18c8a3`，预计 **10:00 CET** 重置）。按纪律未重试、未越权代写，已完整保留 Codex 额度，稳停于全绿提交 `56e9e09`，待 10:00 后直接续跑 **B1b → B2 → B3（七色光庭）→ B4（绘本小镇）**。
+- **未验证项**：真机 Safari / iOS / Android 触屏与软键盘、双指捏合真机手感、真机外放音频及大容量真实相册/视频仍未实测。前九册 PDF 均未改动。
+- **交付与证据**：2 页 A4 报告 [.cowork-runs/day3-v2-world/review-10.html](.cowork-runs/day3-v2-world/review-10.html) 与目视校样 [第十册](output/pdf/house-review-10.pdf)（2.4 MB）；文件哈希见 [accepted-b0a-b1a.sha256](.cowork-runs/day3-v2-world/accepted-b0a-b1a.sha256)；全阶段事件见 [events.jsonl](.cowork-runs/day3-v2-world/events.jsonl)。
