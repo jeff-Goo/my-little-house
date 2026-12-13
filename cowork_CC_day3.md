@@ -203,3 +203,7 @@ Claude 两个独立会话交付童话花园、中央大厅装饰和「露珠花�
   - 新建项目总览与操作维护手册 **`README.md`**，更新 `cowork_CC_day3.md` 与 `cowork.md`；
   - 印制并逐页目视校对 Day 3 终极总复盘与交接手册 **第十三册 PDF `output/pdf/house-review-13.pdf`**（Books 1–12 全部保持原样未动）。
 - **收官精修（`HouseDesktop.swift`）**：满屏模式下自动隐藏 Bilibili 底部白色发弹幕栏（`.bpx-player-sending-area`）与抖音底部「登录后可发布弹幕」及 1080P 登录提示条；按 `Esc` 退回 3D 漫步态时一并淡隐各站底部控制栏（保留字幕），点回正屏即恢复控制，观影更纯净。
+- **三方联合工作流复盘与第十三册典藏版 PDF 升级（18:10–18:30 CET）**：
+  - 按用户要求补做三方联合工作流专项复盘（Codex `gpt-6.2-sol` + Claude `sonnet` 只读复盘记录归档于 `.cowork-runs/day3-v2-world/day3-wrapup/{codex,claude}-workflow-retro.md` 并已全量同步至 `127.0.0.1:8788` 双语监视台）；
+  - 三方全票商定 PDF 升级分工：**Claude Opus** 负责 6 页 A4 杂志级排版与 4 张原创 SVG 信息图（Day 3 演进时间线、三方协作泳道图、五层验证金字塔、模型分级与额度路由图），**Antigravity** 负责无头 Chrome 印制、`PDFKit` 无损合册、6 页逐页转图目视校对与 4 处细节精修，**Codex（`gpt-6.2-sol`）** 做只读事实与数字盲校（揪出提交数 `20 → 22`、起点时标 `02:00 → 05:33 CET`、回归矩阵计数与 `|| exit 1`、画廊静帧与真机边界标注，已全部一次性闭环）；
+  - 已同步更新 [`README.md`](README.md)（补齐全部 15 套 Node 回归脚本 + `house-check.mjs`、统一相对路径、沉淀三方协作骨架），终版 6 页典藏册落盘至 [`output/pdf/house-review-13.pdf`](output/pdf/house-review-13.pdf)（Books 1–12 保持只读未改动）。

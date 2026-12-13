@@ -10,8 +10,8 @@
 项目内置了零第三方依赖的 Swift `WKWebView` 原生桌面壳（仅使用 macOS 自带 `/usr/bin/swiftc`，**严格仅监听本机 `127.0.0.1`**）：
 
 ```zsh
-# 启动（首次自动编译至 desktop/mac/.build/HouseDesktop，后续秒开）
-/Users/gjeff/claude_test/desktop/mac/run.sh
+# 在项目根目录 <project> 下启动（首次自动编译至 desktop/mac/.build/HouseDesktop，后续秒开）
+./desktop/mac/run.sh
 ```
 
 > **重启提醒**：若改过 `arcade/` 或 `desktop/mac/HouseDesktop.swift`，请先在旧的小屋窗口按 **`Command + Q`** 彻底退出，再重新运行 `run.sh`。
@@ -20,13 +20,13 @@
 - **最简方式**：直接双击打开 `arcade/index.html`（`file://` 完全可用）；
 - **推荐本机静态服**（需要本地 `127.0.0.1` 协议时，如部分音频/视频特性）：
   ```zsh
-  python3 -m http.server 8080 --bind 127.0.0.1 --directory /Users/gjeff/claude_test/arcade
+  python3 -m http.server 8080 --bind 127.0.0.1 --directory ./arcade
   # 浏览器访问 http://127.0.0.1:8080/
   ```
 - **三方实时协作双语监视台**（本地只读查看协作记录与历史归档）：
   ```zsh
   # 若未在后台运行，可手动启动（仅监听 127.0.0.1:8788）
-  node /Users/gjeff/claude_test/.cowork-runs/monitor/server.mjs
+  node ./.cowork-runs/monitor/server.mjs
   # 实时窗口：http://127.0.0.1:8788/
   # 早期统筹历史归档：http://127.0.0.1:8788/?channel=archive
   ```
@@ -97,25 +97,42 @@ cowork_CC_day3.md     # Day 3 详细三方协作中文日志
 4. **真机与流媒体边界**：
    - 无头 Chrome 通过不等于真机通过：触控摇杆与音频（尤其 FLAC）请在 iPhone Safari 实测；Mac 桌面壳的 60fps 墙屏、全屏与退回漫步续播请在真实 macOS 窗口中实测；
    - Netflix 等强 DRM 站点在自定义 `WKWebView` 中可能受 FairPlay/EME 限制，如遇受限可改在外部浏览器打开；YouTube / Bilibili / 爱奇艺 / 抖音均已做墙幕满屏适配。
-5. **全套回归验证命令**（改完代码一键自检）：
+5. **全套回归验证命令**（共 15 套 Node 单元/几何/编译校验 + 1 套真实浏览器验收，改完代码一键自检；浏览器回归建议串行执行以避开无头音频调度抖动）：
    ```zsh
+   # 核心架构、相机、大厅、媒资、桌面壳与视线回归（11 套）
+   node tools/b0a-test.mjs
    node tools/b1a-test.mjs
    node tools/b1b-test.mjs
+   node tools/b2-part1-test.mjs
    node tools/b2-test.mjs
    node tools/b3-test.mjs
+   node tools/b4-part1-test.mjs
    node tools/b4-test.mjs
    node tools/b5-part1-test.mjs          # 含真实 Apple swiftc -warnings-as-errors 编译
    node tools/b6-sightline-test.mjs      # 影院 6 座 & 网络房 9 站位数学视线断言
    node tools/l1-camera-verify.mjs       # 相机防穿模几何验证
+
+   # 经典房间功能回归（4 套）
+   node tools/companion-test.mjs
+   node tools/gameroom-test.mjs
+   node tools/magic-test.mjs
+   node tools/starcatch-test.mjs
+
+   # 全量真实 Chrome 端到端验收（串行运行）
+   node tools/house-check.mjs
    ```
 
 ---
 
-## 五、下次继续三方协作的建议节奏
+## 五、三方联合开发工作流与 `/skill` 复用骨架
 
-- **模型分级省额度**：常规工程与验证交轻量档（`gpt-6.2-sol` / `sonnet`），只读盲审用 `gpt-6.3-astra`，核心 3D 美术与空间设计用 `opus`；
-- **隔离副本 + 盲审闭环**：由一位 Agent 在 `.cowork-runs/...` 隔离副本实施，另一位 Agent 做只读盲审，最后由集成者统一合并、Chrome 实机截图验收、跑全套回归并提交；
-- **复盘日志与监视**：所有关键协作对话继续以双语推送至 `http://127.0.0.1:8788/`，并归档原始记录于 `.cowork-runs/`。
+本项目在 Day 3 跑通了一套经过实战检验的 **Codex + Claude + Antigravity 三方协作工作流**（详见 [`output/pdf/house-review-13.pdf`](output/pdf/house-review-13.pdf) 第 2–4 页信息图）：
+
+- **统筹轮换，但主目录始终单人独占集成**：额度动态变化时，Codex 与 Antigravity 可平滑接力统筹，但任何时刻**只有一位集成者**编辑主仓库与执行 `git commit`，杜绝并发写冲突；
+- **角色优先的模型分级省额度**：常规脚手架/测试/事实核查走轻量档（`gpt-6.2-sol` / `sonnet`），只读盲审走高敏评审档（`gpt-6.3-astra`），空间美学/3D 雕琢/PDF 视觉排版走旗舰档（`opus`）；触及额度上限时立即硬停并写交接断点；
+- **隔离副本实施 + 异人只读盲审**：重大里程碑由一位 Agent 在 `.cowork-runs/<run>/` 隔离副本实施，由另一位不同 Agent 做只读盲审，所有阻断项闭环后再合入；小型定向快修可由集成者直接落地并实机截图验证（日志中如实区分）；
+- **英文 CLI 短派单 + 本机双语脱敏监视台**：CLI 派单保持精炼英文以省 token 并防隐私外泄，所有关键协作实时以中英双语推送至仅监听 `127.0.0.1:8788` 的监视台（含历史归档分窗）；
+- **五层验证闭环 + 真机终审**：源码正则契约 → Node 零 DOM 逻辑测试 → Apple `swiftc -warnings-as-errors` 原生编译 → 真实 WebGL 无头 Chrome 截图目视验收 → 真实 Mac / iPhone 实机反馈作最终发布门禁。
 
 ---
 
