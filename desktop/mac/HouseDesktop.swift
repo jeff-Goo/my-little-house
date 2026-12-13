@@ -1,11 +1,18 @@
 import AppKit
 import Foundation
-import ImageIO
 import Network
-import UniformTypeIdentifiers
+import QuartzCore
 import WebKit
 
 private let loopback = "127.0.0.1"
+
+/// WKWebView subclass that passes clicks/drags through to the 3D house canvas while parked on the 3D wall.
+private final class WallWebView: WKWebView {
+    var passThrough = false
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        passThrough ? nil : super.hitTest(point)
+    }
+}
 
 /// Serves only the bundled web tree. It runs on its own serial queue.
 private final class ArcadeServer {
@@ -134,15 +141,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private var origin: URL?
     private var window: NSWindow?
     private var house: WKWebView?
-    private var screen: WKWebView?
+    private var screen: WallWebView?
     private let browserData = WKWebsiteDataStore.default()
     private var observations: [NSKeyValueObservation] = []
     private var keyMonitor: Any?
     private var browserError: String?
     private var commandURL: URL?
     private var parked = false
-    private var liveLoopID: UInt64 = 0
-    private var snapshotInFlight = false
+    private let wallBaseSize = NSSize(width: 1120, height: 560)
     private let portKey = "house-desktop-loopback-port"
 
     init(root: URL) { self.root = root }
@@ -208,6 +214,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         base.pageZoom = 1
         let frame = NSRect(x: 0, y: 0, width: 1360, height: 880)
         let content = NSView(frame: frame)
+        content.wantsLayer = true
+        content.layer?.masksToBounds = true
         base.frame = content.bounds
         base.autoresizingMask = [.width, .height]
         content.addSubview(base)
@@ -230,12 +238,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         NSApp.activate()
     }
 
-    private func makeScreen() -> WKWebView? {
+    private func makeScreen() -> WallWebView? {
         guard let content = window?.contentView else { return nil }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = browserData
         config.mediaTypesRequiringUserActionForPlayback = []
-        let web = WKWebView(frame: .zero, configuration: config)
+        let web = WallWebView(frame: NSRect(origin: .zero, size: wallBaseSize), configuration: config)
+        web.wantsLayer = true
         web.navigationDelegate = self
         web.uiDelegate = self
         web.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
@@ -257,8 +266,6 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
 
     private func closeScreen() {
         parked = false
-        liveLoopID &+= 1
-        snapshotInFlight = false
         guard let screen else { return }
         self.screen = nil
         observations.removeAll()
@@ -270,61 +277,90 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         window?.makeFirstResponder(house)
     }
 
-    private func encodeSnapshotJPEG(_ image: NSImage, quality: CGFloat) -> String? {
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let out = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        let opts: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
-        CGImageDestinationAddImage(dest, cg, opts as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { return nil }
-        return "data:image/jpeg;base64," + (out as Data).base64EncodedString()
+    /// Closed-form 2D projective homography mapping [0,W]x[0,H] (bottom-left Cocoa coords)
+    /// onto arbitrary 3D-projected screen corners (bl, br, tr, tl) in GPU CoreAnimation hardware!
+    private func wallHomography(width W: CGFloat, height H: CGFloat,
+                                bl: CGPoint, br: CGPoint, tr: CGPoint, tl: CGPoint) -> CATransform3D? {
+        guard W > 0, H > 0 else { return nil }
+        let dx1 = br.x - tr.x, dy1 = br.y - tr.y
+        let dx2 = tl.x - tr.x, dy2 = tl.y - tr.y
+        let sx = bl.x - br.x + tr.x - tl.x
+        let sy = bl.y - br.y + tr.y - tl.y
+        let det = dx1 * dy2 - dx2 * dy1
+        guard det.isFinite, abs(det) > 1e-6 else { return nil }
+        let g = (sx * dy2 - sy * dx2) / det
+        let h = (dx1 * sy - dy1 * sx) / det
+        guard g.isFinite, h.isFinite, 1 + g > 0.05, 1 + h > 0.05, 1 + g + h > 0.05 else { return nil }
+        let a = (br.x - bl.x + g * br.x) / W
+        let b = (tl.x - bl.x + h * tl.x) / H
+        let c = bl.x
+        let d = (br.y - bl.y + g * br.y) / W
+        let e = (tl.y - bl.y + h * tl.y) / H
+        let f = bl.y
+        let gW = g / W, hH = h / H
+        guard [a, b, c, d, e, f, gW, hH].allSatisfy(\.isFinite) else { return nil }
+        var t = CATransform3DIdentity
+        t.m11 = a;  t.m12 = d;  t.m13 = 0; t.m14 = gW
+        t.m21 = b;  t.m22 = e;  t.m23 = 0; t.m24 = hH
+        t.m31 = 0;  t.m32 = 0;  t.m33 = 1; t.m34 = 0
+        t.m41 = c;  t.m42 = f;  t.m43 = 0; t.m44 = 1
+        return t
     }
 
-    private func captureWallFrame(loopID: UInt64, width: Int, quality: CGFloat) {
-        guard parked, loopID == liveLoopID, let screen, !snapshotInFlight else { return }
-        snapshotInFlight = true
-        let snapConfig = WKSnapshotConfiguration()
-        snapConfig.snapshotWidth = NSNumber(value: width)
-        screen.takeSnapshot(with: snapConfig) { [weak self] image, _ in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.snapshotInFlight = false
-                guard self.parked, loopID == self.liveLoopID else { return }
-                if let image, let dataURL = self.encodeSnapshotJPEG(image, quality: quality) {
-                    self.house?.callAsyncJavaScript("window.houseWebRoom?.applySnapshot?.(url)",
-                                                    arguments: ["url": dataURL], in: nil, in: .page, completionHandler: nil)
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.065) { [weak self] in
-                    self?.captureWallFrame(loopID: loopID, width: 768, quality: 0.72)
-                }
-            }
+    private func placeWallQuad(_ web: WallWebView, quad: [String: Double]) {
+        guard let content = window?.contentView,
+              let blx = quad["blx"], let bly = quad["bly"],
+              let brx = quad["brx"], let bry = quad["bry"],
+              let trx = quad["trx"], let tryy = quad["try"],
+              let tlx = quad["tlx"], let tly = quad["tly"],
+              let viewport = quad["viewportHeight"],
+              [blx, bly, brx, bry, trx, tryy, tlx, tly, viewport].allSatisfy(\.isFinite),
+              viewport > 0 else {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            web.isHidden = true
+            CATransaction.commit()
+            return
         }
-    }
-
-    private func bringScreenInFront(_ web: WKWebView) {
-        guard let content = window?.contentView, let house else { return }
-        web.removeFromSuperview()
-        content.addSubview(web, positioned: .above, relativeTo: house)
+        let scale = content.bounds.height / viewport
+        let Hc = content.bounds.height
+        let bl = CGPoint(x: blx * scale, y: Hc - bly * scale)
+        let br = CGPoint(x: brx * scale, y: Hc - bry * scale)
+        let tr = CGPoint(x: trx * scale, y: Hc - tryy * scale)
+        let tl = CGPoint(x: tlx * scale, y: Hc - tly * scale)
+        guard let t = wallHomography(width: wallBaseSize.width, height: wallBaseSize.height,
+                                     bl: bl, br: br, tr: tr, tl: tl) else {
+            web.isHidden = true
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let layer = web.layer {
+            if layer.anchorPoint != .zero { layer.anchorPoint = .zero }
+            if layer.position != .zero { layer.position = .zero }
+            layer.transform = t
+        }
         web.isHidden = false
+        CATransaction.commit()
     }
 
-    private func parkScreen(keepAudio: Bool) {
-        guard let screen, let content = window?.contentView, let house else { return }
+    private func parkScreen(keepAudio: Bool, quad: [String: Double]?) {
+        guard let screen else { return }
         parked = true
-        liveLoopID &+= 1
-        let loopID = liveLoopID
+        screen.passThrough = true
         if !keepAudio {
             if #available(macOS 12.0, *) { screen.pauseAllMediaPlayback(completionHandler: nil) }
         }
-        // Keep the WebKit view compositing behind the opaque 3D house canvas so live video keeps rendering!
-        screen.removeFromSuperview()
-        content.addSubview(screen, positioned: .below, relativeTo: house)
-        screen.isHidden = false
         window?.makeFirstResponder(house)
-        captureWallFrame(loopID: loopID, width: 960, quality: 0.80)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        screen.layer?.transform = CATransform3DIdentity
+        screen.frame = NSRect(origin: .zero, size: wallBaseSize)
+        CATransaction.commit()
+        if let quad { placeWallQuad(screen, quad: quad) }
+        else { screen.isHidden = true }
     }
 
-    private func placeScreen(_ web: WKWebView, rect: [String: Double]) {
+    private func placeScreen(_ web: WallWebView, rect: [String: Double]) {
         guard let content = window?.contentView,
               let x = rect["x"], let y = rect["y"], let width = rect["width"],
               let height = rect["height"], let viewport = rect["viewportHeight"],
@@ -335,8 +371,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let scale = content.bounds.height / viewport
         let wanted = NSRect(x: x * scale, y: content.bounds.height - (y + height) * scale,
                             width: width * scale, height: height * scale)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        web.layer?.transform = CATransform3DIdentity
         web.frame = wanted.intersection(content.bounds)
         web.isHidden = web.frame.isEmpty
+        CATransaction.commit()
     }
 
     private func isHouseURL(_ url: URL) -> Bool {
@@ -357,16 +397,21 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         if action == "close" { closeScreen(); return }
         if action == "park" {
             let keepAudio = (data["keepAudio"] as? Bool) ?? false
-            parkScreen(keepAudio: keepAudio)
+            parkScreen(keepAudio: keepAudio, quad: data["quad"] as? [String: Double])
+            return
+        }
+        if action == "quad" {
+            if let screen, parked {
+                if let quad = data["quad"] as? [String: Double] { placeWallQuad(screen, quad: quad) }
+                else { screen.isHidden = true }
+            }
             return
         }
         let existed = screen != nil
         guard let web = action == "open" ? (screen ?? makeScreen()) : screen else { return }
         if action == "open" && parked {
             parked = false
-            liveLoopID &+= 1
-            snapshotInFlight = false
-            bringScreenInFront(web)
+            web.passThrough = false
         }
         if let rect = data["rect"] as? [String: Double] { placeScreen(web, rect: rect) }
         switch action {

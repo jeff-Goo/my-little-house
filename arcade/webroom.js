@@ -9,100 +9,57 @@ const houseWebRoom = (() => {
   const names={youtube:'YouTube',github:'GitHub',bilibili:'Bilibili',custom:'网址 / 书签'};
   const colors=['#c34339','#353642','#4094ac','#b07b4e'];
   const ids=[...Object.keys(sites),'custom'];
-  const screen={id:'screen',group:'webroom-north',dims:[0,3.18,-4.99,6.8,3.55,.09]};
+  const screen={id:'screen',group:'webroom-north',dims:[0,3.22,-4.99,6.8,3.4,.09]};
   const pedestals=ids.map((id,i)=>({
-    id,dims:[(i-1.5)*3.65,1.05,-2.62,1.56,2.1,1.42],
+    id,dims:[(i-1.5)*3.65,.78,-2.62,1.56,1.56,1.42],
   }));
   const obstacles=Object.freeze(pedestals.map(p=>Object.freeze([...p.dims])));
   const part=(x,y,z,w,h,d,color,glow=0,rz=0)=>({x,y,z,w,h,d,color,glow,rz});
   const parts=[];
   for(const [i,p] of pedestals.entries()) {
     const [x,,z]=p.dims, color=colors[i], face=z+.24;
-    parts.push(part(x,.56,z,1.25,1.12,1.14,'#5c4035'),part(x,1.12,z,1.51,.17,1.39,'#aa7854'),
-      part(x,1.65,z,1.42,.84,.42,color,.4));
+    parts.push(part(x,.38,z,1.25,.76,1.14,'#5c4035'),part(x,.78,z,1.51,.14,1.39,'#aa7854'),
+      part(x,1.2,z,1.32,.72,.42,color,.4));
     if(p.id==='youtube') {
       // The play triangle is stepped so it reads on a rectangular voxel badge.
-      for(let j=0;j<5;j++) parts.push(part(x-.18+j*.075,1.65,face,.082,.43-j*.077,.045,'#fff6df',1));
+      for(let j=0;j<5;j++) parts.push(part(x-.16+j*.068,1.2,face,.074,.37-j*.066,.045,'#fff6df',1));
     } else if(p.id==='github') {
-      parts.push(part(x,1.65,face,.68,.44,.05,'#f3e5d0',.7),
-        part(x-.23,1.87,face,.24,.25,.05,'#f3e5d0',.7,.3),
-        part(x+.23,1.87,face,.24,.25,.05,'#f3e5d0',.7,-.3),
-        part(x,1.41,face,.29,.12,.05,'#f3e5d0',.7));
-      for(const side of [-1,1]) parts.push(part(x+side*.145,1.67,face+.033,.065,.09,.04,'#353642'));
+      parts.push(part(x,1.2,face,.62,.4,.05,'#f3e5d0',.7),
+        part(x-.21,1.39,face,.22,.22,.05,'#f3e5d0',.7,.3),
+        part(x+.21,1.39,face,.22,.22,.05,'#f3e5d0',.7,-.3),
+        part(x,.98,face,.26,.11,.05,'#f3e5d0',.7));
+      for(const side of [-1,1]) parts.push(part(x+side*.13,1.22,face+.033,.06,.08,.04,'#353642'));
     } else if(p.id==='bilibili') {
-      parts.push(part(x,1.65,face,.92,.49,.05,'#d7f0ef',.85),
-        part(x,1.66,face+.04,.76,.32,.05,color,.6));
-      for(const side of [-1,1]) parts.push(part(x+side*.19,2.01,face,.065,.24,.07,'#d7f0ef',.85,side*.6),
-        part(x+side*.18,1.7,face+.07,.056,.12,.04,'#d7f0ef',1,-side*.6));
+      parts.push(part(x,1.2,face,.84,.44,.05,'#d7f0ef',.85),
+        part(x,1.21,face+.04,.69,.29,.05,color,.6));
+      for(const side of [-1,1]) parts.push(part(x+side*.17,1.52,face,.06,.21,.07,'#d7f0ef',.85,side*.6),
+        part(x+side*.16,1.24,face+.07,.05,.11,.04,'#d7f0ef',1,-side*.6));
     } else {
-      parts.push(part(x,1.68,face,.47,.59,.05,'#fce4ab',.8),
-        part(x-.13,1.4,face+.018,.25,.13,.06,color,.6,-.36),
-        part(x+.13,1.4,face+.018,.25,.13,.06,color,.6,.36));
+      parts.push(part(x,1.23,face,.43,.52,.05,'#fce4ab',.8),
+        part(x-.12,.97,face+.018,.23,.12,.06,color,.6,-.36),
+        part(x+.12,.97,face+.018,.23,.12,.06,color,.6,.36));
     }
   }
   parts.push(part(0,.015,1.6,14,.03,4.2,'#b48461'));
-  let drawStudio, labels, snapTex, snapUrl, pendingSnapImg;
-  function clearSnapshot() {
-    snapUrl = undefined;
-    pendingSnapImg = undefined;
-    if (snapTex && typeof gl !== 'undefined' && gl && typeof gl.deleteTexture === 'function') {
-      gl.deleteTexture(snapTex);
-    }
-    snapTex = undefined;
-  }
-  function applySnapshot(dataUrl) {
-    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return;
-    snapUrl = dataUrl;
-    if (typeof Image === 'undefined') return;
-    const img = new Image();
-    img.onload = () => {
-      if (snapUrl !== dataUrl) return;
-      pendingSnapImg = img;
-    };
-    img.src = dataUrl;
-  }
-  function syncSnapshotTexture() {
-    if (!pendingSnapImg || typeof gl === 'undefined' || !gl || typeof gl.createTexture !== 'function') return snapTex || null;
-    const img = pendingSnapImg;
-    pendingSnapImg = undefined;
-    if (!snapTex) {
-      snapTex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, snapTex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    } else {
-      gl.bindTexture(gl.TEXTURE_2D, snapTex);
-    }
-    try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); } catch {}
-    if (typeof resetGlCache === 'function') resetGlCache();
-    return snapTex;
-  }
+  let drawStudio, labels;
   function drawRoom() {
     if(typeof box!=='function' || typeof mediaRooms==='undefined') return;
     mediaRooms.drawShell('webroom',{floor:'#86634d',wall:'#ad8a6e',north:'#544940'});
-    const sTex = syncSnapshotTexture();
     mediaRooms.group('webroom-north',()=>{
-      box(0,3.18,-5.072,7.24,3.88,.15,'#262c2e');
-      if (sTex && typeof draw === 'function' && typeof QUAD !== 'undefined') {
-        box(...screen.dims,'#0e1417',0);
-        draw(QUAD, chain(translate(0, 3.18, -4.936), scale(screen.dims[3] - 0.08, screen.dims[4] - 0.08, 1)), null, sTex, 1);
-      } else {
-        box(...screen.dims, wallDocked ? '#11191c' : '#6d9d9a', wallDocked ? 0.12 : .65);
-      }
+      box(0,3.22,-5.072,7.24,3.74,.15,'#262c2e');
+      box(...screen.dims, (wallDocked || wallParked) ? '#11191c' : '#6d9d9a', (wallDocked || wallParked) ? 0.12 : .65);
       for(const x of [-5.8,5.8]) for(let i=0;i<5;i++)
         box(x+i*.24-.48,2.5,-5.07,.095,3.8,.14,'#ae805e');
     });
     if (wallDocked) drawCeiling();
-    if ((snapTex || wallDocked) && typeof addLight === 'function' && typeof QUAD !== 'undefined' && typeof rgb === 'function') {
+    if ((wallDocked || wallParked) && typeof addLight === 'function' && typeof QUAD !== 'undefined' && typeof rgb === 'function') {
       addLight(QUAD, chain(translate(0, 0.04, -3.1), rotX(-Math.PI / 2), scale(7.2, 3.2, 1)), rgb('#b5e3de'), 0.12);
     }
     drawStudio ||= mediaRooms.staticScenery(parts);
     drawStudio();
     if(typeof paint!=='function' || typeof label!=='function' || typeof sign!=='function') return;
     labels ||= ids.map((id,i)=>paint(256,96,(ctx,w,h)=>label(ctx,w,h,[[names[id],49,36]],colors[i])));
-    pedestals.forEach(({dims:[x,,z]},i)=>sign(labels[i],x,.73,z+.576,1.13,.37));
+    pedestals.forEach(({dims:[x,,z]},i)=>sign(labels[i],x,.47,z+.576,1.13,.35));
   }
   function drawCeiling() {
     if(typeof box!=='function') return;
@@ -157,13 +114,12 @@ const houseWebRoom = (() => {
   }
 
   let ui, observer, bridge, history=[], cursor=-1, current='', focusBefore, bookmarks;
-  let wallDocked=false, wallParked=false, keepAudio=true, dockT=0, wallOpenSent=false, lastWallRect=null;
-  let dockAnchor=null;
-  const DOCK_EYE = { x: 0, y: 3.12, z: 1.15 };
-  const DOCK_TARGET = { x: 0, y: 3.12, z: -4.94 };
+  let wallDocked=false, wallParked=false, keepAudio=true, wallOpenSent=false, lastWallRect=null, lastQuad=null;
+  const DOCK_EYE = { x: 0, y: 3.18, z: 1.15 };
+  const DOCK_TARGET = { x: 0, y: 3.18, z: -4.94 };
   const DOCK_FOV = 0.85;
   const isOpen=()=>!!ui?.dialog.open || wallDocked;
-  const isWallDocked=()=>wallDocked || dockT > 0.01;
+  const isWallDocked=()=>wallDocked;
   const canUseWallMode=()=>typeof projection!=='undefined' && !!projection && typeof scene!=='undefined' && scene==='网络房' && !!document.getElementById('webWallBar');
 
   function sendRect(action, rect, url=current, extra) {
@@ -200,38 +156,11 @@ const houseWebRoom = (() => {
     ]);
   }
 
-  function dockCamera(cam, aspect, dt) {
-    if (typeof scene === 'undefined' || scene !== '网络房') { dockT = 0; dockAnchor = null; return cam; }
-    const goal = wallDocked ? 1 : 0;
-    if (dockT === goal && goal === 0) { dockAnchor = null; return cam; }
-    if (wallDocked && !dockAnchor) {
-      dockAnchor = {
-        eye: cam.eyeLocal || cam.eyeWorld || { x: 0, y: 3.5, z: 8 },
-        target: cam.target || { x: 0, y: 1.4, z: 0 },
-        fov: cam.fov || DOCK_FOV,
-      };
-    }
-    const step = (typeof reducedMotion === 'function' && reducedMotion()) ? 1 : Math.min(1, (dt || 0.016) / 0.22);
-    dockT = goal > dockT ? Math.min(1, dockT + step) : Math.max(0, dockT - step);
-    if (dockT <= 0.001) { dockT = 0; dockAnchor = null; return cam; }
-    const s = dockT >= 1 ? 1 : dockT * dockT * (3 - 2 * dockT);
-    const srcEye = wallDocked && dockAnchor ? dockAnchor.eye : (cam.eyeLocal || cam.eyeWorld || { x: 0, y: 3.5, z: 8 });
-    const srcTarget = wallDocked && dockAnchor ? dockAnchor.target : (cam.target || { x: 0, y: 1.4, z: 0 });
-    const srcFov = wallDocked && dockAnchor ? dockAnchor.fov : (cam.fov || DOCK_FOV);
-    const eye = s === 1 ? DOCK_EYE : {
-      x: srcEye.x + (DOCK_EYE.x - srcEye.x) * s,
-      y: srcEye.y + (DOCK_EYE.y - srcEye.y) * s,
-      z: srcEye.z + (DOCK_EYE.z - srcEye.z) * s,
-    };
-    const target = s === 1 ? DOCK_TARGET : {
-      x: srcTarget.x + (DOCK_TARGET.x - srcTarget.x) * s,
-      y: srcTarget.y + (DOCK_TARGET.y - srcTarget.y) * s,
-      z: srcTarget.z + (DOCK_TARGET.z - srcTarget.z) * s,
-    };
-    const fov = s === 1 ? DOCK_FOV : srcFov + (DOCK_FOV - srcFov) * s;
+  function dockCamera(cam, aspect) {
+    if (!wallDocked || typeof scene === 'undefined' || scene !== '网络房') return cam;
     if (typeof perspective !== 'function' || typeof mul !== 'function') return cam;
-    const view = lookAtMatrix(eye, target);
-    const proj = perspective(fov, aspect, 0.25, 120);
+    const view = lookAtMatrix(DOCK_EYE, DOCK_TARGET);
+    const proj = perspective(DOCK_FOV, aspect, 0.25, 120);
     const viewProj = mul(proj, view);
     const cameraRotation = new Float32Array([
       view[0], view[4], view[8],
@@ -239,61 +168,89 @@ const houseWebRoom = (() => {
       view[2], view[6], view[10],
     ]);
     return Object.assign({}, cam, {
-      view, proj, viewProj, fov, tanHalfFov: Math.tan(fov / 2), aspect,
-      cameraRotation, eyeLocal: eye, eyeWorld: eye, target,
+      view, proj, viewProj, fov: DOCK_FOV, tanHalfFov: Math.tan(DOCK_FOV / 2), aspect,
+      cameraRotation, eyeLocal: DOCK_EYE, eyeWorld: DOCK_EYE, target: DOCK_TARGET,
     });
   }
 
-  function projectWallRect(vp, vw, vh) {
+  function projectPoint(vp, x, y, z, vw, vh) {
+    const cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12];
+    const cy = vp[1] * x + vp[5] * y + vp[9] * z + vp[13];
+    const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+    if (!(cw > 0.15)) return null;
+    return { x: (cx / cw * 0.5 + 0.5) * vw, y: (0.5 - cy / cw * 0.5) * vh };
+  }
+
+  function projectWallQuad(vp, vw, vh) {
     if (!vp || !(vw > 0 && vh > 0)) return null;
+    if (typeof cutaway === 'function' && cutaway()?.hiddenGroups?.has('webroom-north')) return null;
     const hw = (screen.dims[3] - 0.08) / 2, hh = (screen.dims[4] - 0.08) / 2;
     const cy = screen.dims[1], z = -4.936;
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const sx of [-hw, hw]) for (const sy of [-hh, hh]) {
-      const y = cy + sy;
-      const cx = vp[0] * sx + vp[4] * y + vp[8] * z + vp[12];
-      const cyc = vp[1] * sx + vp[5] * y + vp[9] * z + vp[13];
-      const cw = vp[3] * sx + vp[7] * y + vp[11] * z + vp[15];
-      if (!(cw > 0.01)) return null;
-      const px = (cx / cw * 0.5 + 0.5) * vw;
-      const py = (0.5 - cyc / cw * 0.5) * vh;
-      minX = Math.min(minX, px); maxX = Math.max(maxX, px);
-      minY = Math.min(minY, py); maxY = Math.max(maxY, py);
-    }
+    const bl = projectPoint(vp, -hw, cy - hh, z, vw, vh);
+    const br = projectPoint(vp,  hw, cy - hh, z, vw, vh);
+    const tr = projectPoint(vp,  hw, cy + hh, z, vw, vh);
+    const tl = projectPoint(vp, -hw, cy + hh, z, vw, vh);
+    if (!bl || !br || !tr || !tl) return null;
+    // Front-face check in top-left CSS coords: (br - bl) x (tl - bl) < 0 means facing camera.
+    const cross = (br.x - bl.x) * (tl.y - bl.y) - (br.y - bl.y) * (tl.x - bl.x);
+    if (!(cross < -400)) return null;
+    return {
+      blx: bl.x, bly: bl.y, brx: br.x, bry: br.y,
+      trx: tr.x, try: tr.y, tlx: tl.x, tly: tl.y,
+      viewportHeight: vh,
+    };
+  }
+
+  function projectWallRect(vp, vw, vh) {
+    const q = projectWallQuad(vp, vw, vh);
+    if (!q) return null;
+    const minX = Math.min(q.blx, q.brx, q.trx, q.tlx);
+    const maxX = Math.max(q.blx, q.brx, q.trx, q.tlx);
+    const minY = Math.min(q.bly, q.bry, q.try, q.tly);
+    const maxY = Math.max(q.bly, q.bry, q.try, q.tly);
     const x = Math.round(minX), y = Math.round(minY);
     const width = Math.round(maxX - minX), height = Math.round(maxY - minY);
     if (width < 40 || height < 40) return null;
     return { x, y, width, height, viewportHeight: vh };
   }
 
-  function finalWallRect(vw, vh) {
-    if (typeof perspective !== 'function' || typeof mul !== 'function' || !(vw > 0 && vh > 0)) return null;
-    const vp = mul(perspective(DOCK_FOV, vw / vh, 0.25, 120), lookAtMatrix(DOCK_EYE, DOCK_TARGET));
-    return projectWallRect(vp, vw, vh);
+  function quadChanged(a, b) {
+    if (!a && !b) return false;
+    if (!a || !b) return true;
+    for (const k of ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight']) {
+      if (Math.abs(a[k] - b[k]) >= 0.35) return true;
+    }
+    return false;
   }
 
   function syncWallViewport(vp, vw, vh) {
-    if (!wallDocked || !ui?.wallBar) return;
-    const settledRect = finalWallRect(vw, vh);
-    if (settledRect) {
-      const topBar = Math.max(12, Math.round(settledRect.y - 58));
+    if (typeof scene === 'undefined' || scene !== '网络房') return;
+    if (wallDocked && ui?.wallBar) {
+      const rect = projectWallRect(vp, vw, vh);
+      if (!rect) return;
+      const topBar = Math.max(12, Math.round(rect.y - 58));
       if (ui.wallBar.style.top !== topBar + 'px') ui.wallBar.style.top = topBar + 'px';
+      const changed = !lastWallRect ||
+        Math.abs(rect.x - lastWallRect.x) >= 2 ||
+        Math.abs(rect.y - lastWallRect.y) >= 2 ||
+        Math.abs(rect.width - lastWallRect.width) >= 2 ||
+        Math.abs(rect.height - lastWallRect.height) >= 2;
+      if (!wallOpenSent) {
+        wallOpenSent = true;
+        lastWallRect = rect;
+        if (bridge) sendRect('open', rect, current);
+      } else if (changed) {
+        lastWallRect = rect;
+        if (bridge) sendRect('resize', rect, current);
+      }
+      return;
     }
-    if (dockT < 1) return;
-    const rect = projectWallRect(vp, vw, vh) || settledRect;
-    if (!rect) return;
-    const changed = !lastWallRect ||
-      Math.abs(rect.x - lastWallRect.x) >= 2 ||
-      Math.abs(rect.y - lastWallRect.y) >= 2 ||
-      Math.abs(rect.width - lastWallRect.width) >= 2 ||
-      Math.abs(rect.height - lastWallRect.height) >= 2;
-    if (!wallOpenSent) {
-      wallOpenSent = true;
-      lastWallRect = rect;
-      if (bridge) sendRect('open', rect, current);
-    } else if (changed) {
-      lastWallRect = rect;
-      if (bridge) sendRect('resize', rect, current);
+    if (wallParked && bridge) {
+      const quad = projectWallQuad(vp, vw, vh);
+      if (quadChanged(quad, lastQuad)) {
+        lastQuad = quad;
+        bridge.postMessage({ action: 'quad', quad });
+      }
     }
   }
 
@@ -302,10 +259,10 @@ const houseWebRoom = (() => {
     wallDocked = false;
     wallOpenSent = false;
     wallParked = true;
-    dockAnchor = null;
     lastWallRect = null;
+    lastQuad = undefined;
     if (ui?.wallBar) ui.wallBar.hidden = true;
-    if (bridge) bridge.postMessage({ action: 'park', keepAudio });
+    if (bridge) bridge.postMessage({ action: 'park', keepAudio, quad: null });
     if (typeof clearKeys === 'function') clearKeys();
   }
 
@@ -314,7 +271,6 @@ const houseWebRoom = (() => {
     wallDocked = false;
     wallOpenSent = false;
     lastWallRect = null;
-    dockT = 0;
     if (ui.wallBar) ui.wallBar.hidden = true;
     if (ui.dockBtn) ui.dockBtn.hidden = false;
     ui.card.hidden = !!bridge;
@@ -343,7 +299,7 @@ const houseWebRoom = (() => {
     wallParked = false;
     wallOpenSent = false;
     lastWallRect = null;
-    dockT = 1;
+    lastQuad = null;
     if (ui.wallBar) ui.wallBar.hidden = false;
   }
 
@@ -452,9 +408,8 @@ const houseWebRoom = (() => {
     wallParked=false;
     wallOpenSent=false;
     lastWallRect=null;
-    dockT=0;
+    lastQuad=null;
     if(ui?.wallBar) ui.wallBar.hidden=true;
-    clearSnapshot();
     send('close');
     bridge=undefined;
     observer?.disconnect();
@@ -574,6 +529,6 @@ const houseWebRoom = (() => {
     else document.getElementById('webRoomClose').focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,prompt,use,open,close,isOpen,isWallDocked,dockCamera,syncWallViewport,parkWall,handleEscape,applySnapshot,normalizeURL,embedURL,nativeState});
+  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,prompt,use,open,close,isOpen,isWallDocked,dockCamera,syncWallViewport,parkWall,handleEscape,normalizeURL,embedURL,nativeState});
 })();
 if(typeof window!=='undefined') window.houseWebRoom=houseWebRoom;
