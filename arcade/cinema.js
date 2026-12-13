@@ -420,7 +420,7 @@ const houseCinema = (() => {
     if (wallDocked) drawCeiling();
     if (typeof addLight === 'function' && typeof QUAD !== 'undefined' && typeof rgb === 'function') {
       const hidden = typeof cutaway === 'function' ? cutaway()?.hiddenGroups : null;
-      if ((wallDocked || wallParked) && videoURL) {
+      if ((wallDocked || wallParked) && hasActiveMedia()) {
         mediaRooms.group('cinema-north',()=>
           addLight(QUAD, chain(translate(0, 0.04, -2.2), rotX(-Math.PI / 2), scale(8.6, 4.6, 1)), rgb('#d6e3f5'), 0.14));
         // Projector beam: two crossed soft planes from the booth lens to the screen.
@@ -559,8 +559,30 @@ const houseCinema = (() => {
     return atom(0,file.size,'');
   }
 
+  const streamSites = Object.freeze({
+    youtube:  Object.freeze({ name: 'YouTube', url: 'https://www.youtube.com/' }),
+    bilibili: Object.freeze({ name: 'Bilibili', url: 'https://www.bilibili.com/' }),
+    netflix:  Object.freeze({ name: 'Netflix', url: 'https://www.netflix.com/' }),
+    iqiyi:    Object.freeze({ name: '爱奇艺', url: 'https://www.iqiyi.com/' }),
+    douyin:   Object.freeze({ name: '抖音', url: 'https://www.douyin.com/' }),
+  });
+  function normalizeStreamURL(value) {
+    const text = String(value ?? '').trim();
+    if (!text || /[\s\\]/.test(text)) return null;
+    const hostPort = /^(?:localhost|[\w.-]+\.[a-z]+|(?:\d+\.){3}\d+):\d+(?:[/?#]|$)/i;
+    const explicit = /^[a-z][a-z\d+.-]*:/i.test(text) && !hostPort.test(text);
+    const candidate = explicit ? text : 'https://' + text.replace(/^\/+/, '');
+    try {
+      const url = new URL(candidate);
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || !url.hostname) return null;
+      return url.href;
+    } catch { return null; }
+  }
+
   let ui, files=[], active=-1, videoURL, subtitleURL, track, subtitleTicket=0, session=0, focusBefore;
   let wallDocked=false, wallParked=false, lightsDim=true, lastDockKey='', lastQuadKey='';
+  let streamMode=false, streamBridge=null, streamURL='', streamTitle='', streamFill=false, streamOpenSent=false;
+  let lastStreamRect=null, lastStreamQuad=null, lastVP=null, lastVW=0, lastVH=0;
   const DOCK_EYE = { x: 0, y: 2.12, z: 0.25 };
   const DOCK_TARGET = { x: 0, y: 2.12, z: -4.94 };
   const DOCK_FOV = 0.85;
@@ -568,7 +590,8 @@ const houseCinema = (() => {
   const WALL_BASE_W = 1280, WALL_BASE_H = 592;  // = inner screen 6.32 × 2.92 m
   const isOpen=()=>!!ui?.dialog.open || wallDocked;
   const isWallDocked=()=>wallDocked;
-  const isWallProjecting=()=>wallParked && !!videoURL;
+  const isWallProjecting=()=>wallParked && (!!videoURL || (streamMode && !!streamURL));
+  const hasActiveMedia=()=>!!videoURL || (streamMode && !!streamURL);
   const canUseWallMode=()=>typeof projection!=='undefined' && !!projection && typeof scene!=='undefined' && scene==='影院' &&
     !!document.getElementById('cinemaWallStage') && !!document.getElementById('cinemaWallBar');
   const button=(id,fn)=>{ const el=document.getElementById(id); if(el) el.addEventListener('click',fn); };
@@ -654,18 +677,77 @@ const houseCinema = (() => {
     return `matrix3d(${a},${d},0,${gW},${b},${e},0,${hH},0,0,1,0,${c},${f},0,1)`;
   }
 
+  function streamQuadFrom(q, vh) {
+    if (!q) return null;
+    return {
+      blx: q.bl.x, bly: q.bl.y, brx: q.br.x, bry: q.br.y,
+      trx: q.tr.x, try: q.tr.y, tlx: q.tl.x, tly: q.tl.y,
+      viewportHeight: vh,
+    };
+  }
+  function streamQuadChanged(a, b) {
+    if (!a && !b) return false;
+    if (!a || !b) return true;
+    for (const k of ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight']) {
+      if (Math.abs(a[k] - b[k]) >= 0.35) return true;
+    }
+    return false;
+  }
+  function positionWallBar(vp, y, vw, vh) {
+    if (!ui?.wallBar) return;
+    const frameTop = projectPoint(vp, 0, FRAME_TOP, -4.83, vw, vh)?.y ?? y - 56;
+    const barH = ui.wallBar.offsetHeight || 40;
+    const topBar = Math.max(12, Math.round(frameTop - barH - 6));
+    if (ui.wallBar.style.top !== topBar + 'px') ui.wallBar.style.top = topBar + 'px';
+  }
   function syncWallViewport(vp, vw, vh) {
     if (!ui?.wallStage) return;
-    if (typeof scene === 'undefined' || scene !== '影院' || (!wallDocked && !(wallParked && videoURL))) {
+    lastVP = vp; lastVW = vw; lastVH = vh;
+    if (typeof scene === 'undefined' || scene !== '影院' || (!wallDocked && !isWallProjecting())) {
       if (!ui.wallStage.hidden) ui.wallStage.hidden = true;
       if (ui.wallBar && !ui.wallBar.hidden) ui.wallBar.hidden = true;
+      return;
+    }
+    const q = projectWallQuad(vp, vw, vh);
+    if (streamMode && streamBridge) {
+      if (!ui.wallStage.hidden) ui.wallStage.hidden = true;
+      if (wallDocked) {
+        if (!q) return;
+        const minX = Math.min(q.bl.x, q.br.x, q.tr.x, q.tl.x);
+        const maxX = Math.max(q.bl.x, q.br.x, q.tr.x, q.tl.x);
+        const minY = Math.min(q.bl.y, q.br.y, q.tr.y, q.tl.y);
+        const maxY = Math.max(q.bl.y, q.br.y, q.tr.y, q.tl.y);
+        const rect = { x: Math.round(minX), y: Math.round(minY), width: Math.round(maxX - minX), height: Math.round(maxY - minY), viewportHeight: vh };
+        if (rect.width < 40 || rect.height < 40) return;
+        positionWallBar(vp, rect.y, vw, vh);
+        const changed = !lastStreamRect ||
+          Math.abs(rect.x - lastStreamRect.x) >= 2 ||
+          Math.abs(rect.y - lastStreamRect.y) >= 2 ||
+          Math.abs(rect.width - lastStreamRect.width) >= 2 ||
+          Math.abs(rect.height - lastStreamRect.height) >= 2;
+        if (!streamOpenSent) {
+          streamOpenSent = true;
+          lastStreamRect = rect;
+          streamBridge.postMessage({ action: 'open', url: streamURL, rect, fillVideo: streamFill });
+        } else if (changed) {
+          lastStreamRect = rect;
+          streamBridge.postMessage({ action: 'resize', url: streamURL, rect });
+        }
+        return;
+      }
+      if (wallParked) {
+        const sq = streamQuadFrom(q, vh);
+        if (streamQuadChanged(sq, lastStreamQuad)) {
+          lastStreamQuad = sq;
+          streamBridge.postMessage({ action: 'quad', quad: sq });
+        }
+      }
       return;
     }
     if (document.fullscreenElement || ui.video?.webkitDisplayingFullscreen) {
       if (ui.wallStage.style.transform) ui.wallStage.style.transform = '';
       return;
     }
-    const q = projectWallQuad(vp, vw, vh);
     if (!q) {
       ui.wallStage.hidden = true;
       return;
@@ -688,13 +770,7 @@ const houseCinema = (() => {
         ui.wallStage.style.height = height + 'px';
         ui.wallStage.style.transform = 'none';
         ui.wallStage.hidden = false;
-        if (ui.wallBar) {
-          // Float the control bar just above the walnut frame (top y 3.84), not over it.
-          const frameTop = projectPoint(vp, 0, FRAME_TOP, -4.83, vw, vh)?.y ?? y - 56;
-          const barH = ui.wallBar.offsetHeight || 40;
-          const topBar = Math.max(12, Math.round(frameTop - barH - 6));
-          ui.wallBar.style.top = topBar + 'px';
-        }
+        positionWallBar(vp, y, vw, vh);
       }
       return;
     }
@@ -729,10 +805,13 @@ const houseCinema = (() => {
 
   function syncDock() {
     if (!ui) return;
-    const showDock = wallParked && !!videoURL && !wallDocked && !ui.dialog.open;
+    const streaming = streamMode && !!streamURL;
+    const showDock = wallParked && hasActiveMedia() && !wallDocked && !ui.dialog.open;
     if (ui.dock) ui.dock.hidden = !showDock;
     if (ui.wallBtn) ui.wallBtn.disabled = !videoURL;
-    if (ui.wallStage) {
+    if (ui.wallLocalGroup) ui.wallLocalGroup.hidden = streamMode;
+    if (ui.wallStreamGroup) ui.wallStreamGroup.hidden = !streamMode;
+    if (ui.wallStage && !streamMode) {
       ui.wallStage.classList[!videoURL ? 'add' : 'remove']('empty');
       if (ui.wallEmpty) ui.wallEmpty.hidden = !!videoURL;
     }
@@ -743,16 +822,96 @@ const houseCinema = (() => {
     if (ui.wallMute) ui.wallMute.textContent = muted ? '🔇' : '🔊';
     if (ui.wallHud) ui.wallHud.textContent = hudText;
     if (ui.wallPlaylist) ui.wallPlaylist.hidden = files.length === 0;
+    if (ui.streamFill) {
+      ui.streamFill.setAttribute?.('aria-pressed', String(streamFill));
+      ui.streamFill.textContent = streamFill ? '📺 退满屏' : '📺 满屏';
+    }
     if (ui.wallDim) {
       ui.wallDim.setAttribute?.('aria-pressed', String(lightsDim));
       ui.wallDim.textContent = lightsDim ? '💡 暗场' : '💡 开灯';
     }
     if (!showDock) return;
+    for (const el of [ui.dockPlay, ui.dockBack, ui.dockFwd, ui.dockMute, ui.dockFull]) {
+      if (el) el.hidden = streaming;
+    }
+    if (streaming) {
+      if (ui.dockTitle) ui.dockTitle.textContent = '🌐 ' + (streamTitle || '在线影院');
+      if (ui.dockHud) ui.dockHud.textContent = '60fps 3D 墙幕';
+      return;
+    }
     const f = files[active];
     if (ui.dockTitle) ui.dockTitle.textContent = f ? f.name : '3D 墙幕放映中';
     if (ui.dockHud) ui.dockHud.textContent = hudText;
     if (ui.dockPlay) ui.dockPlay.textContent = paused ? '▶' : '⏸';
     if (ui.dockMute) ui.dockMute.textContent = muted ? '🔇' : '🔊';
+  }
+  function openStream(siteOrUrl = 'youtube') {
+    const preset = Object.hasOwn(streamSites, siteOrUrl) ? streamSites[siteOrUrl] : null;
+    const url = preset ? preset.url : normalizeStreamURL(siteOrUrl);
+    if (!url) return false;
+    if (!ui && typeof document !== 'undefined' && document.getElementById('cinemaOverlay')) init();
+    const native = typeof window !== 'undefined' && window.houseDesktop?.native &&
+      typeof window.houseDesktop.postMessage === 'function' ? window.houseDesktop : null;
+    if (!native) {
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(url, '_blank', 'popup,noopener,noreferrer,width=1060,height=760');
+      }
+      return true;
+    }
+    if (videoURL) releaseVideo();
+    streamBridge = native;
+    streamMode = true;
+    streamURL = url;
+    streamTitle = preset ? preset.name : new URL(url).hostname;
+    if (ui?.streamURL) ui.streamURL.value = url;
+    if (wallDocked) {
+      if (streamOpenSent) {
+        streamBridge.postMessage({ action: 'navigate', url, rect: lastStreamRect || undefined });
+      } else {
+        lastStreamRect = null;
+      }
+    } else {
+      wallDocked = true;
+      wallParked = false;
+      streamOpenSent = false;
+      lastStreamRect = null;
+      lastStreamQuad = null;
+    }
+    if (ui?.wallStage) ui.wallStage.hidden = true;
+    if (ui?.wallBar) ui.wallBar.hidden = false;
+    if (ui?.dock) ui.dock.hidden = true;
+    localClear();
+    syncDock();
+    return true;
+  }
+  function switchToLocal() {
+    if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
+    streamMode = false;
+    streamURL = '';
+    streamTitle = '';
+    streamOpenSent = false;
+    lastStreamRect = null;
+    lastStreamQuad = null;
+    lastDockKey = '';
+    lastQuadKey = '';
+    if (ui?.wallStage) {
+      mountVideoToWall();
+      ui.wallStage.classList.remove('parked');
+      ui.video.controls = true;
+    }
+    syncDock();
+  }
+  function nativeState(state) {
+    if (!streamMode || (!wallDocked && !wallParked) || !streamBridge || !state) return;
+    const u = normalizeStreamURL(state.url);
+    if (u && u !== streamURL) {
+      streamURL = u;
+      if (ui?.streamURL) ui.streamURL.value = u;
+    }
+    if (state.title) streamTitle = state.title;
+    if (ui?.streamBack) ui.streamBack.disabled = !state.canGoBack;
+    if (ui?.streamFwd) ui.streamFwd.disabled = !state.canGoForward;
+    syncDock();
   }
   function releaseSubtitle() {
     ++subtitleTicket;
@@ -772,14 +931,25 @@ const houseCinema = (() => {
   }
   function parkWall() {
     if (!wallDocked) return;
-    if (!videoURL) { closeScreen(); return; }
+    if (!hasActiveMedia()) { closeScreen(); return; }
     wallDocked = false;
     wallParked = true;
     lastDockKey = '';
     lastQuadKey = '';
     if (ui?.wallBar) ui.wallBar.hidden = true;
-    if (ui?.wallStage) ui.wallStage.classList.add('parked');
-    if (ui?.video) ui.video.controls = false;
+    if (streamMode && streamBridge) {
+      streamOpenSent = false;
+      lastStreamRect = null;
+      const immediateQuad = streamQuadFrom(projectWallQuad(lastVP, lastVW, lastVH), lastVH);
+      lastStreamQuad = immediateQuad;
+      streamBridge.postMessage({
+        action: 'park', keepAudio: true, fillVideo: true,
+        baseWidth: WALL_BASE_W, baseHeight: WALL_BASE_H, quad: immediateQuad,
+      });
+    } else {
+      if (ui?.wallStage) ui.wallStage.classList.add('parked');
+      if (ui?.video) ui.video.controls = false;
+    }
     localClear();
     syncDock();
   }
@@ -801,6 +971,13 @@ const houseCinema = (() => {
     syncDock();
   }
   function stopWallProjection() {
+    if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
+    streamMode = false;
+    streamURL = '';
+    streamTitle = '';
+    streamOpenSent = false;
+    lastStreamRect = null;
+    lastStreamQuad = null;
     wallParked = false;
     wallDocked = false;
     lastDockKey = '';
@@ -823,7 +1000,14 @@ const houseCinema = (() => {
     syncDock();
   }
   function closeScreen() {
-    const wasActive = isOpen() || wallParked;
+    const wasActive = isOpen() || wallParked || streamMode;
+    if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
+    streamMode = false;
+    streamURL = '';
+    streamTitle = '';
+    streamOpenSent = false;
+    lastStreamRect = null;
+    lastStreamQuad = null;
     wallDocked = false;
     wallParked = false;
     lastDockKey = '';
@@ -991,10 +1175,15 @@ const houseCinema = (() => {
       video:get('Video'),picker:get('Files'),subtitles:get('Subtitles'),
       playlist:get('Playlist'),speed:get('Speed'),hud:get('Hud'),status:get('Status'),
       wallBtn:get('WallBtn'),dock:get('Dock'),dockTitle:get('DockTitle'),dockHud:get('DockHud'),
-      dockPlay:get('DockPlay'),dockMute:get('DockMute'),
-      wallStage:wget('Stage'),wallEmpty:wget('Empty'),wallBar:wget('Bar'),
+      dockPlay:get('DockPlay'),dockBack:get('DockBack'),dockFwd:get('DockFwd'),
+      dockMute:get('DockMute'),dockFull:get('DockFull'),
+      wallStage:wget('Stage'),wallEmpty:wget('Empty'),wallEmptyLocal:wget('EmptyLocal'),
+      emptyStreams:get('EmptyStreams'),wallBar:wget('Bar'),
+      wallLocalGroup:wget('LocalGroup'),wallStreamGroup:wget('StreamGroup'),
       wallPlaylist:wget('Playlist'),wallPlay:wget('Play'),wallSpeed:wget('Speed'),
-      wallMute:wget('Mute'),wallHud:wget('Hud'),wallDim:wget('Dim')};
+      wallMute:wget('Mute'),wallHud:wget('Hud'),wallDim:wget('Dim'),
+      streamSites:get('StreamSites'),streamURL:get('StreamURL'),streamForm:get('StreamForm'),
+      streamBack:get('StreamBack'),streamFwd:get('StreamFwd'),streamFill:get('StreamFill')};
     ui.dialog.addEventListener('cancel',e=>{ e.preventDefault(); closeScreen(); });
     ui.dialog.addEventListener('keydown',keyboard);
     ui.picker.addEventListener('change',()=>{ enqueue([...ui.picker.files]); ui.picker.value=''; });
@@ -1023,14 +1212,38 @@ const houseCinema = (() => {
       ui.wallStage.addEventListener('dragleave',()=>ui.wallStage.classList.remove('dragover'));
       ui.wallStage.addEventListener('drop',handleDrop);
     }
-    if (ui.wallEmpty) {
-      ui.wallEmpty.addEventListener('click',pick);
-      ui.wallEmpty.addEventListener('keydown',e=>{ if (e.code==='Enter' || e.code==='Space') { e.preventDefault(); pick(); } });
+    if (ui.wallEmptyLocal) {
+      ui.wallEmptyLocal.addEventListener('click',pick);
+      ui.wallEmptyLocal.addEventListener('keydown',e=>{ if (e.code==='Enter' || e.code==='Space') { e.preventDefault(); pick(); } });
+    }
+    if (ui.emptyStreams) {
+      ui.emptyStreams.addEventListener('click',e=>{
+        const id=e.target.closest('button')?.dataset.stream;
+        if(id) { e.stopPropagation(); openStream(id); }
+      });
     }
     if (ui.wallBar) {
       ui.wallBar.addEventListener('dragover',e=>e.preventDefault());
       ui.wallBar.addEventListener('drop',handleDrop);
       button('cinemaWallPick',pick);
+      button('cinemaWallToStream',()=>openStream(streamURL || 'youtube'));
+      button('cinemaWallToLocal',switchToLocal);
+      ui.streamSites?.addEventListener('click',e=>{
+        const id=e.target.closest('button')?.dataset.stream;
+        if(id) openStream(id);
+      });
+      ui.streamForm?.addEventListener('submit',e=>{
+        e.preventDefault();
+        if(ui.streamURL?.value) openStream(ui.streamURL.value);
+      });
+      button('cinemaStreamBack',()=>{ if(streamBridge) streamBridge.postMessage({ action: 'back' }); });
+      button('cinemaStreamFwd',()=>{ if(streamBridge) streamBridge.postMessage({ action: 'forward' }); });
+      button('cinemaStreamReload',()=>{ if(streamBridge) streamBridge.postMessage({ action: 'reload' }); });
+      button('cinemaStreamFill',()=>{
+        streamFill=!streamFill;
+        if(streamBridge) streamBridge.postMessage({ action: 'fill', fillVideo: streamFill });
+        syncDock();
+      });
       ui.wallPlaylist?.addEventListener('change',()=>select(Number(ui.wallPlaylist.value), true));
       button('cinemaWallSubBtn',()=>ui.subtitles?.click());
       button('cinemaWallPlay',()=>{
@@ -1086,14 +1299,21 @@ const houseCinema = (() => {
       wallParked=false;
       lastDockKey='';
       lastQuadKey='';
-      mountVideoToWall();
-      ui.wallStage.classList.remove('parked');
-      ui.video.controls=true;
+      streamOpenSent=false;
+      lastStreamRect=null;
+      if (streamMode && streamBridge) {
+        if (ui.wallStage) ui.wallStage.hidden=true;
+      } else {
+        mountVideoToWall();
+        ui.wallStage.classList.remove('parked');
+        ui.video.controls=true;
+      }
       if(ui.wallBar) ui.wallBar.hidden=false;
       if(ui.dock) ui.dock.hidden=true;
       syncDock();
-      if(videoURL) ui.video.focus();
-      else ui.wallEmpty?.focus();
+      if(streamMode) ui.streamURL?.focus();
+      else if(videoURL) ui.video.focus();
+      else ui.wallEmptyLocal?.focus();
       return;
     }
     mountVideoToDialog();
@@ -1103,6 +1323,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,sitIn,standUp,prompt,use,open,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,sitIn,standUp,prompt,use,open,openStream,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;

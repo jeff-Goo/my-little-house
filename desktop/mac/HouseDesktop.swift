@@ -151,7 +151,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private var keepAudioActive = true
     private var fillVideoActive = false
     private var parkToken = 0
-    private let wallBaseSize = NSSize(width: 1120, height: 560)
+    private var wallBaseSize = NSSize(width: 1120, height: 560)
     private let portKey = "house-desktop-loopback-port"
 
     init(root: URL) { self.root = root }
@@ -234,7 +234,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.keyCode == 53, event.window === self.window, self.screen != nil, !self.parked else { return event }
             // Esc from the child content cannot bubble into the house DOM.
-            self.house?.evaluateJavaScript("window.houseWebRoom?.handleEscape ? window.houseWebRoom.handleEscape() : window.houseWebRoom?.close()")
+            self.house?.evaluateJavaScript("(window.houseCinema?.isOpen?.() ? window.houseCinema.handleEscape() : (window.houseWebRoom?.handleEscape ? window.houseWebRoom.handleEscape() : window.houseWebRoom?.close()))")
             return nil
         }
         base.load(URLRequest(url: url))
@@ -432,6 +432,23 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
                 width: 100% !important; height: 100% !important;
                 object-fit: contain !important;
               }
+              /* Netflix, iQIYI, Douyin full-bleed players */
+              html.__houseWallFill .watch-video,
+              html.__houseWallFill .NFPlayer,
+              html.__houseWallFill .iqp-player,
+              html.__houseWallFill #flashbox,
+              html.__houseWallFill .xgplayer {
+                position: fixed !important; inset: 0 !important;
+                width: 100vw !important; height: 100vh !important;
+                max-width: none !important; max-height: none !important;
+                z-index: 2147483647 !important; background: #000 !important;
+              }
+              html.__houseWallFill .watch-video video,
+              html.__houseWallFill .iqp-player video,
+              html.__houseWallFill .xgplayer video {
+                width: 100% !important; height: 100% !important;
+                object-fit: contain !important;
+              }
               video.__houseWallFillVideo {
                 position: fixed !important; inset: 0 !important;
                 width: 100vw !important; height: 100vh !important;
@@ -451,6 +468,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
           const host = location.hostname || '', path = location.pathname || '';
           const isYT = /(^|\\.)youtube\\.com$/i.test(host);
           const isBili = /(^|\\.)bilibili\\.com$/i.test(host);
+          const isNetflix = /(^|\\.)netflix\\.com$/i.test(host);
+          const isIqiyi = /(^|\\.)iqiyi\\.com$/i.test(host);
+          const isDouyin = /(^|\\.)douyin\\.com$/i.test(host);
           if (isYT && !/^\\/(watch|shorts|live|embed)\\b/i.test(path)) {
             document.documentElement.classList.remove('__houseWallFill');
             return;
@@ -459,12 +479,25 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             document.documentElement.classList.remove('__houseWallFill');
             return;
           }
+          if (isNetflix && !/^\\/watch\\b/i.test(path)) {
+            document.documentElement.classList.remove('__houseWallFill');
+            return;
+          }
+          if (isIqiyi && !/^\\/(v_|w_)/i.test(path)) {
+            document.documentElement.classList.remove('__houseWallFill');
+            return;
+          }
+          if (isDouyin && !/^\\/(video|jingxuan|discover|user|follow)/i.test(path) && path === '/') {
+            // Douyin homepage already plays a live feed video; allow only when actively playing.
+            const playing = [...document.querySelectorAll('video')].some(v => !v.paused && v.videoWidth >= 160);
+            if (!playing) { document.documentElement.classList.remove('__houseWallFill'); return; }
+          }
           const vids = [...document.querySelectorAll('video')].filter(v => (v.videoWidth >= 160 && v.videoHeight >= 90) || !v.paused);
           if (!vids.length) {
             document.documentElement.classList.remove('__houseWallFill');
             return;
           }
-          const hasKnown = !!document.querySelector('#movie_player, .html5-video-player, .bpx-player-container');
+          const hasKnown = !!document.querySelector('#movie_player, .html5-video-player, .bpx-player-container, .watch-video, .NFPlayer, .iqp-player, .xgplayer');
           document.documentElement.classList.add('__houseWallFill');
           if (!hasKnown) {
             const best = vids.sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight))[0];
@@ -555,6 +588,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
               let data = message.body as? [String: Any], let action = data["action"] as? String else { return }
         if action == "close" { closeScreen(); return }
         if action == "park" {
+            if let bw = data["baseWidth"] as? Double, let bh = data["baseHeight"] as? Double,
+               bw.isFinite, bh.isFinite, bw >= 320, bh >= 200 {
+                wallBaseSize = NSSize(width: bw, height: bh)
+            } else {
+                wallBaseSize = NSSize(width: 1120, height: 560)
+            }
             let keepAudio = (data["keepAudio"] as? Bool) ?? false
             let fillVideo = (data["fillVideo"] as? Bool) ?? true
             parkScreen(keepAudio: keepAudio, fillVideo: fillVideo, quad: data["quad"] as? [String: Double])
@@ -622,7 +661,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             "error": browserError ?? ""
         ]
         // Pass JSON as an argument so web-provided strings never become JS source.
-        house.callAsyncJavaScript("window.houseWebRoom?.nativeState(state)", arguments: ["state": state],
+        house.callAsyncJavaScript("window.houseWebRoom?.nativeState(state); window.houseCinema?.nativeState?.(state);", arguments: ["state": state],
                                   in: nil, in: .page, completionHandler: nil)
     }
 
