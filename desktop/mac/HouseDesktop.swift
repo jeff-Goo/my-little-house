@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import ImageIO
 import Network
+import UniformTypeIdentifiers
 import WebKit
 
 private let loopback = "127.0.0.1"
@@ -133,11 +135,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private var window: NSWindow?
     private var house: WKWebView?
     private var screen: WKWebView?
-    private let browserData = WKWebsiteDataStore.nonPersistent()
+    private let browserData = WKWebsiteDataStore.default()
     private var observations: [NSKeyValueObservation] = []
     private var keyMonitor: Any?
     private var browserError: String?
     private var commandURL: URL?
+    private var parked = false
+    private var liveLoopID: UInt64 = 0
+    private var snapshotInFlight = false
     private let portKey = "house-desktop-loopback-port"
 
     init(root: URL) { self.root = root }
@@ -215,7 +220,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         self.window = window
         house = base
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == 53, event.window === self.window, self.screen != nil else { return event }
+            guard let self, event.keyCode == 53, event.window === self.window, self.screen != nil, !self.parked else { return event }
             // Esc from the child content cannot bubble into the house DOM.
             self.house?.evaluateJavaScript("window.houseWebRoom?.handleEscape ? window.houseWebRoom.handleEscape() : window.houseWebRoom?.close()")
             return nil
@@ -251,6 +256,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     }
 
     private func closeScreen() {
+        parked = false
+        liveLoopID &+= 1
+        snapshotInFlight = false
         guard let screen else { return }
         self.screen = nil
         observations.removeAll()
@@ -260,6 +268,60 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         browserError = nil
         commandURL = nil
         window?.makeFirstResponder(house)
+    }
+
+    private func encodeSnapshotJPEG(_ image: NSImage, quality: CGFloat) -> String? {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        let opts: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        CGImageDestinationAddImage(dest, cg, opts as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return "data:image/jpeg;base64," + (out as Data).base64EncodedString()
+    }
+
+    private func captureWallFrame(loopID: UInt64, width: Int, quality: CGFloat) {
+        guard parked, loopID == liveLoopID, let screen, !snapshotInFlight else { return }
+        snapshotInFlight = true
+        let snapConfig = WKSnapshotConfiguration()
+        snapConfig.snapshotWidth = NSNumber(value: width)
+        screen.takeSnapshot(with: snapConfig) { [weak self] image, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.snapshotInFlight = false
+                guard self.parked, loopID == self.liveLoopID else { return }
+                if let image, let dataURL = self.encodeSnapshotJPEG(image, quality: quality) {
+                    self.house?.callAsyncJavaScript("window.houseWebRoom?.applySnapshot?.(url)",
+                                                    arguments: ["url": dataURL], in: nil, in: .page, completionHandler: nil)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.065) { [weak self] in
+                    self?.captureWallFrame(loopID: loopID, width: 768, quality: 0.72)
+                }
+            }
+        }
+    }
+
+    private func bringScreenInFront(_ web: WKWebView) {
+        guard let content = window?.contentView, let house else { return }
+        web.removeFromSuperview()
+        content.addSubview(web, positioned: .above, relativeTo: house)
+        web.isHidden = false
+    }
+
+    private func parkScreen(keepAudio: Bool) {
+        guard let screen, let content = window?.contentView, let house else { return }
+        parked = true
+        liveLoopID &+= 1
+        let loopID = liveLoopID
+        if !keepAudio {
+            if #available(macOS 12.0, *) { screen.pauseAllMediaPlayback(completionHandler: nil) }
+        }
+        // Keep the WebKit view compositing behind the opaque 3D house canvas so live video keeps rendering!
+        screen.removeFromSuperview()
+        content.addSubview(screen, positioned: .below, relativeTo: house)
+        screen.isHidden = false
+        window?.makeFirstResponder(house)
+        captureWallFrame(loopID: loopID, width: 960, quality: 0.80)
     }
 
     private func placeScreen(_ web: WKWebView, rect: [String: Double]) {
@@ -288,28 +350,6 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         return url
     }
 
-    private func parkScreen(keepAudio: Bool) {
-        guard let screen else { return }
-        let snapConfig = WKSnapshotConfiguration()
-        snapConfig.snapshotWidth = NSNumber(value: 1024)
-        let targetScreen = screen
-        targetScreen.takeSnapshot(with: snapConfig) { [weak self] image, _ in
-            guard let self, let image, let tiff = image.tiffRepresentation,
-                  let rep = NSBitmapImageRep(data: tiff),
-                  let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return }
-            let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
-            DispatchQueue.main.async {
-                self.house?.callAsyncJavaScript("window.houseWebRoom?.applySnapshot?.(url)",
-                                                arguments: ["url": dataURL], in: nil, in: .page, completionHandler: nil)
-            }
-        }
-        if !keepAudio {
-            if #available(macOS 12.0, *) { screen.pauseAllMediaPlayback(completionHandler: nil) }
-        }
-        screen.isHidden = true
-        window?.makeFirstResponder(house)
-    }
-
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "houseBrowser", message.webView === house, message.frameInfo.isMainFrame,
               let frameURL = message.frameInfo.request.url, isHouseURL(frameURL),
@@ -322,6 +362,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         }
         let existed = screen != nil
         guard let web = action == "open" ? (screen ?? makeScreen()) : screen else { return }
+        if action == "open" && parked {
+            parked = false
+            liveLoopID &+= 1
+            snapshotInFlight = false
+            bringScreenInFront(web)
+        }
         if let rect = data["rect"] as? [String: Double] { placeScreen(web, rect: rect) }
         switch action {
         case "open", "navigate":

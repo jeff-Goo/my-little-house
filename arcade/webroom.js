@@ -158,6 +158,10 @@ const houseWebRoom = (() => {
 
   let ui, observer, bridge, history=[], cursor=-1, current='', focusBefore, bookmarks;
   let wallDocked=false, wallParked=false, keepAudio=true, dockT=0, wallOpenSent=false, lastWallRect=null;
+  let dockAnchor=null;
+  const DOCK_EYE = { x: 0, y: 3.12, z: 1.15 };
+  const DOCK_TARGET = { x: 0, y: 3.12, z: -4.94 };
+  const DOCK_FOV = 0.85;
   const isOpen=()=>!!ui?.dialog.open || wallDocked;
   const isWallDocked=()=>wallDocked || dockT > 0.01;
   const canUseWallMode=()=>typeof projection!=='undefined' && !!projection && typeof scene!=='undefined' && scene==='网络房' && !!document.getElementById('webWallBar');
@@ -197,28 +201,34 @@ const houseWebRoom = (() => {
   }
 
   function dockCamera(cam, aspect, dt) {
-    if (typeof scene === 'undefined' || scene !== '网络房') { dockT = 0; return cam; }
+    if (typeof scene === 'undefined' || scene !== '网络房') { dockT = 0; dockAnchor = null; return cam; }
     const goal = wallDocked ? 1 : 0;
-    if (dockT === goal && goal === 0) return cam;
+    if (dockT === goal && goal === 0) { dockAnchor = null; return cam; }
+    if (wallDocked && !dockAnchor) {
+      dockAnchor = {
+        eye: cam.eyeLocal || cam.eyeWorld || { x: 0, y: 3.5, z: 8 },
+        target: cam.target || { x: 0, y: 1.4, z: 0 },
+        fov: cam.fov || DOCK_FOV,
+      };
+    }
     const step = (typeof reducedMotion === 'function' && reducedMotion()) ? 1 : Math.min(1, (dt || 0.016) / 0.22);
     dockT = goal > dockT ? Math.min(1, dockT + step) : Math.max(0, dockT - step);
-    if (dockT <= 0.001) { dockT = 0; return cam; }
-    const s = dockT * dockT * (3 - 2 * dockT);
-    const dockEye = { x: 0, y: 3.12, z: 1.15 };
-    const dockTarget = { x: 0, y: 3.12, z: -4.94 };
-    const srcEye = cam.eyeLocal || cam.eyeWorld || { x: 0, y: 3.5, z: 8 };
-    const srcTarget = cam.target || { x: 0, y: 1.4, z: 0 };
-    const eye = {
-      x: srcEye.x + (dockEye.x - srcEye.x) * s,
-      y: srcEye.y + (dockEye.y - srcEye.y) * s,
-      z: srcEye.z + (dockEye.z - srcEye.z) * s,
+    if (dockT <= 0.001) { dockT = 0; dockAnchor = null; return cam; }
+    const s = dockT >= 1 ? 1 : dockT * dockT * (3 - 2 * dockT);
+    const srcEye = wallDocked && dockAnchor ? dockAnchor.eye : (cam.eyeLocal || cam.eyeWorld || { x: 0, y: 3.5, z: 8 });
+    const srcTarget = wallDocked && dockAnchor ? dockAnchor.target : (cam.target || { x: 0, y: 1.4, z: 0 });
+    const srcFov = wallDocked && dockAnchor ? dockAnchor.fov : (cam.fov || DOCK_FOV);
+    const eye = s === 1 ? DOCK_EYE : {
+      x: srcEye.x + (DOCK_EYE.x - srcEye.x) * s,
+      y: srcEye.y + (DOCK_EYE.y - srcEye.y) * s,
+      z: srcEye.z + (DOCK_EYE.z - srcEye.z) * s,
     };
-    const target = {
-      x: srcTarget.x + (dockTarget.x - srcTarget.x) * s,
-      y: srcTarget.y + (dockTarget.y - srcTarget.y) * s,
-      z: srcTarget.z + (dockTarget.z - srcTarget.z) * s,
+    const target = s === 1 ? DOCK_TARGET : {
+      x: srcTarget.x + (DOCK_TARGET.x - srcTarget.x) * s,
+      y: srcTarget.y + (DOCK_TARGET.y - srcTarget.y) * s,
+      z: srcTarget.z + (DOCK_TARGET.z - srcTarget.z) * s,
     };
-    const fov = (cam.fov || 0.85) + (0.85 - (cam.fov || 0.85)) * s;
+    const fov = s === 1 ? DOCK_FOV : srcFov + (DOCK_FOV - srcFov) * s;
     if (typeof perspective !== 'function' || typeof mul !== 'function') return cam;
     const view = lookAtMatrix(eye, target);
     const proj = perspective(fov, aspect, 0.25, 120);
@@ -250,23 +260,33 @@ const houseWebRoom = (() => {
       minX = Math.min(minX, px); maxX = Math.max(maxX, px);
       minY = Math.min(minY, py); maxY = Math.max(maxY, py);
     }
-    const width = Math.max(0, maxX - minX), height = Math.max(0, maxY - minY);
+    const x = Math.round(minX), y = Math.round(minY);
+    const width = Math.round(maxX - minX), height = Math.round(maxY - minY);
     if (width < 40 || height < 40) return null;
-    return { x: minX, y: minY, width, height, viewportHeight: vh };
+    return { x, y, width, height, viewportHeight: vh };
+  }
+
+  function finalWallRect(vw, vh) {
+    if (typeof perspective !== 'function' || typeof mul !== 'function' || !(vw > 0 && vh > 0)) return null;
+    const vp = mul(perspective(DOCK_FOV, vw / vh, 0.25, 120), lookAtMatrix(DOCK_EYE, DOCK_TARGET));
+    return projectWallRect(vp, vw, vh);
   }
 
   function syncWallViewport(vp, vw, vh) {
     if (!wallDocked || !ui?.wallBar) return;
-    const rect = projectWallRect(vp, vw, vh);
+    const settledRect = finalWallRect(vw, vh);
+    if (settledRect) {
+      const topBar = Math.max(12, Math.round(settledRect.y - 58));
+      if (ui.wallBar.style.top !== topBar + 'px') ui.wallBar.style.top = topBar + 'px';
+    }
+    if (dockT < 1) return;
+    const rect = projectWallRect(vp, vw, vh) || settledRect;
     if (!rect) return;
-    const topBar = Math.max(12, Math.round(rect.y - 58));
-    ui.wallBar.style.top = topBar + 'px';
-    if (dockT < 0.98) return;
     const changed = !lastWallRect ||
-      Math.abs(rect.x - lastWallRect.x) >= 0.5 ||
-      Math.abs(rect.y - lastWallRect.y) >= 0.5 ||
-      Math.abs(rect.width - lastWallRect.width) >= 0.5 ||
-      Math.abs(rect.height - lastWallRect.height) >= 0.5;
+      Math.abs(rect.x - lastWallRect.x) >= 2 ||
+      Math.abs(rect.y - lastWallRect.y) >= 2 ||
+      Math.abs(rect.width - lastWallRect.width) >= 2 ||
+      Math.abs(rect.height - lastWallRect.height) >= 2;
     if (!wallOpenSent) {
       wallOpenSent = true;
       lastWallRect = rect;
@@ -282,6 +302,7 @@ const houseWebRoom = (() => {
     wallDocked = false;
     wallOpenSent = false;
     wallParked = true;
+    dockAnchor = null;
     lastWallRect = null;
     if (ui?.wallBar) ui.wallBar.hidden = true;
     if (bridge) bridge.postMessage({ action: 'park', keepAudio });
