@@ -57,7 +57,8 @@ function interior(area,x,z) {
     Math.abs(x)<=6.45 && z>=-22.45 && z<=20.45;
   if(area.name==='日记室' && inReadingCorner(x,z)) return false;
   if(area.name==='游戏室') return x>=-WALL+.6 && x<=WALL-.55 &&
-    z>=BACK+.8 && z<=5.4 && !machineBlocks(x,z);
+    z>=BACK+.8 && z<=5.4 && !machineBlocks(x,z) &&
+    !(typeof gameRoomDecor!=='undefined' && gameRoomDecor.blocks(x,z));
   if(area.name==='照片厅') return x>=WALL+.55 && x<=galleryEnd()-.5 &&
     z>=GZ+.8 && z<=5.4 && !(Math.abs(x-EASEL.x)<.9 && Math.abs(z-EASEL.z)<.6);
   return Math.abs(x)<=11.45 && z>=-4 && z<=5.45 && !(Math.abs(x)<2.1 && z< -1.6);
@@ -203,9 +204,9 @@ function drawHouse() {
   gl.uniformMatrix4fv(U.viewProj,false,base);
   drawHall(kid.x+a.x,kid.z+a.z);
   for(const r of wings) {
-    // The third-person camera looks north. A room farther south on this
-    // side can put its entire back wall in front of the current room.
-    if(!firstPerson && a.side && r.side===a.side && r.row>a.row) continue;
+    // The third-person camera looks north. Sibling rooms on the same side sit
+    // behind solid walls (and 音乐室's south wall at z=-11 pokes into 游戏室).
+    if(!firstPerson && a.side && r.side===a.side && r!==a) continue;
     if(firstPerson && r!==a && !r.angle) continue;
     if(!firstPerson && a===hall && !r.angle && r.side && Math.abs(kid.x-r.side*7)>5) continue;
     if(!firstPerson && Math.abs(kid.z+a.z-r.z)>29 && r!==a) continue;
@@ -213,7 +214,7 @@ function drawHouse() {
     if(r.name==='游戏室') {
       drawRoom();
       machines.forEach(drawMachine);
-      if(firstPerson) ceiling(-WALL,WALL,BACK,6,'#6874ac');
+      if(firstPerson) typeof gameRoomDecor!=='undefined' ? gameRoomDecor.drawCeiling() : ceiling(-WALL,WALL,BACK,6,'#6874ac');
     } else if(r.name==='照片厅') {
       drawGallery();
       if(firstPerson) drawIndoors();

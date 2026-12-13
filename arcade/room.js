@@ -167,6 +167,7 @@ let near = null, playing = false, clock = 0;
 let menuOpen = true;                     // the saved-worlds menu (saves.js)
 
 function drawRoom() {
+  if (typeof gameRoomDecor !== 'undefined') return gameRoomDecor.drawRoom();
   const depth = FRONT_Z - BACK;
   for (let x = -WALL, i = 0; x < WALL; x += 2, i++) {
     const w = Math.min(2, WALL - x);
