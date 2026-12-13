@@ -140,3 +140,28 @@ Claude 两个独立会话交付童话花园、中央大厅装饰和「露珠花�
 - **B1b 暂停点（Claude 5 小时额度达上限）**：启动 B1b（`colliders.js`、按组动态剖切、安全弹簧臂、家具剪影与 Codex 独立 L1 验证器）时，Claude CLI 返回 5 小时额度上限（会话 `83e93078-929a-4593-b528-a90a7c18c8a3`，预计 **10:00 CET** 重置）。按纪律未重试、未越权代写，已完整保留 Codex 额度，稳停于全绿提交 `56e9e09`，待 10:00 后直接续跑 **B1b → B2 → B3（七色光庭）→ B4（绘本小镇）**。
 - **未验证项**：真机 Safari / iOS / Android 触屏与软键盘、双指捏合真机手感、真机外放音频及大容量真实相册/视频仍未实测。前九册 PDF 均未改动。
 - **交付与证据**：2 页 A4 报告 [.cowork-runs/day3-v2-world/review-10.html](.cowork-runs/day3-v2-world/review-10.html) 与目视校样 [第十册](output/pdf/house-review-10.pdf)（2.4 MB）；文件哈希见 [accepted-b0a-b1a.sha256](.cowork-runs/day3-v2-world/accepted-b0a-b1a.sha256)；全阶段事件见 [events.jsonl](.cowork-runs/day3-v2-world/events.jsonl)。
+
+
+### 2026-12-13 · 08:38–11:52 CET · 用户指挥增效、实时监视台上线与 B1b → B2 → B3 → B4 全面落地（第十一册已印）
+
+- **用户核心操作与治理升级**：
+  - **08:38 真机实测**：用户在 iPhone Safari 亲自试玩并反馈 4 条一手痛点（浮动摇杆、右侧视角失灵、照片厅独立选歌、查看器过渡与黑底过暗），完整建档至 `.cowork-runs/day3-v2-world/iphone-feedback.md`。
+  - **08:48 额度均衡与 10:02 定时续跑**：复盘上轮失衡，定下 Claude × Codex 约 50/50 分工、独立小会话与隔离副本规范（`rebalance-note.md`）。
+  - **08:57–09:43 安全与实时监视**：测试后立即关闭临时局域网端口；建成仅本机 `127.0.0.1:8788` 的三方实时聊天监视台（暖纸日间/书房夜间、SSE 实时流、LIVE 实况抽屉，并另辟独立历史窗口收录 Codex 早期统筹期 64 条归档）。
+  - **09:33–10:02 产品扩展、隐私与模型分级**：追加 FLAC 无损音频、墙面高清画册、以及排在 B1b–B4 后的 **B5 扩展房间**（4K 私人影院 + 3D 网络房拍板方案 B：Mac 原生桌面壳 `<webview>` 原位浏览）；核查零个人本地 IP 残留；启用英文 CLI 指令 + 监视台中英双语导读；启用按任务分级选模型（工程/验证用 `gpt-6.2-sol` / `sonnet`，盲审用 `gpt-6.3-astra`，核心美术用 `opus`）并鼓励三方提出灵感。
+- **B1b · 结构碰撞、四层切墙、安全弹簧臂、家具剪影与 L1–L3 验证（已提交 `88cf0db`）**：
+  - Codex（`gpt-6.2-sol`，5m44s）交付 `arcade/colliders.js` 与独立 L1 验证器 `tools/l1-camera-verify.mjs`（**113,329 项 0 失败**）；Claude（`sonnet`）接入四层切墙（45 cm 墙根 + 暖木截面帽）、家具暖色剪影与 `window.houseDebug` L2/L3 钩子并提出 5 条灵感。
+  - Codex（`gpt-6.3-astra`，76s）盲审揪出游戏室吊灯下垂穿镜阻断 + 3 项加固；Claude（`sonnet-low`，1m34s）闭环，真 Chrome `qa-b1b` **14/14**、`house-check` **191/191** 全绿。
+- **B2 · 360° 自由环绕、真机 5 项体验升级、FLAC 与高清画册（已提交 `d9d2a2b`）**：
+  - Codex（`gpt-6.2-sol`，3m33s）交付浮动左摇杆、iOS 幽灵触点根治、FLAC 无损支持 + 相册独立「♪ 选音乐/换歌」、墙面 `1024–1280px` 贴图 + 8× 各向异性过滤、温暖毛玻璃查看器 + 220ms 柔和入场（`b2-part1-test` 5/5）。
+  - Claude（`sonnet`）实现 360° 第三人称自由环绕、相对镜头行走、统一最近命中防穿墙拾取、双面门牌、门槛铭牌地垫、三层实木底座，并代用户完成查看器暖奶油按钮与删除键降噪微调；Codex 盲审揪出 2 处真实拾取阻断（回忆馆隐形挂画拦留言簿、竖图旁空白墙误点），Claude 1m58s 闭环（`b2-test` 14/14）。
+- **B3 · 「七色光庭」中央大厅美学重塑（已提交 `2d9917e`）**：
+  - Claude（旗舰档 `opus`）将大厅重塑为花之厅（花藤门廊 + 木格栅顶）、光之庭（9.5 m 挑高八角玻璃天窗 + 14 扇高侧彩窗 + 七瓣光花与随时间流转光斑）、星之厅（星空藻井 + 星形吊灯）、南门厅（真实镂空大圆窗），落地 4 项全票彩蛋（七色打卡点亮地垫、粉笔团子涂鸦与拱顶爪印、博物馆黄铜铭牌、俯视太阳指南针）。
+  - Codex（`gpt-6.3-astra`，80s）盲审揪出偏侧闭门侧房绘制数超标（1,185）；Claude（`sonnet-low`，1m12s）加装 `sealedOff()` 剔除降至 **668**，全套 10 个离线套件 + Chrome 205 项全绿。
+- **B4 · 「山脚下的绘本小镇」静态合批引擎与三层远山完整天空（已提交 `c2e7493`）**：
+  - Codex（`gpt-6.2-sol`，3m09s）交付 `room.js` 静态几何合批（`createStaticBatch`/`drawBatch`，120 件压至 10 draw）与 `sky.js` 三层远山/树线/云海/星空（1 draw，实机 WebGL 1 通过，`b4-part1-test` 7/7）。
+  - Claude（`opus-low`，3m16s）压哨完稿 24.3 KB `arcade/town.js` 后触及 5 小时额度上限（预计 **15:10 CET** 重置）；遵循红线不重试，由 Codex（`gpt-6.2-sol`，4m49s）无缝接力审查、修 4 处细节、编写 `tools/b4-test.mjs`（8/8），360 帧全时段扫描峰值仅 589（1P）/ 901（3P），整条绘本小镇仅 **38 draws**！
+- **最新 `HEAD`（`c2e7493`）全套回归与交付证据**：
+  - 离线 Node + WebGL 1 共 12 套（`b0a` 27、`b1a` 30、`b1b` 19、`b2-part1` 5、`b2` 14、`b3` 17、`b4-part1` 7、`b4` 8、`companion` 16、`magic` 20、`gameroom` 13、`starcatch` 37）+ L1 几何 0 失败；隔离真 Chrome 共 205 项（`qa-b1b` 14 + `house-check` 核心 67 / 触屏 16 / 扩展 108）全部通过、0 报错；目视复核 B1b–B4 全套实机截图。
+  - **未测边界**：iPhone 真机 Safari 浮动摇杆手感、双指行走+环绕、FLAC 外放解码、真实大相册高清贴图显存与帧率仍待真机复验。全程未触碰私人照片/真实存档/密钥，零个人本地 IP 残留，前十册 PDF 均未改动。
+  - **交付物**：4 页 A4 报告 [.cowork-runs/day3-v2-world/review-11.html](.cowork-runs/day3-v2-world/review-11.html) 与逐页目视校样的 [第十一册](output/pdf/house-review-11.pdf)（4.0 MB，含用户核心操作专章）；文件哈希见 [accepted-b1b-b4.sha256](.cowork-runs/day3-v2-world/accepted-b1b-b4.sha256)。
