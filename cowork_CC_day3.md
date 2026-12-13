@@ -165,3 +165,24 @@ Claude 两个独立会话交付童话花园、中央大厅装饰和「露珠花�
   - 离线 Node + WebGL 1 共 12 套（`b0a` 27、`b1a` 30、`b1b` 19、`b2-part1` 5、`b2` 14、`b3` 17、`b4-part1` 7、`b4` 8、`companion` 16、`magic` 20、`gameroom` 13、`starcatch` 37）+ L1 几何 0 失败；隔离真 Chrome 共 205 项（`qa-b1b` 14 + `house-check` 核心 67 / 触屏 16 / 扩展 108）全部通过、0 报错；目视复核 B1b–B4 全套实机截图。
   - **未测边界**：iPhone 真机 Safari 浮动摇杆手感、双指行走+环绕、FLAC 外放解码、真实大相册高清贴图显存与帧率仍待真机复验。全程未触碰私人照片/真实存档/密钥，零个人本地 IP 残留，前十册 PDF 均未改动。
   - **交付物**：4 页 A4 报告 [.cowork-runs/day3-v2-world/review-11.html](.cowork-runs/day3-v2-world/review-11.html) 与逐页目视校样的 [第十一册](output/pdf/house-review-11.pdf)（4.0 MB，含用户核心操作专章）；文件哈希见 [accepted-b1b-b4.sha256](.cowork-runs/day3-v2-world/accepted-b1b-b4.sha256)。
+
+
+### 2026-12-13 · 12:15–16:20 CET · B5 4K 私人影院、3D 网络房、零依赖 Mac 桌面壳、60fps GPU 硬件墙幕与三方艺术精装（第十二册已印）
+
+- **B5 Part 1 · 基础工程骨架与零依赖原生 Mac 桌面壳（Codex `gpt-6.2-sol` + Antigravity，`a5c5fea` / `907a772`）**：
+  - Codex 交付 `arcade/media-rooms.js`、`arcade/cinema.js`（本地 4K 零拷贝流式播放、MP4/MOV 编码解析、`.srt`→WebVTT 字幕）、`arcade/webroom.js`（YouTube / GitHub / Bilibili / 自定义网址 3D 展台）与零第三方依赖的 Swift 原生壳 `desktop/mac/HouseDesktop.swift` + `run.sh`（严格仅绑定 `127.0.0.1`），通过 `tools/b5-part1-test.mjs` 7/7（含真实 Apple `swiftc -warnings-as-errors` 编译）。
+  - Antigravity 排查并根治 macOS `NWConnection` 分段发送挂起导致的首次白屏问题（合并为单次 `.finalMessage` 发送，`907a772`）。
+- **B5 Part 1.5–1.7 · 用户真机体验驱动的 60fps GPU 硬件 3D 墙屏突破（Antigravity 主导，`33b4673` / `f7b1b23` / `05246f1` / `1639b87`）**：
+  - 响应用户连续 3 轮真机 Mac 反馈（「把视频无损放在 3D 墙屏」「打开时抖动且 Esc 退出后变静态图」「背景抖动、墙屏帧率与画质亮度被压缩」以及「影院也按同款升级」）：
+    - **网络房（`05246f1`）**：彻底弃用低帧率 `takeSnapshot()` 截图轮询与 `.below` 分层，改为对点击穿透 `WallWebView` 的 `CALayer` 直接应用精确闭式 2D 单应矩阵 **`CATransform3D`**（包裹于 `CATransaction.setDisableActions(true)`），实现 **满帧 60fps、Display-P3 零压缩、原亮度、点击穿透漫步**；同步实现零抖动正屏停靠、持久化 Cookie 与降矮底座（macOS CoreAnimation 实测四角误差 `< 1e-13 px`，Chrome 投影红框逐像素贴合）。
+    - **私人影院（`1639b87`）**：移除每帧 33MB 的 4K `gl.texImage2D` 拷图，升级为原生 GPU 硬件合成的 **CSS `matrix3d(...)` 精确单应透视**（满帧 60fps、原画亮度、原生 `.srt/.vtt` 字幕直出、跨 Mac/浏览器通用）；银幕放大至 CinemaScope 比例 `9.25 × 3.65 m`，新增零抖动正屏停靠、单行暗场悬浮控制条、直接拖片/字幕进 3D 银幕与 `Esc` 退回 3D 漫步边逛边看。
+- **B5 Part 2 · 三方协作 3D 美术精装与盲审闭环（Claude `opus` + Codex `gpt-6.3-astra` + Antigravity，`38ebdf9`）**：
+  - **Claude Opus**（15:10 CET 额度重置后，独立副本精装）：
+    - **私人影院**：双层黄铜胡桃木银幕框、褶皱红丝绒帷幕与穗饰、四幅小屋原创手绘海报（《七色光庭》《山脚风车》《露珠花圃》《晚安钢琴》）、24 座菱格丝绒座椅与走道地灯、后墙 35mm 双胶片盘放映室与投影光束、暗场 64 颗星空藻井天顶；
+    - **网络房（Digital Atelier）**：21 道胡桃木竖纹黄铜背光吸音板、精雕 3D YouTube / GitHub Octocat / Bilibili 小电视 / 罗盘书签展台（全员 `≤ 1.56 m` 不挡屏）、悬浮胡桃木书架与几何地毯、随小屋昼夜变色的百叶天窗；
+    - **光庭传送框**：升级为带 5 颗暖光灯珠、双壁灯与发光门槛条的胡桃木黄铜牌匾。
+  - **Codex 6.3 Astra**（65s 只读盲审）：精准揪出 3 处真实缺陷（`webroom.js` 铜条与黑框 `z = -4.955` 共面、`cinema.js` 放映光束与墙体剖切未联动、`media-rooms.js` 墙饰回退路径缺 `{layer:'upper'}`）+ 2 处加固（护墙板铜条微距、`group()` 包装）。
+  - **Antigravity**：直接闭环全部 5 项审查意见并集成，通过 **64/64** Node 回归（`b5` 6/6、`b1b` 19/19、`b2` 14/14、`b3` 17/17、`b4` 8/8）与 6 张真 WebGL 无头 Chrome 精装验收（影院 **71–76 draws**、网络房 **85 draws**、大厅峰值 **901/950 draws**、0 JS 报错），同步印制并逐页目视校对第十二册复盘 PDF `output/pdf/house-review-12.pdf`。
+- **三方灵感留档（供后续选做）**：
+  - Claude：① 影院「正在热映」自动取首帧换海报；② 网络房悬浮书架把用户真实书签变成可点击彩色书脊；
+  - Codex：③ 影院按播放画面低频采样动态渲染环境反光色；④ 网络房展台随人物走近亮起克制的柔和呼吸光。
