@@ -31,7 +31,17 @@ const mediaRooms = (() => {
     }
   }
 
-  function staticScenery(factory) {
+  // Static parts become one VBO per wall group (one draw per material). Without
+  // GL batching (structure logs, bare VMs) every part is drawn on its own, and
+  // rotated parts (rx / ry / rz, same order as createStaticBatch) keep their tilt.
+  const rotZ = a => new Float32Array([Math.cos(a),Math.sin(a),0,0, -Math.sin(a),Math.cos(a),0,0, 0,0,1,0, 0,0,0,1]);
+  function drawPart(p, opts) {
+    if(!(p.rx || p.ry || p.rz) || typeof draw!=='function' || typeof CUBE==='undefined')
+      return box(p.x,p.y,p.z,p.w,p.h,p.d,p.color,p.glow,opts);
+    draw(CUBE,chain(translate(p.x,p.y,p.z),rotZ(p.rz || 0),rotY(p.ry || 0),rotX(p.rx || 0),scale(p.w,p.h,p.d)),
+      rgb(p.color),null,p.glow || 0,opts);
+  }
+  function staticScenery(factory, opts) {
     let batch;
     return () => {
       if(typeof drawBatch==='function' && typeof createStaticBatch==='function' &&
@@ -39,7 +49,15 @@ const mediaRooms = (() => {
         batch ||= createStaticBatch(factory);
         if(batch) { drawBatch(batch); return; }
       }
-      if(typeof box==='function') for(const p of factory) box(p.x,p.y,p.z,p.w,p.h,p.d,p.color,p.glow);
+      if(typeof box==='function') for(const p of factory) drawPart(p, opts);
+    };
+  }
+  // Lazily built, cached static batches by key (e.g. 'west-dim').
+  function sceneryCache() {
+    const cache=new Map();
+    return (key,build,opts) => {
+      if(!cache.has(key)) cache.set(key,staticScenery(build(),opts));
+      cache.get(key)();
     };
   }
 
@@ -64,17 +82,61 @@ const mediaRooms = (() => {
 
   const portalGroup = p => 'hall-'+(p.side<0?'west':'east');
   const portalDims = p => [p.side*6.73,2.23,p.z,.12,2.55,1.56];
-  let signs;
+  const part = (x,y,z,w,h,d,color,glow=0) => ({x,y,z,w,h,d,color,glow});
+  // One portal = a stepped walnut-and-brass marquee doorway on the hall wall
+  // (front face never past |x| = 6.55, so the walk lane stays clear).
+  function portalParts(p) {
+    const s=p.side, z=p.z, X=v=>s*v, brass='#d7ad72', bright='#e5bf7d', bulb='#ffe3a3', wood='#4e2f22';
+    const parts=[
+      part(...portalDims(p),p.color),
+      part(X(6.78),2.36,z,.08,2.9,1.98,wood),                     // outer architrave
+      part(X(6.75),3.72,z,.1,.12,2.1,wood),                       // crown step 1
+      part(X(6.72),3.84,z,.12,.1,1.86,brass,.4),                  // crown step 2
+      part(X(6.69),4.03,z,.1,.3,.86,p.color),                     // marquee crest
+      part(X(6.66),4.2,z,.08,.05,.96,bright,.65),
+      part(X(6.66),3.86,z,.08,.04,.96,bright,.65),
+      part(X(6.646),3.62,z,.07,.07,1.56,bright,.65),               // lintel bead
+      part(X(6.644),1.02,z,.07,.07,1.42,bright,.65),
+      part(X(6.7),.06,z,.16,.12,1.98,wood),                       // plinth blocks
+      part(X(6.52),.012,z,.24,.024,1.5,bulb,1),                 // glowing threshold strip
+    ];
+    for(const k of [-2,-1,0,1,2]) parts.push(part(X(6.63),4.03,z+k*.15,.04,.07,.07,bulb,1));
+    for(const dz of [-.7,.7]) parts.push(part(X(6.646),2.23,z+dz,.07,2.39,.06,brass,.4),
+      part(X(6.68),2.3,z+dz*1.21,.06,2.6,.06,brass,.4));          // stepped fillet
+    for(const dz of [-1.22,1.22]) parts.push(                     // twin brass sconces
+      part(X(6.74),2.66,z+dz,.1,.34,.16,brass,.4),
+      part(X(6.66),2.6,z+dz,.12,.05,.05,brass,.4),
+      part(X(6.6),2.74,z+dz,.1,.16,.1,bulb,1),
+      part(X(6.6),2.85,z+dz,.13,.04,.13,bright,.65));
+    return parts;
+  }
+  const subtitle={影院:'PRIVATE CINEMA',网络房:'DIGITAL ATELIER'};
+  function paintPlaque(p) {
+    return paint(256,128,(c,w,h)=>{
+      const g=c.createLinearGradient(0,0,0,h);
+      g.addColorStop(0,'#2b1a14'); g.addColorStop(.5,p.color); g.addColorStop(1,'#1f130e');
+      c.fillStyle=g; c.fillRect(0,0,w,h);
+      c.strokeStyle='#e5bf7d'; c.lineWidth=6; c.strokeRect(4,4,w-8,h-8);
+      c.strokeStyle='#8a6232'; c.lineWidth=2; c.strokeRect(13,13,w-26,h-26);
+      c.fillStyle='#f6d58e';
+      for(const [x,y] of [[13,13],[w-13,13],[13,h-13],[w-13,h-13]]) c.fillRect(x-4,y-4,8,8);
+      c.textAlign='center'; c.textBaseline='middle';
+      c.shadowColor='rgba(255,214,140,.75)'; c.shadowBlur=10;
+      c.fillStyle='#fff4dc'; c.font='bold 50px "PingFang SC","Trebuchet MS",sans-serif';
+      c.fillText(p.name,w/2-14,52,w-80);
+      c.shadowBlur=0; c.fillStyle='#f0c987'; c.font='bold 15px "Trebuchet MS",sans-serif';
+      c.fillText(subtitle[p.name] || '',w/2,96,w-40);
+      c.font='bold 26px "Trebuchet MS",sans-serif'; c.fillText('↵',w-46,52);
+    });
+  }
+  let signs, portalScenery;
   function drawPortals() {
     signs ||= new Map();
-    for(const p of portals) inGroup(portalGroup(p),()=>{
-      box(...portalDims(p),p.color);
-      for(const z of [-.7,.7]) box(p.side*6.646,2.23,p.z+z,.07,2.39,.06,'#d7ad72',.4);
-      box(p.side*6.643,3.38,p.z,.07,.07,1.42,'#e5bf7d',.65);
-      box(p.side*6.644,1.02,p.z,.07,.07,1.42,'#e5bf7d',.65);
-      if(!signs.has(p.name)) signs.set(p.name,paint(256,128,(c,w,h)=>{
-        label(c,w,h,[[p.name,64,47],['↵',103,24]],p.color);
-      }));
+    portalScenery ||= sceneryCache();
+    for(const p of portals) group(portalGroup(p),()=>{
+      portalScenery(p.name,()=>portalParts(p),{layer:'upper'});
+      if(typeof paint!=='function' || typeof draw!=='function') return;
+      if(!signs.has(p.name)) signs.set(p.name,paintPlaque(p));
       draw(QUAD,chain(translate(p.side*6.596,2.37,p.z),rotY(-p.side*Math.PI/2),scale(1.3,.65,1)),
         null,signs.get(p.name),1);
     });
@@ -96,6 +158,6 @@ const mediaRooms = (() => {
     if (name === '网络房') engine('网络房')?.close();
   };
 
-  return Object.freeze({areas,shell,engine,group,drawShell,staticScenery,walkable,hitTargets,drawPortals,
+  return Object.freeze({areas,shell,engine,group,drawShell,staticScenery,sceneryCache,walkable,hitTargets,drawPortals,
     hitPortal,nearbyPortal,overlayOpen,leave});
 })();

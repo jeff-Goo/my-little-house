@@ -1,33 +1,274 @@
 'use strict';
 
 const houseCinema = (() => {
-  const part=(x,y,z,w,h,d,color,glow=0)=>({x,y,z,w,h,d,color,glow});
   const screen={id:'screen',group:'cinema-north',dims:[0,2.92,-4.99,9.25,3.65,.09]};
   const rows=[-.95,1.15,3.25];
   const obstacles=Object.freeze(rows.flatMap((z,row)=>{
     const height=1.375+row*.16;
     return [-1,1].map(side=>Object.freeze([side*4.12,height/2,z,5.75,height,1.38]));
   }));
-  const parts=[];
-  for(const [row,z] of rows.entries()) {
-    const riser=.12+row*.16;
-    for(const side of [-1,1]) {
-      parts.push(part(side*4.12,riser/2,z,5.75,riser,1.38,'#352025'));
-      for(let seat=0;seat<4;seat++) {
-        const x=side*(2.03+seat*1.35);
-        parts.push(part(x,riser+.28,z,1.13,.53,.88,'#642b36'),
-          part(x,riser+.72,z+.38,1.15,1.07,.23,'#853949'),
-          part(x+side*.56,riser+.49,z,.13,.2,.79,'#a25559'));
+  const part=(x,y,z,w,h,d,color,glow=0,rz=0,ry=0)=>({x,y,z,w,h,d,color,glow,rz,ry});
+  const C={velvet:'#6e1b28',velvetDeep:'#521420',velvetHi:'#8a2634',walnut:'#4a2a1e',walnutHi:'#6b4029',
+    brass:'#c9984f',brassHi:'#e8c27a',amber:'#ffc27a',cushion:'#7a2433',tuft:'#561620',riser:'#2e1a20'};
+  // Light-emitting materials share one glow so they merge into few draws; dim
+  // variants are separate cached batches, so dimming costs no extra draw.
+  const shine=(dim,on,off=on*.3)=>dim?off:on;
+
+  // Floor: tiered velvet seats, woven aisle runner and the low stage apron.
+  function floorParts() {
+    const parts=[];
+    for(const [row,z] of rows.entries()) {
+      const riser=.12+row*.16;
+      for(const side of [-1,1]) {
+        parts.push(part(side*4.12,riser/2,z,5.75,riser,1.38,C.riser),
+          part(side*4.12,riser+.006,z-.06,5.6,.012,1.18,'#3a1c26'),            // carpet tread
+          part(side*4.12,riser-.015,z-.675,5.75,.03,.03,C.brass,.35));        // brass nosing
+        for(let seat=0;seat<4;seat++) {
+          const x=side*(2.03+seat*1.35), y=riser;
+          parts.push(
+            part(x,y+.11,z+.06,.86,.22,.66,'#24121a'),                        // plinth
+            part(x,y+.33,z-.02,1.05,.2,.82,C.cushion),                        // seat cushion
+            part(x,y+.31,z-.42,1.03,.16,.08,C.velvetHi),                      // front roll
+            part(x,y+.44,z-.04,.88,.04,.66,C.velvetHi),                       // tufted top
+            part(x,y+.78,z+.37,1.08,.8,.2,C.velvetDeep),                      // backrest shell
+            part(x,y+.8,z+.255,.88,.66,.04,C.velvetHi),                       // tufted panel
+            part(x,y+.64,z+.232,.84,.022,.012,C.tuft),
+            part(x,y+.88,z+.232,.84,.022,.012,C.tuft),
+            part(x,y+1.185,z+.37,.94,.13,.22,C.cushion),                      // stepped headrest
+            part(x,y+1.17,z+.25,.7,.07,.02,C.velvetHi));
+          for(const k of [-1,0,1]) parts.push(part(x+k*.27,y+.76,z+.231,.035,.035,.012,C.brass,.35));
+          const arm=x+side*.6;                                                // outer armrest
+          parts.push(part(arm,y+.38,z,.13,.3,.78,C.walnut),part(arm,y+.55,z-.02,.17,.04,.84,C.walnutHi));
+          if(seat===0) {                                                      // aisle-end arm + medallion
+            const inner=x-side*.6;
+            parts.push(part(inner,y+.38,z,.13,.3,.78,C.walnut),part(inner,y+.55,z-.02,.17,.04,.84,C.walnutHi),
+              part(inner-side*.072,y+.36,z-.1,.014,.16,.16,C.brassHi,.6,Math.PI/4));
+          }
+        }
+        parts.push(part(side*1.31,riser*.5,z-.69,.1,.05,.02,C.amber,1));      // aisle step light
       }
-      parts.push(part(side*1.28,riser*.54,z-.5,.075,.075,.32,'#f3ad65',1));
     }
+    // Woven burgundy-and-gold runner with brass edges and diamond medallions.
+    parts.push(part(0,.012,.55,2.2,.024,10.5,'#4e1520'),
+      part(0,.02,.55,1.9,.016,10.3,C.cushion));
+    for(const s of [-1,1]) parts.push(part(s*.9,.026,.55,.05,.012,10.3,'#b8863a',.2),
+      part(s*1.11,.028,.55,.025,.02,10.5,C.brass,.35));
+    for(let z=-4.2;z<=5.4;z+=.8) parts.push(part(0,.03,z,.3,.01,.3,'#b8863a',.2,0,Math.PI/4),
+      part(0,.034,z,.12,.01,.12,'#4e1520',0,0,Math.PI/4));
+    for(let z=-4.3;z<=5.5;z+=1.4) for(const s of [-1,1]) parts.push(part(s*1.11,.04,z,.05,.02,.05,C.amber,1));
+    // Stage apron under the screen: shallow, below the screen opening.
+    parts.push(part(0,.29,-4.97,10.6,.58,.36,'#2a141c'),
+      part(0,.585,-4.79,10.6,.03,.05,C.brass,.35),
+      part(0,.3,-4.785,10.2,.04,.02,C.amber,1));
+    return parts;
   }
-  parts.push(part(0,.015,0,2.43,.03,11.4,'#522d35'));
-  let drawSeats;
+
+  // North: proscenium. Nothing may stand in front of the screen opening
+  // (|x| < 4.86, .93 < y < 4.91); the inner bevel sits flush behind its glass.
+  function northParts(dim) {
+    const parts=[
+      part(-4.74,2.92,-5.0,.2,3.95,.09,C.brass,shine(dim,.35,.15)),            // flush inner bevel
+      part(4.74,2.92,-5.0,.2,3.95,.09,C.brass,shine(dim,.35,.15)),
+      part(0,4.83,-5.0,9.68,.12,.09,C.brass,shine(dim,.35,.15)),
+      part(0,1.01,-5.0,9.68,.14,.09,C.brass,shine(dim,.35,.15)),
+      part(-5.0,2.9,-4.93,.26,4.1,.2,C.walnut),part(5.0,2.9,-4.93,.26,4.1,.2,C.walnut),
+      part(0,4.955,-4.93,10.26,.08,.2,C.walnut),part(0,.86,-4.93,10.26,.14,.2,C.walnut),
+      part(-4.88,2.9,-4.83,.03,4.0,.03,C.brassHi,shine(dim,.6)),part(4.88,2.9,-4.83,.03,4.0,.03,C.brassHi,shine(dim,.6)),
+      part(0,4.955,-4.77,10.6,.075,.14,C.velvetDeep),                          // valance band
+      part(0,4.955,-4.69,3.2,.05,.02,C.brassHi,shine(dim,.9,.5)),             // marquee strip
+    ];
+    for(const s of [-1,1]) {
+      // Pleated curtains: alternating depth and tone read as deep folds.
+      for(let i=0;i<9;i++) {
+        const x=s*(5.2+i*.13), deep=i%2;
+        parts.push(part(x,2.33,deep?-4.9:-4.98,.15,4.55,deep?.22:.16,i%3===1?C.velvetHi:deep?C.velvet:C.velvetDeep));
+      }
+      parts.push(part(s*5.72,1.55,-4.78,1.18,.11,.06,C.brass,shine(dim,.5,.2)),     // tieback
+        part(s*6.26,1.42,-4.76,.08,.28,.08,C.brassHi,shine(dim,.6)),
+        part(s*6.26,1.24,-4.76,.12,.1,.1,C.brass,shine(dim,.5,.2)));
+      // Stepped scalloped pelmet over each curtain.
+      [[.36,5.08],[.52,5.38],[.66,5.68],[.52,5.98],[.36,6.24]].forEach(([h,x])=>{
+        parts.push(part(s*x,5-h/2,-4.76,.3,h,.16,C.velvetDeep),
+          part(s*x,5-h-.015,-4.68,.28,.03,.02,C.brassHi,shine(dim,.6)));
+      });
+      // Art-deco sunburst crest in each upper corner.
+      parts.push(part(s*6.75,4.5,-5.08,.6,.6,.06,C.walnut,0,Math.PI/4));
+      for(const a of [-.9,-.45,0,.45,.9]) parts.push(part(s*6.75+Math.sin(a)*.18,4.5+Math.cos(a)*.18,-5.04,.04,.36,.03,C.brassHi,shine(dim,.6),-a));
+      parts.push(part(s*6.75,4.5,-5.03,.14,.14,.04,C.amber,shine(dim,1,.6),Math.PI/4));
+      // Poster frame + picture light.
+      parts.push(...posterFrame(s*7.8,2.6,-5.1,0,dim));
+    }
+    return parts;
+  }
+
+  // A brass-trimmed walnut poster frame; facing +z (north) or ±x (side walls).
+  function posterFrame(x,y,z,side,dim) {
+    const ry=side ? -side*Math.PI/2 : 0, out=side ? [-side,0] : [0,1];
+    const at=(o)=>side ? [x+out[0]*o,z] : [x,z+o];
+    const [fx,fz]=at(0), [bx,bz]=at(.03), [lx,lz]=at(.26), [ax,az]=at(.12);
+    return [
+      part(fx,y,fz,1.62,2.27,.1,C.walnut,0,0,ry),
+      part(bx,y,bz,1.46,2.11,.06,C.brass,shine(dim,.35,.15),0,ry),
+      part(ax,y+1.3,az,.06,.06,.26,C.brass,shine(dim,.35,.15),0,ry),
+      part(lx,y+1.26,lz,.72,.09,.14,C.brass,shine(dim,.35,.15),0,ry),
+      part(lx,y+1.2,lz,.64,.03,.1,'#ffe0a0',shine(dim,1,.45),0,ry),
+    ];
+  }
+
+  // Side walls: posters and art-deco fan sconces that dim with the house lights.
+  function sideParts(s,dim) {
+    const parts=posterFrame(s*11.83,2.6,.5,s,dim);
+    for(const z of [-3.3,-1.35,2.35,4.4]) {
+      parts.push(part(s*11.84,2.9,z,.05,.56,.24,C.brass,shine(dim,.35,.15)),
+        part(s*11.78,2.72,z,.08,.06,.3,C.walnut),
+        part(s*11.73,2.98,z,.1,.4,.26,'#ffd9a0',shine(dim,1,.25)),            // frosted glass fan
+        part(s*11.72,3.2,z,.12,.05,.3,C.brassHi,shine(dim,.6,.2)),
+        part(s*11.72,2.76,z,.12,.05,.22,C.brassHi,shine(dim,.6,.2)));
+    }
+    parts.push(part(s*11.82,1.0,0,.06,.05,11.6,C.walnutHi),                    // chair rail
+      part(s*11.804,1.03,0,.04,.015,11.6,C.brass,shine(dim,.35,.15)));
+    return parts;
+  }
+
+  // South: vintage projection booth window with film reels and a brass plaque.
+  function southParts(dim) {
+    const parts=[
+      part(0,3.6,5.8,2.5,1.6,.12,C.walnut),
+      part(0,3.6,5.74,2.2,1.3,.04,'#2a1810'),
+      part(0,3.65,5.715,1.8,.94,.02,'#ffb45a',shine(dim,.85,.7)),
+      part(0,3.05,5.7,2.3,.1,.26,C.walnutHi),
+      part(0,4.37,5.74,2.6,.1,.12,C.brass,shine(dim,.35,.15)),
+      part(0,2.72,5.83,1.0,.26,.04,C.brass,shine(dim,.5,.3)),
+      part(0,3.36,5.69,.14,.14,.02,'#fff1c4',1,Math.PI/4),                     // lens port
+    ];
+    for(const rx of [-.42,.42]) {
+      parts.push(part(rx,3.74,5.7,.48,.48,.012,'#2a1810',0,0),part(rx,3.74,5.7,.48,.48,.012,'#2a1810',0,Math.PI/4));
+      for(const a of [0,Math.PI/3,2*Math.PI/3]) parts.push(part(rx,3.74,5.694,.04,.4,.01,'#4a2a1e',0,a));
+      parts.push(part(rx,3.74,5.69,.08,.08,.01,C.brassHi,.6,Math.PI/4));
+    }
+    for(const x of [-1.32,1.32]) parts.push(part(x,3.6,5.76,.08,1.66,.16,C.brass,shine(dim,.35,.15)));
+    return parts;
+  }
+
+  // Ceiling: velvet coffers, gold cove light, and starlight when the house dims.
+  function ceilingParts(dim) {
+    const parts=[part(0,5.1,0,24,.2,12,dim?'#160d15':'#2b1a24')];
+    const rib=dim?'#2a1620':'#3e2430';
+    for(let x=-9;x<=9;x+=3) parts.push(part(x,4.955,.55,.16,.09,10.5,rib));
+    for(const z of [-3,0,3]) parts.push(part(0,4.955,z,23.7,.09,.16,rib));
+    for(let x=-9;x<=9;x+=3) for(const z of [0,3]) parts.push(part(x,4.87,z,.14,.03,.14,C.brass,shine(dim,.5,.2),0,Math.PI/4));
+    for(const s of [-1,1]) parts.push(part(s*11.6,4.93,0,.1,.06,11.4,C.amber,shine(dim,.85,.22)),
+      part(s*11.68,4.97,0,.18,.04,11.6,C.walnut));
+    parts.push(part(0,4.93,5.6,22.8,.06,.1,C.amber,shine(dim,.85,.22)));
+    if(dim) for(let i=0;i<64;i++) {
+      const x=Math.sin(i*12.9898)*43758.5453%1, z=Math.sin(i*78.233)*12543.17%1;
+      const size=i%5===0 ? .05 : .03;
+      parts.push(part(x*11.2,4.996,.3+z*5.0,size,.006,size,i%7===0?'#ffe0a6':'#fff6e4',1));
+    }
+    return parts;
+  }
+
+  const posterArt=[
+    ['七色光庭','THE SEVEN-HUED COURT',(c,w,h)=>{
+      sky(c,h,['#14123a','#2f2464','#5a3a6e']);
+      const rain=['#ff6b6b','#ffa94d','#ffe066','#69db7c','#4dabf7','#748ffc','#da77f2'];
+      rain.forEach((color,i)=>{
+        c.globalAlpha=.55; c.fillStyle=color; c.beginPath();
+        c.moveTo(w/2-14+i*4,98); c.lineTo(18+i*34,300); c.lineTo(48+i*34,300); c.closePath(); c.fill();
+      });
+      c.globalAlpha=1; poly(c,w/2,86,46,8,'#ffd76a'); poly(c,w/2,86,30,8,'#fff3c4');
+      c.fillStyle='#2a1d3e'; c.fillRect(0,292,w,20);
+      stars(c,w,70,22);
+    }],
+    ['山脚风车','WINDMILL AT THE FOOTHILL',(c,w,h)=>{
+      sky(c,h,['#2c2456','#8a4f7d','#f29e6b']);
+      stars(c,w,110,26);
+      c.fillStyle='#f7d9a0'; c.beginPath(); c.arc(196,108,18,0,7); c.fill();
+      hill(c,w,250,'#3e2f55'); hill(c,w,280,'#2a2140');
+      c.fillStyle='#c8372d'; c.beginPath(); c.moveTo(112,284); c.lineTo(122,176); c.lineTo(142,176); c.lineTo(152,284); c.fill();
+      c.fillStyle='#ffd27a'; c.fillRect(126,236,12,16);
+      c.save(); c.translate(132,172); c.fillStyle='#f5e6c8';
+      for(let i=0;i<4;i++) { c.rotate(Math.PI/2+.3*(i?0:1)); c.fillRect(-6,-88,12,82); }
+      c.restore(); c.fillStyle='#7a1f1a'; c.beginPath(); c.arc(132,172,8,0,7); c.fill();
+    }],
+    ['露珠花圃','DEWDROP GARDEN',(c,w,h)=>{
+      sky(c,h,['#0b1530','#14284a','#1f3a4c']);
+      stars(c,w,180,40);
+      c.fillStyle='#1d3a2a'; c.fillRect(0,250,w,62);
+      [['#ff8fb1',60,200],['#ffd76a',128,172],['#9be7ff',196,210],['#c3a6ff',92,232],['#ffb38a',168,240]].forEach(([color,x,y])=>{
+        c.strokeStyle='#4e9a5c'; c.lineWidth=4; c.beginPath(); c.moveTo(x,y); c.lineTo(x+4,300); c.stroke();
+        c.shadowColor=color; c.shadowBlur=18; c.fillStyle=color;
+        for(let k=0;k<6;k++) { c.beginPath(); c.arc(x+Math.cos(k)*13,y+Math.sin(k)*13,10,0,7); c.fill(); }
+        c.fillStyle='#fff8dc'; c.beginPath(); c.arc(x,y,7,0,7); c.fill(); c.shadowBlur=0;
+      });
+      c.fillStyle='#e8fbff'; for(let i=0;i<14;i++) { c.beginPath(); c.arc(20+i*17,262+(i*37)%40,2.5,0,7); c.fill(); }
+    }],
+    ['晚安钢琴','GOODNIGHT, PIANO',(c,w,h)=>{
+      sky(c,h,['#0d0f2a','#1f2352','#3a3466']);
+      stars(c,w,160,30);
+      c.shadowColor='#fff2c4'; c.shadowBlur=30; c.fillStyle='#fff2c4';
+      c.beginPath(); c.arc(170,92,40,0,7); c.fill(); c.shadowBlur=0;
+      c.fillStyle='#1f2352'; c.beginPath(); c.arc(186,82,36,0,7); c.fill();
+      c.fillStyle='#f4efe2'; c.fillRect(14,236,w-28,64);
+      c.fillStyle='#1a1424';
+      for(let i=1;i<14;i++) c.fillRect(14+i*16.3,236,1.5,64);
+      for(const i of [1,2,4,5,6,8,9,11,12,13]) c.fillRect(14+i*16.3-5,236,10,38);
+      c.fillStyle='#ffe7a8'; c.font='bold 34px serif'; c.textAlign='center';
+      [['♪',60,190],['♫',110,150],['♩',196,180],['♬',60,120]].forEach(([n,x,y])=>c.fillText(n,x,y));
+    }],
+  ];
+  function sky(c,h,colors) {
+    const g=c.createLinearGradient(0,0,0,h);
+    colors.forEach((color,i)=>g.addColorStop(i/(colors.length-1),color));
+    c.fillStyle=g; c.fillRect(0,0,256,h);
+  }
+  function stars(c,w,maxY,n) {
+    c.fillStyle='#fff6dc';
+    for(let i=0;i<n;i++) c.fillRect((i*97)%w,14+(i*53)%maxY,i%4?1.5:2.5,i%4?1.5:2.5);
+  }
+  function hill(c,w,y,color) {
+    c.fillStyle=color; c.beginPath(); c.moveTo(0,312);
+    for(let x=0;x<=w;x+=16) c.lineTo(x,y-Math.sin(x/40+y)*18);
+    c.lineTo(w,312); c.closePath(); c.fill();
+  }
+  function poly(c,x,y,r,n,color) {
+    c.fillStyle=color; c.beginPath();
+    for(let i=0;i<n;i++) c.lineTo(x+r*Math.cos(i*2*Math.PI/n+Math.PI/n),y+r*Math.sin(i*2*Math.PI/n+Math.PI/n));
+    c.closePath(); c.fill();
+  }
+  function paintPoster([title,english,art]) {
+    return paint(256,384,(c,w,h)=>{
+      c.fillStyle='#120c10'; c.fillRect(0,0,w,h);
+      art(c,w,312);
+      c.fillStyle='#1b1016'; c.fillRect(0,300,w,84);
+      c.strokeStyle='#d9ad62'; c.lineWidth=5; c.strokeRect(6,6,w-12,h-12);
+      c.strokeStyle='#7a5a2e'; c.lineWidth=1.5; c.strokeRect(14,14,w-28,h-28);
+      c.textAlign='center'; c.textBaseline='middle';
+      c.fillStyle='#f6d58e'; c.font='bold 38px "PingFang SC","Songti SC",serif';
+      c.fillText(title,w/2,334,w-36);
+      c.fillStyle='#c99a5a'; c.font='bold 12px "Trebuchet MS",sans-serif';
+      c.fillText(english+'  ·  七扇门影业',w/2,366,w-36);
+    });
+  }
+  // [x, y, z, facing side (0 = north wall), group]
+  const posterSpots=[[-7.8,2.6,-5.035,0,'cinema-north'],[7.8,2.6,-5.035,0,'cinema-north'],
+    [-11.765,2.6,.5,-1,'cinema-west'],[11.765,2.6,.5,1,'cinema-east']];
+  let posters, scenery;
+  function drawPoster(i,dimmed) {
+    const [x,y,z,side]=posterSpots[i];
+    const model=chain(translate(x,y,z),rotY(side ? -side*Math.PI/2 : 0),scale(1.3,1.95,1));
+    draw(QUAD,model,null,posters[i],dimmed ? .55 : 1);
+    if(typeof addLight==='function' && typeof rgb==='function')
+      addLight(QUAD,chain(translate(side ? x-side*.012 : x,y+.35,side ? z : z+.012),rotY(side ? -side*Math.PI/2 : 0),scale(1.5,1.4,1)),
+        rgb('#ffcf8a'),dimmed ? .05 : .1);
+  }
   function drawRoom() {
     if(typeof box!=='function' || typeof mediaRooms==='undefined') return;
     const dimmed = (wallDocked || wallParked) && lightsDim;
-    const lit = dimmed ? 0.52 : 1;
+    const lit = dimmed ? 0.52 : 1, tag = dimmed ? '-dim' : '';
+    scenery ||= mediaRooms.sceneryCache();
+    const canPaint = typeof paint==='function' && typeof draw==='function' && typeof QUAD!=='undefined';
+    if(canPaint) posters ||= posterArt.map(paintPoster);
     mediaRooms.drawShell('cinema',{
       floor: dimmed ? '#161118' : '#282128',
       wall: dimmed ? '#1e121b' : '#35212d',
@@ -40,24 +281,50 @@ const houseCinema = (() => {
       } else {
         box(...screen.dims,'#c8d7e5',.94 * lit);
       }
-      for(const x of [-7.2,7.2]) {
-        box(x,2.72,-5.1,1.53,2.18,.16,'#a26e47');
-        box(x,2.72,-4.995,1.38,2.02,.08,x<0?'#683b52':'#3e5a67',.22 * lit);
-        box(x,2.29,-4.945,1.03,.12,.02,'#efd5a2',.65 * lit);
+      scenery('north'+tag,()=>northParts(dimmed),{layer:'upper'});
+      if(posters) { drawPoster(0,dimmed); drawPoster(1,dimmed); }
+    });
+    for(const s of [-1,1]) mediaRooms.group(s<0?'cinema-west':'cinema-east',()=>{
+      scenery((s<0?'west':'east')+tag,()=>sideParts(s,dimmed),{layer:'upper'});
+      if(posters) drawPoster(s<0?2:3,dimmed);
+    });
+    mediaRooms.group('cinema-south',()=>{
+      scenery('south'+tag,()=>southParts(dimmed),{layer:'upper'});
+      if(canPaint) {
+        boothPlaque ||= paint(256,64,(c,w,h)=>{
+          c.fillStyle='#c9984f'; c.fillRect(0,0,w,h);
+          c.strokeStyle='#5a3a1a'; c.lineWidth=4; c.strokeRect(5,5,w-10,h-10);
+          c.fillStyle='#3a2410'; c.textAlign='center'; c.textBaseline='middle';
+          c.font='bold 26px "PingFang SC","Trebuchet MS",sans-serif'; c.fillText('放映室 · PROJECTION',w/2,h/2+1,w-24);
+        });
+        draw(QUAD,chain(translate(0,2.72,5.805),rotY(Math.PI),scale(.92,.23,1)),null,boothPlaque,dimmed ? .6 : .9);
       }
     });
     if (wallDocked) drawCeiling();
-    if ((wallDocked || wallParked) && videoURL && typeof addLight === 'function' && typeof QUAD !== 'undefined' && typeof rgb === 'function') {
-      addLight(QUAD, chain(translate(0, 0.04, -2.2), rotX(-Math.PI / 2), scale(8.6, 4.6, 1)), rgb('#d6e3f5'), 0.14);
+    if (typeof addLight === 'function' && typeof QUAD !== 'undefined' && typeof rgb === 'function') {
+      const hidden = typeof cutaway === 'function' ? cutaway()?.hiddenGroups : null;
+      if ((wallDocked || wallParked) && videoURL) {
+        mediaRooms.group('cinema-north',()=>
+          addLight(QUAD, chain(translate(0, 0.04, -2.2), rotX(-Math.PI / 2), scale(8.6, 4.6, 1)), rgb('#d6e3f5'), 0.14));
+        // Projector beam: two crossed soft planes from the booth lens to the screen.
+        if (!hidden?.has('cinema-south') && !hidden?.has('cinema-north')) {
+          const tilt=Math.atan2(3.36-2.92,5.69+4.94), length=Math.hypot(3.36-2.92,5.69+4.94);
+          addLight(QUAD, chain(translate(0, 3.14, 0.375), rotX(Math.PI / 2 - tilt), scale(1.1, length, 1)), rgb('#ffdca0'), 0.045);
+          addLight(QUAD, chain(translate(0, 3.14, 0.375), rotX(-tilt), rotY(Math.PI / 2), scale(length, 0.9, 1)), rgb('#ffdca0'), 0.04);
+          addLight(QUAD, chain(translate(0, 0.05, 1.2), rotX(-Math.PI / 2), scale(1.9, 7.4, 1)), rgb('#ffd8a8'), 0.06);
+        }
+      }
+      if (!dimmed) mediaRooms.group('cinema-north',()=>
+        addLight(QUAD, chain(translate(0, 0.05, -4.1), rotX(-Math.PI / 2), scale(10, 1.2, 1)), rgb('#ffc27a'), 0.08));
     }
-    drawSeats ||= mediaRooms.staticScenery(parts);
-    drawSeats();
+    scenery('floor',floorParts);
   }
+  let boothPlaque;
   function drawCeiling() {
-    if(typeof box!=='function') return;
+    if(typeof box!=='function' || typeof mediaRooms==='undefined') return;
     const dimmed = (wallDocked || wallParked) && lightsDim;
-    box(0,5.1,0,24,.2,12,dimmed?'#181018':'#30232c');
-    for(const x of [-10.5,10.5]) box(x,4.93,0,.1,.1,10.9,'#d28b53',dimmed?0.22:.85);
+    scenery ||= mediaRooms.sceneryCache();
+    scenery('ceil'+(dimmed?'-dim':''),()=>ceilingParts(dimmed));
   }
   const hit=ray=>typeof mediaRooms==='undefined' ? null : mediaRooms.hitTargets(ray,[screen]);
   const near=k=>Math.abs(k.x)<5 && k.z< -1.6;
