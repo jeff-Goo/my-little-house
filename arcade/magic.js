@@ -80,6 +80,10 @@ const houseMagic = (() => {
   const inScene = name => typeof scene !== 'undefined' && scene === name;
   const fp = () => typeof firstPerson !== 'undefined' && !!firstPerson;
   const period = h => (h < 6 || h >= 19) ? 'night' : (h < 8 || h >= 17) ? 'dusk' : 'day';
+  // Wall-clock hour: the shared houseCore clock when loaded, else the real Date.
+  const hourNow = () => typeof houseCore !== 'undefined' && houseCore.clock
+    ? houseCore.clock.hours() : new Date().getHours();
+  const hourOf = hour => hour === undefined ? hourNow() : (Number(hour) || 0);
   const flowerCount = () => {
     const w = typeof world !== 'undefined' ? world : null;
     return Number(w && w.flowers) || 0;
@@ -287,7 +291,7 @@ const houseMagic = (() => {
     }
   }
   function garden(hour) {
-    const p = period(Number(hour) || 0), P = PAL[p], t = now(), live = inScene('花园'), night = p === 'night';
+    const p = period(hourOf(hour)), P = PAL[p], t = now(), live = inScene('花园'), night = p === 'night';
     // 地面：三色草地格 + 踏石小径 + 花台下的石板
     for (let i = -6; i < 6; i++) for (let j = 0; j < 3; j++) box(i * 2 + 1, -.1, -4 + j * 4, 2, .2, 4, P.grass[(i + j + 9) % 3]);
     for (let k = 0; k < 6; k++) box(.28 * Math.sin(k * 1.7), .02, 5.2 - k * 1.2, .95 - .1 * (k % 2), .05, .72, k % 2 ? P.stone : P.path);
@@ -502,7 +506,7 @@ const houseMagic = (() => {
     } catch (e) { return null; }
   }
   function hall(hour) {
-    const p = period(Number(hour) || 0), t = now(), night = p === 'night';
+    const p = period(hourOf(hour)), t = now(), night = p === 'night';
     // 1) 原有盆栽顶上开出小花（朝走道一侧）
     for (const s of [-1, 1]) for (const z of [-21, -8, 6, 18]) for (let k = 0; k < 3; k++) {
       box(s * 4.98, 1.4 + k * .3 + .03 * Math.sin(t * 1.2 + z + k), z + (k - 1) * .28, .06, .16, .16, PETALS[(k * 2 + (s > 0 ? 3 : 0) + (z & 3)) % 7]);

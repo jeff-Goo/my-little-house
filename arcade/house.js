@@ -197,7 +197,7 @@ function drawHall(xEye,zEye) {
     if(r.side || !cutGarden) drawEntrance(r,r.side && cutSide(r.side) && Math.abs(zEye-r.row)<1.8);
     else box(0,.04,-23,3.2,.08,.54,'#efbb63');
   }
-  houseMagic.hall(new Date().getHours());
+  houseMagic.hall(houseCore.clock.hours());
 }
 function drawHouse() {
   const a=currentArea();

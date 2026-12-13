@@ -65,6 +65,90 @@ gl.linkProgram(prog);
 gl.useProgram(prog);
 const U = Object.fromEntries(['viewProj', 'model', 'color', 'tex', 'useTex', 'glow']
   .map(n => [n, gl.getUniformLocation(prog, n)]));
+// Attribute locations are looked up once. Every mesh is interleaved the same way.
+const ATTRIBS = [['pos', 3, 0], ['normal', 3, 12], ['uv', 2, 24]]
+  .map(([name, size, off]) => ({ name, size, off, loc: gl.getAttribLocation(prog, name) }));
+for (const a of ATTRIBS) if (a.loc >= 0) gl.enableVertexAttribArray(a.loc);
+
+// Remembered GL state, so repeated draws of one mesh skip redundant calls.
+// Attribute pointers keep the buffer they were set with, so later bindBuffer
+// calls (mesh() creation) do not invalidate them.
+//
+// resetGlCache() contract — it restores ONLY:
+//   * the main program (gl.useProgram(prog)),
+//   * the enabled state of the pos/normal/uv attribute arrays,
+//   * the draw() caches (mesh/pointers, useTex, glow, color), so the next draw
+//     re-uploads them.
+// Call it after anything that switches program or touches attribute state
+// (e.g. a future silhouette / outline pass), before draw() is used again.
+// It does NOT restore: active texture unit / texture bindings, depth test/mask,
+// blending, cull state, viewport, clear color, or the viewProj / model uniforms
+// (viewProj is set once per frame by the main loop; a pass that changes it must
+// put it back itself). After webglcontextlost / restored every GL object (program,
+// buffers, textures, locations) is invalid and must be rebuilt; resetGlCache()
+// alone is not enough for that.
+const glCache = { mesh: null, useTex: undefined, glow: undefined, color: [NaN, NaN, NaN] };
+function resetGlCache() {
+  gl.useProgram(prog);
+  for (const a of ATTRIBS) if (a.loc >= 0) gl.enableVertexAttribArray(a.loc);
+  glCache.mesh = null;
+  glCache.useTex = glCache.glow = undefined;
+  glCache.color[0] = glCache.color[1] = glCache.color[2] = NaN;
+}
+
+// ---------------------------------------------------------------- per-frame stats
+// window.__perf always holds the last finished frame and is read-only: the object
+// is frozen (getters only), and phases / groups are frozen per-frame copies.
+// groups has a null prototype, so any tag (even "__proto__") is a plain key.
+const PHASES = ['scene', 'house', 'kid', 'ui'];
+const perfStat = () => ({ draws: 0, tris: 0, ms: 0 });
+const perfNow = { draws: 0, tris: 0, phase: 'scene', phases: {}, groups: Object.create(null) };
+for (const p of PHASES) perfNow.phases[p] = perfStat();
+const frozenPhases = () => {
+  const o = {};
+  for (const p of PHASES) o[p] = Object.freeze({ ...perfNow.phases[p] });
+  return Object.freeze(o);
+};
+let perfLast = { frame: 0, draws: 0, tris: 0, frameMs: 0, phases: frozenPhases(), groups: Object.freeze(Object.create(null)) };
+const perfShown = Object.freeze({
+  get frame() { return perfLast.frame; },
+  get draws() { return perfLast.draws; },
+  get tris() { return perfLast.tris; },
+  get frameMs() { return perfLast.frameMs; },
+  get phases() { return perfLast.phases; },
+  get groups() { return perfLast.groups; },
+  snapshot: () => JSON.parse(JSON.stringify(perfLast)),
+});
+Object.defineProperty(window, '__perf', { value: perfShown, writable: false, configurable: false, enumerable: true });
+function perfBegin() {
+  perfNow.draws = perfNow.tris = 0;
+  perfNow.phase = 'scene';
+  for (const p of PHASES) { const s = perfNow.phases[p]; s.draws = s.tris = s.ms = 0; }
+  perfNow.groups = Object.create(null);
+}
+function perfPhase(name, fn) {
+  const before = perfNow.phase, t0 = performance.now();
+  perfNow.phase = name;
+  try { fn(); } finally {
+    perfNow.phases[name].ms += performance.now() - t0;
+    perfNow.phase = before;
+  }
+}
+function perfEnd(frameMs) {
+  const groups = Object.create(null);
+  for (const k of Object.keys(perfNow.groups)) groups[k] = Object.freeze({ ...perfNow.groups[k] });
+  perfLast = { frame: perfLast.frame + 1, draws: perfNow.draws, tris: perfNow.tris, frameMs,
+    phases: frozenPhases(), groups: Object.freeze(groups) };
+}
+
+// DPR cap for B0b experiments. null keeps the browser's devicePixelRatio as is.
+const renderConfig = window.__renderConfig && typeof window.__renderConfig === 'object'
+  ? window.__renderConfig : (window.__renderConfig = { maxDpr: null });
+if (!('maxDpr' in renderConfig)) renderConfig.maxDpr = null;
+function renderDpr() {
+  const cap = renderConfig.maxDpr;
+  return typeof cap === 'number' && cap > 0 && isFinite(cap) ? Math.min(devicePixelRatio, cap) : devicePixelRatio;
+}
 
 // Interleaved vertices: position, normal, uv.
 function mesh(faces) {
@@ -91,19 +175,39 @@ const CUBE = mesh([
 ]);
 const QUAD = mesh([[[0, 0, 1], [[-A,-A,0], [A,-A,0], [A,A,0], [-A,A,0]]]]);
 
-function draw(m, model, color, tex, glow = 0) {
-  gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
-  [['pos', 3, 0], ['normal', 3, 12], ['uv', 2, 24]].forEach(([name, size, off]) => {
-    const loc = gl.getAttribLocation(prog, name);
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 32, off);
-  });
+// opts (reserved, all optional):
+//   override - [r,g,b] drawn flat instead of color/texture (future silhouettes);
+//              glow still only controls lighting.
+//   group    - string tag counted in __perf.groups (future L2 / cut-away tracking).
+function draw(m, model, color, tex, glow = 0, opts) {
+  if (glCache.mesh !== m) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
+    for (const a of ATTRIBS) if (a.loc >= 0) gl.vertexAttribPointer(a.loc, a.size, gl.FLOAT, false, 32, a.off);
+    glCache.mesh = m;
+  }
+  const override = opts && opts.override;
+  if (override) tex = null, color = override;
   gl.uniformMatrix4fv(U.model, false, model);
-  gl.uniform1f(U.useTex, tex ? 1 : 0);
-  gl.uniform1f(U.glow, glow);
+  const useTex = tex ? 1 : 0;
+  if (glCache.useTex !== useTex) { gl.uniform1f(U.useTex, useTex); glCache.useTex = useTex; }
+  if (glCache.glow !== glow) { gl.uniform1f(U.glow, glow); glCache.glow = glow; }
   if (tex) gl.bindTexture(gl.TEXTURE_2D, tex);
-  else gl.uniform3fv(U.color, color);
+  else {
+    const c = glCache.color;
+    if (c[0] !== color[0] || c[1] !== color[1] || c[2] !== color[2]) {
+      gl.uniform3fv(U.color, color);
+      c[0] = color[0]; c[1] = color[1]; c[2] = color[2];
+    }
+  }
   gl.drawArrays(gl.TRIANGLES, 0, m.count);
+  const tris = m.count / 3, ph = perfNow.phases[perfNow.phase];
+  perfNow.draws++; perfNow.tris += tris;
+  if (ph) { ph.draws++; ph.tris += tris; }
+  const group = opts && opts.group;
+  if (group) {
+    const g = perfNow.groups[group] ||= { draws: 0, tris: 0 };
+    g.draws++; g.tris += tris;
+  }
 }
 
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -335,15 +439,20 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function loop(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
+  const frameStart = performance.now();
+  perfBegin();
   touchPad.refresh();
   if (!playing) {
     clock += dt;
-    update(dt);
-    if (typeof companion !== 'undefined') companion.tick(dt);
-    if (!switching && !menuOpen && !inRoom()) updateDoors(dt);
-    lobbyButton.hidden = menuOpen || scene === '大厅' || shown >= 0;
-    const w = Math.round(canvas.clientWidth * devicePixelRatio);
-    const h = Math.round(canvas.clientHeight * devicePixelRatio);
+    perfPhase('ui', () => {
+      update(dt);
+      if (typeof companion !== 'undefined') companion.tick(dt);
+      if (!switching && !menuOpen && !inRoom()) updateDoors(dt);
+      lobbyButton.hidden = menuOpen || scene === '大厅' || shown >= 0;
+    });
+    const dpr = renderDpr();
+    const w = Math.round(canvas.clientWidth * dpr);
+    const h = Math.round(canvas.clientHeight * dpr);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     gl.viewport(0, 0, w, h);
     gl.clearColor(0.09, 0.08, 0.18, 1);
@@ -355,15 +464,17 @@ function loop(now) {
     projection = firstPerson ? eyeCamera(aspect) : mul(
       perspective(.94,aspect,.1,150), camera(kid.x,1+dist*.62,kid.z+dist,.55));
     gl.uniformMatrix4fv(U.viewProj,false,projection);
-    if(inRoom()) {
+    if(inRoom()) perfPhase('scene', () => {
       drawGallery();
       if(firstPerson) drawIndoors();
-    } else {
-      drawHouse();
-      if (typeof companion !== 'undefined') companion.draw();
+    });
+    else {
+      perfPhase('house', drawHouse);
+      if (typeof companion !== 'undefined') perfPhase('kid', () => companion.draw());
     }
-    if (!firstPerson) drawKid();
+    if (!firstPerson) perfPhase('kid', drawKid);
   }
+  perfEnd(performance.now() - frameStart);
   requestAnimationFrame(loop);
 }
 // gallery.js starts the loop, once both rooms are ready.

@@ -60,6 +60,7 @@ const windowView=(()=>{
     });
   }
   return function drawWindow(x,hour) {
+    if(typeof hour!=='number') hour=houseCore.clock.hours();
     const mode=hour<6||hour>=19?2:hour<8||hour>=16?1:0;
     if(mode!==palette) {
       pictures.forEach(t=>gl.deleteTexture(t));

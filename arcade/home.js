@@ -7,7 +7,7 @@ const colors = ['#a44b32','#327275','#91633f','#704e71','#3a587c','#b36a31','#56
 const panels = rooms.map((name,i) => paint(384,128,(c,w,h) =>
   label(c,w,h,[[name,65,68]],colors[i])));
 function drawScene(scene) {
-  const hour=new Date().getHours();
+  const hour=houseCore.clock.hours();
   if(scene==='花园') return houseMagic.garden(hour);
   for(let i=-6;i<6;i++) box(i*2+1,-.1,0,2,.2,12,i%2 ? '#ba8557':'#ca9766');
   box(0,2.7,-5.3,24,5.4,.4,'#f1dab0');
