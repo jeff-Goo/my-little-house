@@ -256,6 +256,7 @@ function piano() {
     synth.resume();
     heldNotes.set(n,pianoStudio.strike(synth,n));
     studio.down(n);
+    if (typeof companion !== 'undefined') companion.onNote();
   }
   function release(id) {
     const n=sources.get(id);
@@ -401,6 +402,7 @@ canvas.onpointerup=e=>{
     if(table && Math.abs(table.x)<2 && table.y>0 && table.y<2.6) return workstation();
   }
   const floor=hitPlane(e,'y',0);
+  if(floor && typeof companion!=='undefined' && companion.hit(floor)) return;
   if(floor) destination=floor;
 };
 requestAnimationFrame(loop);

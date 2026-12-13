@@ -1,0 +1,74 @@
+/* 团子（小屋伙伴）：抚摸时短暂出现的轻盈提示胶囊。
+   只用 .tuanzi-* 前缀；不接收指针事件，放在屏幕上方中间：
+   左上 #viewHint、右上 #photoButtons 之下，远离底部的 #prompt、#savesButton、
+   #homeButton、#lobbyButton 与触控摇杆。 */
+.tuanzi-toast {
+  position: fixed;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  z-index: 25;
+  max-width: min(360px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(255, 244, 228, 0.94);
+  color: #7a3f1d;
+  border: 2px solid #ffb7cc;
+  box-shadow: 0 4px 14px rgba(40, 20, 50, 0.28);
+  font: bold 15px/1.35 "Trebuchet MS", sans-serif;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -8px);
+  transition: opacity 0.25s ease, transform 0.25s ease, visibility 0s linear 0.25s;
+}
+
+.tuanzi-toast.tuanzi-toast--show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition: opacity 0.25s ease, transform 0.25s ease, visibility 0s;
+  animation: tuanzi-pop 0.42s ease-out;
+}
+
+@keyframes tuanzi-pop {
+  0% { transform: translate(-50%, -8px) scale(0.92); }
+  60% { transform: translate(-50%, 1px) scale(1.03); }
+  100% { transform: translate(-50%, 0) scale(1); }
+}
+
+/* 320px 竖屏：更窄、更小字，仍在顶部安全区 */
+@media (max-width: 420px) {
+  .tuanzi-toast {
+    top: calc(56px + env(safe-area-inset-top, 0px));
+    max-width: calc(100vw - 24px);
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+}
+
+/* 横屏矮屏：仍在顶部按钮行之下，单行省略，不挤压画面 */
+@media (max-height: 460px) and (orientation: landscape) {
+  .tuanzi-toast {
+    top: calc(54px + env(safe-area-inset-top, 0px));
+    max-width: min(46vw, 340px);
+    padding: 5px 12px;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tuanzi-toast,
+  .tuanzi-toast.tuanzi-toast--show {
+    transform: translate(-50%, 0);
+    transition: opacity 0.2s linear, visibility 0s;
+    animation: none;
+  }
+}

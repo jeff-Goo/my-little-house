@@ -81,6 +81,7 @@ function walkHouse(dx,dz) {
   if(area!==old) {
     near=focus=null;
     scene=scenes.includes(area.name)?area.name:'';
+    if(typeof companion!=='undefined') companion.enterRoom(area.name, old.name);
     if(destination) {destination.x+=old.x-area.x; destination.z+=old.z-area.z;}
   }
   kid.x=x-area.x;

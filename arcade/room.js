@@ -271,6 +271,7 @@ addEventListener('keydown', e => {
   if (['KeyE','Enter','Space'].includes(e.code) && nearbyDoor()) return toggleDoor(nearbyDoor());
   if (e.code==='KeyE' && (scene==='音乐室' || scene==='编程室' || scene==='花园' || byChair())) return useScene();
   if (galleryKey(e)) return;
+  if ((e.code === 'KeyP' || e.code === 'KeyE') && typeof companion !== 'undefined' && companion.tryPet()) return;
   keys.add(e.code);
   if (e.code !== 'Enter' && e.code !== 'Space') return;
   if (scene) return useScene();
@@ -333,6 +334,7 @@ function loop(now) {
   if (!playing) {
     clock += dt;
     update(dt);
+    if (typeof companion !== 'undefined') companion.tick(dt);
     if (!switching && !menuOpen && !inRoom()) updateDoors(dt);
     lobbyButton.hidden = menuOpen || scene === '大厅' || shown >= 0;
     const w = Math.round(canvas.clientWidth * devicePixelRatio);
@@ -351,7 +353,10 @@ function loop(now) {
     if(inRoom()) {
       drawGallery();
       if(firstPerson) drawIndoors();
-    } else drawHouse();
+    } else {
+      drawHouse();
+      if (typeof companion !== 'undefined') companion.draw();
+    }
     if (!firstPerson) drawKid();
   }
   requestAnimationFrame(loop);
