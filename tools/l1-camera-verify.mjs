@@ -211,6 +211,10 @@ check('math', 'a retained base can shorten the arm and trigger nearHidden', () =
 const desktop = 1280 / 850;
 check('A5', 'legacy 1280×850 framing', () => {
   R.reset();
+  const def = R.frame({ x: 2, z: 3, aspect: desktop });
+  close(def.armLength, R.DEFAULT_ARM, .0001);
+  R.setArm(9.5625 / Math.cos(.55));
+  R.resetHistory();
   const frame = R.frame({ x: 2, z: 3, aspect: desktop });
   const flat = 9 * Math.max(1, 1.6 / desktop);
   close(frame.elevation, .55);
@@ -218,6 +222,7 @@ check('A5', 'legacy 1280×850 framing', () => {
   close(frame.eyeWorld.z - 3, 9.5625);
   close(frame.eyeWorld.z - 3, flat);
   close(frame.eyeWorld.y, 1 + .62 * flat);
+  R.reset();
 });
 
 function frameAt(world, area, options) {

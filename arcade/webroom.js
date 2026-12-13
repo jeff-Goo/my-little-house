@@ -294,6 +294,7 @@ const houseWebRoom = (() => {
 
   let ui, observer, bridge, history=[], cursor=-1, current='', focusBefore, bookmarks;
   let wallDocked=false, wallParked=false, keepAudio=true, wallOpenSent=false, lastWallRect=null, lastQuad=null;
+  let lastVP=null, lastVW=0, lastVH=0;
   const DOCK_EYE = { x: 0, y: 3.18, z: 1.15 };
   const DOCK_TARGET = { x: 0, y: 3.18, z: -4.94 };
   const DOCK_FOV = 0.85;
@@ -404,6 +405,7 @@ const houseWebRoom = (() => {
 
   function syncWallViewport(vp, vw, vh) {
     if (typeof scene === 'undefined' || scene !== '网络房') return;
+    lastVP = vp; lastVW = vw; lastVH = vh;
     if (wallDocked && ui?.wallBar) {
       const rect = projectWallRect(vp, vw, vh);
       if (!rect) return;
@@ -439,9 +441,10 @@ const houseWebRoom = (() => {
     wallOpenSent = false;
     wallParked = true;
     lastWallRect = null;
-    lastQuad = undefined;
+    const immediateQuad = projectWallQuad(lastVP, lastVW, lastVH);
+    lastQuad = immediateQuad;
     if (ui?.wallBar) ui.wallBar.hidden = true;
-    if (bridge) bridge.postMessage({ action: 'park', keepAudio, quad: null });
+    if (bridge) bridge.postMessage({ action: 'park', keepAudio, quad: immediateQuad });
     if (typeof clearKeys === 'function') clearKeys();
   }
 

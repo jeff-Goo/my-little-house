@@ -556,7 +556,9 @@ function drawMachine(m) {
 // only = 'head' draws the head alone (visibility sampling).
 function drawKid(only) {
   const shirt = world?.shirt || '#e52521';
-  const base = chain(translate(kid.x, kid.moving ? Math.abs(Math.sin(kid.walk))*.06 : 0, kid.z), rotY(kid.face));
+  const seated = kid.seated;
+  const yOff = seated ? (seated.y - 0.56) : (kid.moving ? Math.abs(Math.sin(kid.walk))*.06 : 0);
+  const base = chain(translate(kid.x, yOff, kid.z), rotY(kid.face));
   const part = (x, y, z, w, h, d, c) =>
     draw(CUBE, chain(base, translate(x, y, z), scale(w, h, d)), rgb(c));
   const limb = (x, y, len, angle, c, end) => {
@@ -564,13 +566,17 @@ function drawKid(only) {
     draw(CUBE, chain(joint, translate(0, -len / 2, 0), scale(0.2, len, 0.22)), rgb(c));
     draw(CUBE, chain(joint, translate(0, -len, 0.04), scale(0.22, 0.16, 0.3)), rgb(end));
   };
-  const swing = kid.moving ? Math.sin(kid.walk) * 0.7 : 0;
+  const swing = !seated && kid.moving ? Math.sin(kid.walk) * 0.7 : 0;
+  const legL = seated ? -1.42 : swing;
+  const legR = seated ? -1.42 : -swing;
+  const armL = seated ? -0.32 : -swing;
+  const armR = seated ? -0.32 : swing;
   if (only !== 'head') {
-    limb(-0.15, 0.62, 0.55, swing, '#2447c9', '#6b3a12');
-    limb(0.15, 0.62, 0.55, -swing, '#2447c9', '#6b3a12');
+    limb(-0.15, 0.62, 0.55, legL, '#2447c9', '#6b3a12');
+    limb(0.15, 0.62, 0.55, legR, '#2447c9', '#6b3a12');
     part(0, 0.92, 0, 0.58, 0.62, 0.34, shirt);
-    limb(-0.39, 1.18, 0.48, -swing, shirt, '#ffc796');
-    limb(0.39, 1.18, 0.48, swing, shirt, '#ffc796');
+    limb(-0.39, 1.18, 0.48, armL, shirt, '#ffc796');
+    limb(0.39, 1.18, 0.48, armR, shirt, '#ffc796');
   }
   part(0, 1.5, 0, 0.56, 0.52, 0.5, '#ffc796');
   part(-0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
@@ -639,6 +645,9 @@ addEventListener('keydown', e => {
   }
   destination = null;
   if (e.code === 'KeyH' && !e.metaKey && !e.ctrlKey) return houseMap();
+  if (kid.seated && e.code === 'Escape' && typeof houseCinema !== 'undefined' && houseCinema.standUp) {
+    houseCinema.standUp(); return;
+  }
   if (scene && e.code === 'Escape') return travel('大厅');
   if (e.code === 'Escape') galleryEscape();
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
@@ -666,6 +675,16 @@ function update(dt) {
   // Q looks up, Z looks down (first person: pitch, third person: elevation).
   cameraRig.lookUp((held('KeyQ') - held('KeyZ')) * cameraRig.LOOK_SPEED * dt, firstPerson);
   let [dx, dz] = walkDirection(held, dt);
+  if (kid.seated) {
+    if (dx || dz || destination) {
+      if (typeof houseCinema !== 'undefined' && houseCinema.standUp) houseCinema.standUp(!!destination);
+      else kid.seated = null;
+    } else {
+      kid.moving = false;
+      if (scene) scenePrompt();
+      return;
+    }
+  }
   if (destination) {
     dx = destination.x - kid.x;
     dz = destination.z - kid.z;
@@ -748,7 +767,7 @@ function drawCharacters() {
   const showKid = !firstPerson && !cutawayState?.nearHidden &&
     !(typeof houseWebRoom !== 'undefined' && houseWebRoom.isWallDocked?.()) &&
     !(typeof houseCinema !== 'undefined' && houseCinema.isWallDocked?.());
-  if (showKid && cutawayState?.furnitureOccluded) {
+  if (showKid && !kid.seated && cutawayState?.furnitureOccluded) {
     drawSilhouette(kidShade(), drawKid);
     if (tuanzi) drawSilhouette(TUANZI_SHADE, () => companion.draw());
   }
@@ -781,6 +800,7 @@ function loop(now) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     // One camera rig for both views (camera-rig.js). It works in world space and
     // hands back area-local matrices, so projection keeps its old meaning.
+    cameraRig.setEyeHeight?.(kid.seated?.eyeY);
     let cam = cameraRig.frame({ firstPerson, x: kid.x, z: kid.z, face: kid.face,
       area: inRoom() ? null : currentArea(), aspect: w / h, dt });
     // Cut-away and spring arm (house.js): may pull the eye in and hide walls.

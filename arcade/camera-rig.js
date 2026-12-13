@@ -26,13 +26,13 @@ const cameraRig = (() => {
   // ------------------------------------------------------------ constants
   const EYE = 1.7;
   const DEFAULT_PITCH = 0.07, PITCH_MIN = -deg(55), PITCH_MAX = deg(45);
-  const DEFAULT_ELEVATION = 0.55, ELEVATION_MIN = deg(15), ELEVATION_MAX = deg(70);
-  // The pre-B1a camera stood 9 * max(1, 1.6 / aspect) m behind the kid,
-  // horizontally, tilted 0.55 rad. On the 1280x850 baseline (aspect 1.506)
-  // that is 9.5625 m flat = 11.2167 m along the real arm.
+  const DEFAULT_ELEVATION = 0.55, ELEVATION_MIN = deg(8), ELEVATION_MAX = deg(70);
+  // Reference wide-frame arm for aspect-ratio FOV fitting; default 3P starts closer (6.8 m)
+  // and zooms down to an intimate 2.2 m over-the-shoulder close-up.
   const LEGACY_FLAT = 9, LEGACY_ASPECT = 1.6;
-  const DEFAULT_ARM = 9.5625 / Math.cos(DEFAULT_ELEVATION);       // 11.21667...
-  const ARM_MIN = 5, ARM_MAX = 13;
+  const LEGACY_ARM = 9.5625 / Math.cos(DEFAULT_ELEVATION);        // 11.21667...
+  const DEFAULT_ARM = 8.6;
+  const ARM_MIN = 2.2, ARM_MAX = 13;
   // Old camera: y = 1 + 0.62 * flat. With the pivot T.y = 1 + PIVOT_K * L the
   // pose at the default elevation equals the old camera exactly.
   const PIVOT_K = 0.62 * Math.cos(DEFAULT_ELEVATION) - Math.sin(DEFAULT_ELEVATION);
@@ -83,14 +83,14 @@ const cameraRig = (() => {
     arm = clamp(finite(arm) ? arm : DEFAULT_ARM, ARM_MIN, ARM_MAX);
     const fit = Math.max(1, LEGACY_ASPECT / aspect);
     const want = LEGACY_FLAT * fit / Math.cos(DEFAULT_ELEVATION);   // the old arm
-    const base = Math.min(want, DEFAULT_ARM);
+    const base = Math.min(want, LEGACY_ARM);
     const excess = want / base;
     let fov = FOV_3P, tanHalfFov = Math.tan(FOV_3P / 2);
     if (excess > 1 + 1e-9) {
       tanHalfFov = Math.min(tanHalfFov * excess, Math.tan(MAX_FOV_3P / 2));
       fov = 2 * Math.atan(tanHalfFov);
     }
-    const L = arm === DEFAULT_ARM ? base : base * (arm / DEFAULT_ARM);
+    const L = arm * (base / LEGACY_ARM);
     return Object.freeze({ aspect, fov, tanHalfFov, arm: L, legacyArm: want });
   }
   const firstPersonFov = aspect => aspect < 1 ? 1.3 : 1.1;      // unchanged from view.js
@@ -126,6 +126,7 @@ const cameraRig = (() => {
   // ------------------------------------------------------------ state
   const st = {
     pitch: DEFAULT_PITCH, elevation: DEFAULT_ELEVATION, yaw: 0, arm: DEFAULT_ARM,
+    eyeY: EYE,
     goal: null,          // {pitch?, elevation?, arm?} while easing back to center
     idle: Infinity,      // s since the last pitch input
     reduced: false,
@@ -141,6 +142,7 @@ const cameraRig = (() => {
     st.goal = null;
   }
   const setPitch = v => { if (finite(v)) st.pitch = clamp(v, PITCH_MIN, PITCH_MAX); };
+  const setEyeHeight = v => { st.eyeY = finite(v) ? clamp(v, 0.7, 2.5) : EYE; };
   const setElevation = v => { if (finite(v)) st.elevation = clamp(v, ELEVATION_MIN, ELEVATION_MAX); };
   // A direct arm (pinch) is user input: it cancels the arm part of a recenter ease.
   function setArm(v) {
@@ -219,7 +221,7 @@ const cameraRig = (() => {
 
   // The frame's camera. x / z / face are the kid in area-local coordinates,
   // area is the current area (anything with x / z, or null for the origin).
-  function frame({ firstPerson = false, x = 0, z = 0, face = Math.PI, area = null, aspect = 1, dt = 1 / 60 } = {}) {
+  function frame({ firstPerson = false, x = 0, z = 0, face = Math.PI, area = null, aspect = 1, dt = 1 / 60, eyeY } = {}) {
     if (!finite(aspect) || aspect <= 0) aspect = 1;
     const ax = area && finite(area.x) ? area.x : 0, az = area && finite(area.z) ? area.z : 0;
     const world = { x: x + ax, z: z + az };
@@ -228,16 +230,17 @@ const cameraRig = (() => {
 
     if (firstPerson) {
       st.follow = null;                               // no lag through the eyes
+      const ey = finite(eyeY) ? eyeY : st.eyeY;
       const fov = firstPersonFov(aspect);
       const rot = firstPersonRotation(face, st.pitch);
-      const view = mul(rot, translate(-x, -EYE, -z));
+      const view = mul(rot, translate(-x, -ey, -z));
       const proj = perspective(fov, aspect, NEAR, FAR_1P);
       return Object.freeze({
         mode: 'first', view, proj, viewProj: mul(proj, view),
         fov, tanHalfFov: Math.tan(fov / 2), aspect, near: NEAR, far: FAR_1P,
         cameraRotation: rotationOf(rot),
-        eyeWorld: Object.freeze({ x: world.x, y: EYE, z: world.z }),
-        eyeLocal: Object.freeze({ x, y: EYE, z }),
+        eyeWorld: Object.freeze({ x: world.x, y: ey, z: world.z }),
+        eyeLocal: Object.freeze({ x, y: ey, z }),
         pitch: st.pitch, elevation: st.elevation, yaw: st.yaw, arm: st.arm, reduced: st.reduced,
       });
     }
@@ -314,7 +317,7 @@ const cameraRig = (() => {
     get historyEpoch() { return st.epoch; },
     // input
     lookUp, zoomBy, recenter, reset, resetHistory, setReducedMotion: setReduced,
-    setPitch, setElevation, setArm, setYaw, turn,
+    setPitch, setEyeHeight, setElevation, setArm, setYaw, turn,
     // per frame
     update, frame, withArm, reframe,
     // pure helpers

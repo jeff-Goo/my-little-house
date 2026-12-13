@@ -225,8 +225,8 @@ test('picking: an open wall drops to its stump; a standing wall hides what is be
   app.stand('大厅', 0, 0, -Math.PI / 2);
   assert.ok(app.hidden().includes('hall-west'), 'the wall the camera is behind is cut');
   assert.equal(app.pick(-9, 0.4, 6).type, 'tuanzi');
-  // The cut door is only a stump: a tap well above it reaches the floor behind.
-  assert.equal(app.pick(-7, 3.6, 0).type, 'floor');
+  // The cut door is only a stump: a tap well above it (clear of the floor mat) reaches the floor behind.
+  assert.equal(app.pick(-7, 3.6, 1.3).type, 'floor');
 });
 
 test('picking: machines, album pictures, room fittings and memory frames', () => {

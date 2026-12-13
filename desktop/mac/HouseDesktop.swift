@@ -148,6 +148,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private var browserError: String?
     private var commandURL: URL?
     private var parked = false
+    private var keepAudioActive = true
+    private var parkToken = 0
     private let wallBaseSize = NSSize(width: 1120, height: 560)
     private let portKey = "house-desktop-loopback-port"
 
@@ -222,6 +224,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = "我的小屋 · 七扇门"
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentMinSize = NSSize(width: 720, height: 540)
         window.contentView = content
         window.center()
@@ -243,6 +246,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let config = WKWebViewConfiguration()
         config.websiteDataStore = browserData
         config.mediaTypesRequiringUserActionForPlayback = []
+        if #available(macOS 12.3, *) { config.preferences.isElementFullscreenEnabled = true }
+        config.allowsAirPlayForMediaPlayback = true
         let web = WallWebView(frame: NSRect(origin: .zero, size: wallBaseSize), configuration: config)
         web.wantsLayer = true
         web.navigationDelegate = self
@@ -266,6 +271,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
 
     private func closeScreen() {
         parked = false
+        parkToken &+= 1
         guard let screen else { return }
         self.screen = nil
         observations.removeAll()
@@ -307,6 +313,23 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         return t
     }
 
+    private func setWallVisible(_ web: WallWebView, visible: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if visible {
+            web.isHidden = false
+            web.layer?.opacity = 1
+        } else if parked && keepAudioActive {
+            // Keep WKWebView non-hidden so WebKit PageVisibility stays active and YouTube/Bilibili never pause!
+            web.isHidden = false
+            web.layer?.opacity = 0
+        } else {
+            web.isHidden = true
+            web.layer?.opacity = 1
+        }
+        CATransaction.commit()
+    }
+
     private func placeWallQuad(_ web: WallWebView, quad: [String: Double]) {
         guard let content = window?.contentView,
               let blx = quad["blx"], let bly = quad["bly"],
@@ -316,9 +339,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
               let viewport = quad["viewportHeight"],
               [blx, bly, brx, bry, trx, tryy, tlx, tly, viewport].allSatisfy(\.isFinite),
               viewport > 0 else {
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            web.isHidden = true
-            CATransaction.commit()
+            setWallVisible(web, visible: false)
             return
         }
         let scale = content.bounds.height / viewport
@@ -329,7 +350,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let tl = CGPoint(x: tlx * scale, y: Hc - tly * scale)
         guard let t = wallHomography(width: wallBaseSize.width, height: wallBaseSize.height,
                                      bl: bl, br: br, tr: tr, tl: tl) else {
-            web.isHidden = true
+            setWallVisible(web, visible: false)
             return
         }
         CATransaction.begin()
@@ -338,6 +359,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             if layer.anchorPoint != .zero { layer.anchorPoint = .zero }
             if layer.position != .zero { layer.position = .zero }
             layer.transform = t
+            layer.opacity = 1
         }
         web.isHidden = false
         CATransaction.commit()
@@ -346,8 +368,32 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private func parkScreen(keepAudio: Bool, quad: [String: Double]?) {
         guard let screen else { return }
         parked = true
+        keepAudioActive = keepAudio
+        parkToken &+= 1
+        let token = parkToken
         screen.passThrough = true
-        if !keepAudio {
+        if keepAudio {
+            // Capture playing videos before transition; retry only if this park token is still active.
+            screen.evaluateJavaScript("""
+            (() => {
+              const vs = [...document.querySelectorAll('video')].filter(v => !v.paused && !v.ended);
+              window.__houseParkGuard = { token: \(token), videos: vs };
+            })();
+            """, completionHandler: nil)
+            for delay in [0.08, 0.26] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.parked, self.keepAudioActive, self.parkToken == token,
+                          let web = self.screen else { return }
+                    web.evaluateJavaScript("""
+                    (() => {
+                      const g = window.__houseParkGuard;
+                      if (!g || g.token !== \(token)) return;
+                      g.videos.forEach(v => { if (v.paused && !v.ended) v.play().catch(() => {}); });
+                    })();
+                    """, completionHandler: nil)
+                }
+            }
+        } else {
             if #available(macOS 12.0, *) { screen.pauseAllMediaPlayback(completionHandler: nil) }
         }
         window?.makeFirstResponder(house)
@@ -357,7 +403,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         screen.frame = NSRect(origin: .zero, size: wallBaseSize)
         CATransaction.commit()
         if let quad { placeWallQuad(screen, quad: quad) }
-        else { screen.isHidden = true }
+        else { setWallVisible(screen, visible: false) }
     }
 
     private func placeScreen(_ web: WallWebView, rect: [String: Double]) {
@@ -374,6 +420,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         web.layer?.transform = CATransform3DIdentity
+        web.layer?.opacity = 1
         web.frame = wanted.intersection(content.bounds)
         web.isHidden = web.frame.isEmpty
         CATransaction.commit()
@@ -403,7 +450,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         if action == "quad" {
             if let screen, parked {
                 if let quad = data["quad"] as? [String: Double] { placeWallQuad(screen, quad: quad) }
-                else { screen.isHidden = true }
+                else { setWallVisible(screen, visible: false) }
             }
             return
         }
@@ -411,6 +458,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         guard let web = action == "open" ? (screen ?? makeScreen()) : screen else { return }
         if action == "open" && parked {
             parked = false
+            parkToken &+= 1
             web.passThrough = false
         }
         if let rect = data["rect"] as? [String: Double] { placeScreen(web, rect: rect) }

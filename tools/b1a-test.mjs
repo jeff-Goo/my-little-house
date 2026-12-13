@@ -155,11 +155,11 @@ await test('first person: default pitch reproduces the old eyeCamera() exactly',
 });
 
 // ------------------------------------------------------------------ camera rig: third person
-await test('third person: real arm L = 11.2167 equals the old camera() numerically', () => {
+await test('third person: real arm L = 8.6 default (and matches legacy at L = 11.2167)', () => {
   const rig = loadRig();
-  near(rig.DEFAULT_ARM, 11.2167, 1e-4);
-  near(rig.composition(1280 / 850).arm, 11.2167, 1e-4);
-  // The app's own pre-B1a camera(), taken straight out of room.js.
+  near(rig.DEFAULT_ARM, 8.6, 1e-4);
+  near(rig.composition(1280 / 850).arm, 8.6, 1e-4);
+  // The app's own pre-B1a camera(), taken straight out of room.js, matches when zoomed to legacy arm.
   const env = { Math, Float32Array };
   vm.createContext(env);
   const grab = name => ROOM.slice(ROOM.indexOf(name), ROOM.indexOf('\n}', ROOM.indexOf(name)) + 2);
@@ -167,15 +167,17 @@ await test('third person: real arm L = 11.2167 equals the old camera() numerical
   vm.runInContext([pick(/const mul = [\s\S]*?\n\};/), pick(/const translate = .*;/), pick(/const rotX = .*;/),
     grab('function perspective('), grab('function camera(')].join('\n') +
     '\n;globalThis.__old = (x, z, aspect) => { const dist = 9 * Math.max(1, 1.6 / aspect); return mul(perspective(.94,aspect,.1,150), camera(x,1+dist*.62,z+dist,.55)); };', env);
+  rig.setArm(9.5625 / Math.cos(0.55));
   for (const aspect of [1280 / 850, 1.6, 16 / 9, 2.4, 844 / 390]) for (const [x, z] of [[0, 15], [-4.2, -18.3], [3, 2]]) {
     rig.resetHistory();
     const f = rig.frame({ x, z, aspect });
     close16(f.viewProj, env.__old(x, z, aspect), 2e-6, `aspect ${aspect.toFixed(3)} at ${x},${z}`);
   }
+  rig.reset();
   const f = rig.frame({ x: 0, z: 0, aspect: 1280 / 850 });
-  near(f.armLength, 11.2167, 1e-4);
+  near(f.armLength, 8.6, 1e-4);
   near(Math.hypot(f.eyeWorld.x - f.target.x, f.eyeWorld.y - f.target.y, f.eyeWorld.z - f.target.z), f.armLength, 1e-9, '|C - T| = L');
-  near(f.eyeWorld.z, 9.5625, 1e-9, 'old flat distance on the 1280x850 baseline');
+  near(f.eyeWorld.z, 8.6 * Math.cos(0.55), 1e-9, 'closer default flat distance on 1280x850');
 });
 
 await test('third person: four yaws - moveBasis and camera position (N/E, W/N, S/W, E/S)', () => {
@@ -211,9 +213,9 @@ await test('third person: four yaws - moveBasis and camera position (N/E, W/N, S
   assert.match(VIEW, /cameraRig\.moveBasis\(cameraRig\.yaw\)/);
 });
 
-await test('third person: elevation + raises the camera; range clamps 15..70 deg, arm 5..13', () => {
+await test('third person: elevation + raises the camera; range clamps 8..70 deg, arm 2.2..13', () => {
   const rig = loadRig();
-  near(rig.ELEVATION_MIN, 0.2618, 1e-4); near(rig.ELEVATION_MAX, 1.2217, 1e-4);
+  near(rig.ELEVATION_MIN, deg(8), 1e-4); near(rig.ELEVATION_MAX, 1.2217, 1e-4);
   assert.equal(rig.DEFAULT_ELEVATION, 0.55);
   let lastY = -Infinity;
   for (const e of [0.27, 0.55, 0.9, 1.2]) {
@@ -223,18 +225,18 @@ await test('third person: elevation + raises the camera; range clamps 15..70 deg
     assert.ok(rot3(f.cameraRotation, [0, 0, -1])[1] < 0, 'looks down');
   }
   rig.setElevation(5); near(rig.elevation, deg(70), 1e-12);
-  rig.setElevation(-5); near(rig.elevation, deg(15), 1e-12);
+  rig.setElevation(-5); near(rig.elevation, deg(8), 1e-12);
   rig.setPitch(9); near(rig.pitch, deg(45), 1e-12);
   rig.setPitch(-9); near(rig.pitch, -deg(55), 1e-12);
   rig.setArm(99); assert.equal(rig.arm, 13);
-  rig.zoomBy(0.0001); assert.equal(rig.arm, 5);
+  rig.zoomBy(0.0001); assert.equal(rig.arm, 2.2);
   for (const junk of [NaN, Infinity, undefined, '1']) { rig.setPitch(junk); rig.setArm(junk); rig.zoomBy(junk); }
-  near(rig.pitch, -deg(55), 1e-12); assert.equal(rig.arm, 5);
+  near(rig.pitch, -deg(55), 1e-12); assert.equal(rig.arm, 2.2);
   // Q / Z semantics: lookUp(+) raises the pitch and LOWERS the elevation.
   rig.reset();
   rig.lookUp(0.2, true); near(rig.pitch, 0.27, 1e-12);
   rig.lookUp(0.2, false); near(rig.elevation, 0.35, 1e-12);
-  rig.lookUp(10, false); near(rig.elevation, deg(15), 1e-12);
+  rig.lookUp(10, false); near(rig.elevation, deg(8), 1e-12);
   rig.lookUp(-10, true); near(rig.pitch, -deg(55), 1e-12);
 });
 
@@ -250,10 +252,10 @@ await test('B0b: narrow screens keep arm <= 13 m and FOV <= 1.25 rad, continuous
   near(phone.legacyArm, 36.56, 0.05, 'the old phone camera really stood ~31 m away flat');
   assert.ok(phone.arm <= rig.DEFAULT_ARM + 1e-9, 'phone arm ' + phone.arm);
   near(phone.fov, 1.25, 1e-12, 'phone FOV at the cap');
-  // Wide screens are untouched.
+  // Wide screens keep default FOV and proportional arm.
   for (const aspect of [1.6, 16 / 9, 2.4]) {
     const c = rig.composition(aspect);
-    assert.equal(c.fov, 0.94); near(c.arm, 9 / Math.cos(0.55), 1e-9);
+    assert.equal(c.fov, 0.94); near(c.arm, rig.DEFAULT_ARM * (9 / 9.5625), 1e-9);
   }
   // No jumps anywhere in aspect (resize / rotate).
   let prev = rig.composition(0.3);
@@ -318,8 +320,8 @@ await test('prefers-reduced-motion: no smoothing / auto-level, but the full view
   rig.setPitch(9); near(rig.pitch, deg(45), 1e-12);
   rig.setPitch(-9); near(rig.pitch, -deg(55), 1e-12);
   rig.setElevation(9); near(rig.elevation, deg(70), 1e-12);
-  rig.setElevation(-9); near(rig.elevation, deg(15), 1e-12);
-  rig.setArm(5); assert.equal(rig.arm, 5); rig.setArm(13); assert.equal(rig.arm, 13);
+  rig.setElevation(-9); near(rig.elevation, deg(8), 1e-12);
+  rig.setArm(2.2); assert.equal(rig.arm, 2.2); rig.setArm(13); assert.equal(rig.arm, 13);
   rig.setPitch(0.5); rig.lookUp(0, true);
   for (let i = 0; i < 600; i++) rig.update(1 / 60, { firstPerson: true, moving: true });
   assert.equal(rig.pitch, 0.5, 'no auto-level');
