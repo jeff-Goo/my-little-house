@@ -42,3 +42,58 @@
 #webRoomFrame.has-embed #webRoomSite { display: none; }
 #webRoomMessage, .web-room-launch { font-size: .88rem; margin: .45rem 0; }
 #webRoomStatus { color: #b7d4d0; font-size: .82rem; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.web-wall-bar {
+  position: fixed;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: .32rem;
+  max-width: min(96vw, 1180px);
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(20, 29, 31, 0.84);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  border: 1px solid rgba(156, 221, 212, 0.34);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+  color: #eefaf7;
+  font-size: .8rem;
+}
+.web-wall-bar[hidden] { display: none !important; }
+.web-wall-bar .wall-sites { display: flex; gap: .25rem; }
+.web-wall-bar form { display: flex; flex: 1; min-width: 11rem; max-width: 24rem; margin: 0; }
+.web-wall-bar input {
+  width: 100%;
+  border: 1px solid rgba(156, 221, 212, 0.28);
+  border-radius: 999px;
+  background: rgba(11, 18, 20, 0.82);
+  color: #f4fdfb;
+  font: inherit;
+  padding: 4px 10px;
+  outline: none;
+}
+.web-wall-bar input:focus { border-color: #9cddd4; }
+.web-wall-bar button {
+  border: 1px solid rgba(156, 221, 212, 0.28);
+  border-radius: 999px;
+  background: rgba(36, 54, 57, 0.86);
+  color: #eefaf7;
+  font: inherit;
+  padding: 4px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.web-wall-bar button:hover { background: rgba(54, 82, 86, 0.96); }
+.web-wall-bar button:disabled { opacity: .42; cursor: default; }
+.web-wall-bar button[aria-pressed="true"] {
+  background: rgba(64, 148, 172, 0.38);
+  border-color: #9cddd4;
+}
+.web-wall-bar button.wall-primary {
+  background: linear-gradient(135deg, #2d7a78, #3d5d7a);
+  border-color: #9cddd4;
+  font-weight: 600;
+}

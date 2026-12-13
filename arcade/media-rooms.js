@@ -91,7 +91,11 @@ const mediaRooms = (() => {
 
   const nearbyPortal = (x,z) => portals.find(p=>Math.abs(x-p.side*6.65)<1.9 && Math.abs(z-p.z)<.92);
   const overlayOpen = () => !!(engine('影院')?.isOpen() || engine('网络房')?.isOpen());
+  const leave = name => {
+    if (name === '影院') engine('影院')?.close();
+    if (name === '网络房') engine('网络房')?.close();
+  };
 
   return Object.freeze({areas,shell,engine,group,drawShell,staticScenery,walkable,hitTargets,drawPortals,
-    hitPortal,nearbyPortal,overlayOpen});
+    hitPortal,nearbyPortal,overlayOpen,leave});
 })();

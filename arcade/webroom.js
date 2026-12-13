@@ -9,7 +9,7 @@ const houseWebRoom = (() => {
   const names={youtube:'YouTube',github:'GitHub',bilibili:'Bilibili',custom:'网址 / 书签'};
   const colors=['#c34339','#353642','#4094ac','#b07b4e'];
   const ids=[...Object.keys(sites),'custom'];
-  const screen={id:'screen',group:'webroom-north',dims:[0,3.2,-4.99,10,2.95,.09]};
+  const screen={id:'screen',group:'webroom-north',dims:[0,3.18,-4.99,6.8,3.55,.09]};
   const pedestals=ids.map((id,i)=>({
     id,dims:[(i-1.5)*3.65,1.05,-2.62,1.56,2.1,1.42],
   }));
@@ -41,16 +41,63 @@ const houseWebRoom = (() => {
     }
   }
   parts.push(part(0,.015,1.6,14,.03,4.2,'#b48461'));
-  let drawStudio, labels;
+  let drawStudio, labels, snapTex, snapUrl, pendingSnapImg;
+  function clearSnapshot() {
+    snapUrl = undefined;
+    pendingSnapImg = undefined;
+    if (snapTex && typeof gl !== 'undefined' && gl && typeof gl.deleteTexture === 'function') {
+      gl.deleteTexture(snapTex);
+    }
+    snapTex = undefined;
+  }
+  function applySnapshot(dataUrl) {
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return;
+    snapUrl = dataUrl;
+    if (typeof Image === 'undefined') return;
+    const img = new Image();
+    img.onload = () => {
+      if (snapUrl !== dataUrl) return;
+      pendingSnapImg = img;
+    };
+    img.src = dataUrl;
+  }
+  function syncSnapshotTexture() {
+    if (!pendingSnapImg || typeof gl === 'undefined' || !gl || typeof gl.createTexture !== 'function') return snapTex || null;
+    const img = pendingSnapImg;
+    pendingSnapImg = undefined;
+    if (!snapTex) {
+      snapTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, snapTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, snapTex);
+    }
+    try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); } catch {}
+    if (typeof resetGlCache === 'function') resetGlCache();
+    return snapTex;
+  }
   function drawRoom() {
     if(typeof box!=='function' || typeof mediaRooms==='undefined') return;
     mediaRooms.drawShell('webroom',{floor:'#86634d',wall:'#ad8a6e',north:'#544940'});
+    const sTex = syncSnapshotTexture();
     mediaRooms.group('webroom-north',()=>{
-      box(0,3.2,-5.072,10.43,3.28,.15,'#2d3233');
-      box(...screen.dims,'#6d9d9a',.65);
-      for(const x of [-7.2,7.2]) for(let i=0;i<5;i++)
+      box(0,3.18,-5.072,7.24,3.88,.15,'#262c2e');
+      if (sTex && typeof draw === 'function' && typeof QUAD !== 'undefined') {
+        box(...screen.dims,'#0e1417',0);
+        draw(QUAD, chain(translate(0, 3.18, -4.936), scale(screen.dims[3] - 0.08, screen.dims[4] - 0.08, 1)), null, sTex, 1);
+      } else {
+        box(...screen.dims, wallDocked ? '#11191c' : '#6d9d9a', wallDocked ? 0.12 : .65);
+      }
+      for(const x of [-5.8,5.8]) for(let i=0;i<5;i++)
         box(x+i*.24-.48,2.5,-5.07,.095,3.8,.14,'#ae805e');
     });
+    if (wallDocked) drawCeiling();
+    if ((snapTex || wallDocked) && typeof addLight === 'function' && typeof QUAD !== 'undefined' && typeof rgb === 'function') {
+      addLight(QUAD, chain(translate(0, 0.04, -3.1), rotX(-Math.PI / 2), scale(7.2, 3.2, 1)), rgb('#b5e3de'), 0.12);
+    }
     drawStudio ||= mediaRooms.staticScenery(parts);
     drawStudio();
     if(typeof paint!=='function' || typeof label!=='function' || typeof sign!=='function') return;
@@ -110,13 +157,179 @@ const houseWebRoom = (() => {
   }
 
   let ui, observer, bridge, history=[], cursor=-1, current='', focusBefore, bookmarks;
-  const isOpen=()=>!!ui?.dialog.open;
+  let wallDocked=false, wallParked=false, keepAudio=true, dockT=0, wallOpenSent=false, lastWallRect=null;
+  const isOpen=()=>!!ui?.dialog.open || wallDocked;
+  const isWallDocked=()=>wallDocked || dockT > 0.01;
+  const canUseWallMode=()=>typeof projection!=='undefined' && !!projection && typeof scene!=='undefined' && scene==='网络房' && !!document.getElementById('webWallBar');
+
+  function sendRect(action, rect, url=current, extra) {
+    if(!bridge) return;
+    bridge.postMessage(Object.assign({action,url,rect}, extra || {}));
+  }
   function send(action,url=current) {
     if(!bridge) return;
+    if(wallDocked && lastWallRect) {
+      sendRect(action, lastWallRect, url);
+      return;
+    }
     const {x,y,width,height}=ui.frame.getBoundingClientRect();
-    bridge.postMessage({action,url,rect:{x,y,width,height,viewportHeight:window.innerHeight}});
+    sendRect(action, {x,y,width,height,viewportHeight:window.innerHeight}, url);
   }
-  function resize() { if(isOpen()) send('resize'); }
+  function resize() { if(ui?.dialog.open) send('resize'); }
+
+  function lookAtMatrix(eye, target) {
+    let fx = target.x - eye.x, fy = target.y - eye.y, fz = target.z - eye.z;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+    let rx = -fz, ry = 0, rz = fx;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl; rz /= rl;
+    const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+    return new Float32Array([
+      rx, ux, -fx, 0,
+      ry, uy, -fy, 0,
+      rz, uz, -fz, 0,
+      -(rx * eye.x + ry * eye.y + rz * eye.z),
+      -(ux * eye.x + uy * eye.y + uz * eye.z),
+      (fx * eye.x + fy * eye.y + fz * eye.z),
+      1,
+    ]);
+  }
+
+  function dockCamera(cam, aspect, dt) {
+    if (typeof scene === 'undefined' || scene !== '网络房') { dockT = 0; return cam; }
+    const goal = wallDocked ? 1 : 0;
+    if (dockT === goal && goal === 0) return cam;
+    const step = (typeof reducedMotion === 'function' && reducedMotion()) ? 1 : Math.min(1, (dt || 0.016) / 0.22);
+    dockT = goal > dockT ? Math.min(1, dockT + step) : Math.max(0, dockT - step);
+    if (dockT <= 0.001) { dockT = 0; return cam; }
+    const s = dockT * dockT * (3 - 2 * dockT);
+    const dockEye = { x: 0, y: 3.12, z: 1.15 };
+    const dockTarget = { x: 0, y: 3.12, z: -4.94 };
+    const srcEye = cam.eyeLocal || cam.eyeWorld || { x: 0, y: 3.5, z: 8 };
+    const srcTarget = cam.target || { x: 0, y: 1.4, z: 0 };
+    const eye = {
+      x: srcEye.x + (dockEye.x - srcEye.x) * s,
+      y: srcEye.y + (dockEye.y - srcEye.y) * s,
+      z: srcEye.z + (dockEye.z - srcEye.z) * s,
+    };
+    const target = {
+      x: srcTarget.x + (dockTarget.x - srcTarget.x) * s,
+      y: srcTarget.y + (dockTarget.y - srcTarget.y) * s,
+      z: srcTarget.z + (dockTarget.z - srcTarget.z) * s,
+    };
+    const fov = (cam.fov || 0.85) + (0.85 - (cam.fov || 0.85)) * s;
+    if (typeof perspective !== 'function' || typeof mul !== 'function') return cam;
+    const view = lookAtMatrix(eye, target);
+    const proj = perspective(fov, aspect, 0.25, 120);
+    const viewProj = mul(proj, view);
+    const cameraRotation = new Float32Array([
+      view[0], view[4], view[8],
+      view[1], view[5], view[9],
+      view[2], view[6], view[10],
+    ]);
+    return Object.assign({}, cam, {
+      view, proj, viewProj, fov, tanHalfFov: Math.tan(fov / 2), aspect,
+      cameraRotation, eyeLocal: eye, eyeWorld: eye, target,
+    });
+  }
+
+  function projectWallRect(vp, vw, vh) {
+    if (!vp || !(vw > 0 && vh > 0)) return null;
+    const hw = (screen.dims[3] - 0.08) / 2, hh = (screen.dims[4] - 0.08) / 2;
+    const cy = screen.dims[1], z = -4.936;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const sx of [-hw, hw]) for (const sy of [-hh, hh]) {
+      const y = cy + sy;
+      const cx = vp[0] * sx + vp[4] * y + vp[8] * z + vp[12];
+      const cyc = vp[1] * sx + vp[5] * y + vp[9] * z + vp[13];
+      const cw = vp[3] * sx + vp[7] * y + vp[11] * z + vp[15];
+      if (!(cw > 0.01)) return null;
+      const px = (cx / cw * 0.5 + 0.5) * vw;
+      const py = (0.5 - cyc / cw * 0.5) * vh;
+      minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+      minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+    }
+    const width = Math.max(0, maxX - minX), height = Math.max(0, maxY - minY);
+    if (width < 40 || height < 40) return null;
+    return { x: minX, y: minY, width, height, viewportHeight: vh };
+  }
+
+  function syncWallViewport(vp, vw, vh) {
+    if (!wallDocked || !ui?.wallBar) return;
+    const rect = projectWallRect(vp, vw, vh);
+    if (!rect) return;
+    const topBar = Math.max(12, Math.round(rect.y - 58));
+    ui.wallBar.style.top = topBar + 'px';
+    if (dockT < 0.98) return;
+    const changed = !lastWallRect ||
+      Math.abs(rect.x - lastWallRect.x) >= 0.5 ||
+      Math.abs(rect.y - lastWallRect.y) >= 0.5 ||
+      Math.abs(rect.width - lastWallRect.width) >= 0.5 ||
+      Math.abs(rect.height - lastWallRect.height) >= 0.5;
+    if (!wallOpenSent) {
+      wallOpenSent = true;
+      lastWallRect = rect;
+      if (bridge) sendRect('open', rect, current);
+    } else if (changed) {
+      lastWallRect = rect;
+      if (bridge) sendRect('resize', rect, current);
+    }
+  }
+
+  function parkWall() {
+    if (!wallDocked) return;
+    wallDocked = false;
+    wallOpenSent = false;
+    wallParked = true;
+    lastWallRect = null;
+    if (ui?.wallBar) ui.wallBar.hidden = true;
+    if (bridge) bridge.postMessage({ action: 'park', keepAudio });
+    if (typeof clearKeys === 'function') clearKeys();
+  }
+
+  function expandToModal() {
+    if (!wallDocked || !ui) return;
+    wallDocked = false;
+    wallOpenSent = false;
+    lastWallRect = null;
+    dockT = 0;
+    if (ui.wallBar) ui.wallBar.hidden = true;
+    if (ui.dockBtn) ui.dockBtn.hidden = false;
+    ui.card.hidden = !!bridge;
+    ui.dialog.showModal();
+    if (bridge) {
+      const { x, y, width, height } = ui.frame.getBoundingClientRect();
+      sendRect('resize', { x, y, width, height, viewportHeight: window.innerHeight }, current);
+      if (typeof ResizeObserver === 'function') {
+        observer ||= new ResizeObserver(resize);
+        observer.observe(ui.frame);
+      }
+      ui.dialog.addEventListener('scroll', resize);
+      window.addEventListener('resize', resize);
+      window.visualViewport?.addEventListener('resize', resize);
+    }
+  }
+
+  function dockBackToWall() {
+    if (!ui?.dialog.open || !bridge || !canUseWallMode()) return;
+    observer?.disconnect();
+    ui.dialog.removeEventListener('scroll', resize);
+    window.removeEventListener('resize', resize);
+    window.visualViewport?.removeEventListener('resize', resize);
+    ui.dialog.close();
+    wallDocked = true;
+    wallParked = false;
+    wallOpenSent = false;
+    lastWallRect = null;
+    dockT = 1;
+    if (ui.wallBar) ui.wallBar.hidden = false;
+  }
+
+  function handleEscape() {
+    if (wallDocked) { parkWall(); return; }
+    close();
+  }
   function browseInWindow() {
     if(current) window.open(current,'_blank','popup,noopener,noreferrer,width=1060,height=760');
   }
@@ -147,6 +360,7 @@ const houseWebRoom = (() => {
   function setLocation(url) {
     current=url;
     ui.url.value=url;
+    if(ui.wallUrl) ui.wallUrl.value=url;
     ui.popup.disabled=ui.star.disabled=!url;
   }
   function navigate(value,action='navigate') {
@@ -178,13 +392,15 @@ const houseWebRoom = (() => {
     renderFallback();
   }
   function nativeState(state) {
-    if(!isOpen() || !bridge || !state) return;
+    if((!isOpen() && !wallParked) || !bridge || !state) return;
     const url=normalizeURL(state.url);
     if(url && url!==current) {
       setLocation(url);
     }
     ui.back.disabled=!state.canGoBack;
     ui.forward.disabled=!state.canGoForward;
+    if(ui.wallBack) ui.wallBack.disabled=!state.canGoBack;
+    if(ui.wallForward) ui.wallForward.disabled=!state.canGoForward;
     ui.status.textContent=state.error || (state.loading?'加载中…':state.title || '');
   }
   function refreshBookmarks() {
@@ -209,7 +425,15 @@ const houseWebRoom = (() => {
     ui.status.textContent='已添加书签';
   }
   function close() {
-    if(!isOpen()) return;
+    const wasOpen = isOpen() || wallParked;
+    if(!wasOpen) return;
+    wallDocked=false;
+    wallParked=false;
+    wallOpenSent=false;
+    lastWallRect=null;
+    dockT=0;
+    if(ui?.wallBar) ui.wallBar.hidden=true;
+    clearSnapshot();
     send('close');
     bridge=undefined;
     observer?.disconnect();
@@ -218,7 +442,7 @@ const houseWebRoom = (() => {
     window.visualViewport?.removeEventListener('resize',resize);
     ui.iframe.removeAttribute('src');
     ui.iframe.hidden=true;
-    ui.dialog.close();
+    if(ui.dialog.open) ui.dialog.close();
     if(typeof clearKeys==='function') clearKeys();
     if(focusBefore && focusBefore!==document.body) focusBefore.focus();
     else document.getElementById('homeButton')?.focus();
@@ -227,9 +451,12 @@ const houseWebRoom = (() => {
 
   function init() {
     const get=id=>document.getElementById('webRoom'+id);
+    const wget=id=>document.getElementById('webWall'+id);
     ui={dialog:get('Overlay'),frame:get('Frame'),iframe:get('Browser'),card:get('Card'),site:get('Site'),
       message:get('Message'),tryFrame:get('TryFrame'),url:get('URL'),popup:get('Popup'),cardPopup:get('CardPopup'),
-      bookmarks:get('Bookmarks'),back:get('Back'),forward:get('Forward'),star:get('Star'),status:get('Status')};
+      bookmarks:get('Bookmarks'),back:get('Back'),forward:get('Forward'),star:get('Star'),status:get('Status'),
+      dockBtn:get('DockBtn'),wallBar:wget('Bar'),wallUrl:wget('URL'),wallBack:wget('Back'),wallForward:wget('Forward'),
+      wallAudio:wget('Audio')};
     ui.dialog.addEventListener('cancel',e=>{ e.preventDefault(); close(); });
     ui.dialog.addEventListener('keydown',e=>{ if(e.code==='Escape') { e.preventDefault(); close(); } });
     get('Form').addEventListener('submit',e=>{ e.preventDefault(); navigate(ui.url.value); });
@@ -253,6 +480,29 @@ const houseWebRoom = (() => {
     ui.cardPopup.addEventListener('click',browseInWindow);
     ui.tryFrame.addEventListener('click',()=>renderFallback(true));
     get('Close').addEventListener('click',close);
+    if(ui.dockBtn) ui.dockBtn.addEventListener('click',dockBackToWall);
+    if(ui.wallBar) {
+      wget('Sites')?.addEventListener('click',e=>{
+        const id=e.target.closest('button')?.dataset.site;
+        if(Object.hasOwn(sites,id)) navigate(sites[id]);
+      });
+      wget('Form')?.addEventListener('submit',e=>{ e.preventDefault(); navigate(ui.wallUrl.value); });
+      ui.wallBack?.addEventListener('click',()=>move(-1));
+      ui.wallForward?.addEventListener('click',()=>move(1));
+      wget('Reload')?.addEventListener('click',()=>{ if(bridge) send('reload'); });
+      ui.wallAudio?.addEventListener('click',()=>{
+        keepAudio=!keepAudio;
+        ui.wallAudio.setAttribute('aria-pressed',String(keepAudio));
+        ui.wallAudio.textContent=keepAudio?'♪ 留声':'♪ 静音';
+      });
+      wget('Expand')?.addEventListener('click',expandToModal);
+      wget('Park')?.addEventListener('click',parkWall);
+      wget('Close')?.addEventListener('click',close);
+      ui.wallBar.addEventListener('keydown',e=>{ if(e.code==='Escape'){ e.preventDefault(); parkWall(); } });
+    }
+    window.addEventListener('keydown',e=>{
+      if(wallDocked && e.code==='Escape' && !ui.dialog.open) { e.preventDefault(); parkWall(); }
+    });
     window.addEventListener('pagehide',close);
   }
   function open(id='screen') {
@@ -262,14 +512,29 @@ const houseWebRoom = (() => {
     focusBefore=document.activeElement;
     if(typeof clearKeys==='function') clearKeys();
     ui.status.textContent='';
+    bookmarks ||= loadBookmarks();
+    refreshBookmarks();
+    const targetUrl=Object.hasOwn(sites,id) ? sites[id] : (id==='screen' ? (current || sites.youtube) : '');
+
+    // In the native Mac desktop app inside the 3D Network Room, dock directly into the 3D wall screen!
+    if(bridge && canUseWallMode()) {
+      wallDocked=true;
+      wallParked=false;
+      wallOpenSent=false;
+      lastWallRect=null;
+      setLocation(targetUrl || current || sites.youtube);
+      if(ui.wallBar) ui.wallBar.hidden=false;
+      if(id==='custom' && ui.wallUrl) { ui.wallUrl.focus(); ui.wallUrl.select(); }
+      return;
+    }
+
     history=[];
     cursor=-1;
     setLocation('');
     syncHistory();
-    bookmarks ||= loadBookmarks();
-    refreshBookmarks();
     ui.frame.classList.remove('has-embed');
     ui.card.hidden=!!bridge;
+    if(ui.dockBtn) ui.dockBtn.hidden=!(bridge && canUseWallMode());
     ui.dialog.showModal();
     const url=Object.hasOwn(sites,id) ? sites[id] : id==='screen' ? sites.youtube : '';
     if(url) navigate(url,'open');
@@ -288,6 +553,6 @@ const houseWebRoom = (() => {
     else document.getElementById('webRoomClose').focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,prompt,use,open,close,isOpen,normalizeURL,embedURL,nativeState});
+  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,prompt,use,open,close,isOpen,isWallDocked,dockCamera,syncWallViewport,parkWall,handleEscape,applySnapshot,normalizeURL,embedURL,nativeState});
 })();
 if(typeof window!=='undefined') window.houseWebRoom=houseWebRoom;

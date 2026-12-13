@@ -173,6 +173,7 @@
   </div>
   <div class="media-bar cinema-controls">
     <button id="cinemaPick" type="button">选择影片</button>
+    <button id="cinemaWallBtn" type="button" class="cinema-primary" disabled>🎬 投射到 3D 墙幕</button>
     <input id="cinemaFiles" type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple hidden>
     <label>片单 <select id="cinemaPlaylist"></select></label>
     <label class="cinema-subtitles">字幕 <input id="cinemaSubtitles" type="file" accept=".vtt,.srt,text/vtt"></label>
@@ -184,8 +185,19 @@
     <button id="cinemaDim" type="button" aria-pressed="false">调暗灯光</button>
   </div>
   <p id="cinemaStatus" role="status"></p>
-  <p class="cinema-hint">可拖入影片和字幕 · 空格播放 / 暂停 · ← → 快退 / 快进 10 秒 · ↑ ↓ 音量 · M 静音 · Esc 关闭</p>
+  <p class="cinema-hint">可拖入影片和字幕 · 点「投射到 3D 墙幕」即可在 3D 影院里边逛边看 · 空格播放/暂停 · F 全屏 4K 原画 · Esc 关闭</p>
 </dialog>
+<div id="cinemaDock" class="media-dock" hidden role="region" aria-label="3D 影院墙幕放映控制">
+  <span id="cinemaDockTitle" class="dock-title"></span>
+  <span id="cinemaDockHud" class="dock-hud"></span>
+  <button id="cinemaDockPlay" type="button" aria-label="播放或暂停">⏸</button>
+  <button id="cinemaDockBack" type="button" aria-label="快退 10 秒">-10s</button>
+  <button id="cinemaDockFwd" type="button" aria-label="快进 10 秒">+10s</button>
+  <button id="cinemaDockMute" type="button" aria-label="静音">🔊</button>
+  <button id="cinemaDockFull" type="button">⛶ 4K 全屏</button>
+  <button id="cinemaDockConsole" type="button">控台</button>
+  <button id="cinemaDockStop" type="button" aria-label="结束放映">×</button>
+</div>
 <dialog id="webRoomOverlay" class="media-overlay" aria-labelledby="webRoomTitle">
   <header class="media-bar">
     <h2 id="webRoomTitle">网络房</h2>
@@ -196,6 +208,7 @@
       <button type="button" data-site="custom">自定义网址</button>
     </div>
     <select id="webRoomBookmarks" aria-label="书签"></select>
+    <button id="webRoomDockBtn" type="button" hidden>🖼 贴回 3D 墙屏</button>
     <button id="webRoomClose" type="button" aria-label="关闭网络房">关闭 ×</button>
   </header>
   <form id="webRoomForm" class="media-bar">
@@ -225,6 +238,21 @@
   </div>
   <p id="webRoomStatus" role="status"></p>
 </dialog>
+<div id="webWallBar" class="web-wall-bar" hidden role="region" aria-label="3D 墙面大屏浏览器控制条">
+  <div class="wall-sites" id="webWallSites">
+    <button type="button" data-site="youtube">YouTube</button>
+    <button type="button" data-site="github">GitHub</button>
+    <button type="button" data-site="bilibili">Bilibili</button>
+  </div>
+  <button id="webWallBack" type="button" aria-label="后退">←</button>
+  <button id="webWallForward" type="button" aria-label="前进">→</button>
+  <button id="webWallReload" type="button" aria-label="重新加载">↻</button>
+  <form id="webWallForm"><input id="webWallURL" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="输入网址后回车"></form>
+  <button id="webWallAudio" type="button" aria-pressed="true" title="退回房间漫步时保留后台声音">♪ 留声</button>
+  <button id="webWallExpand" type="button" title="切换到全窗大屏模式">⛶ 放大</button>
+  <button id="webWallPark" type="button" class="wall-primary" title="把当前画面留影在墙上并退回 3D 房间漫步">退回漫步 Esc</button>
+  <button id="webWallClose" type="button" aria-label="关闭网页">×</button>
+</div>
 <div id="viewer" hidden><img id="big" alt=""><video id="clip" controls loop playsinline hidden></video><div id="story" hidden></div><div id="words" hidden></div><div id="caption"></div></div>
 <div id="fade"></div>
 <button id="savesButton">☰ Saves (M)</button>

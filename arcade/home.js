@@ -117,6 +117,7 @@ function useScene() {
 async function travel(name, index=-1, photo=-1) {
   if(switching) return;
   desk.close();
+  if(typeof mediaRooms!=='undefined' && scene && scene!==name) mediaRooms.leave(scene);
   switching = true;
   clearKeys();
   try {

@@ -745,7 +745,7 @@ const kidShade = () => rgb(world?.shirt || '#e52521').map((v, i) => mix(v, [1, 0
 function drawCharacters() {
   const tuanzi = !inRoom() && !mediaArea(currentArea().name) && typeof companion !== 'undefined';
   // With the camera pulled in to the kid's head, the kid is left out.
-  const showKid = !firstPerson && !cutawayState?.nearHidden;
+  const showKid = !firstPerson && !cutawayState?.nearHidden && !(typeof houseWebRoom !== 'undefined' && houseWebRoom.isWallDocked?.());
   if (showKid && cutawayState?.furnitureOccluded) {
     drawSilhouette(kidShade(), drawKid);
     if (tuanzi) drawSilhouette(TUANZI_SHADE, () => companion.draw());
@@ -783,6 +783,9 @@ function loop(now) {
       area: inRoom() ? null : currentArea(), aspect: w / h, dt });
     // Cut-away and spring arm (house.js): may pull the eye in and hide walls.
     if (typeof houseCutaway !== 'undefined') cam = houseCutaway.apply(cam, dt);
+    if (typeof houseWebRoom !== 'undefined' && houseWebRoom.dockCamera) {
+      cam = houseWebRoom.dockCamera(cam, w / h, dt) || cam;
+    }
     projection = cam.viewProj;
     perfPhase('scene', () => drawSky(cam));
     gl.enable(gl.DEPTH_TEST);
@@ -793,6 +796,9 @@ function loop(now) {
     perfPhase(inRoom() ? 'scene' : 'house', drawScenery);
     perfPhase('kid', drawCharacters);
     perfPhase(inRoom() ? 'scene' : 'house', drawLight);
+    if (typeof houseWebRoom !== 'undefined' && houseWebRoom.syncWallViewport) {
+      houseWebRoom.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight);
+    }
   }
   perfEnd(performance.now() - frameStart);
   requestAnimationFrame(loop);

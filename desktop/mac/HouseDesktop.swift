@@ -217,7 +217,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.keyCode == 53, event.window === self.window, self.screen != nil else { return event }
             // Esc from the child content cannot bubble into the house DOM.
-            self.house?.evaluateJavaScript("window.houseWebRoom?.close()")
+            self.house?.evaluateJavaScript("window.houseWebRoom?.handleEscape ? window.houseWebRoom.handleEscape() : window.houseWebRoom?.close()")
             return nil
         }
         base.load(URLRequest(url: url))
@@ -288,11 +288,39 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         return url
     }
 
+    private func parkScreen(keepAudio: Bool) {
+        guard let screen else { return }
+        let snapConfig = WKSnapshotConfiguration()
+        snapConfig.snapshotWidth = NSNumber(value: 1024)
+        let targetScreen = screen
+        targetScreen.takeSnapshot(with: snapConfig) { [weak self] image, _ in
+            guard let self, let image, let tiff = image.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return }
+            let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+            DispatchQueue.main.async {
+                self.house?.callAsyncJavaScript("window.houseWebRoom?.applySnapshot?.(url)",
+                                                arguments: ["url": dataURL], in: nil, in: .page, completionHandler: nil)
+            }
+        }
+        if !keepAudio {
+            if #available(macOS 12.0, *) { screen.pauseAllMediaPlayback(completionHandler: nil) }
+        }
+        screen.isHidden = true
+        window?.makeFirstResponder(house)
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "houseBrowser", message.webView === house, message.frameInfo.isMainFrame,
               let frameURL = message.frameInfo.request.url, isHouseURL(frameURL),
               let data = message.body as? [String: Any], let action = data["action"] as? String else { return }
         if action == "close" { closeScreen(); return }
+        if action == "park" {
+            let keepAudio = (data["keepAudio"] as? Bool) ?? false
+            parkScreen(keepAudio: keepAudio)
+            return
+        }
+        let existed = screen != nil
         guard let web = action == "open" ? (screen ?? makeScreen()) : screen else { return }
         if let rect = data["rect"] as? [String: Double] { placeScreen(web, rect: rect) }
         switch action {
@@ -304,7 +332,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
                     sendState(web)
                     return
                 }
-                load(url, in: web)
+                if action == "open", existed, web.url?.absoluteString == url.absoluteString || commandURL?.absoluteString == url.absoluteString {
+                    sendState(web)
+                } else {
+                    load(url, in: web)
+                }
             } else if action == "open" { sendState(web) }
         case "back": browserError = nil; commandURL = nil; web.goBack()
         case "forward": browserError = nil; commandURL = nil; web.goForward()
