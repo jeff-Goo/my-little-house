@@ -1,0 +1,84 @@
+/* 团子接星星（starcatch.js）：所有规则只作用于 #desk 里的 .sc-* 与装着 .sc-root 的 #desk。 */
+
+#desk:has(> .sc-root) { width: min(560px, 94vw); max-height: calc(100dvh - 48px); padding: 14px; box-sizing: border-box; overflow-x: hidden; overflow-y: auto; background: #1e1a46; color: #fff3d6 }
+#desk:has(> .sc-root) > h2 { margin: 0 0 10px; font-size: 20px; line-height: 1.3; color: #ffe9a8 }
+#desk:has(> .sc-root) > button:first-child { margin: 0; padding: 6px 12px; border-radius: 10px; font-size: 14px; background: #3b336f; color: #fff3d6 }
+
+#desk .sc-root { position: relative; clear: both; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; outline: none }
+#desk .sc-panel { display: contents }
+
+#desk .sc-hud { order: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px }
+#desk .sc-chip { min-width: 0; padding: 5px 6px; border-radius: 10px; background: #2c2660; text-align: center; font-size: 12px; line-height: 1.25; overflow-wrap: anywhere }
+#desk .sc-label { display: block; opacity: .8 }
+#desk .sc-value { display: block; font-size: 18px; color: #ffe066; font-variant-numeric: tabular-nums }
+#desk .sc-session { display: block; font-size: 10px; opacity: .7 }
+
+#desk .sc-stage { order: 1; min-width: 0 }
+#desk .sc-canvas { display: block; width: 100%; height: clamp(190px, 44dvh, 380px); border-radius: 14px; background: #0b0a2a; touch-action: none; cursor: pointer }
+
+#desk .sc-pad { order: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+#desk .sc-btn { margin: 0; min-width: 0; border: 0; border-radius: 12px; padding: 8px 10px; font: inherit; font-weight: bold; color: #2b1f3a; background: #ffd98a; cursor: pointer; overflow-wrap: anywhere; touch-action: manipulation; -webkit-user-select: none; user-select: none; transition: background .15s, transform .1s }
+#desk .sc-btn:hover, #desk .sc-btn:focus-visible { background: #ffe9b0 }
+#desk .sc-btn:disabled { opacity: .5; cursor: default }
+#desk .sc-move { min-height: 52px; font-size: 18px; background: #ffb347; touch-action: none }
+#desk .sc-move.sc-down { background: #ffe066; transform: translateY(2px) }
+#desk .sc-bar { order: 3; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px }
+#desk .sc-act { min-height: 44px; font-size: 14px; background: #d9cff7 }
+#desk .sc-back { background: #a8e6cf }
+#desk .sc-tip { order: 4; margin: 0; font-size: 12px; opacity: .75; overflow-wrap: anywhere }
+
+#desk .sc-over { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 14px; box-sizing: border-box; overflow: auto; border-radius: 14px; background: rgba(14, 11, 40, .93); text-align: center }
+#desk .sc-over[hidden] { display: none }
+#desk .sc-over-title { margin: 0; font-size: 24px; color: #ffe066 }
+#desk .sc-over-stats p { margin: 2px 0; overflow-wrap: anywhere }
+#desk .sc-over-score { font-size: 18px; font-weight: bold }
+#desk .sc-over-note { color: #ffd0e6 }
+#desk .sc-over-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: min(100%, 420px) }
+#desk .sc-over .sc-btn { min-height: 44px }
+#desk .sc-again { background: #ffd98a }
+#desk .sc-home { background: #a8e6cf }
+
+/* 窄竖屏（低至 320px）：HUD 两两一排，紧凑排布确保按钮整屏可见不滚动，结算按钮上下排。 */
+@media (max-width: 400px) {
+  #desk:has(> .sc-root) { padding: 10px }
+  #desk:has(> .sc-root) > h2 { margin: 0 0 6px; font-size: 18px }
+  #desk .sc-root { gap: 7px }
+  #desk .sc-hud { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px }
+  #desk .sc-chip { padding: 3px 5px }
+  #desk .sc-value { font-size: 16px }
+  #desk .sc-session { display: none }
+  #desk .sc-canvas { height: clamp(190px, 34dvh, 220px) }
+  #desk .sc-move { min-height: 46px; font-size: 16px }
+  #desk .sc-act { font-size: 13px; padding: 6px 4px }
+  #desk .sc-tip { display: none }
+  #desk .sc-over-actions { grid-template-columns: minmax(0, 1fr) }
+}
+
+/* 横屏手机：左列画布（明确宽度轨道），右列 HUD 与按钮。 */
+@media (max-height: 520px) and (min-width: 560px) {
+  #desk:has(> .sc-root) { width: min(760px, 94vw); padding: 14px }
+  #desk:has(> .sc-root) > h2 { margin: 0 0 6px; font-size: 15px; line-height: 1.3 }
+  #desk:has(> .sc-root) > button:first-child { padding: 3px 10px; font-size: 13px }
+  #desk .sc-root { --sc-cw: min(62vh, 320px, 54%); grid-template-columns: var(--sc-cw) minmax(0, 1fr); gap: 10px; align-items: start }
+  #desk .sc-stage { grid-column: 1; grid-row: 1 }
+  #desk .sc-canvas { height: min(calc(100dvh - 118px), 300px) }
+  #desk .sc-panel { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere }
+  #desk .sc-hud { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px }
+  #desk .sc-chip { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; padding: 2px 6px; font-size: 11px }
+  #desk .sc-label, #desk .sc-value { display: inline }
+  #desk .sc-value { font-size: 15px }
+  #desk .sc-session { display: none }
+  #desk .sc-move { min-height: 44px; font-size: 16px }
+  #desk .sc-act { min-height: 38px; font-size: 13px; padding: 4px 6px }
+  #desk .sc-tip { display: none }
+  #desk .sc-over { gap: 6px; padding: 8px }
+  #desk .sc-over-title { font-size: 17px }
+  #desk .sc-over-score { font-size: 15px }
+  #desk .sc-over-stats p { font-size: 12px }
+  #desk .sc-over .sc-btn { min-height: 38px; font-size: 13px }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #desk .sc-btn { transition: none }
+  #desk .sc-move.sc-down { transform: none }
+}

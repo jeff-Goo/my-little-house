@@ -23,4 +23,6 @@ const GAMES = [
     color: '#c8341f', icon: '🤖' },
   { title: 'Guess It', subtitle: '1 to 100', url: '../guess/index.html',
     color: '#d58a12', icon: '🔢' },
+  { title: '团子接星星', subtitle: '接星星和鱼干', url: '#starcatch',
+    color: '#8a4be0', icon: '🐱', builtin: 'starcatch' },
 ];

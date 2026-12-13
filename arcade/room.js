@@ -226,6 +226,11 @@ function drawKid() {
 // ---------------------------------------------------------------- playing
 
 function open(machine) {
+  if (machine.game.builtin === 'starcatch' && typeof starCatch !== 'undefined') {
+    clearKeys();
+    starCatch.open();
+    return;
+  }
   playing = true;
   clearKeys();
   document.getElementById('name').textContent = machine.game.title;
