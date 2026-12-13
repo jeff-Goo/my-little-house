@@ -112,11 +112,12 @@ private final class ArcadeServer {
             "Connection: close\r\nX-Content-Type-Options: nosniff\r\n" +
             "Cross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: frame-ancestors 'self'\r\n" +
             fields + "\r\n"
-        connection.send(content: Data(header.utf8), contentContext: .defaultMessage,
-                        isComplete: body.isEmpty, completion: .contentProcessed { error in
-            if error != nil || body.isEmpty { connection.cancel(); return }
-            connection.send(content: body, contentContext: .finalMessage, isComplete: true,
-                            completion: .contentProcessed { _ in connection.cancel() })
+        var payload = Data(header.utf8)
+        if !body.isEmpty { payload.append(body) }
+        connection.send(content: payload, contentContext: .finalMessage, isComplete: true,
+                        completion: .contentProcessed { [weak self, connection] error in
+            if error != nil { connection.cancel(); return }
+            self?.queue.asyncAfter(deadline: .now() + 1.0) { connection.cancel() }
         })
     }
 }
@@ -399,7 +400,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         }
     }
     private func showError(_ error: Error, in webView: WKWebView) {
-        guard webView === screen, (error as NSError).code != NSURLErrorCancelled else { return }
+        let ns = error as NSError
+        guard ns.code != NSURLErrorCancelled else { return }
+        if webView === house {
+            FileHandle.standardError.write(Data("HouseDesktop navigation error: \(error.localizedDescription)\n".utf8))
+            return
+        }
+        guard webView === screen else { return }
         browserError = error.localizedDescription
         sendState(webView)
     }
