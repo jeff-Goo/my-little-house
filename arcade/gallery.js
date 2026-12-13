@@ -208,6 +208,7 @@ async function go(newPlace, newPage) {
     // Seen from behind the kid faces us; through their eyes they look along the wall.
     const along = from === newPlace && newPage < fromPage ? -2 : 2;
     Object.assign(kid, { x: at.x, z: GZ + 2.2, face: firstPerson ? along : 0, moving: false });
+    cameraRig.resetHistory();                            // album rooms are not walked into
   } catch (err) {
     console.error(err);
     say('Those pictures could not be opened. Choose the folder again.', 6000);

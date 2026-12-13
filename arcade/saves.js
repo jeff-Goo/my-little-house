@@ -124,6 +124,7 @@ async function enterWorld(chosen, startInLobby = false) {
       const fits = restorePosition(spot);
       if (fits) Object.assign(kid, { x: spot.x, z: spot.z, face: spot.face });
     }
+    cameraRig.resetHistory();                          // a loaded world starts a fresh camera
     world = chosen;
     world.room = spot;
     world.games ||= {};

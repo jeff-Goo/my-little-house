@@ -422,10 +422,13 @@ await test('__perf: groups is prototype-free (__proto__ safe) and everything pub
   assert.equal(JSON.parse(JSON.stringify(perf)).frame, 2, 'JSON view (used by b0-baseline on old/new) works');
 });
 
-await test('__renderConfig.maxDpr: null by default (DPR untouched), cap only when set', () => {
+// B0b (landed with B1a): the default cap is 2. null / junk still means "no cap".
+await test('__renderConfig.maxDpr: 2 by default (B0b), null or junk removes the cap', () => {
   const a = loadRoom({ dpr: 3 });
-  assert.deepEqual({ ...a.env.__renderConfig }, { maxDpr: null });
-  assert.equal(a.R.renderDpr(), 3);
+  assert.deepEqual({ ...a.env.__renderConfig }, { maxDpr: 2 });
+  assert.equal(a.R.renderDpr(), 2);
+  assert.equal(loadRoom({ dpr: 1 }).R.renderDpr(), 1, 'DPR 1 (b0-baseline) is untouched');
+  assert.equal(loadRoom({ dpr: 2, preset: {} }).env.__renderConfig.maxDpr, 2, 'preset without maxDpr gets the default');
   a.env.__renderConfig.maxDpr = 1.5;
   assert.equal(a.R.renderDpr(), 1.5);
   a.env.__renderConfig.maxDpr = 4;
@@ -510,8 +513,9 @@ await test('windows.js: drawWindow(x) without an hour reads houseCore; explicit 
 });
 
 await test('house.js / home.js read the shared clock; companion-test regex shapes intact', () => {
-  assert.match(HOUSE, /houseMagic\.hall\(houseCore\.clock\.hours\(\)\);/);
-  assert.match(HOME, /const hour=houseCore\.clock\.hours\(\);/);
+  // B1a: the draw entries take the sky's fractional hour (houseSky.hourNow reads houseCore.clock).
+  assert.match(HOUSE, /houseMagic\.hall\(houseSky\.hourNow\(\)\);/);
+  assert.match(HOME, /const hour=houseSky\.hourNow\(\);/);
   assert.doesNotMatch(HOUSE + HOME.slice(0, HOME.indexOf('function readingCorner')), /new Date\(\)\.getHours/);
   assert.ok(HOUSE.match(/function interior\(area,x,z\) \{[\s\S]*?\n\}\n/));
   assert.ok(HOUSE.match(/const hall = [\s\S]*?\n\}\);\n/));

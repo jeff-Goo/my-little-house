@@ -9,8 +9,8 @@ try { firstPerson = localStorage.getItem('gameroom-view') === 'first'; } catch {
 const viewHint = document.getElementById('viewHint');
 function describeView() {
   viewHint.textContent = firstPerson
-    ? 'V: third person  ·  ↑↓ walk  ·  ←→ turn  ·  A D side-step'
-    : 'V: first person';
+    ? 'V: third person  ·  ↑↓ walk  ·  ←→ turn  ·  A D side-step\nQ Z look up / down  ·  X level'
+    : 'V: first person\nQ Z tilt  ·  wheel zoom  ·  X reset';
 }
 describeView();
 
@@ -24,14 +24,18 @@ function toggleView() {
 // Where the keys send the kid, as a direction on the floor.
 function walkDirection(held, dt) {
   const up = held('ArrowUp', 'KeyW'), down = held('ArrowDown', 'KeyS');
+  // Round tiny leftovers to zero, so "no movement" really is none.
+  const tidy = v => Math.abs(v) < 1e-9 ? 0 : v;
   if (!firstPerson) {
-    return [held('ArrowRight', 'KeyD') - held('ArrowLeft', 'KeyA'), down - up];
+    // Screen-relative: "up" walks away from the camera. Yaw 0 gives the old
+    // [right - left, down - up] exactly; B2 turns the yaw.
+    const b = cameraRig.moveBasis(cameraRig.yaw);
+    const side = held('ArrowRight', 'KeyD') - held('ArrowLeft', 'KeyA'), ahead = up - down;
+    return [tidy(side * b.right.x + ahead * b.forward.x), tidy(side * b.right.z + ahead * b.forward.z)];
   }
   kid.face += (held('ArrowLeft') - held('ArrowRight')) * TURN_SPEED * dt;
   const ahead = up - down, side = held('KeyD') - held('KeyA');
   const sin = Math.sin(kid.face), cos = Math.cos(kid.face);
-  // Round tiny leftovers to zero, so "no movement" really is none.
-  const tidy = v => Math.abs(v) < 1e-9 ? 0 : v;
   return [tidy(ahead * sin - side * cos), tidy(ahead * cos + side * sin)];
 }
 
@@ -39,9 +43,10 @@ function walkDirection(held, dt) {
 const inSight = (x, z) => !firstPerson ||
   (x - kid.x) * Math.sin(kid.face) + (z - kid.z) * Math.cos(kid.face) > 0;
 
+// Through the kid's eyes, with the rig's current pitch (+ = looking up).
+// The render loop uses cameraRig.frame(); this stays for tools and old callers.
 function eyeCamera(aspect) {
-  return mul(perspective(aspect < 1 ? 1.3 : 1.1, aspect, 0.1, 100),
-    chain(rotX(-0.07), rotY(Math.PI - kid.face), translate(-kid.x, -EYE, -kid.z)));
+  return cameraRig.firstPersonViewProj(kid.x, kid.z, kid.face, aspect, cameraRig.pitch);
 }
 
 // A flat ceiling with rows of lamps.

@@ -59,9 +59,14 @@ const windowView=(()=>{
       c.fillStyle=trees;c.fillRect(0,360,512,24);
     });
   }
+  // Time of day comes from houseSky (sky.js), the same table magic.js uses, so the
+  // window and the garden agree at 16:00-17:00. The fallback is that same table.
+  const phaseOf=h=>typeof houseSky!=='undefined'&&houseSky.phase ? houseSky.phase(h)
+    : h<6||h>=19?'night':h<8||h>=16.5?'dusk':'day';
   return function drawWindow(x,hour) {
-    if(typeof hour!=='number') hour=houseCore.clock.hours();
-    const mode=hour<6||hour>=19?2:hour<8||hour>=16?1:0;
+    if(typeof hour!=='number') hour=typeof houseSky!=='undefined'&&houseSky.hourNow ? houseSky.hourNow()
+      : houseCore.clock.hours();
+    const mode={day:0,dusk:1,night:2}[phaseOf(hour)];
     if(mode!==palette) {
       pictures.forEach(t=>gl.deleteTexture(t));
       pictures=[landscape(mode,false),landscape(mode,true)];

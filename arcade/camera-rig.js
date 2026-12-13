@@ -1,0 +1,286 @@
+'use strict';
+// B1a camera rig: the one place that turns "where is the kid, which view" into
+// matrices. Classic script, pure logic: no DOM, no GL, no storage, no timers.
+// Safe to run inside a bare Node vm (tools/b1a-test.mjs does exactly that).
+//
+// Names and signs are frozen (joint plan, contract 1):
+//   first person   pitch      + = look UP        range [-55deg, +45deg], default +0.07
+//   third person   elevation  + = camera HIGHER  range [ 15deg,  70deg], default 0.55
+//                  yaw (psi)  0 = camera south of the kid, looking north
+//                  arm        zoom setting, desktop default = the old camera's real arm
+//
+// Third-person pose, in WORLD floor coordinates (contract 3):
+//   C = T + L * (sin(psi) cos(theta), sin(theta), cos(psi) cos(theta))
+//   view = rotX(theta) * rotY(-psi) * translate(-Cl)      Cl = C - areaOffset
+// First-person view:
+//   view = rotX(-pitch) * rotY(PI - face) * translate(-x, -EYE, -z)   (area-local)
+// Every matrix handed out is area-LOCAL, so `projection` keeps its old meaning
+// for hitPlane / clickDoor / round3-check. Smoothing runs in world space, so a
+// normal walk through a door never jumps; travel / load / album switch call
+// resetHistory(), and any teleport-sized jump snaps by itself.
+const cameraRig = (() => {
+  const deg = d => d * Math.PI / 180;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const finite = v => typeof v === 'number' && isFinite(v);
+
+  // ------------------------------------------------------------ constants
+  const EYE = 1.7;
+  const DEFAULT_PITCH = 0.07, PITCH_MIN = -deg(55), PITCH_MAX = deg(45);
+  const DEFAULT_ELEVATION = 0.55, ELEVATION_MIN = deg(15), ELEVATION_MAX = deg(70);
+  // The pre-B1a camera stood 9 * max(1, 1.6 / aspect) m behind the kid,
+  // horizontally, tilted 0.55 rad. On the 1280x850 baseline (aspect 1.506)
+  // that is 9.5625 m flat = 11.2167 m along the real arm.
+  const LEGACY_FLAT = 9, LEGACY_ASPECT = 1.6;
+  const DEFAULT_ARM = 9.5625 / Math.cos(DEFAULT_ELEVATION);       // 11.21667...
+  const ARM_MIN = 5, ARM_MAX = 13;
+  // Old camera: y = 1 + 0.62 * flat. With the pivot T.y = 1 + PIVOT_K * L the
+  // pose at the default elevation equals the old camera exactly.
+  const PIVOT_K = 0.62 * Math.cos(DEFAULT_ELEVATION) - Math.sin(DEFAULT_ELEVATION);
+  const FOV_3P = 0.94, MAX_FOV_3P = 1.25, NEAR = 0.1, FAR_3P = 150, FAR_1P = 100;
+  const LOOK_SPEED = 1.4;           // rad/s for held Q / Z
+  const DRAG_LOOK = 0.005;          // rad per pixel of vertical drag
+  const LEVEL_DELAY = 1.2;          // s without pitch input before first person levels
+  const LEVEL_TAU = 0.8, LEVEL_MAX_RATE = 0.6;   // gentle: <= 0.6 rad/s
+  const EASE_TAU = 0.12;            // recenter easing
+  const FOLLOW_TAU = 0.08;          // third-person follow lag (world space)
+  const SNAP_DIST = 1.5;            // m; a bigger jump in one frame is a teleport
+
+  // ------------------------------------------------------------ matrices (same as room.js)
+  const mul = (a, b) => {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++)
+      for (let r = 0; r < 4; r++)
+        for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+    return o;
+  };
+  const translate = (x, y, z) => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]);
+  const rotX = a => new Float32Array([1,0,0,0, 0,Math.cos(a),Math.sin(a),0, 0,-Math.sin(a),Math.cos(a),0, 0,0,0,1]);
+  const rotY = a => new Float32Array([Math.cos(a),0,-Math.sin(a),0, 0,1,0,0, Math.sin(a),0,Math.cos(a),0, 0,0,0,1]);
+  const chain = (...m) => m.reduce(mul);
+  function perspective(fov, aspect, near, far) {
+    const f = 1 / Math.tan(fov / 2), d = near - far;
+    return new Float32Array([f / aspect,0,0,0, 0,f,0,0, 0,0,(far + near) / d,-1, 0,0,2 * far * near / d,0]);
+  }
+  // View-to-world rotation (3x3, column-major, columns = camera right / up / back
+  // in world space). It is the transpose of the view rotation, built straight
+  // from the angles (no inverse of viewProj). The sky shader needs nothing else.
+  function rotationOf(viewRot) {
+    const m = new Float32Array(9);
+    for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) m[c * 3 + r] = viewRot[r * 4 + c];
+    return m;
+  }
+  const tidy = v => Math.abs(v) < 1e-12 ? 0 : v;
+  const firstPersonRotation = (face, pitch) => mul(rotX(-pitch), rotY(Math.PI - face));
+  const thirdPersonRotation = (yaw, elevation) => mul(rotX(elevation), rotY(-yaw));
+
+  // ------------------------------------------------------------ composition (B0b)
+  // Landscape keeps the old framing exactly. Narrower screens used to pull the
+  // camera back (31 m on a phone in portrait); now the arm stops at the desktop
+  // arm and the rest of the needed width comes from a wider vertical FOV, capped
+  // at 1.25 rad. Continuous in aspect; effective arm <= ARM_MAX at any zoom.
+  function composition(aspect, arm = DEFAULT_ARM) {
+    if (!finite(aspect) || aspect <= 0) aspect = 1;
+    arm = clamp(finite(arm) ? arm : DEFAULT_ARM, ARM_MIN, ARM_MAX);
+    const fit = Math.max(1, LEGACY_ASPECT / aspect);
+    const want = LEGACY_FLAT * fit / Math.cos(DEFAULT_ELEVATION);   // the old arm
+    const base = Math.min(want, DEFAULT_ARM);
+    const excess = want / base;
+    let fov = FOV_3P, tanHalfFov = Math.tan(FOV_3P / 2);
+    if (excess > 1 + 1e-9) {
+      tanHalfFov = Math.min(tanHalfFov * excess, Math.tan(MAX_FOV_3P / 2));
+      fov = 2 * Math.atan(tanHalfFov);
+    }
+    const L = arm === DEFAULT_ARM ? base : base * (arm / DEFAULT_ARM);
+    return Object.freeze({ aspect, fov, tanHalfFov, arm: L, legacyArm: want });
+  }
+  const firstPersonFov = aspect => aspect < 1 ? 1.3 : 1.1;      // unchanged from view.js
+
+  // Floor directions for "up" and "right" on the keys / stick, for a camera yaw.
+  // yaw 0: forward = north (-z), right = east (+x).
+  function moveBasis(yaw) {
+    const s = Math.sin(yaw), c = Math.cos(yaw);
+    return Object.freeze({
+      forward: Object.freeze({ x: tidy(-s), z: tidy(-c) }),
+      right: Object.freeze({ x: tidy(c), z: tidy(-s) }),
+    });
+  }
+
+  // Pure poses (world space), used by frame() and by the tests.
+  function thirdPersonPose(target, yaw, elevation, L) {
+    const ty = 1 + PIVOT_K * L;
+    const flat = L * Math.cos(elevation);
+    return Object.freeze({
+      target: Object.freeze({ x: target.x, y: ty, z: target.z }),
+      eye: Object.freeze({
+        x: target.x + flat * Math.sin(yaw),
+        y: ty + L * Math.sin(elevation),
+        z: target.z + flat * Math.cos(yaw),
+      }),
+    });
+  }
+  function firstPersonViewProj(x, z, face, aspect, pitch = DEFAULT_PITCH) {
+    return mul(perspective(firstPersonFov(aspect), aspect, NEAR, FAR_1P),
+      chain(rotX(-pitch), rotY(Math.PI - face), translate(-x, -EYE, -z)));
+  }
+
+  // ------------------------------------------------------------ state
+  const st = {
+    pitch: DEFAULT_PITCH, elevation: DEFAULT_ELEVATION, yaw: 0, arm: DEFAULT_ARM,
+    goal: null,          // {pitch?, elevation?, arm?} while easing back to center
+    idle: Infinity,      // s since the last pitch input
+    reduced: false,
+    follow: null,        // smoothed third-person target, world space {x, z}
+    last: null,          // last frame's raw target, world space
+  };
+
+  function setReduced(on) { st.reduced = !!on; if (st.reduced && st.goal) finishEase(); }
+  function finishEase() {
+    if (!st.goal) return;
+    for (const k of Object.keys(st.goal)) st[k] = st.goal[k];
+    st.goal = null;
+  }
+  const setPitch = v => { if (finite(v)) st.pitch = clamp(v, PITCH_MIN, PITCH_MAX); };
+  const setElevation = v => { if (finite(v)) st.elevation = clamp(v, ELEVATION_MIN, ELEVATION_MAX); };
+  // A direct arm (pinch) is user input: it cancels the arm part of a recenter ease.
+  function setArm(v) {
+    if (!finite(v)) return;
+    if (st.goal) { delete st.goal.arm; if (!Object.keys(st.goal).length) st.goal = null; }
+    st.arm = clamp(v, ARM_MIN, ARM_MAX);
+  }
+  // B1a keeps the UI at yaw 0; the math supports any yaw (B2 opens it).
+  const setYaw = v => { if (finite(v)) st.yaw = Math.atan2(Math.sin(v), Math.cos(v)); };
+
+  // One meaning for every input: "look up by delta radians".
+  // First person raises the pitch; third person lowers the camera (less top-down).
+  function lookUp(delta, firstPerson) {
+    if (!finite(delta) || delta === 0) return;
+    if (firstPerson) {
+      if (st.goal) delete st.goal.pitch;
+      setPitch(st.pitch + delta);
+      st.idle = 0;
+    } else {
+      if (st.goal) delete st.goal.elevation;
+      setElevation(st.elevation - delta);
+    }
+    if (st.goal && !Object.keys(st.goal).length) st.goal = null;
+  }
+  // factor < 1 moves closer. Third person only; first person has no zoom.
+  function zoomBy(factor) {
+    if (!finite(factor) || factor <= 0) return;
+    setArm(st.arm * factor);
+  }
+  // X / Home / the touch button: back to the default look of the current view.
+  function recenter(firstPerson) {
+    st.goal = firstPerson ? { pitch: DEFAULT_PITCH } : { elevation: DEFAULT_ELEVATION, arm: DEFAULT_ARM };
+    if (firstPerson) st.idle = 0;
+    if (st.reduced) finishEase();
+  }
+  function reset() {
+    st.pitch = DEFAULT_PITCH; st.elevation = DEFAULT_ELEVATION; st.yaw = 0; st.arm = DEFAULT_ARM;
+    st.goal = null; st.idle = Infinity;
+    resetHistory();
+  }
+  function resetHistory() { st.follow = null; st.last = null; }
+
+  // Per-frame time step: recenter easing and first-person auto-level.
+  // Third person never re-centres by itself: the chosen elevation stays.
+  function update(dt, { firstPerson = false, moving = false } = {}) {
+    if (!finite(dt) || dt <= 0) return;
+    st.idle += dt;
+    if (st.goal) {
+      if (st.reduced) finishEase();
+      else {
+        const k = 1 - Math.exp(-dt / EASE_TAU);
+        let done = true;
+        for (const key of Object.keys(st.goal)) {
+          const to = st.goal[key], next = st[key] + (to - st[key]) * k;
+          st[key] = Math.abs(to - next) < 1e-4 ? to : next;
+          if (st[key] !== to) done = false;
+        }
+        if (done) st.goal = null;
+      }
+      return;
+    }
+    if (firstPerson && moving && !st.reduced && st.idle > LEVEL_DELAY && st.pitch !== DEFAULT_PITCH) {
+      const gap = DEFAULT_PITCH - st.pitch;
+      const step = clamp(gap * (1 - Math.exp(-dt / LEVEL_TAU)), -LEVEL_MAX_RATE * dt, LEVEL_MAX_RATE * dt);
+      st.pitch = Math.abs(gap - step) < 1e-4 ? DEFAULT_PITCH : st.pitch + step;
+    }
+  }
+
+  // The frame's camera. x / z / face are the kid in area-local coordinates,
+  // area is the current area (anything with x / z, or null for the origin).
+  function frame({ firstPerson = false, x = 0, z = 0, face = Math.PI, area = null, aspect = 1, dt = 1 / 60 } = {}) {
+    if (!finite(aspect) || aspect <= 0) aspect = 1;
+    const ax = area && finite(area.x) ? area.x : 0, az = area && finite(area.z) ? area.z : 0;
+    const world = { x: x + ax, z: z + az };
+    const jumped = !st.last || Math.hypot(world.x - st.last.x, world.z - st.last.z) > SNAP_DIST;
+    st.last = world;
+
+    if (firstPerson) {
+      st.follow = null;                               // no lag through the eyes
+      const fov = firstPersonFov(aspect);
+      const rot = firstPersonRotation(face, st.pitch);
+      const view = mul(rot, translate(-x, -EYE, -z));
+      const proj = perspective(fov, aspect, NEAR, FAR_1P);
+      return Object.freeze({
+        mode: 'first', view, proj, viewProj: mul(proj, view),
+        fov, tanHalfFov: Math.tan(fov / 2), aspect, near: NEAR, far: FAR_1P,
+        cameraRotation: rotationOf(rot),
+        eyeWorld: Object.freeze({ x: world.x, y: EYE, z: world.z }),
+        eyeLocal: Object.freeze({ x, y: EYE, z }),
+        pitch: st.pitch, elevation: st.elevation, yaw: st.yaw, arm: st.arm, reduced: st.reduced,
+      });
+    }
+
+    // Follow in world space. Converged or snapped -> use the exact local target.
+    let exact = true;
+    if (jumped || st.reduced || !st.follow || !finite(dt) || dt <= 0) st.follow = { x: world.x, z: world.z };
+    else {
+      const k = 1 - Math.exp(-dt / FOLLOW_TAU);
+      st.follow.x += (world.x - st.follow.x) * k;
+      st.follow.z += (world.z - st.follow.z) * k;
+      if (Math.hypot(world.x - st.follow.x, world.z - st.follow.z) < 1e-4) st.follow = { x: world.x, z: world.z };
+      else exact = false;
+    }
+    const c = composition(aspect, st.arm);
+    const poseWorld = thirdPersonPose(st.follow, st.yaw, st.elevation, c.arm);
+    // Local eye: exact arithmetic when following exactly (bit-stable with the old camera).
+    const local = exact ? thirdPersonPose({ x, z }, st.yaw, st.elevation, c.arm).eye
+      : { x: poseWorld.eye.x - ax, y: poseWorld.eye.y, z: poseWorld.eye.z - az };
+    const rot = thirdPersonRotation(st.yaw, st.elevation);
+    const view = mul(rot, translate(-local.x, -local.y, -local.z));
+    const proj = perspective(c.fov, aspect, NEAR, FAR_3P);
+    return Object.freeze({
+      mode: 'third', view, proj, viewProj: mul(proj, view),
+      fov: c.fov, tanHalfFov: c.tanHalfFov, aspect, near: NEAR, far: FAR_3P,
+      cameraRotation: rotationOf(rot),
+      eyeWorld: poseWorld.eye, eyeLocal: Object.freeze({ x: local.x, y: local.y, z: local.z }),
+      target: poseWorld.target, armLength: c.arm,
+      pitch: st.pitch, elevation: st.elevation, yaw: st.yaw, arm: st.arm, reduced: st.reduced,
+    });
+  }
+
+  return Object.freeze({
+    // constants
+    EYE, DEFAULT_PITCH, PITCH_MIN, PITCH_MAX, DEFAULT_ELEVATION, ELEVATION_MIN, ELEVATION_MAX,
+    DEFAULT_ARM, ARM_MIN, ARM_MAX, PIVOT_K, FOV_3P, MAX_FOV_3P, LOOK_SPEED, DRAG_LOOK, LEVEL_DELAY,
+    // live state (read-only views)
+    get pitch() { return st.pitch; },
+    get elevation() { return st.elevation; },
+    get yaw() { return st.yaw; },
+    get arm() { return st.arm; },
+    get reducedMotion() { return st.reduced; },
+    get easing() { return !!st.goal; },
+    get hasHistory() { return !!st.follow || !!st.last; },
+    // input
+    lookUp, zoomBy, recenter, reset, resetHistory, setReducedMotion: setReduced,
+    setPitch, setElevation, setArm, setYaw,
+    // per frame
+    update, frame,
+    // pure helpers
+    composition, moveBasis, thirdPersonPose, firstPersonViewProj, firstPersonFov,
+    firstPersonRotation: (face, pitch) => rotationOf(firstPersonRotation(face, pitch)),
+    thirdPersonRotation: (yaw, elevation) => rotationOf(thirdPersonRotation(yaw, elevation)),
+  });
+})();

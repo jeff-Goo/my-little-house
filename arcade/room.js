@@ -28,7 +28,8 @@ function perspective(fov, aspect, near, far) {
   return new Float32Array([f / aspect,0,0,0, 0,f,0,0, 0,0,(far + near) / d,-1, 0,0,2 * far * near / d,0]);
 }
 
-// Camera that only tilts downward; it never turns, so the controls stay simple.
+// The pre-B1a third-person camera, kept as the reference the camera rig is
+// tested against (camera-rig.js now builds every frame's view).
 function camera(x, y, z, tilt) {
   return mul(rotX(tilt), translate(-x, -y, -z));
 }
@@ -141,10 +142,22 @@ function perfEnd(frameMs) {
     phases: frozenPhases(), groups: Object.freeze(groups) };
 }
 
-// DPR cap for B0b experiments. null keeps the browser's devicePixelRatio as is.
+// Extra work drawn outside draw() (the sky pass) is counted here, in the current phase.
+function perfCount(tris, group) {
+  const ph = perfNow.phases[perfNow.phase];
+  perfNow.draws++; perfNow.tris += tris;
+  if (ph) { ph.draws++; ph.tris += tris; }
+  if (group) {
+    const g = perfNow.groups[group] ||= { draws: 0, tris: 0 };
+    g.draws++; g.tris += tris;
+  }
+}
+
+// DPR cap (B0b): 2 by default, so 3x phones render 2.25x fewer pixels. A preset
+// window.__renderConfig is kept; setting maxDpr to null (or junk) removes the cap.
 const renderConfig = window.__renderConfig && typeof window.__renderConfig === 'object'
-  ? window.__renderConfig : (window.__renderConfig = { maxDpr: null });
-if (!('maxDpr' in renderConfig)) renderConfig.maxDpr = null;
+  ? window.__renderConfig : (window.__renderConfig = { maxDpr: 2 });
+if (!('maxDpr' in renderConfig)) renderConfig.maxDpr = 2;
 function renderDpr() {
   const cap = renderConfig.maxDpr;
   return typeof cap === 'number' && cap > 0 && isFinite(cap) ? Math.min(devicePixelRatio, cap) : devicePixelRatio;
@@ -369,6 +382,15 @@ addEventListener('keydown', e => {
   if (menuOpen) { if (e.code === 'Escape') closeMenu(); return; }
   if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && shown < 0) { showMenu(); return; }
   if (shown >= 0) { viewerKey(e); return; }
+  // Camera keys (B1a). Never with a modifier, so browser and editor shortcuts
+  // (Ctrl+Z, Cmd+Q ...) are left alone. They do not cancel a click-to-walk.
+  if (['KeyQ', 'KeyZ', 'KeyX', 'Home'].includes(e.code)) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.code === 'Home') e.preventDefault();
+    if (e.code === 'KeyQ' || e.code === 'KeyZ') keys.add(e.code);
+    else if (!e.repeat) cameraRig.recenter(firstPerson);
+    return;
+  }
   destination = null;
   if (e.code === 'KeyH' && !e.metaKey && !e.ctrlKey) return houseMap();
   if (scene && e.code === 'Escape') return travel('大厅');
@@ -393,6 +415,8 @@ const machineBlocks = (x,z) => machines.some(m => Math.abs(x - m.x) < 1.35 && z 
 function update(dt) {
   if (switching || menuOpen || desk.open || shown >= 0) return;     // between two rooms, or in the menu
   const held = (...c) => c.some(k => keys.has(k) || touchPad.held(k)) ? 1 : 0;
+  // Q looks up, Z looks down (first person: pitch, third person: elevation).
+  cameraRig.lookUp((held('KeyQ') - held('KeyZ')) * cameraRig.LOOK_SPEED * dt, firstPerson);
   let [dx, dz] = walkDirection(held, dt);
   if (destination) {
     dx = destination.x - kid.x;
@@ -432,6 +456,25 @@ function update(dt) {
   if (prompt_.textContent !== msg) prompt_.textContent = msg;
 }
 
+let motionQuery;
+function reducedMotion() {
+  if (motionQuery === undefined) motionQuery = typeof matchMedia === 'function'
+    ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  return !!(motionQuery && motionQuery.matches);
+}
+
+// The sky goes first, behind everything: own program, no depth test or writes.
+// resetGlCache() puts the main program and its attribute arrays back.
+function drawSky(cam) {
+  if (typeof houseSky === 'undefined') return;
+  try {
+    if (houseSky.draw(gl, cam, { time: clock, reduced: cam.reduced })) perfCount(1, 'sky');
+  } finally {
+    gl.depthMask(true);
+    resetGlCache();
+  }
+}
+
 let last = performance.now();
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -449,6 +492,8 @@ function loop(now) {
       if (typeof companion !== 'undefined') companion.tick(dt);
       if (!switching && !menuOpen && !inRoom()) updateDoors(dt);
       lobbyButton.hidden = menuOpen || scene === '大厅' || shown >= 0;
+      cameraRig.setReducedMotion(reducedMotion());
+      cameraRig.update(dt, { firstPerson, moving: kid.moving });
     });
     const dpr = renderDpr();
     const w = Math.round(canvas.clientWidth * dpr);
@@ -457,12 +502,13 @@ function loop(now) {
     gl.viewport(0, 0, w, h);
     gl.clearColor(0.09, 0.08, 0.18, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    // One camera rig for both views (camera-rig.js). It works in world space and
+    // hands back area-local matrices, so projection keeps its old meaning.
+    const cam = cameraRig.frame({ firstPerson, x: kid.x, z: kid.z, face: kid.face,
+      area: inRoom() ? null : currentArea(), aspect: w / h, dt });
+    projection = cam.viewProj;
+    perfPhase('scene', () => drawSky(cam));
     gl.enable(gl.DEPTH_TEST);
-    const aspect = w / h;
-    // Pull the camera back on narrow windows so the machines stay in view.
-    const dist = 9 * Math.max(1, 1.6 / aspect);
-    projection = firstPerson ? eyeCamera(aspect) : mul(
-      perspective(.94,aspect,.1,150), camera(kid.x,1+dist*.62,kid.z+dist,.55));
     gl.uniformMatrix4fv(U.viewProj,false,projection);
     if(inRoom()) perfPhase('scene', () => {
       drawGallery();

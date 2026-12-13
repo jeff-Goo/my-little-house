@@ -7,7 +7,8 @@ const colors = ['#a44b32','#327275','#91633f','#704e71','#3a587c','#b36a31','#56
 const panels = rooms.map((name,i) => paint(384,128,(c,w,h) =>
   label(c,w,h,[[name,65,68]],colors[i])));
 function drawScene(scene) {
-  const hour=houseCore.clock.hours();
+  // Fractional hour (sky.js): 16:30-16:59 is dusk for the sky, windows and garden alike.
+  const hour=houseSky.hourNow();
   if(scene==='花园') return houseMagic.garden(hour);
   for(let i=-6;i<6;i++) box(i*2+1,-.1,0,2,.2,12,i%2 ? '#ba8557':'#ca9766');
   box(0,2.7,-5.3,24,5.4,.4,'#f1dab0');
@@ -100,6 +101,7 @@ async function travel(name, index=-1, photo=-1) {
     await arrange(index,photo<0 ? 0 : Math.floor(photo/PER_PAGE));
     scene = scenes.includes(name) ? name : '';
     Object.assign(kid,{x:name==='照片厅'?WALL+5:0,z:name==='大厅'?15:2,face:Math.PI,moving:false});
+    cameraRig.resetHistory();
     if(photo>=0) show(photo);
   } catch { alert('无法打开房间'); }
   finally { switching=false; }
@@ -130,7 +132,7 @@ function houseMap() {
   action('切换视角 V',()=>{ toggleView(); desk.close(); });
   action('互动 Enter',()=>{ desk.close(); if(scene) setTimeout(useScene,0); else if(near?.game) open(near); else galleryEnter(); });
   action('换装与地毯',decorate);
-  element('p','点击地面走动 · 第一人称拖动转向 · M 存档和备份',desk);
+  element('p','点击地面走动 · 拖动画面转向与抬头低头 · Q / Z 俯仰 · X 回中 · 滚轮或双指缩放 · M 存档和备份',desk);
 }
 document.getElementById('homeButton').onclick=houseMap;
 const lobbyButton = document.getElementById('lobbyButton');
@@ -365,21 +367,85 @@ function hitPlane(e,axis,value) {
   if(!(t>0 && t<1)) return null;
   return {x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),z:mix(a.z,b.z,t)};
 }
-let drag=null;
+// Canvas gestures, tracked per pointerId (B1a).
+//   one pointer: a tap walks / clicks; a drag looks around. First person: dx turns,
+//     dy pitches. Third person: dy changes the elevation (yaw opens in B2).
+//   two canvas fingers: pinch zoom (third person). The joystick finger never
+//     reaches the canvas, so stick + one canvas finger is still a drag.
+// A tap is only a tap if the pointer never went further than its slop during the
+// whole gesture (6 px mouse / pen, 12 px touch) and was never part of a pinch.
+// Touch drags have a 12 px dead band per axis: small wobble on the other axis
+// is ignored (main-axis lock), and both axes run freely once past it.
+const pointers=new Map();
+let drag=null, pinch=null;
+const TAP_SLOP={mouse:6,pen:6,touch:12}, TOUCH_BAND=12, TURN_PER_PX=.006;
+const cameraInput=()=>!menuOpen && !switching && shown<0 && !playing && !desk.open;
+const band=v=>Math.sign(v)*Math.max(0,Math.abs(v)-TOUCH_BAND);
+const fingerSpan=()=>{
+  const [a,b]=[...pointers.values()];
+  return Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));
+};
+function anchor(p) {
+  Object.assign(p,{sx:p.x,sy:p.y,face:kid.face,looked:0});
+}
 canvas.onpointerdown=e=>{
-  if(menuOpen || switching || shown>=0 || e.button!==0) return;
+  if(!cameraInput() || e.button!==0) return;
   canvas.setPointerCapture(e.pointerId);
-  drag={x:e.clientX,y:e.clientY,face:kid.face};
+  const p={x:e.clientX,y:e.clientY,max:0,tap:true,touch:e.pointerType==='touch',
+    slop:TAP_SLOP[e.pointerType]||6};
+  anchor(p);
+  pointers.set(e.pointerId,p);
+  if(pointers.size===1) { drag=p; return; }
+  // A second (or third) finger: no taps from anyone in this gesture.
+  for(const q of pointers.values()) q.tap=false;
+  drag=null;
+  if(pointers.size===2) pinch={span:fingerSpan(),arm:cameraRig.arm};
 };
 canvas.onpointermove=e=>{
-  if(drag && firstPerson) kid.face=drag.face-(e.clientX-drag.x)*.006;
+  const p=pointers.get(e.pointerId);
+  if(!p) return;
+  p.x=e.clientX; p.y=e.clientY;
+  p.max=Math.max(p.max,Math.hypot(p.x-p.sx,p.y-p.sy));
+  if(!cameraInput()) return;
+  if(pinch && pointers.size===2) {
+    if(!firstPerson) cameraRig.setArm(pinch.arm*pinch.span/fingerSpan());
+    return;
+  }
+  if(drag!==p) return;
+  let dx=p.x-p.sx, dy=p.y-p.sy;
+  if(p.touch) { dx=band(dx); dy=band(dy); }
+  if(firstPerson) kid.face=p.face-dx*TURN_PER_PX;
+  // Drag up = look up, the same way the mouse already turned left / right.
+  const look=-dy*cameraRig.DRAG_LOOK;
+  cameraRig.lookUp(look-p.looked,firstPerson);
+  p.looked=look;
 };
-canvas.onpointercancel=()=>{drag=null;};
+function liftPointer(e) {
+  const p=pointers.get(e.pointerId);
+  pointers.delete(e.pointerId);
+  if(drag===p) drag=null;
+  if(pinch && pointers.size<2) {
+    pinch=null;
+    // The finger left behind keeps looking from where it is now, without a jump.
+    const rest=[...pointers.values()][0];
+    if(rest) { anchor(rest); drag=rest; }
+  }
+  return p;
+}
+canvas.onpointercancel=e=>{liftPointer(e);};
+// Capture lost without a pointerup (element hidden, system gesture): forget that pointer.
+canvas.addEventListener('lostpointercapture',e=>{liftPointer(e);});
+canvas.addEventListener('wheel',e=>{
+  if(e.ctrlKey || e.metaKey || !cameraInput()) return;     // Ctrl+wheel stays the browser's zoom
+  e.preventDefault();
+  if(firstPerson) return;
+  const dy=e.deltaMode===1?e.deltaY*16:e.deltaMode===2?e.deltaY*400:e.deltaY;
+  cameraRig.zoomBy(Math.exp(clamp(dy,-240,240)*.0015));
+},{passive:false});
 canvas.onpointerup=e=>{
-  const start=drag;
-  drag=null;
-  if(!start || Math.hypot(start.x-e.clientX,start.y-e.clientY)>6 ||
-    menuOpen || switching || shown>=0 || !projection) return;
+  const start=liftPointer(e);
+  if(start) start.max=Math.max(start.max,Math.hypot(e.clientX-start.sx,e.clientY-start.sy));
+  if(!start || !start.tap || start.max>start.slop || !cameraInput() || !projection) return;
   if(!inRoom() && clickDoor(e)) return;
   if(scene==='编程室') {
     const screen=hitPlane(e,'z',-3.198);

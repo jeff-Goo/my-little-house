@@ -6,7 +6,7 @@ const touchPad=(()=>{
   const KEYS={KeyW:false,KeyA:false,KeyS:false,KeyD:false};
   const DEAD=0.28;   // 死区：摇杆偏移小于半径的 28% 时不移动
   const AXIS=0.383;  // sin(22.5°)：把方向划为八个扇区，支持斜向
-  let root=null,stick=null,knob=null,actBtn=null,viewBtn=null;
+  let root=null,stick=null,knob=null,actBtn=null,viewBtn=null,centerBtn=null;
   let pid=null,cx=0,cy=0,rad=1,visible=false,label='';
 
   // 任一界面占用时隐藏；若某全局尚未就绪，宁可隐藏也不让渲染循环抛错
@@ -93,12 +93,19 @@ const touchPad=(()=>{
     viewBtn=element('button','V',root,()=>{if(visible&&!blocked())toggleView();viewBtn.blur();});
     viewBtn.id='touchView';viewBtn.type='button';
     viewBtn.setAttribute('aria-label','切换视角');
+    // ◎ 视角回中：第一人称回到平视，第三人称回到默认仰角与距离
+    centerBtn=element('button','◎',root,()=>{
+      if(visible&&!blocked()&&typeof cameraRig!=='undefined')cameraRig.recenter(firstPerson);
+      centerBtn.blur();
+    });
+    centerBtn.id='touchRecenter';centerBtn.type='button';
+    centerBtn.setAttribute('aria-label','视角回中');
     stick.addEventListener('pointerdown',down);
     stick.addEventListener('pointermove',move);
     stick.addEventListener('pointerup',end);
     stick.addEventListener('pointercancel',end);
     stick.addEventListener('lostpointercapture',end);
-    for(const b of [actBtn,viewBtn])b.addEventListener('pointerdown',e=>e.stopPropagation());
+    for(const b of [actBtn,viewBtn,centerBtn])b.addEventListener('pointerdown',e=>e.stopPropagation());
     root.addEventListener('contextmenu',e=>e.preventDefault());
     document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();});
     window.addEventListener('blur',reset);

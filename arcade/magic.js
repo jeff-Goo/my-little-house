@@ -79,10 +79,14 @@ const houseMagic = (() => {
   const now = () => (typeof clock === 'number' && isFinite(clock)) ? clock : 0;
   const inScene = name => typeof scene !== 'undefined' && scene === name;
   const fp = () => typeof firstPerson !== 'undefined' && !!firstPerson;
-  const period = h => (h < 6 || h >= 19) ? 'night' : (h < 8 || h >= 17) ? 'dusk' : 'day';
-  // Wall-clock hour: the shared houseCore clock when loaded, else the real Date.
-  const hourNow = () => typeof houseCore !== 'undefined' && houseCore.clock
-    ? houseCore.clock.hours() : new Date().getHours();
+  // One time-of-day table for the house (sky.js). Without it (standalone VM tests)
+  // the same thresholds apply; integer hours give exactly the old periods.
+  const period = h => typeof houseSky !== 'undefined' && houseSky && houseSky.phase ? houseSky.phase(h)
+    : (h < 6 || h >= 19) ? 'night' : (h < 8 || h >= 16.5) ? 'dusk' : 'day';
+  // Wall-clock hour: the sky's fractional hour when sky.js is loaded (the same hour
+  // the sky and the windows use), else the shared houseCore clock, else the real Date.
+  const hourNow = () => typeof houseSky !== 'undefined' && houseSky && houseSky.hourNow ? houseSky.hourNow()
+    : typeof houseCore !== 'undefined' && houseCore.clock ? houseCore.clock.hours() : new Date().getHours();
   const hourOf = hour => hour === undefined ? hourNow() : (Number(hour) || 0);
   const flowerCount = () => {
     const w = typeof world !== 'undefined' ? world : null;
