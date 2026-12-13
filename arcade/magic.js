@@ -79,6 +79,9 @@ const houseMagic = (() => {
   const now = () => (typeof clock === 'number' && isFinite(clock)) ? clock : 0;
   const inScene = name => typeof scene !== 'undefined' && scene === name;
   const fp = () => typeof firstPerson !== 'undefined' && !!firstPerson;
+  // Wall groups of the cut-away (room.js). Standalone VM tests have neither.
+  const inGroup = (group, fn) => typeof cutGroup === 'function' ? cutGroup(group, fn) : fn();
+  const cutting = () => typeof getCutawayState === 'function' && !!getCutawayState();
   // One time-of-day table for the house (sky.js). Without it (standalone VM tests)
   // the same thresholds apply; integer hours give exactly the old periods.
   const period = h => typeof houseSky !== 'undefined' && houseSky && houseSky.phase ? houseSky.phase(h)
@@ -296,29 +299,33 @@ const houseMagic = (() => {
   }
   function garden(hour) {
     const p = period(hourOf(hour)), P = PAL[p], t = now(), live = inScene('花园'), night = p === 'night';
-    // 地面：三色草地格 + 踏石小径 + 花台下的石板
-    for (let i = -6; i < 6; i++) for (let j = 0; j < 3; j++) box(i * 2 + 1, -.1, -4 + j * 4, 2, .2, 4, P.grass[(i + j + 9) % 3]);
+    inGroup('garden-floor', () => {
+      // 地面：三色草地格 + 踏石小径 + 花台下的石板
+      for (let i = -6; i < 6; i++) for (let j = 0; j < 3; j++) box(i * 2 + 1, -.1, -4 + j * 4, 2, .2, 4, P.grass[(i + j + 9) % 3]);
+    });
     for (let k = 0; k < 6; k++) box(.28 * Math.sin(k * 1.7), .02, 5.2 - k * 1.2, .95 - .1 * (k % 2), .05, .72, k % 2 ? P.stone : P.path);
     box(0, .015, -2.75, 4.6, .03, 2.3, P.stone);
     box(0, .03, -2.75, 4.2, .03, 1.9, P.path);
 
     // 北墙 + 手绘远景（天空、彩虹/月亮、三层山、城堡、远树、花野）
-    box(0, 2.7, -5.3, 24, 5.4, .4, P.sky);
-    const m = mural(p);
-    if (m && typeof sign === 'function') sign(m, 0, 2.7, -5.07, 24, 5.4);
+    inGroup('garden-north', () => {
+      box(0, 2.7, -5.3, 24, 5.4, .4, P.sky);
+      const m = mural(p);
+      if (m && typeof sign === 'function') sign(m, 0, 2.7, -5.07, 24, 5.4);
 
-    // 飘过的云（在远景前，营造景深）
-    if (live && !night) {
-      for (let k = 0; k < 3; k++) {
-        const x = (((t * .18 + k * 8.7) % 26) + 26) % 26 - 13;
-        const fade = Math.max(0, Math.min(1, (10.8 - Math.abs(x)) / 1.5));
-        if (fade <= 0) continue;
-        const y = 4.7 + .12 * k, cw = (1.6 + .4 * k) * fade, cc = p === 'dusk' ? '#ffdcd2' : '#ffffff';
-        box(x, y, -4.92, cw, .3 * fade + .02, .1, cc);
-        box(x - .3 * fade, y + .18, -4.92, cw * .55, .28 * fade + .02, .1, cc);
-        box(x + .35 * fade, y + .1, -4.94, cw * .45, .24 * fade + .02, .1, cc);
+      // 飘过的云（在远景前，营造景深）
+      if (live && !night) {
+        for (let k = 0; k < 3; k++) {
+          const x = (((t * .18 + k * 8.7) % 26) + 26) % 26 - 13;
+          const fade = Math.max(0, Math.min(1, (10.8 - Math.abs(x)) / 1.5));
+          if (fade <= 0) continue;
+          const y = 4.7 + .12 * k, cw = (1.6 + .4 * k) * fade, cc = p === 'dusk' ? '#ffdcd2' : '#ffffff';
+          box(x, y, -4.92, cw, .3 * fade + .02, .1, cc);
+          box(x - .3 * fade, y + .18, -4.92, cw * .55, .28 * fade + .02, .1, cc);
+          box(x + .35 * fade, y + .1, -4.94, cw * .45, .24 * fade + .02, .1, cc);
+        }
       }
-    }
+    });
 
     // 后排绿篱，夹着小花
     for (let k = 0; k < 10; k++) {
@@ -343,33 +350,35 @@ const houseMagic = (() => {
     }
 
     // 白色花拱门 + 挂牌
-    const W = '#f6f1e7';
-    for (const s of [-1, 1]) {
-      box(s * 2.35, 2.25, -4.4, .18, 4.5, .18, W);
-      for (let k = 0; k < 5; k++) {
-        box(s * 2.35 + s * .06 * (k % 2 ? 1 : -1), .7 + k * .8, -4.3, .32, .26, .12, P.leaf);
-        if (k % 2 === 0) box(s * 2.45, 1 + k * .8, -4.22, .16, .16, .06, PETALS[(k + (s > 0 ? 2 : 0)) % 7]);
+    inGroup('garden-arch', () => {
+      const W = '#f6f1e7';
+      for (const s of [-1, 1]) {
+        box(s * 2.35, 2.25, -4.4, .18, 4.5, .18, W);
+        for (let k = 0; k < 5; k++) {
+          box(s * 2.35 + s * .06 * (k % 2 ? 1 : -1), .7 + k * .8, -4.3, .32, .26, .12, P.leaf);
+          if (k % 2 === 0) box(s * 2.45, 1 + k * .8, -4.22, .16, .16, .06, PETALS[(k + (s > 0 ? 2 : 0)) % 7]);
+        }
       }
-    }
-    box(0, 4.55, -4.4, 4.9, .18, .22, W);
-    box(0, 4.78, -4.4, 3.4, .16, .2, W);
-    box(0, 4.98, -4.4, 1.8, .14, .18, W);
-    for (let k = 0; k < 7; k++) {
-      const x = -1.8 + k * .6;
-      box(x, 4.62, -4.25, .34, .22, .1, P.leaf);
-      box(x + .1, 4.68, -4.2, .15, .15, .06, PETALS[(k * 2) % 7]);
-    }
-    const li = typeof rooms !== 'undefined' && rooms && rooms.indexOf ? rooms.indexOf('花园') : -1;
-    if (li >= 0 && typeof panels !== 'undefined' && panels && panels[li] && typeof sign === 'function') {
-      for (const x of [-1.1, 1.1]) box(x, 4.27, -4.4, .03, .4, .03, '#8a6a4a');
-      sign(panels[li], 0, 3.6, -4.38, 2.8, .93);
-    }
-    // 每赢一局，拱门下多挂一颗露珠灯（只在本次打开页面期间）
-    const orbs = Math.min(wins, 7);
-    for (let k = 0; k < orbs; k++) {
-      box((k - (orbs - 1) / 2) * .5, 4.25 + .04 * Math.sin(t * 1.5 + k), -4.3, .13, .13, .13,
-        ['#bfe9ff', '#ffd6f0', '#fff3a8'][k % 3], 1);
-    }
+      box(0, 4.55, -4.4, 4.9, .18, .22, W);
+      box(0, 4.78, -4.4, 3.4, .16, .2, W);
+      box(0, 4.98, -4.4, 1.8, .14, .18, W);
+      for (let k = 0; k < 7; k++) {
+        const x = -1.8 + k * .6;
+        box(x, 4.62, -4.25, .34, .22, .1, P.leaf);
+        box(x + .1, 4.68, -4.2, .15, .15, .06, PETALS[(k * 2) % 7]);
+      }
+      const li = typeof rooms !== 'undefined' && rooms && rooms.indexOf ? rooms.indexOf('花园') : -1;
+      if (li >= 0 && typeof panels !== 'undefined' && panels && panels[li] && typeof sign === 'function') {
+        for (const x of [-1.1, 1.1]) box(x, 4.27, -4.4, .03, .4, .03, '#8a6a4a');
+        sign(panels[li], 0, 3.6, -4.38, 2.8, .93);
+      }
+      // 每赢一局，拱门下多挂一颗露珠灯（只在本次打开页面期间）
+      const orbs = Math.min(wins, 7);
+      for (let k = 0; k < orbs; k++) {
+        box((k - (orbs - 1) / 2) * .5, 4.25 + .04 * Math.sin(t * 1.5 + k), -4.3, .13, .13, .13,
+          ['#bfe9ff', '#ffd6f0', '#fff3a8'][k % 3], 1);
+      }
+    });
 
     // 花台（保留原桌子位置）与原有花朵
     for (const x of [-1.45, 1.45]) for (const z of [-3.35, -2.25]) box(x, .5, z, .16, 1, .16, '#774636');
@@ -522,17 +531,20 @@ const houseMagic = (() => {
       box(x, .042, z, .12, .012, .34, c);
       box(x, .05, z, .1, .012, .1, '#ffe9a8');
     }
-    // 3) 侧墙顶部的花环（避开侧门洞；第三人称贴墙时那侧不画，免得挡视线）
+    // 3) 侧墙顶部的花环（避开侧门洞）。花环跟着所在的墙一起剖开；
+    //    没有剖墙时（独立运行），第三人称贴墙那侧仍然不画，免得挡视线。
     if (typeof wings !== 'undefined' && Array.isArray(wings)) {
-      const eye = fp() ? null : hallEye();
+      const eye = fp() || cutting() ? null : hallEye();
       for (const s of [-1, 1]) {
         if (eye && Math.abs(eye.x - s * 7) < 1.3) continue;
         const gaps = wings.filter(r => r && r.side === s).map(r => r.row);
-        for (let z = -21.5; z <= 20; z += 3) {
-          if (gaps.some(g => Math.abs(z - g) < 2.3)) continue;
-          box(s * 6.74, 4.5, z, .06, .3, .5, '#5f9a4c');
-          box(s * 6.7, 4.47 + .03 * Math.sin(t + z), z, .06, .17, .17, PETALS[((z + 30) | 0) % 7]);
-        }
+        inGroup(s < 0 ? 'hall-west' : 'hall-east', () => {
+          for (let z = -21.5; z <= 20; z += 3) {
+            if (gaps.some(g => Math.abs(z - g) < 2.3)) continue;
+            box(s * 6.74, 4.5, z, .06, .3, .5, '#5f9a4c');
+            box(s * 6.7, 4.47 + .03 * Math.sin(t + z), z, .06, .17, .17, PETALS[((z + 30) | 0) % 7]);
+          }
+        });
       }
     }
     // 4) 花园门口附近飞出的蝴蝶 / 萤火（只在人在大厅时）

@@ -61,6 +61,7 @@ function ceiling(x0, x1, z0, z1, color) {
 function drawIndoors() {
   const end = galleryEnd(), mid = FRONT_Z + 0.2;
   const warm = inRoom() ? COLORS[place % COLORS.length][1] : '#f3e6cc';
-  box((WALL + end) / 2, 2.5, mid, end - WALL, 5, 0.4, warm);
-  ceiling(WALL, end, GZ, FRONT_Z, '#e9dcc0');
+  const tagged = typeof cutGroup === 'function' ? cutGroup : (group, fn) => fn();
+  tagged('gallery-south', () => box((WALL + end) / 2, 2.5, mid, end - WALL, 5, 0.4, warm));
+  tagged('gallery-ceil', () => ceiling(WALL, end, GZ, FRONT_Z, '#e9dcc0'));
 }

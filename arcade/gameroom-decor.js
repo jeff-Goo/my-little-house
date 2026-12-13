@@ -311,6 +311,8 @@ const gameRoomDecor = (() => {
 
   // ---------------------------------------------------------------- 计数的绘制
   let count = 0, lastRoom = 0, lastCeiling = 0;
+  // 剖墙分组（room.js）：单独加载本文件时直接画。
+  const inGroup = (group, fn) => typeof cutGroup === 'function' ? cutGroup(group, fn) : fn();
   const B_ = (...a) => { count++; box(...a); };
   const D_ = (...a) => { count++; draw(...a); };
 
@@ -338,28 +340,35 @@ const gameRoomDecor = (() => {
     count = 0;
     const L = lights(), { W, B, C } = G;
     // 地板：深色底座 + 星光棋盘木纹纹理（含暖橙圆地毯）
-    B_(0, -0.1, MID, 2 * W, 0.2, DEPTH, '#1d1838');
-    D_(QUAD, chain(translate(0, 0.003, MID), rotX(-Math.PI / 2), scale(2 * W, DEPTH, 1)), null, T('floor'), 0.12);
-    // 北墙与西墙：深靛蓝 + 手绘星云壁画
-    B_(-0.1, C / 2, B - 0.2, 2 * W + 0.2, C, 0.4, '#2a2160');
-    B_(-W, C / 2, MID, 0.4, C, DEPTH, '#241c56');
-    D_(QUAD, chain(translate(0.1, C / 2, B + 0.01), scale(2 * W - 0.2, C, 1)), null, T('north'), 0.8);
-    D_(QUAD, chain(translate(-W + 0.21, C / 2, MID), rotY(Math.PI / 2), scale(DEPTH, C, 1)), null, T('west'), 0.8);
-    // 呼吸霓虹灯带：踢脚（粉紫在下、青蓝在上）+ 墙顶
-    B_(0.1, 0.12, B + 0.04, 2 * W - 0.2, 0.07, 0.05, L.pink.c, L.pink.g);
-    B_(0.1, 0.27, B + 0.04, 2 * W - 0.2, 0.04, 0.05, L.cyan.c, L.cyan.g);
-    B_(-W + 0.23, 0.12, MID, 0.05, 0.07, DEPTH, L.pink.c, L.pink.g);
-    B_(-W + 0.23, 0.27, MID, 0.05, 0.04, DEPTH, L.cyan.c, L.cyan.g);
-    B_(0.1, C - 0.15, B + 0.04, 2 * W - 0.2, 0.06, 0.05, L.cyan.c, L.cyan.g);
-    B_(-W + 0.23, C - 0.15, MID, 0.05, 0.06, DEPTH, L.pink.c, L.pink.g);
+    inGroup('game-floor', () => {
+      B_(0, -0.1, MID, 2 * W, 0.2, DEPTH, '#1d1838');
+      D_(QUAD, chain(translate(0, 0.003, MID), rotX(-Math.PI / 2), scale(2 * W, DEPTH, 1)), null, T('floor'), 0.12);
+    });
+    // 北墙：深靛蓝 + 手绘星云壁画，霓虹灯带、星星、招牌、挂画都跟着这面墙
+    inGroup('game-north', () => {
+      B_(-0.1, C / 2, B - 0.2, 2 * W + 0.2, C, 0.4, '#2a2160');
+      D_(QUAD, chain(translate(0.1, C / 2, B + 0.01), scale(2 * W - 0.2, C, 1)), null, T('north'), 0.8);
+      // 呼吸霓虹灯带：踢脚（粉紫在下、青蓝在上）+ 墙顶
+      B_(0.1, 0.12, B + 0.04, 2 * W - 0.2, 0.07, 0.05, L.pink.c, L.pink.g);
+      B_(0.1, 0.27, B + 0.04, 2 * W - 0.2, 0.04, 0.05, L.cyan.c, L.cyan.g);
+      B_(0.1, C - 0.15, B + 0.04, 2 * W - 0.2, 0.06, 0.05, L.cyan.c, L.cyan.g);
+      drawSign(L);
+    });
+    // 西墙
+    inGroup('game-west', () => {
+      B_(-W, C / 2, MID, 0.4, C, DEPTH, '#241c56');
+      D_(QUAD, chain(translate(-W + 0.21, C / 2, MID), rotY(Math.PI / 2), scale(DEPTH, C, 1)), null, T('west'), 0.8);
+      B_(-W + 0.23, 0.12, MID, 0.05, 0.07, DEPTH, L.pink.c, L.pink.g);
+      B_(-W + 0.23, 0.27, MID, 0.05, 0.04, DEPTH, L.cyan.c, L.cyan.g);
+      B_(-W + 0.23, C - 0.15, MID, 0.05, 0.06, DEPTH, L.pink.c, L.pink.g);
+    });
     // 墙上会眨眼的星星
     for (const s of WALL_STARS) {
       const k = L.twinkle(s);
-      if (s.side === 'north') B_(s.x, s.y, s.z, 0.11, 0.11, 0.03, k.c, k.g);
-      else B_(s.x, s.y, s.z, 0.03, 0.11, 0.11, k.c, k.g);
+      if (s.side === 'north') inGroup('game-north', () => B_(s.x, s.y, s.z, 0.11, 0.11, 0.03, k.c, k.g));
+      else inGroup('game-west', () => B_(s.x, s.y, s.z, 0.03, 0.11, 0.11, k.c, k.g));
     }
-    drawSign(L);
-    for (const p of PAINTINGS) drawPainting(p);
+    for (const p of PAINTINGS) inGroup('game-' + p.side, () => drawPainting(p));
     drawBeanbag();
     drawCactus(L);
     lastRoom = count;

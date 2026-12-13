@@ -272,20 +272,27 @@ function drawStand(it) {
 
 function drawGallery() {
   const end = galleryEnd();
+  const tagged = typeof cutGroup === 'function' ? cutGroup : (group, fn) => fn();
   const wallColor = inRoom() ? COLORS[place % COLORS.length][1] : '#f3e6cc';
-  for (let z = GZ, i = 0; z < FRONT_Z; z += 1, i++) {
-    floorStrip(WALL, end, z, Math.min(z + 0.96, FRONT_Z), ['#a9713f', '#b57c47', '#9f6838'][i % 3]);
-  }
-  floorStrip(WALL, end, GZ, FRONT_Z, '#6e4525', -0.14);
-  box((WALL + end) / 2, 2.5, GZ - 0.2, end - WALL, 5, 0.4, wallColor);
-  box((WALL + end) / 2, 0.45, GZ + 0.03, end - WALL, 0.9, 0.06, '#8a5a34');
-  box(end + 0.2, 2.5, (GZ + FRONT_Z) / 2, 0.4, 5, FRONT_Z - GZ, '#e4d2b0');
-  if (inRoom()) box(WALL - 0.2, 2.5, (GZ + FRONT_Z) / 2, 0.4, 5, FRONT_Z - GZ, '#e4d2b0');
-  if (roomSign) sign(roomSign, WALL + 8, 4.75, GZ + 0.25, 5.6, 0.7);
+  tagged('gallery-floor', () => {
+    for (let z = GZ, i = 0; z < FRONT_Z; z += 1, i++) {
+      floorStrip(WALL, end, z, Math.min(z + 0.96, FRONT_Z), ['#a9713f', '#b57c47', '#9f6838'][i % 3]);
+    }
+    floorStrip(WALL, end, GZ, FRONT_Z, '#6e4525', -0.14);
+  });
+  tagged('gallery-north', () => {
+    box((WALL + end) / 2, 2.5, GZ - 0.2, end - WALL, 5, 0.4, wallColor);
+    box((WALL + end) / 2, 0.45, GZ + 0.03, end - WALL, 0.9, 0.06, '#8a5a34');
+    if (roomSign) sign(roomSign, WALL + 8, 4.75, GZ + 0.25, 5.6, 0.7);
+  });
+  tagged('gallery-east', () => box(end + 0.2, 2.5, (GZ + FRONT_Z) / 2, 0.4, 5, FRONT_Z - GZ, '#e4d2b0'));
+  if (inRoom()) tagged('gallery-west', () => box(WALL - 0.2, 2.5, (GZ + FRONT_Z) / 2, 0.4, 5, FRONT_Z - GZ, '#e4d2b0'));
 
+  // Doors and pictures hang on the north wall and go with it; easels stand free.
   for (const it of items) {
-    if (it.type === 'door') drawDoor(it);
-    else if (it.type === 'photo') drawPicture(it);
+    if (it.type === 'door') tagged('gallery-north', () => drawDoor(it));
+    else if (it.type === 'photo') tagged('gallery-north', () => drawPicture(it));
+    else if (it.type === 'story') tagged('gallery-north', () => drawStand(it));
     else drawStand(it);
   }
 
@@ -295,6 +302,12 @@ function drawGallery() {
     box(x, 1.0, 4.6, 0.9, 0.7, 0.9, '#3f8f4f');
     box(x, 1.55, 4.6, 0.55, 0.5, 0.55, '#52a862');
   }
+}
+
+// Where the gallery sits in the world (album rooms are drawn in local coordinates).
+function galleryOrigin() {
+  const r = typeof wings !== 'undefined' && wings.find(w => w.name === '照片厅');
+  return r ? { x: r.x, z: r.z } : { x: 0, z: 0 };
 }
 
 // ---------------------------------------------------------------- walking

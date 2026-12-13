@@ -10,18 +10,24 @@ function drawScene(scene) {
   // Fractional hour (sky.js): 16:30-16:59 is dusk for the sky, windows and garden alike.
   const hour=houseSky.hourNow();
   if(scene==='花园') return houseMagic.garden(hour);
-  for(let i=-6;i<6;i++) box(i*2+1,-.1,0,2,.2,12,i%2 ? '#ba8557':'#ca9766');
-  box(0,2.7,-5.3,24,5.4,.4,'#f1dab0');
+  // Wall groups for the cut-away: floor, back wall and ceiling of this room.
+  const id=areaIds[scene], north=fn=>inGroup(id+'-north',fn);
+  inGroup(id+'-floor',()=>{
+    for(let i=-6;i<6;i++) box(i*2+1,-.1,0,2,.2,12,i%2 ? '#ba8557':'#ca9766');
+  });
+  north(()=>box(0,2.7,-5.3,24,5.4,.4,'#f1dab0'));
   box(0,.01,1,7,.02,5,'#fed597');
   box(0,.025,1,6.6,.02,4.6,world?.rug || '#974433');
-  if(firstPerson) ceiling(-12,12,-6,6,'#fcdfb6');
+  if(roofShown(id+'-ceil')) inGroup(id+'-ceil',()=>ceiling(-12,12,-6,6,'#fcdfb6'));
   if(scene==='回忆馆') return memoryWall.drawWall();
   {
     // Wall lamps and long, low bookcases leave the walking area clear.
-    for(const x of [-10.8,10.8]) {
-      box(x,3,-4.65,.16,1.1,.24,'#93572f');
-      box(x,3.55,-4.52,.42,.55,.42,'#ffe2a1',1);
-    }
+    north(()=>{
+      for(const x of [-10.8,10.8]) {
+        box(x,3,-4.65,.16,1.1,.24,'#93572f');
+        box(x,3.55,-4.52,.42,.55,.42,'#ffe2a1',1);
+      }
+    });
     for(const side of [-1,1]) {
       const x=side*7;
       box(x,.65,-4.68,4.4,1.3,.7,'#704530');
@@ -33,8 +39,10 @@ function drawScene(scene) {
     }
   }
   const i = rooms.indexOf(scene);
-  sign(panels[i],0,3.6,-5,4,1.33);
-  for(const x of [-7,7]) windowView(x,hour);
+  north(()=>{
+    sign(panels[i],0,3.6,-5,4,1.33);
+    for(const x of [-7,7]) windowView(x,hour);
+  });
   if(scene==='音乐室'||scene==='日记室') visitor(scene);
   if(scene==='音乐室') return upright();
   if(scene==='日记室') readingCorner();

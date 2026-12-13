@@ -188,18 +188,120 @@ const CUBE = mesh([
 ]);
 const QUAD = mesh([[[0, 0, 1], [[-A,-A,0], [A,-A,0], [A,A,0], [-A,A,0]]]]);
 
+// ---------------------------------------------------------------- cut-away (B1b)
+// Walls are never removed whole. A draw that belongs to a cut group keeps its
+// plinth (up to CUT_Y) with a warm wood cap, and everything above is skipped.
+// The group comes from opts.group or the surrounding cutGroup() call, so trim,
+// lamps, doors and pictures follow their wall. Without a cut state (no
+// houseColliders, or a bare VM) every draw goes through unchanged.
+const CUT_Y = 0.45, HIGH_Y = 5, CAP_HEIGHT = 0.03, CAP_MIN_THICKNESS = 0.12;
+const CAP_COLOR = [0.91, 0.75, 0.54];
+let cutawayState = null, activeGroup = null, silhouetteColor = null, structureLog = null;
+const drawOrigin = { x: 0, z: 0 };       // world position of the area being drawn
+function setCutawayState(state) { cutawayState = state || null; }
+function getCutawayState() { return cutawayState; }
+function setDrawOrigin(x = 0, z = 0) { drawOrigin.x = x; drawOrigin.z = z; }
+function cutGroup(group, fn) {
+  const before = activeGroup;
+  activeGroup = group;
+  try { return fn(); } finally { activeGroup = before; }
+}
+// Runs fn and returns what its wall-tagged draws put on screen, in world space.
+function recordStructure(fn) {
+  const log = structureLog = [];
+  try { fn(); } finally { structureLog = null; }
+  return log;
+}
+// Everything fn draws comes out in one flat, unlit colour.
+function drawFlat(color, fn) {
+  silhouetteColor = color;
+  try { fn(); } finally { silhouetteColor = null; }
+}
+// Flat colour drawn only where something already in the depth buffer is nearer:
+// the soft shape of a character standing behind furniture.
+function drawSilhouette(color, fn) {
+  gl.depthFunc(gl.GREATER);
+  gl.depthMask(false);
+  try { drawFlat(color, fn); } finally {
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+  }
+}
+// Area-local bounds of a unit CUBE or QUAD under a model matrix.
+function modelBounds(m, model) {
+  const depth = m === QUAD ? 0 : 1;
+  const min = [], max = [];
+  for (let i = 0; i < 3; i++) {
+    const half = (Math.abs(model[i]) + Math.abs(model[4 + i]) + depth * Math.abs(model[8 + i])) / 2;
+    min.push(model[12 + i] - half);
+    max.push(model[12 + i] + half);
+  }
+  return { min, max };
+}
+// One entry per layer the mesh reaches, in world space, like buildLayout().
+function logStructure(m, bounds, group, from, to) {
+  for (const [layer, low, high] of [['base', -Infinity, CUT_Y], ['upper', CUT_Y, HIGH_Y], ['high', HIGH_Y, Infinity]]) {
+    const y0 = Math.max(from, low), y1 = Math.min(to, high);
+    // A flat quad has no height: it counts in the one layer that holds it.
+    if (from === to ? !(from > low && from <= high) : y1 - y0 <= 1e-6) continue;
+    structureLog.push({
+      group, layer, shape: m === QUAD ? 'quad' : 'box',
+      cuttable: layer !== 'base' && !group.endsWith('-floor'),
+      min: { x: bounds.min[0] + drawOrigin.x, y: y0, z: bounds.min[2] + drawOrigin.z },
+      max: { x: bounds.max[0] + drawOrigin.x, y: y1, z: bounds.max[2] + drawOrigin.z },
+    });
+  }
+}
 // opts (reserved, all optional):
-//   override - [r,g,b] drawn flat instead of color/texture (future silhouettes);
+//   override - [r,g,b] drawn flat instead of color/texture;
 //              glow still only controls lighting.
-//   group    - string tag counted in __perf.groups (future L2 / cut-away tracking).
+//   group    - wall group tag, counted in __perf.groups and cut by the state above.
+//   layer    - 'base' is never cut; 'upper' / 'high' go as a whole. Default: by height.
+function drawStructure(m, model, color, tex, glow, group, layer) {
+  const hidden = layer !== 'base' && !!cutawayState && cutawayState.hiddenGroups.has(group);
+  if (!hidden && !structureLog) return emit(m, model, color, tex, glow, group);
+  const bounds = modelBounds(m, model), low = bounds.min[1], high = bounds.max[1];
+  if (!hidden || (!layer && high <= CUT_Y + 1e-6)) {
+    if (structureLog) logStructure(m, bounds, group, low, high);
+    return emit(m, model, color, tex, glow, group);
+  }
+  // Cut: only an upright box that reaches below the cut leaves a stump.
+  const upright = !model[1] && !model[4] && !model[6] && !model[9];
+  if (layer || low >= CUT_Y - 1e-6 || m !== CUBE || !upright) return;
+  const width = Math.hypot(model[0], model[2]), deep = Math.hypot(model[8], model[10]);
+  const capped = Math.min(width, deep) >= CAP_MIN_THICKNESS;
+  const top = CUT_Y - (capped ? CAP_HEIGHT : 0.02);
+  const slice = (y0, y1) => {
+    const o = new Float32Array(model);
+    o[5] = y1 - y0;
+    o[13] = (y0 + y1) / 2;
+    return o;
+  };
+  if (top > low) emit(m, slice(low, top), color, tex, glow, group);
+  if (capped) {
+    const cap = slice(Math.max(low, top), CUT_Y);
+    for (const [col, size] of [[0, width], [8, deep]]) for (let i = col; i < col + 3; i++) cap[i] *= 1 + 0.03 / size;
+    emit(m, cap, silhouetteColor || CAP_COLOR, null, silhouetteColor ? 1 : 0, group);
+  }
+  // An uncapped thin piece stops short of the cut: record what was emitted.
+  const drawn = capped ? CUT_Y : top;
+  if (structureLog && drawn > low) logStructure(m, bounds, group, low, drawn);
+}
+
 function draw(m, model, color, tex, glow = 0, opts) {
+  const override = silhouetteColor || (opts && opts.override);
+  if (override) tex = null, color = override;
+  if (silhouetteColor) glow = 1;
+  const group = (opts && opts.group) || activeGroup;
+  if (group) drawStructure(m, model, color, tex, glow, group, opts && opts.layer);
+  else emit(m, model, color, tex, glow);
+}
+function emit(m, model, color, tex, glow, group) {
   if (glCache.mesh !== m) {
     gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
     for (const a of ATTRIBS) if (a.loc >= 0) gl.vertexAttribPointer(a.loc, a.size, gl.FLOAT, false, 32, a.off);
     glCache.mesh = m;
   }
-  const override = opts && opts.override;
-  if (override) tex = null, color = override;
   gl.uniformMatrix4fv(U.model, false, model);
   const useTex = tex ? 1 : 0;
   if (glCache.useTex !== useTex) { gl.uniform1f(U.useTex, useTex); glCache.useTex = useTex; }
@@ -216,7 +318,6 @@ function draw(m, model, color, tex, glow = 0, opts) {
   const tris = m.count / 3, ph = perfNow.phases[perfNow.phase];
   perfNow.draws++; perfNow.tris += tris;
   if (ph) { ph.draws++; ph.tris += tris; }
-  const group = opts && opts.group;
   if (group) {
     const g = perfNow.groups[group] ||= { draws: 0, tris: 0 };
     g.draws++; g.tris += tris;
@@ -224,8 +325,8 @@ function draw(m, model, color, tex, glow = 0, opts) {
 }
 
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
-const box = (x, y, z, w, h, d, c, glow) =>
-  draw(CUBE, mul(translate(x, y, z), scale(w, h, d)), rgb(c), null, glow);
+const box = (x, y, z, w, h, d, c, glow, opts) =>
+  draw(CUBE, mul(translate(x, y, z), scale(w, h, d)), rgb(c), null, glow, opts);
 
 // Text and pictures are painted on a 2D canvas, then used as a texture.
 function paint(w, h, fn) {
@@ -293,9 +394,11 @@ function drawRoom() {
       box(x + w / 2, -0.1, z + d / 2, w, 0.2, d, (i + j) & 1 ? '#e8d9b5' : '#c9a66b');
     }
   }
-  box(0, 2.5, BACK - 0.2, HALF_W * 2 + 2, 5, 0.4, '#5b6fc4');
-  box(-WALL, 2.5, BACK + depth / 2, 0.4, 5, depth, '#4a5aa8');
-  draw(QUAD, mul(translate(0, 4.2, BACK + 0.02), scale(9, 1.1, 1)), null, banner, 1);
+  cutGroup('game-north', () => {
+    box(0, 2.5, BACK - 0.2, HALF_W * 2 + 2, 5, 0.4, '#5b6fc4');
+    draw(QUAD, mul(translate(0, 4.2, BACK + 0.02), scale(9, 1.1, 1)), null, banner, 1);
+  });
+  box(-WALL, 2.5, BACK + depth / 2, 0.4, 5, depth, '#4a5aa8', 0, { group: 'game-west' });
 }
 
 function drawMachine(m) {
@@ -315,7 +418,8 @@ function drawMachine(m) {
 }
 
 // The kid is a stack of boxes; arms and legs swing from their top ends.
-function drawKid() {
+// only = 'head' draws the head alone (visibility sampling).
+function drawKid(only) {
   const shirt = world?.shirt || '#e52521';
   const base = chain(translate(kid.x, kid.moving ? Math.abs(Math.sin(kid.walk))*.06 : 0, kid.z), rotY(kid.face));
   const part = (x, y, z, w, h, d, c) =>
@@ -326,11 +430,13 @@ function drawKid() {
     draw(CUBE, chain(joint, translate(0, -len, 0.04), scale(0.22, 0.16, 0.3)), rgb(end));
   };
   const swing = kid.moving ? Math.sin(kid.walk) * 0.7 : 0;
-  limb(-0.15, 0.62, 0.55, swing, '#2447c9', '#6b3a12');
-  limb(0.15, 0.62, 0.55, -swing, '#2447c9', '#6b3a12');
-  part(0, 0.92, 0, 0.58, 0.62, 0.34, shirt);
-  limb(-0.39, 1.18, 0.48, -swing, shirt, '#ffc796');
-  limb(0.39, 1.18, 0.48, swing, shirt, '#ffc796');
+  if (only !== 'head') {
+    limb(-0.15, 0.62, 0.55, swing, '#2447c9', '#6b3a12');
+    limb(0.15, 0.62, 0.55, -swing, '#2447c9', '#6b3a12');
+    part(0, 0.92, 0, 0.58, 0.62, 0.34, shirt);
+    limb(-0.39, 1.18, 0.48, -swing, shirt, '#ffc796');
+    limb(0.39, 1.18, 0.48, swing, shirt, '#ffc796');
+  }
   part(0, 1.5, 0, 0.56, 0.52, 0.5, '#ffc796');
   part(-0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
   part(0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
@@ -479,6 +585,33 @@ let last = performance.now();
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+// Everything solid in the current frame, without the characters.
+function drawScenery() {
+  if (inRoom()) {
+    const o = typeof galleryOrigin === 'function' ? galleryOrigin() : { x: 0, z: 0 };
+    setDrawOrigin(o.x, o.z);
+    drawGallery();
+    // The front wall and ceiling: always through the kid's eyes; from behind,
+    // only when the cut-away can take them down.
+    if (firstPerson || cutawayState) drawIndoors();
+    setDrawOrigin();
+  } else drawHouse();
+}
+// The kid's and Tuanzi's colours when seen through furniture.
+const TUANZI_SHADE = [0.98, 0.76, 0.54];
+const kidShade = () => rgb(world?.shirt || '#e52521').map((v, i) => mix(v, [1, 0.87, 0.64][i], 0.55));
+function drawCharacters() {
+  const tuanzi = !inRoom() && typeof companion !== 'undefined';
+  // With the camera pulled in to the kid's head, the kid is left out.
+  const showKid = !firstPerson && !cutawayState?.nearHidden;
+  if (showKid && cutawayState?.furnitureOccluded) {
+    drawSilhouette(kidShade(), drawKid);
+    if (tuanzi) drawSilhouette(TUANZI_SHADE, () => companion.draw());
+  }
+  if (tuanzi) companion.draw();
+  if (showKid) drawKid();
+}
+
 function loop(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
@@ -504,21 +637,17 @@ function loop(now) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     // One camera rig for both views (camera-rig.js). It works in world space and
     // hands back area-local matrices, so projection keeps its old meaning.
-    const cam = cameraRig.frame({ firstPerson, x: kid.x, z: kid.z, face: kid.face,
+    let cam = cameraRig.frame({ firstPerson, x: kid.x, z: kid.z, face: kid.face,
       area: inRoom() ? null : currentArea(), aspect: w / h, dt });
+    // Cut-away and spring arm (house.js): may pull the eye in and hide walls.
+    if (typeof houseCutaway !== 'undefined') cam = houseCutaway.apply(cam, dt);
     projection = cam.viewProj;
     perfPhase('scene', () => drawSky(cam));
     gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
     gl.uniformMatrix4fv(U.viewProj,false,projection);
-    if(inRoom()) perfPhase('scene', () => {
-      drawGallery();
-      if(firstPerson) drawIndoors();
-    });
-    else {
-      perfPhase('house', drawHouse);
-      if (typeof companion !== 'undefined') perfPhase('kid', () => companion.draw());
-    }
-    if (!firstPerson) perfPhase('kid', drawKid);
+    perfPhase(inRoom() ? 'scene' : 'house', drawScenery);
+    perfPhase('kid', drawCharacters);
   }
   perfEnd(performance.now() - frameStart);
   requestAnimationFrame(loop);

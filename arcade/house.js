@@ -122,7 +122,9 @@ function clickDoor(e) {
     const t=a.across/(a.across-b.across);
     if(!(t>0 && t<1)) continue;
     const along=mix(a.along,b.along,t), height=mix(start.y,end.y,t);
-    if(along>=0 && along<=3.2 && height>=0 && height<=3.9) {
+    // A cut door is only its stump: clicks above it reach the floor behind.
+    const top=cutaway()?.hiddenGroups.has(doorGroup(r)) ? .45 : 3.9;
+    if(along>=0 && along<=3.2 && height>=0 && height<=top) {
       toggleDoor(r);
       return true;
     }
@@ -130,8 +132,196 @@ function clickDoor(e) {
   return false;
 }
 
+// ---------------------------------------------------------------- cut-away
+// Wall groups are named '<area>-<side>' (colliders.js). These helpers fall back
+// to plain drawing when room.js is not there (geometry verifier, bare VMs).
+const areaIds = {大厅:'hall',游戏室:'game',照片厅:'gallery',回忆馆:'memory',日记室:'diary',编程室:'code',音乐室:'music',花园:'garden'};
+const inGroup = (group,fn) => typeof cutGroup==='function' ? cutGroup(group,fn) : fn();
+const drawingAt = (x,z) => { if(typeof setDrawOrigin==='function') setDrawOrigin(x,z); };
+const cutaway = () => typeof getCutawayState==='function' ? getCutawayState() : null;
+// Ceilings: always through the kid's eyes; from behind only when the cut keeps them.
+const roofShown = group => firstPerson || !!cutaway() && !cutaway().hiddenGroups.has(group);
+
+// Which wings are on screen while the kid stands in area a.
+function roomShown(r,a) {
+  if(typeof houseColliders!=='undefined' && !houseColliders.areaVisible(areaIds[r.name],areaIds[a.name])) return false;
+  if(firstPerson) return r===a || !!r.angle;
+  // The third-person camera looks north. Sibling rooms on the same side sit
+  // behind solid walls.
+  if(a.side && r.side===a.side && r!==a) return false;
+  if(a===hall && !r.angle && r.side && Math.abs(kid.x-r.side*7)>5) return false;
+  return r===a || Math.abs(kid.z+a.z-r.z)<=29;
+}
+
+// Cut-away and spring arm for each frame (room.js calls apply() before drawing).
+const houseCutaway = (() => {
+  let cache=null, history=null, last=null;
+
+  // Collision and occlusion see exactly the areas that are drawn.
+  function layoutFor(a,album) {
+    const shown=new Set(album ? ['gallery'] : ['hall',...wings.filter(r=>roomShown(r,a)).map(r=>areaIds[r.name])]);
+    const exhibits=typeof items!=='undefined' ? items : null;
+    const key=[album,[...shown],wings.map(r=>r.angle),
+      exhibits && [exhibits.length,typeof place!=='undefined' && place,typeof page!=='undefined' && page]].join('|');
+    if(!cache || cache.key!==key || cache.exhibits!==exhibits) {
+      const all=houseColliders.buildLayout();
+      cache={key,exhibits,layout:{areas:all.areas,portals:all.portals,boxes:all.boxes.filter(b=>shown.has(b.area))}};
+    }
+    return cache.layout;
+  }
+
+  // One frame's solution. prior = the previous frame's {cut, arm}, or null.
+  function solve(cam,dt,prior) {
+    const C=houseColliders, album=inRoom(), a=currentArea();
+    const area=album ? 'gallery' : areaIds[a.name];
+    // The rig works in world space; album rooms are drawn (and framed) locally.
+    const shift=album ? a : {x:0,z:0};
+    const at=p=>({x:p.x+shift.x,y:p.y,z:p.z+shift.z});
+    const person={x:kid.x+a.x,z:kid.z+a.z,face:kid.face,bob:kid.moving?Math.abs(Math.sin(kid.walk))*.06:0};
+    const base={activeArea:area,hiddenGroups:new Set(),nearHidden:false,furnitureOccluded:false,desiredArm:0,effectiveArm:0};
+    if(cam.mode!=='third')
+      return {cam,history:null,state:{...base,eye:at(cam.eyeWorld),target:null}};
+    const layout=layoutFor(a,album);
+    const settings={layout,area,dt,aspect:cam.aspect,fov:cam.fov,near:cam.near};
+    const target=at(cam.target), wanted=at(cam.eyeWorld);
+    const asked=C.solveCutaway(wanted,target,person,{...settings,previous:prior?.cut});
+    const dir={x:wanted.x-target.x,y:wanted.y-target.y,z:wanted.z-target.z};
+    const safe=C.solveSpringArm(target,dir,cam.armLength,asked.hiddenGroups,settings);
+    const arm=C.stepSpringArm(prior?.arm,safe,dt,{reducedMotion:cam.reduced});
+    const out=cameraRig.withArm(cam,arm);
+    const eye=at(out.eyeWorld);
+    // Check again from the eye that is really used, and keep both cuts.
+    const cut=C.solveCutaway(eye,target,person,{...settings,previous:asked,dt:0});
+    for(const group of asked.hiddenGroups) cut.hiddenGroups.add(group);
+    // Seen from above the house has no roofs.
+    const hiddenGroups=new Set(cut.hiddenGroups);
+    if(eye.y>=5) for(const b of layout.boxes) if(b.group.endsWith('-ceil')) hiddenGroups.add(b.group);
+    return {cam:out,history:{cut,arm},state:{...base,hiddenGroups,nearHidden:cut.nearHidden,
+      furnitureOccluded:cut.furnitureOccluded,desiredArm:cam.armLength,effectiveArm:arm,eye,target}};
+  }
+
+  function apply(cam,dt) {
+    if(typeof houseColliders==='undefined') { setCutawayState(null); return cam; }
+    // History belongs to one continuous walk in one view of one room.
+    const a=currentArea(), x=kid.x+a.x, z=kid.z+a.z;
+    const epoch=[cameraRig.historyEpoch,cam.mode,inRoom() ? [place,page].join() : ''].join('|');
+    if(!last || last.epoch!==epoch || Math.hypot(x-last.x,z-last.z)>1.5) history=null;
+    const solved=solve(cam,dt,history);
+    history=solved.history;
+    last={epoch,x,z,desired:cam,cam:solved.cam,state:solved.state};
+    setCutawayState(solved.state);
+    return solved.cam;
+  }
+
+  // ---- read-only hooks for browser checks (window.houseDebug)
+  function cutawayState() {
+    if(!last) return null;
+    const s=last.state, point=p=>p && {x:p.x,y:p.y,z:p.z};
+    return {activeArea:s.activeArea,hiddenGroups:[...s.hiddenGroups].sort(),
+      desiredArm:s.desiredArm,effectiveArm:s.effectiveArm,nearHidden:s.nearHidden,
+      furnitureOccluded:s.furnitureOccluded,eye:point(s.eye),target:point(s.target)};
+  }
+
+  function checkSize(width,height) {
+    if(![width,height].every(n=>Number.isInteger(n) && n>0))
+      throw new RangeError('offscreen size must be positive integers: '+width+' x '+height);
+  }
+
+  // Draws into a private framebuffer, then puts the screen and frame state back.
+  function offscreen(width,height,cam,state,fn) {
+    checkSize(width,height);
+    const color=gl.createTexture(), depth=gl.createRenderbuffer(), frame=gl.createFramebuffer();
+    const before={projection,state:cutaway()};
+    try {
+      gl.bindTexture(gl.TEXTURE_2D,color);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+      for(const k of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+      gl.bindRenderbuffer(gl.RENDERBUFFER,depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,width,height);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,frame);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,color,0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth);
+      const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error('offscreen framebuffer incomplete: '+status);
+      // Untextured draws leave the unit as it is: the target must not stay bound.
+      gl.bindTexture(gl.TEXTURE_2D,null);
+      gl.viewport(0,0,width,height);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.clearColor(0,0,0,0);
+      gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      setCutawayState(state);
+      projection=cam.viewProj;
+      gl.uniformMatrix4fv(U.viewProj,false,projection);
+      return fn();
+    } finally {
+      projection=before.projection;
+      setCutawayState(before.state);
+      if(projection) gl.uniformMatrix4fv(U.viewProj,false,projection);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.viewport(0,0,canvas.width,canvas.height);
+      gl.deleteFramebuffer(frame);
+      gl.deleteRenderbuffer(depth);
+      gl.deleteTexture(color);
+    }
+  }
+
+  // Every wall-tagged box of the current frame, as drawn (world space).
+  function captureDrawnStructure() {
+    if(!last) return [];
+    return offscreen(canvas.width,canvas.height,last.cam,last.state,()=>recordStructure(drawScenery));
+  }
+
+  // How much of the kid a width x height screen would show from this spot, with
+  // the spring arm settled: pixels left after the scenery / pixels of the kid alone.
+  function renderKidVisibility(width=160,height=106) {
+    checkSize(width,height);
+    if(!last) return null;
+    const {cam,state}=solve(cameraRig.reframe(last.desired,width/height),0,null);
+    const result={visibleRatio:0,headVisibleRatio:0,nearHidden:state.nearHidden,
+      furnitureOccluded:state.furnitureOccluded};
+    if(cam.mode!=='third' || state.nearHidden) return result;
+    return offscreen(width,height,cam,state,()=>{
+      const pixels=new Uint8Array(width*height*4);
+      const count=(only,scenery)=>{
+        gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+        if(scenery) {
+          gl.colorMask(false,false,false,false);
+          try {
+            drawScenery();
+            if(!inRoom() && typeof companion!=='undefined') companion.draw();
+          } finally { gl.colorMask(true,true,true,true); }
+        }
+        drawFlat([1,0,1],()=>drawKid(only));
+        gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        let n=0;
+        for(let i=0;i<pixels.length;i+=4) if(pixels[i]>200 && pixels[i+1]<60 && pixels[i+2]>200) n++;
+        return n;
+      };
+      for(const [key,only] of [['visibleRatio'],['headVisibleRatio','head']]) {
+        const alone=count(only,false);
+        result[key]=alone ? count(only,true)/alone : 0;
+      }
+      return result;
+    });
+  }
+
+  return Object.freeze({apply,cutawayState,captureDrawnStructure,renderKidVisibility});
+})();
+if(typeof window!=='undefined') Object.defineProperty(window,'houseDebug',{enumerable:true,value:Object.freeze({
+  cutawayState:houseCutaway.cutawayState,
+  captureDrawnStructure:houseCutaway.captureDrawnStructure,
+  renderKidVisibility:houseCutaway.renderKidVisibility,
+})});
+
+const doorGroup = r => 'hall-'+(r.side<0?'west':r.side>0?'east':'north');
 function drawEntrance(r,cut=false) {
+  inGroup(doorGroup(r),()=>entrance(r,cut));
+}
+function entrance(r,cut) {
   // Map the same door model onto either side wall or the garden end.
+  // Frame, leaf, handles and label go down with the wall they sit in.
   const s=r.side;
   const frame=s ? new Float32Array([0,0,1,0, 0,1,0,0, s,0,0,0, s*7,0,r.row,1])
                 : chain(translate(0,0,-23),scale(1,1,-1));
@@ -162,25 +352,33 @@ function drawEntrance(r,cut=false) {
   }
 }
 function drawHall(xEye,zEye) {
-  const cutGarden=!firstPerson && zEye< -22.45;
-  const cutSide=s=>!firstPerson && Math.abs(xEye-s*7)<.85;
-  for(let i=0;i<14;i++) box(i-6.5,-.11,-1,1,.22,44,i%2?'#dca978':'#d5a171');
-  box(0,.01,-1,5,.02,40,'#ffdea3');
-  box(0,.025,-1,4.72,.02,39.7,world?.rug || '#42736c');
-  for(const x of [-2.14,2.14]) box(x,.04,-1,.04,.01,39.3,'#f1cb92');
+  // With a cut state the walls come down in layers (groups). Without one, keep
+  // the old whole-piece culling.
+  const cut=cutaway();
+  const cutGarden=!cut && !firstPerson && zEye< -22.45;
+  const cutSide=s=>!cut && !firstPerson && Math.abs(xEye-s*7)<.85;
+  inGroup('hall-floor',()=>{
+    for(let i=0;i<14;i++) box(i-6.5,-.11,-1,1,.22,44,i%2?'#dca978':'#d5a171');
+    box(0,.01,-1,5,.02,40,'#ffdea3');
+    box(0,.025,-1,4.72,.02,39.7,world?.rug || '#42736c');
+    for(const x of [-2.14,2.14]) box(x,.04,-1,.04,.01,39.3,'#f1cb92');
+  });
   for(const s of [-1,1]) {
+    const side=s<0?'hall-west':'hall-east';
     let start=-23;
     for(const end of [...wings.filter(r=>r.side===s).map(r=>r.row-1.84),21]) {
       const z=(start+end)/2,d=end-start;
       if(cutSide(s) && start>zEye) {start=end+3.68;continue;}
-      box(s*7,2.5,z,.36,5,d,'#ffeace');
-      box(s*6.79,.19,z,.1,.38,d,'#895737');
-      box(s*6.79,4.84,z,.14,.32,d,'#ae774c');
-      box(s*6.65,3,z,.22,1,.44,'#ffd895',1);
-      for(const y of [2.46,3.54]) box(s*6.65,y,z,.32,.1,.54,'#986239');
+      inGroup(side,()=>{
+        box(s*7,2.5,z,.36,5,d,'#ffeace');
+        box(s*6.79,.19,z,.1,.38,d,'#895737');
+        box(s*6.79,4.84,z,.14,.32,d,'#ae774c');
+        box(s*6.65,3,z,.22,1,.44,'#ffd895',1);
+        for(const y of [2.46,3.54]) box(s*6.65,y,z,.32,.1,.54,'#986239');
+      });
       start=end+3.68;
     }
-    if(!cutGarden) box(s*4.42,2.5,-23,5.16,5,.36,'#fce0b9');
+    if(!cutGarden) inGroup('hall-north',()=>box(s*4.42,2.5,-23,5.16,5,.36,'#fce0b9'));
     for(const z of [-21,-8,6,18]) {
       const x=s*5.6;
       box(x,.43,z,.85,.86,.85,'#ad6245');
@@ -189,45 +387,45 @@ function drawHall(xEye,zEye) {
         .73,.72,.72,j%2?'#62874c':'#416845');
     }
   }
-  if(firstPerson) {
-    ceiling(-7,7,-23,21,'#ffeace');
-    box(0,2.5,21,14,5,.36,'#ffeace');
+  if(firstPerson || cut) {
+    if(roofShown('hall-ceil')) inGroup('hall-ceil',()=>ceiling(-7,7,-23,21,'#ffeace'));
+    inGroup('hall-south',()=>box(0,2.5,21,14,5,.36,'#ffeace'));
   }
   for(const r of wings) {
     if(r.side || !cutGarden) drawEntrance(r,r.side && cutSide(r.side) && Math.abs(zEye-r.row)<1.8);
-    else box(0,.04,-23,3.2,.08,.54,'#efbb63');
+    else inGroup('hall-north',()=>box(0,.04,-23,3.2,.08,.54,'#efbb63'));
   }
   houseMagic.hall(houseSky.hourNow());
 }
 function drawHouse() {
   const a=currentArea();
   const base=mul(projection,translate(-a.x,0,-a.z));
+  const cut=cutaway();
   gl.uniformMatrix4fv(U.viewProj,false,base);
+  drawingAt(0,0);
   drawHall(kid.x+a.x,kid.z+a.z);
   for(const r of wings) {
-    // The third-person camera looks north. Sibling rooms on the same side sit
-    // behind solid walls (and 音乐室's south wall at z=-11 pokes into 游戏室).
-    if(!firstPerson && a.side && r.side===a.side && r!==a) continue;
-    if(firstPerson && r!==a && !r.angle) continue;
-    if(!firstPerson && a===hall && !r.angle && r.side && Math.abs(kid.x-r.side*7)>5) continue;
-    if(!firstPerson && Math.abs(kid.z+a.z-r.z)>29 && r!==a) continue;
+    if(!roomShown(r,a)) continue;
+    const id=areaIds[r.name];
     gl.uniformMatrix4fv(U.viewProj,false,mul(base,translate(r.x,0,r.z)));
+    drawingAt(r.x,r.z);
     if(r.name==='游戏室') {
       drawRoom();
       machines.forEach(drawMachine);
-      if(firstPerson) typeof gameRoomDecor!=='undefined' ? gameRoomDecor.drawCeiling() : ceiling(-WALL,WALL,BACK,6,'#6874ac');
+      if(roofShown('game-ceil')) inGroup('game-ceil',()=>typeof gameRoomDecor!=='undefined' ? gameRoomDecor.drawCeiling() : ceiling(-WALL,WALL,BACK,6,'#6874ac'));
     } else if(r.name==='照片厅') {
       drawGallery();
-      if(firstPerson) drawIndoors();
+      if(firstPerson || cut) drawIndoors();
       continue;
     } else {
       drawScene(r.name);
       for(const side of [-1,1]) if(side!==-r.side || !r.side)
-        box(side*12,2.5,0,.25,5,12,'#e1ba91');
+        inGroup(id+(side<0?'-west':'-east'),()=>box(side*12,2.5,0,.25,5,12,'#e1ba91'));
       if(!r.side) continue;
     }
     const half=r.name==='游戏室'?WALL:12;
-    if(firstPerson || kid.z+a.z>r.z+6.4) box(0,2.5,6,2*half,5,.24,'#e6c399');
+    if(firstPerson || cut || kid.z+a.z>r.z+6.4) inGroup(id+'-south',()=>box(0,2.5,6,2*half,5,.24,'#e6c399'));
   }
+  drawingAt(0,0);
   gl.uniformMatrix4fv(U.viewProj,false,projection);
 }

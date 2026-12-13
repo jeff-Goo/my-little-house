@@ -1,0 +1,386 @@
+'use strict';
+// Classic script. All coordinates and distances are world-space metres.
+const houseColliders = (() => {
+  const AXES = ['x', 'y', 'z'];
+  const KID_OUTER_HALF_WIDTH = .49;
+  const BASE_HEIGHT = .45, NEAR_PLANE = .1, NEAR_HIDDEN_ARM = .35;
+  const CUT_MARGIN = .3, CUT_DELAY = .16;
+  const roomIds = {
+    '大厅': 'hall', '音乐室': 'music', '日记室': 'diary', '游戏室': 'game',
+    '编程室': 'code', '照片厅': 'gallery', '回忆馆': 'memory', '花园': 'garden',
+  };
+  const idOf = area => {
+    const name = typeof area === 'string' ? area : area?.id ?? area?.name;
+    return roomIds[name] ?? name;
+  };
+  const vec = (x, y, z) => ({ x, y, z });
+  const pointOnSegment = (a, b, t) => vec(
+    a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
+  );
+  const delta = (a, b) => vec(b.x - a.x, b.y - a.y, b.z - a.z);
+
+  // The vm fallback is the shipped layout. Browser callers can use live dimensions.
+  function buildLayout(opts = {}) {
+    const w = opts.gameHalfWidth ?? (typeof WALL !== 'undefined' ? WALL : 13.2);
+    const back = opts.gameBack ?? (typeof BACK !== 'undefined' ? BACK : -11);
+    const front = opts.frontZ ?? (typeof FRONT_Z !== 'undefined' ? FRONT_Z : 6);
+    const gz = opts.galleryBack ?? (typeof GZ !== 'undefined' ? GZ : -5);
+    const galleryWidth = opts.galleryWidth ??
+      (typeof galleryEnd === 'function' ? galleryEnd() - WALL : 16);
+    const decor = opts.gameDecor ?? true;
+    const source = opts.wings ?? (typeof wings !== 'undefined' ? wings : [
+      { name: '音乐室', side: -1, row: -17 }, { name: '日记室', side: 1, row: -17 },
+      { name: '游戏室', side: -1, row: 0 }, { name: '编程室', side: 1, row: 0 },
+      { name: '照片厅', side: 1, row: 12 }, { name: '回忆馆', side: -1, row: 12 },
+      { name: '花园', side: 0, row: -23 },
+    ]);
+    const areas = [{ id: 'hall', name: '大厅', x: 0, z: 0,
+      bounds: { minX: -7.4, maxX: 7.4, minZ: -22, maxZ: 22 } }];
+    const portals = source.map(r => {
+      const room = idOf(r);
+      // The game/gallery origins depend on WALL. Their portal planes stay put.
+      const x = room === 'game' ? -7 - w : room === 'gallery' ? 7 - w : r.x ?? r.side * 19;
+      const z = r.z ?? (r.side ? r.row : -29);
+      areas.push({ id: room, name: r.name, x, z, side: r.side });
+      return { id: room, side: r.side, row: r.row, x: r.side * 7,
+        z: r.side ? r.row : -23, halfOpening: 1.6, openingHeight: 3.9 };
+    });
+    const boxes = [];
+    function add(area, group, kind, x, y, z, width, height, depth) {
+      const ox = area.x + x, oz = area.z + z;
+      const low = y - height / 2, high = y + height / 2;
+      for (const [layer, from, to] of [['base', low, BASE_HEIGHT],
+        ['upper', BASE_HEIGHT, 5], ['high', 5, Infinity]]) {
+        const lo = Math.max(low, from), hi = Math.min(high, to);
+        if (hi - lo <= 1e-10) continue;
+        boxes.push({ area: area.id, group, kind, layer,
+          cuttable: kind === 'structure' && layer !== 'base',
+          min: vec(ox - width / 2, lo, oz - depth / 2),
+          max: vec(ox + width / 2, hi, oz + depth / 2) });
+      }
+    }
+    const structure = (a, suffix, ...dims) => add(a, a.id + '-' + suffix, 'structure', ...dims);
+    const furniture = (a, ...dims) => add(a, 'furniture', 'furniture', ...dims);
+    const floor = (a, x0, x1, z0, z1) => add(a, a.id + '-floor', 'floor',
+      (x0 + x1) / 2, -.1, (z0 + z1) / 2, x1 - x0, .2, z1 - z0);
+    const ceiling = (a, x0, x1, z0, z1) => structure(a, 'ceil',
+      (x0 + x1) / 2, 5.1, (z0 + z1) / 2, x1 - x0, .2, z1 - z0);
+
+    const hallArea = areas[0];
+    floor(hallArea, -7, 7, -23, 21);
+    ceiling(hallArea, -7, 7, -23, 21);
+    structure(hallArea, 'south', 0, 2.5, 21, 14, 5, .36);
+    for (const side of [-1, 1]) {
+      const suffix = side < 0 ? 'west' : 'east';
+      let start = -23;
+      const rows = portals.filter(p => p.side === side).map(p => p.row).sort((a, b) => a - b);
+      for (const end of [...rows.map(row => row - 1.84), 21]) {
+        const z = (start + end) / 2, depth = end - start;
+        structure(hallArea, suffix, side * 7, 2.5, z, .36, 5, depth);
+        structure(hallArea, suffix, side * 6.79, .19, z, .1, .38, depth);
+        structure(hallArea, suffix, side * 6.79, 4.84, z, .14, .32, depth);
+        structure(hallArea, suffix, side * 6.65, 3, z, .22, 1, .44);
+        for (const y of [2.46, 3.54]) structure(hallArea, suffix, side * 6.65, y, z, .32, .1, .54);
+        start = end + 3.68;
+      }
+      structure(hallArea, 'north', side * 4.42, 2.5, -23, 5.16, 5, .36);
+      for (const z of [-21, -8, 6, 18]) {
+        const x = side * 5.6;
+        furniture(hallArea, x, .43, z, .85, .86, .85);
+        furniture(hallArea, x, .84, z, .98, .14, .98);
+        for (let j = 0; j < 4; j++) furniture(hallArea,
+          x + .25 * Math.sin(j * 2), 1.25 + j * .24, z + .24 * Math.cos(j * 2), .73, .72, .72);
+      }
+    }
+
+    for (const p of portals) {
+      const suffix = p.side < 0 ? 'west' : p.side > 0 ? 'east' : 'north';
+      const part = (u, y, v, width, height, depth) => structure(hallArea, suffix,
+        p.x + (p.side ? p.side * v : u), y, p.z + (p.side ? u : -v),
+        p.side ? depth : width, height, p.side ? width : depth);
+      for (const u of [-1.72, 1.72]) part(u, 2, 0, .24, 4, .54);
+      part(0, 4.03, 0, 3.68, .22, .55);
+      part(0, 4.56, 0, 3.68, .88, .36);
+      part(0, .015, 0, 3.2, .03, .56);
+
+      // Optional live door poses. Several AABBs bound a diagonal leaf without
+      // filling the whole opening with a single box. A changing pose requires a rebuild.
+      const angle = opts.doorAngles?.[p.id] ?? source.find(r => idOf(r) === p.id)?.angle ?? 0;
+      const c = Math.cos(angle), s = Math.sin(angle);
+      const pieces = Math.abs(c * s) < 1e-8 ? 1 : 12;
+      const width = 3.18 / pieces;
+      const leaf = (u, y, v, w, h, d) => part(-1.6 + u * c - v * s, y, u * s + v * c,
+        Math.abs(c) * w + Math.abs(s) * d, h, Math.abs(s) * w + Math.abs(c) * d);
+      for (let i = 0; i < pieces; i++) {
+        leaf(.01 + (i + .5) * width, 1.95, 0, width, 3.9, .13);
+      }
+      for (const side of [-1, 1]) {
+        leaf(2.88, 1.62, .17 * side, .14, .42, .18);
+        leaf(2.74, 1.68, .29 * side, .41, .09, .09);
+      }
+    }
+
+    for (const a of areas.slice(1)) {
+      if (a.id === 'game') {
+        floor(a, -w, w, back, front);
+        structure(a, 'north', decor ? -.1 : 0, 2.5, back - .2, decor ? 2 * w + .2 : 2 * w - .4, 5, .4);
+        structure(a, 'west', -w, 2.5, (back + front) / 2, .4, 5, front - back);
+        structure(a, 'south', 0, 2.5, front, 2 * w, 5, .24);
+        ceiling(a, -w, w, back, front);
+        // Hanging star lamps (gameroom-decor.js LAMPS): y 4.09 up to the roof, wide
+        // enough for the swaying cube (.13 * sqrt 3). They go with the ceiling.
+        if (decor) for (const x of [-8, 0, 8]) for (const z of [-6, 1.5]) {
+          structure(a, 'ceil', x, 4.545, z, .46, .91, .46);
+        }
+        const machinesLive = opts.machines ?? (typeof machines !== 'undefined' ? machines : [
+          ...[-8, -4, 0, 4, 8].map(x => ({ x, z: -3.5 })),
+          ...[-4, 0, 4].map(x => ({ x, z: -8.5 })),
+        ]);
+        for (const { x, z } of machinesLive) {
+          furniture(a, x, .55, z, 1.8, 1.1, 1.2);
+          furniture(a, x, 1.75, z - .15, 1.8, 1.3, .9);
+          furniture(a, x, 1.12, z + .55, 1.8, .12, .5);
+          furniture(a, x, 2.75, z - .15, 2.1, .7, 1);
+        }
+        if (decor) {
+          furniture(a, -w + 2, .59, back + 1.9, 1.94, 1.18, 1.6);
+          furniture(a, -w + 3.65, .67, back + .85, .58, 1.34, .58);
+        }
+        continue;
+      }
+      if (a.id === 'gallery') {
+        const end = w + galleryWidth, x = (w + end) / 2, z = (gz + front) / 2;
+        floor(a, w, end, gz, front);
+        structure(a, 'north', x, 2.5, gz - .2, galleryWidth, 5, .4);
+        structure(a, 'north', x, .45, gz + .03, galleryWidth, .9, .06);
+        structure(a, 'east', end + .2, 2.5, z, .4, 5, front - gz);
+        structure(a, 'south', x, 2.5, front + .2, galleryWidth, 5, .4);
+        if (opts.galleryAlbum ?? (typeof inRoom === 'function' && inRoom())) {
+          structure(a, 'west', w - .2, 2.5, z, .4, 5, front - gz);
+        }
+        ceiling(a, w, end, gz, front);
+        for (const plantX of [w + .9, end - .8]) furniture(a, plantX, .9, 4.6, .9, 1.8, .9);
+        const exhibits = opts.galleryItems ?? (typeof items !== 'undefined' ? items : []);
+        for (const item of exhibits) {
+          const { x, type } = item;
+          if (type === 'door') furniture(a, x, 1.7, gz + .14, 2.6, 3.4, .26);
+          else if (type === 'photo' && item.w > 0 && item.h > 0) {
+            const width = Math.min(3, 2.3 * item.w / item.h);
+            furniture(a, x, 2.05, gz + .08, width + .36, width * item.h / item.w + .36, .12);
+          } else if (type === 'story') furniture(a, x, 2.1, gz + .1, 3.1, 3.1, .1);
+          else if (type === 'easel') {
+            furniture(a, x, 1.55, gz + 1.1, 1.35, 1.35, .1);
+            for (const dx of [-.45, .45]) furniture(a, x + dx, .6, gz + 1.1, .1, 1.2, .1);
+          }
+        }
+        continue;
+      }
+      floor(a, -12, 12, -6, 6);
+      structure(a, 'north', 0, 2.7, -5.3, 24, 5.4, .4);
+      for (const side of [-1, 1]) {
+        if (side !== -a.side) structure(a, side < 0 ? 'west' : 'east', side * 12, 2.5, 0, .25, 5, 12);
+      }
+      if (a.id === 'garden') {
+        for (const x of [-2.35, 2.35]) structure(a, 'arch', x, 2.25, -4.4, .18, 4.5, .18);
+        for (const [y, width, h, depth] of [[4.55, 4.9, .18, .22], [4.78, 3.4, .16, .2], [4.98, 1.8, .14, .18]]) {
+          structure(a, 'arch', 0, y, -4.4, width, h, depth);
+        }
+        furniture(a, 0, 1.11, -2.85, 3.6, .38, 1.45);
+        for (const x of [-1.45, 1.45]) for (const z of [-3.35, -2.25]) {
+          furniture(a, x, .5, z, .16, 1, .16);
+        }
+        for (const x of [-6.6, 6.6]) {
+          furniture(a, x, 1.45, -4.05, .46, 2.9, .46);
+          furniture(a, x, 3.3, -4.05, 3.22, 1.5, 1.7);
+          furniture(a, x - .2, 4.2, -4, 2.47, 1, 1.4);
+          furniture(a, x + .5, 4.85, -4.05, 1.51, .6, 1.1);
+        }
+        for (let k = 0; k < 10; k++) {
+          const h = .95 + .1 * ((k * 7) % 3), x = -10.8 + k * 2.4;
+          furniture(a, x, h / 2, -4.72, 2.25, h, .75);
+          furniture(a, x, h + .08, -4.72, 1.9, .18, .6);
+        }
+        furniture(a, 9.2, .7, -3.3, 1, 1.4, 1);
+        furniture(a, 9.2, 1.62, -3.3, 2.1, .5, 1.9);
+        furniture(a, 9.2, 1.98, -3.3, 1.4, .3, 1.3);
+        for (const x of [-10.7, 10.7]) furniture(a, x, .1, 1.2, 1.1, .2, 6.8);
+        continue;
+      }
+      structure(a, 'south', 0, 2.5, 6, 24, 5, .24);
+      ceiling(a, -12, 12, -6, 6);
+      if (a.id !== 'memory') for (const x of [-7, 7]) furniture(a, x, .65, -4.68, 4.4, 1.3, .7);
+      if (a.id === 'memory') {
+        structure(a, 'north', 0, 2.52, -5.06, 23.96, 5.04, .12);
+        structure(a, 'north', 0, .52, -4.95, 23.96, 1.04, .15);
+        for (const x of [-8.6, -4.3, 0, 4.3, 8.6]) {
+          furniture(a, x, 2.92, -4.88, 3.88, 3.06, .22);
+        }
+        for (const x of [-1.42, 1.42]) furniture(a, x, .48, -2.8, .24, .96, 1.08);
+        furniture(a, 0, .95, -2.8, 3.52, .17, 1.4);
+      }
+      if (a.id === 'diary') {
+        furniture(a, -6.5, .49, -2.65, 1.54, .4, 1.55);
+        furniture(a, -6.5, 1.19, -3.23, 1.72, 1.48, .45);
+        for (const x of [-7.39, -5.61]) furniture(a, x, .74, -2.65, .37, .85, 1.56);
+        furniture(a, -8.1, 2.5, -2.65, .9, .87, .9);
+        furniture(a, 0, 1, -2.8, 3.5, .18, 1.4);
+        furniture(a, 0, 1.75, -3, 2, 1.3, .15);
+        for (const x of [-1.4, 1.4]) furniture(a, x, .5, -2.8, .22, 1, 1);
+      }
+      if (a.id === 'music') {
+        furniture(a, 0, 1.31, -4, 3.8, 2.62, 1);
+        furniture(a, 0, 1.25, -3.13, 3.8, .38, .88);
+        furniture(a, 0, .565, -2.19, 1.8, .24, .6);
+      }
+      if (a.id === 'code') {
+        furniture(a, 0, 1, -2.84, 3.64, .06, 1.46);
+        furniture(a, 0, .76, -3.5, 3.4, .4, .03);
+        for (const x of [-1.72, 1.72]) for (const z of [-2.2, -3.48]) {
+          furniture(a, x, .485, z, .08, .97, .08);
+        }
+        for (const x of [-.78, .78]) furniture(a, x, 1.58, -3.25, 1.46, .95, .06);
+      }
+    }
+    // Additional area-local silhouette proxies for dynamic props.
+    for (const [area, ...dims] of opts.furniture ?? []) furniture(areas.find(a => a.id === area), ...dims);
+
+    for (const b of boxes) {
+      Object.freeze(b.min);
+      Object.freeze(b.max);
+      Object.freeze(b);
+    }
+    for (const area of areas) {
+      if (area.bounds) Object.freeze(area.bounds);
+      Object.freeze(area);
+    }
+    return Object.freeze({ boxes: Object.freeze(boxes), areas: Object.freeze(areas),
+      portals: Object.freeze(portals.map(Object.freeze)) });
+  }
+
+  // Slab interval on a forward ray. Direction need not have unit length.
+  function rayBox(origin, dir, box, padding = 0) {
+    let tMin = 0, tMax = Infinity;
+    for (const axis of AXES) {
+      const start = origin[axis], d = dir[axis];
+      const lo = box.min[axis] - padding, hi = box.max[axis] + padding;
+      if (d === 0) {
+        if (start < lo || start > hi) return null;
+        continue;
+      }
+      const a = (lo - start) / d, b = (hi - start) / d;
+      tMin = Math.max(tMin, Math.min(a, b));
+      tMax = Math.min(tMax, Math.max(a, b));
+      if (tMax < tMin) return null;
+    }
+    return { tMin, tMax };
+  }
+
+  function segmentHitsBox(a, b, box) {
+    const hit = rayBox(a, delta(a, b), box);
+    return hit && hit.tMin <= 1 ? hit.tMin : null;
+  }
+
+  function kidSamples(x, z, face, bob = 0) {
+    const c = Math.cos(face), s = Math.sin(face);
+    // Face sample is on the centre line between the eyes, on the face plane.
+    return [vec(x, 1.91 + bob, z), vec(x + .26 * s, 1.54, z + .26 * c), vec(x, 1, z),
+      vec(x - .39 * c, 1.18, z + .39 * s), vec(x + .39 * c, 1.18, z - .39 * s)];
+  }
+
+  function activeAreaAt(layout, kid, area) {
+    const explicit = idOf(area);
+    if (explicit) return explicit;
+    for (const p of layout.portals) {
+      if (p.side ? (kid.x - p.x) * p.side > 0 && Math.abs(kid.z - p.z) < 6
+        : kid.z < p.z && Math.abs(kid.x) <= 12) return p.id;
+    }
+    return 'hall';
+  }
+
+  // Keep the hall and plausible adjacent rooms. The music/game shells overlap
+  // at z=-11. Only the occupied shell participates on that shared boundary.
+  function areaVisible(area, activeArea) {
+    return !(activeArea === 'game' && area === 'music' || activeArea === 'music' && area === 'game');
+  }
+
+  function isVisible(box, hiddenGroups, activeArea) {
+    return areaVisible(box.area, activeArea) && !(box.cuttable && (hiddenGroups?.has
+      ? hiddenGroups.has(box.group) : hiddenGroups?.includes(box.group)));
+  }
+
+  // Conservative radius from the eye to the furthest near-plane corner.
+  function nearPlaneRadius(near = NEAR_PLANE, fov = .94, aspect = 1280 / 850) {
+    const half = Math.tan(fov / 2);
+    return near * Math.hypot(1, half, half * aspect);
+  }
+
+  function checkFurnitureOcclusion(camPos, samples, state = {}) {
+    const layout = state.layout ?? buildLayout();
+    const area = idOf(state.activeArea ?? state.area);
+    return layout.boxes.some(b => b.kind === 'furniture' && areaVisible(b.area, area) &&
+      samples.some(sample => segmentHitsBox(camPos, sample, b) !== null));
+  }
+
+  function solveCutaway(camPos, targetPos, kidPos, state = {}) {
+    const layout = state.layout ?? buildLayout();
+    const activeArea = activeAreaAt(layout, kidPos, state.activeArea ?? state.area);
+    const samples = state.samples ?? kidSamples(kidPos.x, kidPos.z, kidPos.face ?? 0, kidPos.bob);
+    const hiddenGroups = new Set(), clearTime = new Map(), expanded = new Set();
+    const previous = state.previous;
+    const radius = nearPlaneRadius(state.near, state.fov, state.aspect);
+    const arm = Math.hypot(camPos.x - targetPos.x, camPos.y - targetPos.y, camPos.z - targetPos.z);
+    const nearHidden = !state.firstPerson && arm <= NEAR_HIDDEN_ARM;
+    if (!state.firstPerson) {
+      const rays = [targetPos, ...samples].map(p => delta(camPos, p));
+      const intersects = (b, padding) => rays.some(dir => {
+        const hit = rayBox(camPos, dir, b, padding);
+        return hit && hit.tMin <= 1;
+      });
+      for (const b of layout.boxes) {
+        if (!b.cuttable || !areaVisible(b.area, activeArea) || hiddenGroups.has(b.group)) continue;
+        if (intersects(b, radius)) hiddenGroups.add(b.group);
+        else if (previous?.hiddenGroups.has(b.group) && !expanded.has(b.group) &&
+          intersects(b, radius + CUT_MARGIN)) expanded.add(b.group);
+      }
+      for (const group of previous?.hiddenGroups ?? []) {
+        const elapsed = hiddenGroups.has(group) || expanded.has(group) ? 0
+          : (previous.clearTime.get(group) ?? 0) + Math.max(0, state.dt ?? 0);
+        if (elapsed < CUT_DELAY) {
+          hiddenGroups.add(group);
+          clearTime.set(group, elapsed);
+        }
+      }
+    }
+    return { hiddenGroups, clearTime, nearHidden, activeArea, samples,
+      furnitureOccluded: !state.firstPerson && checkFurnitureOcclusion(camPos, samples, { layout, activeArea }) };
+  }
+
+  // camDir points from pivot toward camera. A padded AABB reserves the full
+  // clip footprint even on oblique approaches. A pivot already inside gives 0.
+  function solveSpringArm(targetPos, camDir, desiredArm, hiddenGroups, opts = {}) {
+    const layout = opts.layout ?? buildLayout();
+    const activeArea = idOf(opts.activeArea ?? opts.area) ?? activeAreaAt(layout, targetPos);
+    const length = Math.hypot(camDir.x, camDir.y, camDir.z);
+    if (length === 0 || desiredArm <= 0) return 0;
+    const dir = vec(camDir.x / length, camDir.y / length, camDir.z / length);
+    const padding = nearPlaneRadius(opts.near, opts.fov, opts.aspect);
+    const margin = Math.max(opts.near ?? NEAR_PLANE, opts.margin ?? 0);
+    let tHit = Infinity;
+    for (const b of layout.boxes) {
+      if (b.kind === 'furniture' || !isVisible(b, hiddenGroups, activeArea)) continue;
+      const hit = rayBox(targetPos, dir, b, padding);
+      if (hit) tHit = Math.min(tHit, hit.tMin);
+    }
+    return Math.min(desiredArm, Math.max(0, tHit - margin));
+  }
+
+  function stepSpringArm(prevArm, targetArm, dt, opts = {}) {
+    if (!Number.isFinite(prevArm) || opts.reducedMotion) return targetArm;
+    const recovery = Math.max(0, opts.recoverySpeed ?? 7) * Math.max(0, dt);
+    return Math.min(targetArm, prevArm + recovery);
+  }
+
+  return Object.freeze({ KID_OUTER_HALF_WIDTH, BASE_HEIGHT, NEAR_PLANE, NEAR_HIDDEN_ARM,
+    buildLayout, rayBox, segmentHitsBox, pointOnSegment, kidSamples, solveCutaway,
+    solveSpringArm, stepSpringArm, checkFurnitureOcclusion, nearPlaneRadius, isVisible, areaVisible });
+})();

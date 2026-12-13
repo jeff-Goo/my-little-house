@@ -129,6 +129,7 @@ const cameraRig = (() => {
     goal: null,          // {pitch?, elevation?, arm?} while easing back to center
     idle: Infinity,      // s since the last pitch input
     reduced: false,
+    epoch: 0,            // counts history resets, for the spring arm's own history
     follow: null,        // smoothed third-person target, world space {x, z}
     last: null,          // last frame's raw target, world space
   };
@@ -180,7 +181,7 @@ const cameraRig = (() => {
     st.goal = null; st.idle = Infinity;
     resetHistory();
   }
-  function resetHistory() { st.follow = null; st.last = null; }
+  function resetHistory() { st.follow = null; st.last = null; st.epoch++; }
 
   // Per-frame time step: recenter easing and first-person auto-level.
   // Third person never re-centres by itself: the chosen elevation stays.
@@ -261,6 +262,35 @@ const cameraRig = (() => {
     });
   }
 
+  // A third-person frame as a screen of another aspect would compose it: same
+  // zoom, yaw, elevation and followed spot. Pure; used for visibility sampling.
+  function reframe(cam, aspect) {
+    if (cam.mode !== 'third' || !finite(aspect) || aspect <= 0) return cam;
+    const c = composition(aspect, cam.arm);
+    const pose = thirdPersonPose(cam.target, cam.yaw, cam.elevation, c.arm);
+    const eyeLocal = Object.freeze({
+      x: cam.eyeLocal.x + (pose.eye.x - cam.eyeWorld.x), y: pose.eye.y,
+      z: cam.eyeLocal.z + (pose.eye.z - cam.eyeWorld.z),
+    });
+    const view = mul(thirdPersonRotation(cam.yaw, cam.elevation), translate(-eyeLocal.x, -eyeLocal.y, -eyeLocal.z));
+    const proj = perspective(c.fov, aspect, NEAR, FAR_3P);
+    return Object.freeze({ ...cam, fov: c.fov, tanHalfFov: c.tanHalfFov, aspect, proj, view,
+      viewProj: mul(proj, view), target: pose.target, eyeWorld: pose.eye, eyeLocal, armLength: c.arm });
+  }
+
+  // The same third-person frame with the eye pulled in to `arm` metres from the
+  // target (spring arm). The zoom setting, target and orientation do not change.
+  function withArm(cam, arm) {
+    if (cam.mode !== 'third' || !finite(arm) || !(arm < cam.armLength - 1e-9)) return cam;
+    const k = Math.max(0, arm) / cam.armLength, t = cam.target, e = cam.eyeWorld;
+    const eyeWorld = Object.freeze({ x: t.x + (e.x - t.x) * k, y: t.y + (e.y - t.y) * k, z: t.z + (e.z - t.z) * k });
+    const eyeLocal = Object.freeze({
+      x: cam.eyeLocal.x + (eyeWorld.x - e.x), y: eyeWorld.y, z: cam.eyeLocal.z + (eyeWorld.z - e.z),
+    });
+    const view = mul(thirdPersonRotation(cam.yaw, cam.elevation), translate(-eyeLocal.x, -eyeLocal.y, -eyeLocal.z));
+    return Object.freeze({ ...cam, view, viewProj: mul(cam.proj, view), eyeWorld, eyeLocal, armLength: Math.max(0, arm) });
+  }
+
   return Object.freeze({
     // constants
     EYE, DEFAULT_PITCH, PITCH_MIN, PITCH_MAX, DEFAULT_ELEVATION, ELEVATION_MIN, ELEVATION_MAX,
@@ -273,11 +303,12 @@ const cameraRig = (() => {
     get reducedMotion() { return st.reduced; },
     get easing() { return !!st.goal; },
     get hasHistory() { return !!st.follow || !!st.last; },
+    get historyEpoch() { return st.epoch; },
     // input
     lookUp, zoomBy, recenter, reset, resetHistory, setReducedMotion: setReduced,
     setPitch, setElevation, setArm, setYaw,
     // per frame
-    update, frame,
+    update, frame, withArm, reframe,
     // pure helpers
     composition, moveBasis, thirdPersonPose, firstPersonViewProj, firstPersonFov,
     firstPersonRotation: (face, pitch) => rotationOf(firstPersonRotation(face, pitch)),

@@ -50,21 +50,25 @@ const memoryWall = (() => {
 
   function drawWall() {
     if(scene==='回忆馆') refresh();
-    box(0,2.52,-5.06,23.96,5.04,.12,'#38615e');
-    box(0,.52,-4.95,23.96,1.04,.15,'#724532');
-    box(0,1.08,-4.87,24,.1,.32,'#d59b60');
-    box(0,4.96,-4.92,24,.12,.24,'#c38d56');
-    positions.forEach((x,i)=>{
-      const picture=scene==='回忆馆' && slots[i]?.picture;
-      const [w,h]=picture ? fit(picture,3.32,2.48) : [2.4,1.8];
-      const y=2.92;
-      box(x,y,-4.88,3.88,3.06,.22,'#542f24');
-      box(x,y,-4.75,3.72,2.9,.06,'#d2a363');
-      box(x,y,-4.7,3.62,2.8,.05,'#fff2d6',.55);
-      sign(picture ? picture.tex : placeholder,x,y,-4.65,w,h);
-      box(x,4.67,-4.72,.1,.12,.58,'#996336');
-      box(x,4.61,-4.43,1.54,.13,.2,'#dba451');
-      box(x,4.53,-4.43,1.4,.05,.17,'#ffe5ac',1);
+    // Wall, frames and picture lamps are one cut-away group; the desk stands free.
+    const inGroup=typeof cutGroup==='function' ? cutGroup : (group,fn)=>fn();
+    inGroup('memory-north',()=>{
+      box(0,2.52,-5.06,23.96,5.04,.12,'#38615e');
+      box(0,.52,-4.95,23.96,1.04,.15,'#724532');
+      box(0,1.08,-4.87,24,.1,.32,'#d59b60');
+      box(0,4.96,-4.92,24,.12,.24,'#c38d56');
+      positions.forEach((x,i)=>{
+        const picture=scene==='回忆馆' && slots[i]?.picture;
+        const [w,h]=picture ? fit(picture,3.32,2.48) : [2.4,1.8];
+        const y=2.92;
+        box(x,y,-4.88,3.88,3.06,.22,'#542f24');
+        box(x,y,-4.75,3.72,2.9,.06,'#d2a363');
+        box(x,y,-4.7,3.62,2.8,.05,'#fff2d6',.55);
+        sign(picture ? picture.tex : placeholder,x,y,-4.65,w,h);
+        box(x,4.67,-4.72,.1,.12,.58,'#996336');
+        box(x,4.61,-4.43,1.54,.13,.2,'#dba451');
+        box(x,4.53,-4.43,1.4,.05,.17,'#ffe5ac',1);
+      });
     });
     // The existing desk collision area now holds an open guest book.
     box(0,.95,-2.8,3.52,.17,1.4,'#653e2c');
