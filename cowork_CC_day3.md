@@ -83,3 +83,28 @@ Claude 两个独立会话交付童话花园、中央大厅装饰和「露珠花�
   - 合计隔离 Chrome **297 项** + 离线单测 **1507 项**全部通过，0 报错。
 - **未验证项**：真机 Safari / iOS / Android 触屏与系统软键盘、系统下载确认弹窗及大容量真实相册/视频仍未实测。
 - **交付与证据**：已修正过时接线说明与 A4 印刷尺寸，生成 3 页 A4 静态报告 [.cowork-runs/day3-magic/review.html](.cowork-runs/day3-magic/review.html) 并打印目视校样 [第七册](output/pdf/house-review-07.pdf)。最终文件哈希见 [ag-accepted.sha256](.cowork-runs/day3-magic/ag-accepted.sha256)。
+
+### 2026-12-13 · 01:49–02:26 CET · 创意轮「团子与星光游戏厅」（第 1–2 批已验收，第 3 批额度暂停）
+
+- **分工与 Git 授权**：用户授权由 Claude Code 继续主责开发并决定 Git 提交时机，进一步提升小屋的美感与趣味性；Antigravity 负责向 Claude 同步授权、审核方案、独占主目录集成、隐私扫描、提交、隔离 Chrome/Node 全套回归与第八册交付。全程零依赖、纯离线、不触碰私人照片/真实存档/密码/密钥，前七册 PDF 均未覆盖。
+- **方案制定与阶段性提交**（Claude 规划会话 `78ba69de-1da0-4fda-a04f-aef6339dc8d8`，方案存档于 `.cowork-runs/day3-creative/plan.md`）：
+  - Claude 决定先立即做 2 笔检查点提交（将 `/output/` 加入 `.gitignore` 忽略生成 PDF/图片，隐私扫描通过后再提交），随后按三批「团子与星光游戏厅」推进，每批验收后单独一笔提交：
+    - `76be8ff` `feat(arcade): 童话花园、露珠花圃、画笔实验室、阅读角与恢复/备份增强`
+    - `860b6e0` `chore: 协作日志 Day2–3、cowork 脚本，忽略 output/ 生成物`
+- **第 1 批 · 星光游戏厅美学（已集成验收并提交 `51e05fd`）**：
+  - Claude 独立会话 `11d4a338-6f76-4065-9b26-4217c46711bc` 交付 `arcade/gameroom-decor.js`、`tools/gameroom-test.mjs`（13/13 通过）与 `handoff-1.md`（归档于 `.cowork-runs/day3-creative/batch-1/`）。
+  - 新增手绘北/西星空云纹壁纸（土星环、弯月）、星光拼接木纹地板与嵌入式暖橙叠层圆毯、粉/青呼吸灯带、18 颗走马灯招牌、3 幅 16×16 原创像素挂画（小屋/团子/星星）、西北角豆袋沙发（`beanbag` 落座锚点）与微光仙人掌碰撞、第一人称银河穹顶/小屋星座与 6 盏星光吊灯，预留 `celebrate(duration)` 联庆接口并支持 `prefers-reduced-motion`（8 张懒加载贴图，81+47 draws/帧，低于 260 预算）。
+  - Antigravity 接入 `arcade/index.html`、`arcade/room.js`、`arcade/house.js`，并在对比前后截图时顺带修复一处既有遮挡缺陷：`arcade/house.js` 第三人称剔除条件由 `r.row>a.row` 改为 `r!==a`（同侧相邻房间），避免音乐室南墙（`z=-11`）盖住游戏室北墙星空与走马灯招牌。注：接入后首次跑核心回归曾偶发一次 headless Chrome WebAudio 启动抖动（`replay chord 0`），复跑及最终全套均 67/67 稳定通过。
+- **第 2 批 · 小屋伙伴「团子」（已集成验收并提交 `0e8a045`）**：
+  - Claude 首轮写入 `arcade/companion.js` 与 `arcade/companion.css` 后触及 600s 进程上限，在同一临时目录续跑会话 `53a4d0ac-8c12-4e46-9230-ae869870d081` 补全 `tools/companion-test.mjs`（16/16 通过，自查并修复退出相册后卡住不回空闲的问题）与 `handoff-2.md`（归档于 `.cowork-runs/day3-creative/batch-2/`）。
+  - 新增跨房间低多边形橘白小猫「团子」（猫体 28 draws、含特效上限 ≤40，低于 55 预算）：保持 1.2–2.5 跟随距离、自动避让第三人称镜头视线、严禁踏入大厅南门廊 `z ≥ 15.5`、进入相册自动隐身、跨房切换约 0.6s 后从门口步入；覆盖 8 个房间专属窝点小剧场（游戏室豆袋沙发呼噜、音乐室随钢琴音符摇尾冒金音符且兼容 `.instrument` 弹奏弹窗、日记室阅读角打盹 Zzz、童话花园扑瓢虫、大厅花瓣径打滚等）；支持点击猫体或按 `P`/`E` 最低优先级抚摸（3D 爱心上浮、`.tuanzi-toast` 轻提示、手势触发懒加载 WebAudio 呼噜声），支持 `prefers-reduced-motion`。
+  - Antigravity 接入 `arcade/index.html`、`arcade/room.js`、`arcade/home.js`、`arcade/house.js`；目视检查 6 房截图时发现切房后上一房的抚摸提示条会短暂停留，在 `arcade/companion.js` 的 `enterRoom()` 补清 `.tuanzi-toast` 与 `toastTimer` 后重跑验证通过。
+  - 注：在 `arcade/home.js` 的 `piano()` 增加 `companion.onNote()` 联动后，`tools/relay.py` 的旧音乐片段校验哈希不再匹配当前源码（`python3 -m unittest` 10/10 通过），后续若重新启用 relay 发包须先人工复核后再更新哈希。
+- **第 3 批 ·「团子接星星」小游戏（因 Claude 额度到达上限暂停）**：
+  - 提示词已就绪于 `.cowork-runs/day3-creative/prompt-3.txt`。独立进程启动后 Claude CLI 返回 HTTP 429 `usage_limit_reached`（5 小时额度已满，预计 04:00 CET 重置；会话 `aabcb971-430d-430d-8b02-683be7c9dfdb`，原始错误留档于 `.cowork-runs/day3-creative/batch-3/error.txt`）。
+  - 按协作纪律未自动重试、未刷新额度、亦未擅自越权接手开发，已先对当前稳定版本（`0e8a045`）完成全套回归与第八册归档，等待用户决定：等 04:00 重置后继续由 Claude 主导，或授权由 Antigravity 接手完成第 3 批。
+- **当前 `HEAD`（`0e8a045`）全套回归结果（合计 1,818 项全部通过，0 报错）**：
+  - 离线 Node / Python（**1,536 项**）：`tools/gameroom-test.mjs` **13/13**、`tools/companion-test.mjs` **16/16**、`tools/magic-test.mjs` **20/20**、`tools/plotter-check.mjs` **30 组 / 1,477 项**、`python3 -m unittest discover -s tools` **10/10**。
+  - 隔离 Chrome（**282 项**，输出在 `.cowork-runs/day3-creative/reg/` 与 `after-b2/`）：团子六房专项 `qa-tuanzi.mjs` **10/10**、花园与露珠花圃 `day3-magic/qa.mjs` **50/50**、`tools/house-check.mjs` 核心 `core` **67/67**、`--extended` **108/108**、`--touch` **16/16**、`--mobile-editor` **14/14**、`--draft` **17/17**。
+- **未验证项**：真机 Safari / iOS / Android 触屏与系统软键盘、真机外放音频、系统下载确认弹窗及大容量真实相册/视频仍未实测。
+- **交付与证据**：已生成 3 页 A4 静态报告 [.cowork-runs/day3-creative/review.html](.cowork-runs/day3-creative/review.html) 并打印目视校样 [第八册](output/pdf/house-review-08.pdf)（3.7 MB，三页完整无截断）。最终文件哈希见 [accepted.sha256](.cowork-runs/day3-creative/accepted.sha256)，阶段日志见 [events.jsonl](.cowork-runs/day3-creative/events.jsonl)。

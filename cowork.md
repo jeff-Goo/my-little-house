@@ -435,4 +435,11 @@ The user approved a Claude-led development round after resetting their own allow
 - Audit in .cowork-runs/round3/manifest.json, changes.patch and original/. Source and tool delta starts at this round, excludes journals and binary artifacts. No commits. Staging is separate from application. Preview with ./cowork.sh --implement plotter-files --preview. Removing --preview sends that reviewed job once through the signed-in Claude CLI. Do not send unreviewed content or auto-execute a response. Existing restore and music previews still work with identical pinned excerpts.
 
 ## 2026-12-13 · Antigravity handoff
-User invited Antigravity (Gemini) to take over integration, review, isolated browser testing, evidence and reporting from Codex. Claude Code leads implementation and fixes in an isolated copy. See the latest entry in cowork_CC_day3.md before editing. The garden landscape regression is still open. No concurrent edits to the same file, no personal data, no commit requested.
+User invited Antigravity (Gemini) to take over integration, review, isolated browser testing, evidence and reporting from Codex. Claude Code leads implementation and fixes in an isolated copy. See the latest entry in cowork_CC_day3.md before editing.
+
+## Topic 4 · Starlight Game Room & Companion Tuanzi · 2026-12-13
+- Completed the Dewdrop Garden landscape fix and Book 7 (`output/pdf/house-review-07.pdf`, 297 isolated Chrome + 1,507 offline checks).
+- User delegated Git commit timing to Claude Code and authorized a creative round led by Claude with Antigravity integrating and verifying.
+- Landed 2 checkpoint commits (`76be8ff`, `860b6e0`, with `/output/` added to `.gitignore`), Batch 1 Starlight Game Room (`51e05fd`, plus third-person sibling-wall occlusion fix in `arcade/house.js`), and Batch 2 cross-room cat companion "团子" (`0e8a045`, plus stale toast cleanup on room switch).
+- Batch 3 ("团子接星星" mini-game) paused when Claude Code hit its 5-hour usage limit (HTTP 429, resets 04:00 CET); not auto-retried or taken over without user choice.
+- Full verification on `0e8a045`: 1,536 offline Node/Python checks + 282 isolated Chrome checks (1,818 total, 0 errors), no private data or real saves touched. Report printed and proofread as Book 8 (`output/pdf/house-review-08.pdf`, 3 A4 pages; checksums in `.cowork-runs/day3-creative/accepted.sha256`). Physical phones, Safari, audio speakers, and large real albums remain untested.
