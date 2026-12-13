@@ -125,6 +125,7 @@ async function enterWorld(chosen, startInLobby = false) {
       if (fits) Object.assign(kid, { x: spot.x, z: spot.z, face: spot.face });
     }
     cameraRig.resetHistory();                          // a loaded world starts a fresh camera
+    cameraRig.setYaw(0);
     world = chosen;
     world.room = spot;
     world.games ||= {};

@@ -10,7 +10,7 @@ const viewHint = document.getElementById('viewHint');
 function describeView() {
   viewHint.textContent = firstPerson
     ? 'V: third person  ·  ↑↓ walk  ·  ←→ turn  ·  A D side-step\nQ Z look up / down  ·  X level'
-    : 'V: first person\nQ Z tilt  ·  wheel zoom  ·  X reset';
+    : 'V: first person\ndrag to orbit  ·  Q Z tilt\nwheel zoom  ·  X reset';
 }
 describeView();
 
@@ -27,8 +27,8 @@ function walkDirection(held, dt) {
   // Round tiny leftovers to zero, so "no movement" really is none.
   const tidy = v => Math.abs(v) < 1e-9 ? 0 : v;
   if (!firstPerson) {
-    // Screen-relative: "up" walks away from the camera. Yaw 0 gives the old
-    // [right - left, down - up] exactly; B2 turns the yaw.
+    // Screen-relative: "up" walks away from the camera at any orbit angle. Yaw 0
+    // gives the old [right - left, down - up] exactly. Walking never turns the yaw.
     const b = cameraRig.moveBasis(cameraRig.yaw);
     const side = held('ArrowRight', 'KeyD') - held('ArrowLeft', 'KeyA'), ahead = up - down;
     return [tidy(side * b.right.x + ahead * b.forward.x), tidy(side * b.right.z + ahead * b.forward.z)];
@@ -62,6 +62,7 @@ function drawIndoors() {
   const end = galleryEnd(), mid = FRONT_Z + 0.2;
   const warm = inRoom() ? COLORS[place % COLORS.length][1] : '#f3e6cc';
   const tagged = typeof cutGroup === 'function' ? cutGroup : (group, fn) => fn();
+  if (inRoom() && typeof drawBase === 'function') drawBase(WALL - .4, end + .4, GZ - .4, FRONT_Z + .4);
   tagged('gallery-south', () => box((WALL + end) / 2, 2.5, mid, end - WALL, 5, 0.4, warm));
   tagged('gallery-ceil', () => ceiling(WALL, end, GZ, FRONT_Z, '#e9dcc0'));
 }

@@ -7,7 +7,7 @@ const touchPad=(()=>{
   const DEAD=0.28;   // 死区：摇杆偏移小于半径的 28% 时不移动
   const AXIS=0.383;  // sin(22.5°)：把方向划为八个扇区，支持斜向
   let root=null,stick=null,knob=null,actBtn=null,viewBtn=null,centerBtn=null;
-  let pid=null,cx=0,cy=0,rad=1,visible=false,label='';
+  let pid=null,originX=0,originY=0,rad=1,visible=false,label='';
 
   // 任一界面占用时隐藏；若某全局尚未就绪，宁可隐藏也不让渲染循环抛错
   function blocked(){
@@ -18,16 +18,20 @@ const touchPad=(()=>{
   function setKnob(x,y){if(knob)knob.style.transform='translate('+x+'px,'+y+'px)';}
 
   function release(){
-    if(pid!==null&&stick){
-      try{if(stick.hasPointerCapture(pid))stick.releasePointerCapture(pid);}catch(err){}
-    }
+    const released=pid;
     pid=null;clearKeys();setKnob(0,0);
-    if(stick)stick.classList.remove('active');
+    if(stick){
+      stick.classList.remove('active');
+      stick.style.transform='';
+      if(released!==null){
+        try{if(stick.hasPointerCapture(released))stick.releasePointerCapture(released);}catch{}
+      }
+    }
   }
   function reset(){release();}
 
   function aim(e){
-    let dx=e.clientX-cx,dy=e.clientY-cy;
+    let dx=e.clientX-originX,dy=e.clientY-originY;
     const m=Math.hypot(dx,dy);
     if(m>rad){dx*=rad/m;dy*=rad/m;}
     setKnob(dx,dy);clearKeys();
@@ -38,14 +42,22 @@ const touchPad=(()=>{
   }
 
   function down(e){
-    if(e.button!==0||pid!==null||!visible||blocked())return; // 只跟踪一根手指，其余触点交给按钮
+    if(e.button!==0||pid!==null||!visible||blocked())return;
+    if(!stick.contains(e.target)){
+      if(e.pointerType!=='touch'||e.target?.id!=='room')return;
+      if(e.clientX>=root.clientWidth*.44||e.clientY<root.clientHeight*.32)return;
+    }
     e.preventDefault();e.stopPropagation();
     pid=e.pointerId;
-    const r=stick.getBoundingClientRect();
-    cx=r.left+r.width/2;cy=r.top+r.height/2;
-    rad=Math.max(12,(r.width-knob.offsetWidth)/2);
-    try{stick.setPointerCapture(pid);}catch(err){}
+    originX=e.clientX;originY=e.clientY;
+    const halfW=stick.offsetWidth/2,halfH=stick.offsetHeight/2;
+    const center=(point,half,size)=>Math.min(size-half-8,Math.max(half+8,point));
+    const x=center(originX,halfW,root.clientWidth)-stick.offsetLeft-halfW;
+    const y=center(originY,halfH,root.clientHeight)-stick.offsetTop-halfH;
+    rad=Math.max(12,halfW-knob.offsetWidth/2);
     stick.classList.add('active');
+    stick.style.transform='translate('+x+'px,'+y+'px)';
+    try{stick.setPointerCapture(pid);}catch{}
     if(typeof destination!=='undefined')destination=null; // 取消点击行走的目标
     aim(e);
   }
@@ -100,10 +112,10 @@ const touchPad=(()=>{
     });
     centerBtn.id='touchRecenter';centerBtn.type='button';
     centerBtn.setAttribute('aria-label','视角回中');
-    stick.addEventListener('pointerdown',down);
-    stick.addEventListener('pointermove',move);
-    stick.addEventListener('pointerup',end);
-    stick.addEventListener('pointercancel',end);
+    document.addEventListener('pointerdown',down,true);
+    document.addEventListener('pointermove',move,true);
+    document.addEventListener('pointerup',end,true);
+    document.addEventListener('pointercancel',end,true);
     stick.addEventListener('lostpointercapture',end);
     for(const b of [actBtn,viewBtn,centerBtn])b.addEventListener('pointerdown',e=>e.stopPropagation());
     root.addEventListener('contextmenu',e=>e.preventDefault());

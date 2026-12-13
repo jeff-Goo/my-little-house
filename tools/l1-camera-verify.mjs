@@ -256,6 +256,7 @@ function simulateThird(world, area, scenario, history = {}) {
     }
     assert.equal(cut.nearHidden, arm <= C.NEAR_HIDDEN_ARM + 1e-9);
     const hasFurniture = geometry.boxes.some(b => b.kind === 'furniture' &&
+      !(b.mount && b.layer !== 'base' && cut.hiddenGroups.has(b.mount)) &&   // hung on a cut wall
       areaParticipates(b.area, cut.activeArea) && cut.samples.some(p => segmentIntersects(eye, p, b)));
     assert.equal(cut.furnitureOccluded, hasFurniture);
   });

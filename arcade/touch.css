@@ -14,11 +14,13 @@
   left:calc(16px + env(safe-area-inset-left,0px));
   bottom:calc(76px + env(safe-area-inset-bottom,0px));
   width:108px;height:108px;border-radius:50%;
+  transition:transform .18s ease-out;
   background:rgba(18,110,106,.16);
   border:1px solid rgba(120,220,208,.38);
   box-shadow:inset 0 0 18px rgba(0,0,0,.18);
 }
 #touchPad #touchStick.active{
+  transition:none;pointer-events:none;
   background:rgba(18,124,118,.26);border-color:rgba(150,236,224,.62);
 }
 #touchPad #touchKnob{
@@ -82,7 +84,7 @@
 }
 
 @media (prefers-reduced-motion:reduce){
-  #touchPad #touchKnob{transition:none}
+  #touchPad #touchStick,#touchPad #touchKnob{transition:none}
 }
 body.touchActive #prompt { font-size:14px; padding:8px 12px; box-sizing:border-box; }
 body.touchActive #viewHint { display:none }
@@ -109,4 +111,10 @@ body.touchActive #viewHint { display:none }
     bottom:calc(131px + env(safe-area-inset-bottom,0px));
     width:38px;height:38px;font-size:18px;
   }
+}
+
+/* A small press-in, so a thumb can feel the button answer. */
+#touchPad #touchAction:active,#touchPad #touchView:active,#touchPad #touchRecenter:active { transform:scale(.94); }
+@media (prefers-reduced-motion:reduce){
+  #touchPad #touchAction:active,#touchPad #touchView:active,#touchPad #touchRecenter:active { transform:none; }
 }

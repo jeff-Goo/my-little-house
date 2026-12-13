@@ -41,11 +41,12 @@
   #photoButtons[hidden], #photoButtons button[hidden] { display: none; }
   #photoButtons button { font: inherit; font-size: 15px; padding: 7px 14px; border-radius: 20px;
     border: 0; background: #ffd23f; cursor: pointer; }
-  #viewer { position: fixed; inset: 0; background: #0d0b14f2; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 14px; cursor: zoom-out; }
-  #viewer[hidden] { display: none; }
-  #big, #clip { max-width: 94%; max-height: 86%; border: 10px solid #fbf6ea; border-radius: 4px;
-    box-shadow: 0 20px 60px #000c; }
+  /* Listening is warm cream; removing is quiet, so it is never the loudest button. */
+  #photoButtons #pickMusic, #photoButtons #musicButton { background: #fbf1de; color: #4a2c17; box-shadow: inset 0 0 0 2px #c9925c; }
+  #photoButtons #removeDoor, #photoButtons #clearPhotos { background: #000b; color: #f3ddc0; box-shadow: inset 0 0 0 1px #f3ddc066; }
+  #photoButtons button:hover { filter: brightness(1.08); }
+  #photoButtons button:active { filter: brightness(.9); }
+  #photoButtons button:focus-visible { outline: 3px solid #ff8a3d; outline-offset: 2px; }
   #caption { white-space: pre; font-size: 16px; }
   #big[hidden], #clip[hidden], #story[hidden], #words[hidden] { display: none; }
   #words { max-width: 80%; text-align: center; font-size: 26px; color: #fdf1d6; cursor: default; }
@@ -152,8 +153,10 @@
   <button id="pickFiles">🖼 Add photos</button>
   <button id="clearPhotos">Remove all doors</button>
   <button id="removeDoor">Remove this door</button>
+  <button id="pickMusic" hidden>♪ 选音乐</button>
   <button id="musicButton" hidden>♪ Music: on</button>
 </div>
+<input id="musicInput" type="file" accept="audio/*,.flac,.mp3,.m4a,.aac,.wav" hidden>
 <button id="lobbyButton" hidden>⌂ 进入中央大厅</button>
 <button id="homeButton">⌂ 地图 H</button>
 <dialog id="desk"></dialog>

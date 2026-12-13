@@ -11,7 +11,7 @@ const MAX_VIDEO_MB = 300, MAX_MUSIC_MB = 30;
 const SLIDE_SECONDS = 4;                 // how long each photo shows in a slideshow
 const IMAGES = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
 const VIDEOS = /\.(mov|mp4|m4v)$/i;
-const MUSIC = /\.(mp3|m4a|aac|wav)$/i;
+const MUSIC = /\.(mp3|m4a|aac|wav|flac)$/i;
 const EASEL = { x: WALL + 2.2, z: GZ + 1.1 };
 const COLORS = [                         // [door, wall] for each album in turn
   ['#c0563c', '#f6dfd3'], ['#2f7f74', '#d9ede6'], ['#46649e', '#dde5f4'],
@@ -27,6 +27,7 @@ let roomSign = null;
 let focus = null;                        // the thing the kid is standing at
 let shown = -1;                          // the photo (or story) seen large
 let switching = false, notice = '';
+let hallYaw = 0;                         // third-person orbit, kept while inside an album
 
 const inRoom = () => place >= 0;
 const galleryEnd = () =>
@@ -122,10 +123,27 @@ function storyBoard(story) {
   };
 }
 
-async function textureFrom(blob) {
-  const small = await shrink(blob, 512);
+async function textureFrom(blob, max = 512) {
+  const small = await shrink(blob, max);
   const tex = paint(small.width, small.height, c => c.drawImage(small, 0, 0));
   return { tex, w: small.width, h: small.height };
+}
+
+const WALL_PHOTO_SIZE = 1024;
+const maxWallTexture = gl.getParameter?.(gl.MAX_TEXTURE_SIZE) || WALL_PHOTO_SIZE;
+
+function wallPhotoSize(count) {
+  const touch = window.matchMedia?.('(any-pointer: coarse)')?.matches || navigator.maxTouchPoints > 0;
+  // Limit peak memory while the old and new pages overlap during a transition.
+  return Math.min(maxWallTexture, !touch && count <= 8 && maxWallTexture >= 2048 ? 1280 : WALL_PHOTO_SIZE);
+}
+
+async function wallPhotoTexture(photo, max) {
+  if (!photo.video && photo.blob) {
+    try { return await textureFrom(photo.blob, max); }
+    catch (error) { if (!photo.thumb) throw error; }
+  }
+  return textureFrom(photo.thumb, max);
 }
 
 // ---------------------------------------------------------------- arranging
@@ -145,44 +163,53 @@ async function arrange(newPlace, newPage) {
     list.push(d);
   };
 
-  let title = '✿  PHOTO GALLERY  ✿';
-  if (newPlace < 0) {
-    list.push({ type: 'easel', x: EASEL.x });
-    for (const [i, a] of albums.entries()) {
-      await door(FIRST + i * GAP, i, 0, a.name, plural(a.photos.length),
-        COLORS[i % COLORS.length][0], a.photos[0].thumb);
-    }
-    if (!albums.length) {
-      for (let i = 0; i < 3; i++) {
-        await door(FIRST + i * GAP, null, 0, 'Your story', 'one folder = one door', COLORS[i][0]);
+  let head;
+  try {
+    let title = '✿  PHOTO GALLERY  ✿';
+    if (newPlace < 0) {
+      list.push({ type: 'easel', x: EASEL.x });
+      for (const [i, a] of albums.entries()) {
+        await door(FIRST + i * GAP, i, 0, a.name, plural(a.photos.length),
+          COLORS[i % COLORS.length][0], a.photos[0].thumb);
+      }
+      if (!albums.length) {
+        for (let i = 0; i < 3; i++) {
+          await door(FIRST + i * GAP, null, 0, 'Your story', 'one folder = one door', COLORS[i][0]);
+        }
+      }
+    } else {
+      const a = albums[newPlace], color = COLORS[newPlace % COLORS.length][0];
+      title = a.name;
+      let x = WALL + 2.4;
+      const next = () => (x += GAP) - GAP;
+      await door(next(), -1, 0, 'Hallway', 'all the stories', '#6b4423');
+      if (newPage > 0) await door(next(), newPlace, newPage - 1, '⬅ Earlier', `part ${newPage}`, color);
+      if (newPage === 0 && a.story) {
+        list.push({ type: 'story', x: next(), tex: keep(paint(512, 512, storyBoard(a.story))) });
+      }
+      const first = newPage * PER_PAGE;
+      const photos = a.photos.slice(first, first + PER_PAGE);
+      const max = wallPhotoSize(photos.length);
+      for (const [k, p] of photos.entries()) {
+        const picture = await wallPhotoTexture(p, max);
+        keep(picture.tex);
+        list.push({ type: 'photo', x: next(), i: first + k, video: p.video, ...picture });
+      }
+      if (a.photos.length > first + PER_PAGE) {
+        await door(next(), newPlace, newPage + 1, 'Later ➜', `part ${newPage + 2}`, color);
       }
     }
-  } else {
-    const a = albums[newPlace], color = COLORS[newPlace % COLORS.length][0];
-    title = a.name;
-    let x = WALL + 2.4;
-    const next = () => (x += GAP) - GAP;
-    await door(next(), -1, 0, 'Hallway', 'all the stories', '#6b4423');
-    if (newPage > 0) await door(next(), newPlace, newPage - 1, '⬅ Earlier', `part ${newPage}`, color);
-    if (newPage === 0 && a.story) {
-      list.push({ type: 'story', x: next(), tex: keep(paint(512, 512, storyBoard(a.story))) });
-    }
-    const first = newPage * PER_PAGE;
-    for (const [k, p] of a.photos.slice(first, first + PER_PAGE).entries()) {
-      const picture = await textureFrom(p.thumb);
-      keep(picture.tex);
-      list.push({ type: 'photo', x: next(), i: first + k, video: p.video, ...picture });
-    }
-    if (a.photos.length > first + PER_PAGE) {
-      await door(next(), newPlace, newPage + 1, 'Later ➜', `part ${newPage + 2}`, color);
-    }
+    head = keep(paint(1024, 128, (c, w, h) =>
+      label(c, w, h, [[title, 76, h / 2 + 4]], '#8a4b2a')));
+  } catch (error) {
+    made.forEach(t => gl.deleteTexture(t));
+    throw error;
   }
-  const head = keep(paint(1024, 128, (c, w, h) =>
-    label(c, w, h, [[title, 76, h / 2 + 4]], '#8a4b2a')));
 
   textures.forEach(t => gl.deleteTexture(t));
   items = list; textures = made; roomSign = head;
   place = newPlace; page = newPage; focus = null;
+  hallYaw = 0;                           // a jump or a loaded world has no angle to give back
   updateMusic();
 }
 
@@ -196,7 +223,7 @@ async function go(newPlace, newPage) {
   clearKeys();
   fade.style.opacity = 1;
   await pause(220);
-  const from = place, fromPage = page;
+  const from = place, fromPage = page, keptYaw = hallYaw;
   try {
     await arrange(newPlace, newPage);
     let at = items[0];                                     // the Hallway door
@@ -209,6 +236,10 @@ async function go(newPlace, newPage) {
     const along = from === newPlace && newPage < fromPage ? -2 : 2;
     Object.assign(kid, { x: at.x, z: GZ + 2.2, face: firstPerson ? along : 0, moving: false });
     cameraRig.resetHistory();                            // album rooms are not walked into
+    // An album opens facing its picture wall; leaving gives back the angle you had.
+    if (from < 0 && newPlace >= 0) { hallYaw = cameraRig.yaw; cameraRig.setYaw(0); }
+    else if (from >= 0 && newPlace < 0) cameraRig.setYaw(keptYaw);
+    else hallYaw = keptYaw;                                // turning to another part
   } catch (err) {
     console.error(err);
     say('Those pictures could not be opened. Choose the folder again.', 6000);
@@ -233,6 +264,12 @@ function fit(p, maxW, maxH) {
   return [w, w * p.h / p.w];
 }
 
+// A hung photo's outer frame: centre height and size. Drawing and picking share it.
+function photoFrame(p) {
+  const [w, h] = fit(p, 3, 2.3);
+  return { y: 2.05, width: w + 0.36, height: h + 0.36 };
+}
+
 function drawDoor(d) {
   const active = d === focus, x = d.x;
   box(x, 1.7, GZ + 0.06, 2.6, 3.4, 0.1, active ? '#fff27a' : '#f1d9a0', active ? 1 : 0);
@@ -251,9 +288,9 @@ function drawDoor(d) {
 }
 
 function drawPicture(p) {
-  const active = p === focus, y = 2.05;
+  const active = p === focus, frame = photoFrame(p), y = frame.y;
   const [w, h] = fit(p, 3, 2.3);
-  box(p.x, y, GZ + 0.08, w + 0.36, h + 0.36, 0.12, active ? '#fff27a' : '#6b4423', active ? 1 : 0);
+  box(p.x, y, GZ + 0.08, frame.width, frame.height, 0.12, active ? '#fff27a' : '#6b4423', active ? 1 : 0);
   box(p.x, y, GZ + 0.13, w + 0.16, h + 0.16, 0.08, '#fbf6ea', 0.6);
   sign(p.tex, p.x, y, GZ + 0.18, w, h);
   if (p.video) sign(playSign, p.x, y, GZ + 0.2, 0.55, 0.55);
@@ -326,7 +363,9 @@ function galleryPrompt() {
   buttons.hidden = !inside;
   // In the hallway you add doors; inside a room you can remove that one.
   for (const b of buttons.children) b.hidden = (b.id === 'removeDoor') !== inRoom();
-  musicButton.hidden = !(inRoom() && albums[place] && albums[place].music);
+  const album = inRoom() ? albums[place] : null;
+  musicButton.hidden = !album?.music;
+  pickMusicButton.hidden = !album;
   focus = null;
   if (inside) {
     for (const it of items) {
@@ -566,32 +605,76 @@ const music = new Audio();
 music.loop = true;
 music.volume = 0.35;
 const musicButton = document.getElementById('musicButton');
-let musicOn = true, song = null, songUrl = '';
+const pickMusicButton = document.getElementById('pickMusic');
+const musicInput = document.getElementById('musicInput');
+let musicOn = true, song = null, songUrl = '', playBlocked = false;
+let musicRequest = 0;
 try { musicOn = localStorage.getItem('gameroom-music') !== 'off'; } catch { /* keep it on */ }
 
 function updateMusic() {
   const album = inRoom() ? albums[place] : null;
-  const wanted = (album && album.music) || null;
+  const wanted = album?.music || null;
+  const request = ++musicRequest;
   if (wanted !== song) {                 // a different room: change the song
     music.pause();
     if (songUrl) URL.revokeObjectURL(songUrl);
     song = wanted;
+    playBlocked = false;
     songUrl = song ? URL.createObjectURL(song) : '';
     if (song) music.src = songUrl; else music.removeAttribute('src');
   }
-  musicButton.textContent = musicOn ? '♪ Music: on' : '♪ Music: off';
+  pickMusicButton.textContent = song ? '♪ 换歌' : '♪ 选音乐';
+  musicButton.hidden = !song;
+  musicButton.textContent = musicOn ? (playBlocked ? '♪ 播放音乐' : '♪ Music: on') : '♪ Music: off';
   const videoPlaying = !viewer.hidden && !clip.hidden;
   if (song && musicOn && !videoPlaying) {
     // Some browsers (Safari) only start sound right after a click.
-    music.play().catch(() => say('Press the ♪ Music button to hear this room’s song.', 6000));
+    music.play().then(() => {
+      if (request !== musicRequest) return;
+      playBlocked = false;
+      musicButton.textContent = '♪ Music: on';
+    }).catch(error => {
+      if (request !== musicRequest) return;
+      playBlocked = true;
+      musicButton.textContent = '♪ 播放音乐';
+      say(error.name === 'NotSupportedError' ? '此浏览器无法播放这首歌。' : '点击 ♪ 播放音乐，即可听到相册音乐。', 6000);
+    });
   } else music.pause();
 }
 
 function toggleMusic() {
-  musicOn = !musicOn;
+  musicOn = playBlocked || !musicOn;
+  playBlocked = false;
   try { localStorage.setItem('gameroom-music', musicOn ? 'on' : 'off'); } catch { /* only for now */ }
   updateMusic();
 }
+
+let musicTarget = null;
+function pickAlbumMusic() {
+  if (!inRoom() || switching) return;
+  musicTarget = albums[place];
+  musicInput.value = '';
+  musicInput.click();
+}
+
+musicInput.addEventListener('change', async () => {
+  const file = musicInput.files[0], album = musicTarget;
+  musicInput.value = '';
+  musicTarget = null;
+  if (!file || !album || !albums.includes(album) || switching) return;
+  switching = true;
+  try {
+    const track = await readMusic(file);
+    if (!track?.size) {
+      say('请选择有效的音频文件（最大 30 MB）。', 6000);
+      return;
+    }
+    await commitAlbums(albums.map(a => a === album ? { ...a, music: track } : a));
+    updateMusic();
+  } catch {
+    say('无法保存相册音乐。', 6000);
+  } finally { switching = false; }
+});
 
 // ---------------------------------------------------------------- loading
 
@@ -607,7 +690,7 @@ async function shrink(source, max) {
   return c;
 }
 
-const jpeg = canvas_ => new Promise(ok => canvas_.toBlob(ok, 'image/jpeg', 0.87));
+const jpeg = (canvas_, quality) => new Promise(ok => canvas_.toBlob(ok, 'image/jpeg', quality));
 
 // A still from near the start of a video, to hang on the wall.
 async function poster(blob) {
@@ -654,8 +737,8 @@ async function prepare(file) {
     source = await createImageBitmap(file).catch(() => decodeHeic(file));
   } else source = file;
   const full = await shrink(source, 1600);
-  if (!isVideo) blob = await jpeg(full);
-  return { name: file.name, video: isVideo, blob, thumb: await jpeg(await shrink(full, 512)) };
+  if (!isVideo) blob = await jpeg(full, 0.87);
+  return { name: file.name, video: isVideo, blob, thumb: await jpeg(await shrink(full, WALL_PHOTO_SIZE), 0.92) };
 }
 
 // When was it taken? Cameras and phones write the date inside the file.
@@ -778,9 +861,10 @@ function captionFor(found, fileName) {
 async function readMusic(file) {
   if (!file) return null;
   if (file.size > MAX_MUSIC_MB * 1e6) { console.warn(file.name, 'music too big'); return null; }
-  const type = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav' }[
+  const type = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac' }[
     file.name.split('.').pop().toLowerCase()];
-  return new Blob([file], { type });
+  if (!type && !/^audio\//i.test(file.type)) return null;
+  return new Blob([file], { type: type || file.type });
 }
 
 // New folders are added to the doors already there. A folder with the same name
@@ -813,14 +897,14 @@ async function carryStars(added, picked) {
 // Compare two stored photos byte by byte, a few MB at a time (a video can be big).
 async function sameBytes(a, b) {
   try {
-    for (const [x, y] of [[a.thumb, b.thumb], [a.blob, b.blob]]) {
-      if (!x || !y || x.size !== y.size) return false;
-      const STEP = 4 * 1024 * 1024;
-      for (let at = 0; at < x.size; at += STEP) {
-        const [p, q] = await Promise.all([x.slice(at, at + STEP).arrayBuffer(), y.slice(at, at + STEP).arrayBuffer()]);
-        const u = new Uint8Array(p), v = new Uint8Array(q);
-        for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false;
-      }
+    // The full media is stable across changes to thumbnail size and quality.
+    const x = a.blob, y = b.blob;
+    if (!x || !y || x.size !== y.size) return false;
+    const STEP = 4 * 1024 * 1024;
+    for (let at = 0; at < x.size; at += STEP) {
+      const [p, q] = await Promise.all([x.slice(at, at + STEP).arrayBuffer(), y.slice(at, at + STEP).arrayBuffer()]);
+      const u = new Uint8Array(p), v = new Uint8Array(q);
+      for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false;
     }
     return true;
   } catch { return false; }             // cannot tell: keep it private
@@ -830,7 +914,10 @@ function merge(added, picked) {
   const byName = new Map(albums.map(a => [a.name, a]));
   for (const album of added) {
     const old = byName.get(album.name);
-    if (old) album.typed = { ...old.typed, ...album.typed };   // typed words are never lost
+    if (old) {
+      album.typed = { ...old.typed, ...album.typed };
+      if (!album.music) album.music = old.music;
+    }
     if (old && picked) {
       const fresh = new Set(album.photos.map(p => p.name));
       album.photos = [...old.photos.filter(p => !fresh.has(p.name)), ...album.photos]
@@ -947,7 +1034,7 @@ const folderInput = picker(true), filesInput = picker(false);
 
 for (const [id, action] of [['pickFolder', () => folderInput.click()],
   ['pickFiles', () => filesInput.click()], ['clearPhotos', takeDown], ['removeDoor', removeDoor],
-  ['musicButton', toggleMusic]]) {
+  ['musicButton', toggleMusic], ['pickMusic', pickAlbumMusic]]) {
   const button = document.getElementById(id);
   // Drop focus, so that SPACE or ENTER does not press the button again.
   button.addEventListener('click', () => { button.blur(); clearKeys(); action(); });

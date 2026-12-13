@@ -61,6 +61,12 @@ const houseColliders = (() => {
     }
     const structure = (a, suffix, ...dims) => add(a, a.id + '-' + suffix, 'structure', ...dims);
     const furniture = (a, ...dims) => add(a, 'furniture', 'furniture', ...dims);
+    // Furniture that hangs on a wall goes away with that wall's cut-away group.
+    const mounted = (a, suffix, ...dims) => {
+      const first = boxes.length;
+      furniture(a, ...dims);
+      for (const b of boxes.slice(first)) b.mount = a.id + '-' + suffix;
+    };
     const floor = (a, x0, x1, z0, z1) => add(a, a.id + '-floor', 'floor',
       (x0 + x1) / 2, -.1, (z0 + z1) / 2, x1 - x0, .2, z1 - z0);
     const ceiling = (a, x0, x1, z0, z1) => structure(a, 'ceil',
@@ -95,9 +101,14 @@ const houseColliders = (() => {
 
     for (const p of portals) {
       const suffix = p.side < 0 ? 'west' : p.side > 0 ? 'east' : 'north';
-      const part = (u, y, v, width, height, depth) => structure(hallArea, suffix,
-        p.x + (p.side ? p.side * v : u), y, p.z + (p.side ? u : -v),
-        p.side ? depth : width, height, p.side ? width : depth);
+      // `door` marks a doorway's own pieces, so picking never lets a door hide itself.
+      const part = (u, y, v, width, height, depth) => {
+        const first = boxes.length;
+        structure(hallArea, suffix,
+          p.x + (p.side ? p.side * v : u), y, p.z + (p.side ? u : -v),
+          p.side ? depth : width, height, p.side ? width : depth);
+        for (const b of boxes.slice(first)) b.door = p.id;
+      };
       for (const u of [-1.72, 1.72]) part(u, 2, 0, .24, 4, .54);
       part(0, 4.03, 0, 3.68, .22, .55);
       part(0, 4.56, 0, 3.68, .88, .36);
@@ -163,11 +174,11 @@ const houseColliders = (() => {
         const exhibits = opts.galleryItems ?? (typeof items !== 'undefined' ? items : []);
         for (const item of exhibits) {
           const { x, type } = item;
-          if (type === 'door') furniture(a, x, 1.7, gz + .14, 2.6, 3.4, .26);
+          if (type === 'door') mounted(a, 'north', x, 1.7, gz + .14, 2.6, 3.4, .26);
           else if (type === 'photo' && item.w > 0 && item.h > 0) {
             const width = Math.min(3, 2.3 * item.w / item.h);
-            furniture(a, x, 2.05, gz + .08, width + .36, width * item.h / item.w + .36, .12);
-          } else if (type === 'story') furniture(a, x, 2.1, gz + .1, 3.1, 3.1, .1);
+            mounted(a, 'north', x, 2.05, gz + .08, width + .36, width * item.h / item.w + .36, .12);
+          } else if (type === 'story') mounted(a, 'north', a, x, 2.1, gz + .1, 3.1, 3.1, .1);
           else if (type === 'easel') {
             furniture(a, x, 1.55, gz + 1.1, 1.35, 1.35, .1);
             for (const dx of [-.45, .45]) furniture(a, x + dx, .6, gz + 1.1, .1, 1.2, .1);
@@ -213,7 +224,7 @@ const houseColliders = (() => {
         structure(a, 'north', 0, 2.52, -5.06, 23.96, 5.04, .12);
         structure(a, 'north', 0, .52, -4.95, 23.96, 1.04, .15);
         for (const x of [-8.6, -4.3, 0, 4.3, 8.6]) {
-          furniture(a, x, 2.92, -4.88, 3.88, 3.06, .22);
+          mounted(a, 'north', x, 2.92, -4.88, 3.88, 3.06, .22);
         }
         for (const x of [-1.42, 1.42]) furniture(a, x, .48, -2.8, .24, .96, 1.08);
         furniture(a, 0, .95, -2.8, 3.52, .17, 1.4);
@@ -304,8 +315,10 @@ const houseColliders = (() => {
   }
 
   function isVisible(box, hiddenGroups, activeArea) {
-    return areaVisible(box.area, activeArea) && !(box.cuttable && (hiddenGroups?.has
-      ? hiddenGroups.has(box.group) : hiddenGroups?.includes(box.group)));
+    // A mounted piece keeps only its base layer, like the wall it hangs on.
+    const group = box.cuttable ? box.group : box.layer !== 'base' ? box.mount : undefined;
+    return areaVisible(box.area, activeArea) && !(group && (hiddenGroups?.has
+      ? hiddenGroups.has(group) : hiddenGroups?.includes(group)));
   }
 
   // Conservative radius from the eye to the furthest near-plane corner.
@@ -317,7 +330,7 @@ const houseColliders = (() => {
   function checkFurnitureOcclusion(camPos, samples, state = {}) {
     const layout = state.layout ?? buildLayout();
     const area = idOf(state.activeArea ?? state.area);
-    return layout.boxes.some(b => b.kind === 'furniture' && areaVisible(b.area, area) &&
+    return layout.boxes.some(b => b.kind === 'furniture' && isVisible(b, state.hiddenGroups, area) &&
       samples.some(sample => segmentHitsBox(camPos, sample, b) !== null));
   }
 
@@ -352,7 +365,7 @@ const houseColliders = (() => {
       }
     }
     return { hiddenGroups, clearTime, nearHidden, activeArea, samples,
-      furnitureOccluded: !state.firstPerson && checkFurnitureOcclusion(camPos, samples, { layout, activeArea }) };
+      furnitureOccluded: !state.firstPerson && checkFurnitureOcclusion(camPos, samples, { layout, activeArea, hiddenGroups }) };
   }
 
   // camDir points from pivot toward camera. A padded AABB reserves the full

@@ -110,6 +110,7 @@ async function travel(name, index=-1, photo=-1) {
     scene = scenes.includes(name) ? name : '';
     Object.assign(kid,{x:name==='照片厅'?WALL+5:0,z:name==='大厅'?15:2,face:Math.PI,moving:false});
     cameraRig.resetHistory();
+    cameraRig.setYaw(0);                 // a jump arrives facing the room's front wall
     if(photo>=0) show(photo);
   } catch { alert('无法打开房间'); }
   finally { switching=false; }
@@ -140,7 +141,7 @@ function houseMap() {
   action('切换视角 V',()=>{ toggleView(); desk.close(); });
   action('互动 Enter',()=>{ desk.close(); if(scene) setTimeout(useScene,0); else if(near?.game) open(near); else galleryEnter(); });
   action('换装与地毯',decorate);
-  element('p','点击地面走动 · 拖动画面转向与抬头低头 · Q / Z 俯仰 · X 回中 · 滚轮或双指缩放 · M 存档和备份',desk);
+  element('p','点击地面走动 · 拖动画面 360° 环绕与抬头低头 · Q / Z 俯仰 · X 回中 · 滚轮或双指缩放 · M 存档和备份',desk);
 }
 document.getElementById('homeButton').onclick=houseMap;
 const lobbyButton = document.getElementById('lobbyButton');
@@ -375,15 +376,41 @@ function hitPlane(e,axis,value) {
   if(!(t>0 && t<1)) return null;
   return {x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),z:mix(a.z,b.z,t)};
 }
+// A tap that was not a door: act on the closest thing the eye can see (house.js).
+function clickWorld(e) {
+  const hit=pickScene(e);
+  if(!hit) return;
+  const {type,target,point}=hit;
+  if(type==='door') toggleDoor(target);
+  else if(type==='tuanzi') companion.poke();
+  else if(type==='machine') {
+    if(target.game) open(target);
+    else destination={x:target.x,y:0,z:target.z+1.6};
+  } else if(type==='exhibit') { clearKeys(); focus=target; galleryEnter(); }
+  else if(type==='frame') memoryWall.click(point);
+  else if(type==='screen') plotter.open();
+  else if(type==='seat') readDiary();
+  else if(type==='desk') workstation();
+  else if(type==='floor') destination=point;
+}
+
 // Canvas gestures, tracked per pointerId (B1a).
 //   one pointer: a tap walks / clicks; a drag looks around. First person: dx turns,
-//     dy pitches. Third person: dy changes the elevation (yaw opens in B2).
+//     dy pitches. Third person: dx orbits the full circle, dy changes the elevation.
 //   two canvas fingers: pinch zoom (third person). The joystick finger never
 //     reaches the canvas, so stick + one canvas finger is still a drag.
 // A tap is only a tap if the pointer never went further than its slop during the
 // whole gesture (6 px mouse / pen, 12 px touch) and was never part of a pinch.
 // Touch drags have a 12 px dead band per axis: small wobble on the other axis
 // is ignored (main-axis lock), and both axes run freely once past it.
+addEventListener('blur',resetPointers);
+addEventListener('pagehide',resetPointers);
+document.addEventListener('visibilitychange',resetPointers);
+// Capture can fail in Safari. A release outside the canvas must still end the gesture.
+for(const type of ['pointerup','pointercancel']) {
+  addEventListener(type,e=>{if(e.target!==canvas) cancelPointer(e);},true);
+}
+
 const pointers=new Map();
 let drag=null, pinch=null;
 const TAP_SLOP={mouse:6,pen:6,touch:12}, TOUCH_BAND=12, TURN_PER_PX=.006;
@@ -394,24 +421,50 @@ const fingerSpan=()=>{
   return Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));
 };
 function anchor(p) {
-  Object.assign(p,{sx:p.x,sy:p.y,face:kid.face,looked:0});
+  Object.assign(p,{sx:p.x,sy:p.y,face:kid.face,looked:0,turned:0});
+}
+function releaseCapture(id) {
+  try { canvas.releasePointerCapture(id); } catch {}
+}
+function resetPointers() {
+  const ids=[...pointers.keys()];
+  pointers.clear();
+  drag=pinch=null;
+  for(const id of ids) releaseCapture(id);
+}
+function resumeGesture() {
+  drag=pinch=null;
+  if(pointers.size===1) {
+    // The remaining finger looks from its current position without a jump.
+    drag=pointers.values().next().value;
+    anchor(drag);
+  } else if(pointers.size===2) pinch={span:fingerSpan(),arm:cameraRig.arm};
 }
 canvas.onpointerdown=e=>{
   if(!cameraInput() || e.button!==0) return;
-  canvas.setPointerCapture(e.pointerId);
+  const now=Date.now();
+  let pruned=false;
+  for(const [id,p] of pointers) {
+    if(id!==e.pointerId && now-p.lastSeen<=8000) continue;
+    pointers.delete(id);
+    if(id!==e.pointerId) releaseCapture(id);
+    pruned=true;
+  }
+  if(pruned) resumeGesture();
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
   const p={x:e.clientX,y:e.clientY,max:0,tap:true,touch:e.pointerType==='touch',
-    slop:TAP_SLOP[e.pointerType]||6};
+    lastSeen:now,slop:TAP_SLOP[e.pointerType]||6};
   anchor(p);
   pointers.set(e.pointerId,p);
   if(pointers.size===1) { drag=p; return; }
   // A second (or third) finger: no taps from anyone in this gesture.
   for(const q of pointers.values()) q.tap=false;
-  drag=null;
-  if(pointers.size===2) pinch={span:fingerSpan(),arm:cameraRig.arm};
+  resumeGesture();
 };
 canvas.onpointermove=e=>{
   const p=pointers.get(e.pointerId);
   if(!p) return;
+  p.lastSeen=Date.now();
   p.x=e.clientX; p.y=e.clientY;
   p.max=Math.max(p.max,Math.hypot(p.x-p.sx,p.y-p.sy));
   if(!cameraInput()) return;
@@ -423,6 +476,13 @@ canvas.onpointermove=e=>{
   let dx=p.x-p.sx, dy=p.y-p.sy;
   if(p.touch) { dx=band(dx); dy=band(dy); }
   if(firstPerson) kid.face=p.face-dx*TURN_PER_PX;
+  else {
+    // Drag right = turn right, as through the eyes. Added step by step onto the
+    // live yaw, so a fresh anchor (or X mid-drag) never makes the view jump.
+    const turn=-dx*TURN_PER_PX;
+    cameraRig.turn(turn-p.turned);
+    p.turned=turn;
+  }
   // Drag up = look up, the same way the mouse already turned left / right.
   const look=-dy*cameraRig.DRAG_LOOK;
   cameraRig.lookUp(look-p.looked,firstPerson);
@@ -430,19 +490,19 @@ canvas.onpointermove=e=>{
 };
 function liftPointer(e) {
   const p=pointers.get(e.pointerId);
-  pointers.delete(e.pointerId);
-  if(drag===p) drag=null;
-  if(pinch && pointers.size<2) {
-    pinch=null;
-    // The finger left behind keeps looking from where it is now, without a jump.
-    const rest=[...pointers.values()][0];
-    if(rest) { anchor(rest); drag=rest; }
-  }
+  if(pointers.delete(e.pointerId)) resumeGesture();
   return p;
 }
-canvas.onpointercancel=e=>{liftPointer(e);};
-// Capture lost without a pointerup (element hidden, system gesture): forget that pointer.
-canvas.addEventListener('lostpointercapture',e=>{liftPointer(e);});
+function cancelPointer(e) {
+  if(!pointers.has(e.pointerId)) return;
+  if(pointers.size>2) resetPointers();
+  else {
+    liftPointer(e);
+    releaseCapture(e.pointerId);
+  }
+}
+canvas.onpointercancel=cancelPointer;
+canvas.addEventListener('lostpointercapture',cancelPointer);
 canvas.addEventListener('wheel',e=>{
   if(e.ctrlKey || e.metaKey || !cameraInput()) return;     // Ctrl+wheel stays the browser's zoom
   e.preventDefault();
@@ -452,31 +512,9 @@ canvas.addEventListener('wheel',e=>{
 },{passive:false});
 canvas.onpointerup=e=>{
   const start=liftPointer(e);
+  if(start) releaseCapture(e.pointerId);
   if(start) start.max=Math.max(start.max,Math.hypot(e.clientX-start.sx,e.clientY-start.sy));
   if(!start || !start.tap || start.max>start.slop || !cameraInput() || !projection) return;
-  if(!inRoom() && clickDoor(e)) return;
-  if(scene==='编程室') {
-    const screen=hitPlane(e,'z',-3.198);
-    if(screen && Math.abs(screen.y-1.58)<.48 && Math.abs(screen.x-.78)<.73) return plotter.open();
-  }
-  if(scene==='回忆馆' && memoryWall.click(hitPlane(e,'z',-4.65))) return;
-  const wall=hitPlane(e,'z',GZ+.2);
-  if(wall && wall.y>0 && wall.y<4.2) {
-    if(!scene && (inRoom() || kid.x>WALL)) {
-      const it=items.find(a=>Math.abs(a.x-wall.x)<1.65);
-      if(it) { clearKeys(); focus=it; return galleryEnter(); }
-    }
-  }
-  if(scene && scene!=='大厅') {
-    if(scene==='日记室') {
-      const seat=hitPlane(e,'z',chairZ);
-      if(seat && Math.abs(seat.x-chairX)<1.12 && seat.y>0 && seat.y<2) return readDiary();
-    }
-    const table=hitPlane(e,'z',scene==='音乐室'?-3.3:-2.6);
-    if(table && Math.abs(table.x)<2 && table.y>0 && table.y<2.6) return workstation();
-  }
-  const floor=hitPlane(e,'y',0);
-  if(floor && typeof companion!=='undefined' && companion.hit(floor)) return;
-  if(floor) destination=floor;
+  clickWorld(e);
 };
 requestAnimationFrame(loop);

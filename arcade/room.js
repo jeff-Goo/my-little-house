@@ -328,6 +328,12 @@ const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 const box = (x, y, z, w, h, d, c, glow, opts) =>
   draw(CUBE, mul(translate(x, y, z), scale(w, h, d)), rgb(c), null, glow, opts);
 
+const anisotropy = gl?.getExtension?.('EXT_texture_filter_anisotropic') ||
+  gl?.getExtension?.('WEBKIT_EXT_texture_filter_anisotropic') ||
+  gl?.getExtension?.('MOZ_EXT_texture_filter_anisotropic');
+const maxAnisotropy = anisotropy
+  ? Math.min(8, gl.getParameter?.(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 0;
+
 // Text and pictures are painted on a 2D canvas, then used as a texture.
 function paint(w, h, fn) {
   const c = document.createElement('canvas');
@@ -339,6 +345,9 @@ function paint(w, h, fn) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (maxAnisotropy > 1) {
+    gl.texParameterf?.(gl.TEXTURE_2D, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, maxAnisotropy);
+  }
   return t;
 }
 
@@ -479,7 +488,12 @@ addEventListener('message', e => {
 
 const keys = new Set();
 let destination = null, projection;
-const clearKeys = () => { keys.clear(); destination = null; };
+const clearKeys = () => {
+  keys.clear();
+  destination = null;
+  if (typeof resetPointers === 'function') resetPointers();
+  if (typeof touchPad !== 'undefined') touchPad.reset();
+};
 addEventListener('blur', clearKeys);
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('keydown', e => {

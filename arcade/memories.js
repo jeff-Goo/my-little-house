@@ -22,13 +22,18 @@ const memoryWall = (() => {
     const visible=entries.slice(start,start+positions.length);
     const first=Math.floor((positions.length-visible.length)/2);
     slots=positions.map((x,i)=>({x,entry:visible[i-first]}));
-    for(const slot of slots) {
+    loadPictures(slots,wallPhotoSize(visible.length));
+  }
+
+  async function loadPictures(page,max) {
+    for(const slot of page) {
+      if(slots!==page) return;
       if(!slot.entry) continue;
-      textureFrom(slot.entry.photo.thumb).then(picture=>{
-        // An older request may finish after a page change or an unstar.
-        if(slots.includes(slot)) slot.picture=picture;
+      try {
+        const picture=await wallPhotoTexture(slot.entry.photo,max);
+        if(slots===page) slot.picture=picture;
         else gl.deleteTexture(picture.tex);
-      }).catch(()=>{slot.failed=true;});
+      } catch { slot.failed=true; }
     }
   }
 

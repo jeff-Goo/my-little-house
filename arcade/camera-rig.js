@@ -148,8 +148,14 @@ const cameraRig = (() => {
     if (st.goal) { delete st.goal.arm; if (!Object.keys(st.goal).length) st.goal = null; }
     st.arm = clamp(v, ARM_MIN, ARM_MAX);
   }
-  // B1a keeps the UI at yaw 0; the math supports any yaw (B2 opens it).
-  const setYaw = v => { if (finite(v)) st.yaw = Math.atan2(Math.sin(v), Math.cos(v)); };
+  // Third-person orbit, all the way round. Kept in (-PI, PI], so easing back to 0
+  // always takes the short way. A direct yaw is user input: it cancels that ease.
+  function setYaw(v) {
+    if (!finite(v)) return;
+    if (st.goal) { delete st.goal.yaw; if (!Object.keys(st.goal).length) st.goal = null; }
+    st.yaw = Math.atan2(Math.sin(v), Math.cos(v));
+  }
+  const turn = delta => { if (finite(delta) && delta !== 0) setYaw(st.yaw + delta); };
 
   // One meaning for every input: "look up by delta radians".
   // First person raises the pitch; third person lowers the camera (less top-down).
@@ -172,7 +178,9 @@ const cameraRig = (() => {
   }
   // X / Home / the touch button: back to the default look of the current view.
   function recenter(firstPerson) {
-    st.goal = firstPerson ? { pitch: DEFAULT_PITCH } : { elevation: DEFAULT_ELEVATION, arm: DEFAULT_ARM };
+    st.goal = firstPerson ? { pitch: DEFAULT_PITCH }
+      : { elevation: DEFAULT_ELEVATION, arm: DEFAULT_ARM };
+    if (!firstPerson && st.yaw !== 0) st.goal.yaw = 0;
     if (firstPerson) st.idle = 0;
     if (st.reduced) finishEase();
   }
@@ -306,7 +314,7 @@ const cameraRig = (() => {
     get historyEpoch() { return st.epoch; },
     // input
     lookUp, zoomBy, recenter, reset, resetHistory, setReducedMotion: setReduced,
-    setPitch, setElevation, setArm, setYaw,
+    setPitch, setElevation, setArm, setYaw, turn,
     // per frame
     update, frame, withArm, reframe,
     // pure helpers

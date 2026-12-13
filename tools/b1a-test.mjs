@@ -664,7 +664,7 @@ await test('keyboard: Q / Z / X / Home only in the plain world, never with modif
 });
 
 await test('pointer gestures: per-pointer max travel, tap slop, drag look, pinch zoom, wheel', () => {
-  const g = HOME.slice(HOME.indexOf('const pointers=new Map()'), HOME.indexOf('if(!inRoom() && clickDoor(e)) return;'));
+  const g = HOME.slice(HOME.indexOf('const pointers=new Map()'), HOME.indexOf('requestAnimationFrame(loop);'));
   assert.match(g, /TAP_SLOP=\{mouse:6,pen:6,touch:12\}/);
   assert.match(g, /p\.max=Math\.max\(p\.max,Math\.hypot\(p\.x-p\.sx,p\.y-p\.sy\)\)/, 'max over the whole gesture');
   assert.match(g, /!start\.tap \|\| start\.max>start\.slop/, 'click only if it never travelled');
@@ -864,7 +864,7 @@ function loadGestures(state = {}) {
     Math, Map, Number, Object, cameraRig: rig, clamp: (v, a, b) => Math.min(b, Math.max(a, v)),
     menuOpen: false, switching: false, shown: -1, playing: false, desk: { open: false }, firstPerson: false,
     kid: { x: 0, z: 0, face: 0 }, projection: {}, scene: '大厅', destination: null,
-    inRoom: () => false, clickDoor: e => (clicks.push(e.pointerId), true), hitPlane: () => null, requestAnimationFrame() {},
+    inRoom: () => false, clickWorld: e => clicks.push(e.pointerId), hitPlane: () => null, requestAnimationFrame() {},
     canvas: { setPointerCapture: id => captured.push(id), addEventListener(t, fn) { (listeners[t] ||= []).push(fn); } },
     ...state,
   };

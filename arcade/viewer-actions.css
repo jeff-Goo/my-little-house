@@ -11,7 +11,11 @@
   box-sizing: border-box;
   padding: 12px 12px max(12px, env(safe-area-inset-bottom));
   overflow: hidden;
-  background: rgba(10, 10, 12, 0.94);
+  background: radial-gradient(ellipse at 50% 32%, rgba(119, 73, 42, .25), transparent 70%),
+    rgba(26, 21, 18, .72);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+  backdrop-filter: blur(18px) saturate(1.12);
+  cursor: zoom-out;
   color: #fff;
   font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
@@ -28,8 +32,24 @@
   max-height: 86%;
   object-fit: contain; /* natural aspect, even when flex shrinks the box */
   box-sizing: border-box;
-  border: 10px solid #fff;
+  border: 10px solid #fbf1de;
   background: #000;
+}
+#viewer :is(#big, #clip, #story) {
+  border-radius: 8px;
+  box-shadow: 0 16px 48px rgba(19, 10, 6, .48), 0 2px 6px rgba(19, 10, 6, .28);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #viewer:not([hidden]) { animation: viewer-fade-in 220ms ease-out; }
+  #viewer:not([hidden]) :is(#big, #clip, #story) { animation: viewer-mat-in 220ms ease-out; }
+}
+@keyframes viewer-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes viewer-mat-in {
+  from { transform: scale(.96); }
+  to { transform: scale(1); }
 }
 #viewer #big {
   touch-action: pan-y; /* horizontal moves reach pointer events */
@@ -91,16 +111,24 @@
   min-width: 44px;
   min-height: 40px;
   padding: 6px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.35);
+  border: 1px solid rgba(251, 241, 222, 0.42);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  background: rgba(251, 241, 222, 0.12);
+  color: #fbf1de;
   font: inherit;
   font-size: 15px;
   cursor: pointer;
   touch-action: manipulation;
 }
-#viewer .viewer-actions button:hover { background: rgba(255, 255, 255, 0.22); }
+#viewer .viewer-actions button { transition: background-color .15s, transform .1s; }
+@media (hover: hover) {
+  #viewer .viewer-actions button:hover:not(:disabled) { background: rgba(251, 241, 222, 0.24); }
+}
+#viewer .viewer-actions button:active:not(:disabled) { background: rgba(232, 190, 138, 0.4); transform: scale(.96); }
+@media (prefers-reduced-motion: reduce) {
+  #viewer .viewer-actions button { transition: none; }
+  #viewer .viewer-actions button:active:not(:disabled) { transform: none; }
+}
 #viewer .viewer-actions button:focus-visible { outline: 3px solid #ffd54a; outline-offset: 2px; }
 #viewer .viewer-actions button:disabled { opacity: 0.4; cursor: default; }
 #viewer .viewer-actions button[aria-pressed="true"] { background: rgba(255, 213, 74, 0.25); border-color: #ffd54a; }

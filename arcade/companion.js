@@ -181,8 +181,14 @@ const companion = (() => {
     return true;
   }
 
-  const inBand = (x, z, k) => !isFirst() &&
-    Math.abs(x - k.x) < 1.1 && z > k.z + 0.4 && z < k.z + 4.5;
+  // The strip between the camera and the kid, whichever way the camera orbits.
+  const inBand = (x, z, k) => {
+    if (isFirst()) return false;
+    const yaw = typeof cameraRig !== 'undefined' ? cameraRig.yaw : 0;
+    const s = Math.sin(yaw), c = Math.cos(yaw), dx = x - k.x, dz = z - k.z;
+    const toward = dx * s + dz * c;
+    return Math.abs(dx * c - dz * s) < 1.1 && toward > 0.4 && toward < 4.5;
+  };
 
   function faceToward(dx, dz, dt, rate = 10) {
     if (Math.abs(dx) + Math.abs(dz) < 1e-6) return;
@@ -469,6 +475,9 @@ const companion = (() => {
     return pet();
   }
 
+  // For picking: where Tuanzi stands (current area), or null when not there to pet.
+  const spot = () => S.visible && canInteract() ? { x: S.x, y: S.y, z: S.z } : null;
+
   function onNote() {
     if (hardPaused() || S.room !== '音乐室' || currentRoom() !== '音乐室' || inAlbum()) return false;
     S.lastNote = S.t; S.notes++;
@@ -654,6 +663,6 @@ const companion = (() => {
     };
   }
 
-  return Object.freeze({ tick, draw: render, enterRoom, tryPet, hit, onNote, near: nearKid, debug,
+  return Object.freeze({ tick, draw: render, enterRoom, tryPet, hit, spot, poke: pet, onNote, near: nearKid, debug,
     get reducedMotion() { return reduced(); } });
 })();
