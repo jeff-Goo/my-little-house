@@ -771,6 +771,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         return nil
     }
 
+    @available(macOS 12.0, *)
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(webView === house && origin.host == loopback ? .prompt : .deny)
+    }
+
     // Display native file selection for the local HTML inputs on supported hosts.
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
@@ -831,11 +838,16 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
 @main
 private enum Main {
     @MainActor static func main() {
-        guard CommandLine.arguments.count == 2 else {
+        let root: URL
+        if CommandLine.arguments.count >= 2 && !CommandLine.arguments[1].hasPrefix("-") {
+            root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        } else if let bundled = Bundle.main.resourceURL?.appendingPathComponent("arcade", isDirectory: true),
+                  FileManager.default.isReadableFile(atPath: bundled.appendingPathComponent("index.html").path) {
+            root = bundled
+        } else {
             FileHandle.standardError.write(Data("Usage: HouseDesktop /path/to/arcade\n".utf8))
             exit(2)
         }
-        let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         guard FileManager.default.isReadableFile(atPath: root.appendingPathComponent("index.html").path) else {
             FileHandle.standardError.write(Data("The arcade directory must contain index.html\n".utf8))
             exit(2)

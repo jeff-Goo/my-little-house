@@ -166,6 +166,24 @@
       <button type="button" data-stream="douyin" class="stream-dy">🎵 抖音</button>
     </div>
   </div>
+  <div id="cinemaWallEmbed" class="cinema-wall-embed" hidden>
+    <iframe id="cinemaEmbedFrame" title="影院在线视频" referrerpolicy="strict-origin-when-cross-origin"
+      allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+      sandbox="allow-scripts allow-same-origin allow-presentation" allowfullscreen hidden></iframe>
+    <div id="cinemaEmbedCard" class="cinema-embed-card" hidden>
+      <h3 id="cinemaEmbedSite"></h3>
+      <p id="cinemaEmbedMsg"></p>
+      <form id="cinemaEmbedForm" class="cinema-embed-form">
+        <input id="cinemaEmbedInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+          placeholder="粘贴 B 站 BV / YouTube 视频链接回车，直接在本 3D 银幕播放">
+        <button type="submit" class="cinema-embed-go">▶ 银幕播放</button>
+      </form>
+      <div class="cinema-embed-actions">
+        <button id="cinemaEmbedExternal" type="button">↗ 单独开新标签找片</button>
+        <button id="cinemaEmbedBack" type="button">返回片源选择</button>
+      </div>
+    </div>
+  </div>
 </div>
 <div id="prompt"></div>
 <div id="viewHint"></div>

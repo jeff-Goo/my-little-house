@@ -606,6 +606,71 @@ const houseCinema = (() => {
   const hasVideo=()=>!!videoURL || !!liveStream;
   const isWallProjecting=()=>wallParked && (hasVideo() || (streamMode && !!streamURL));
   const hasActiveMedia=()=>hasVideo() || (streamMode && !!streamURL);
+  function openExternalUrl(url) {
+    if (!url || typeof document === 'undefined' || !document.createElement) return;
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.click();
+  }
+  function streamEmbedURL(rawUrl, startSeconds = 0) {
+    const normalized = normalizeStreamURL(rawUrl);
+    if (!normalized) return null;
+    const u = new URL(normalized), host = u.hostname.toLowerCase().replace(/^(www|m)\./, '');
+    const start = Number.isFinite(startSeconds) && startSeconds > 0 ? Math.floor(startSeconds) : 0;
+    if (['youtube.com', 'youtu.be', 'youtube-nocookie.com', 'music.youtube.com'].includes(host)) {
+      const id = host === 'youtu.be' ? u.pathname.split('/')[1]
+        : (u.pathname === '/watch' ? u.searchParams.get('v') : /^\/(?:embed|shorts|live)\/([^/]+)\/?$/.exec(u.pathname)?.[1]);
+      if (/^[\w-]{6,20}$/.test(id || '')) {
+        return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0` + (start ? `&start=${start}` : '');
+      }
+    }
+    if (host === 'bilibili.com' || host === 'player.bilibili.com') {
+      const bvid = /^\/video\/(BV[0-9A-Za-z]+)/.exec(u.pathname)?.[1]
+        || (host === 'player.bilibili.com' ? u.searchParams.get('bvid') : '');
+      const aid = /^\/video\/av(\d+)/.exec(u.pathname)?.[1]
+        || (host === 'player.bilibili.com' ? u.searchParams.get('aid') : '');
+      const page = u.searchParams.get('p') || u.searchParams.get('page');
+      const pArg = /^\d+$/.test(page || '') && Number(page) > 1 ? `&page=${page}` : '';
+      const tArg = start ? `&t=${start}` : '';
+      if (/^BV[0-9A-Za-z]{8,14}$/.test(bvid || '')) {
+        return `https://player.bilibili.com/player.html?bvid=${bvid}&high_quality=1&danmaku=0&autoplay=1${pArg}${tArg}`;
+      }
+      if (/^\d+$/.test(aid || '')) {
+        return `https://player.bilibili.com/player.html?aid=${aid}&high_quality=1&danmaku=0&autoplay=1${pArg}${tArg}`;
+      }
+    }
+    return null;
+  }
+  function clearBrowserEmbed() {
+    if (ui?.embedFrame) { ui.embedFrame.removeAttribute('src'); ui.embedFrame.hidden = true; }
+    if (ui?.embedCard) ui.embedCard.hidden = true;
+    if (ui?.wallEmbed) ui.wallEmbed.hidden = true;
+    if (ui?.video) ui.video.hidden = false;
+  }
+  function renderBrowserEmbed(url, title, startSeconds = 0) {
+    if (!ui?.wallEmbed) return;
+    const embed = streamEmbedURL(url, startSeconds);
+    ui.wallEmbed.hidden = false;
+    if (ui.wallEmpty) ui.wallEmpty.hidden = true;
+    if (ui.video) ui.video.hidden = true;
+    if (embed) {
+      if (ui.embedCard) ui.embedCard.hidden = true;
+      if (ui.embedFrame) {
+        ui.embedFrame.src = embed;
+        ui.embedFrame.hidden = false;
+      }
+    } else {
+      if (ui.embedFrame) { ui.embedFrame.removeAttribute('src'); ui.embedFrame.hidden = true; }
+      if (ui.embedSite) ui.embedSite.textContent = `${title || '在线影源'} · 浏览器内嵌模式`;
+      if (ui.embedMsg) {
+        ui.embedMsg.textContent = '普通浏览器受站点安全策略（X-Frame-Options）限制无法直接内嵌主页。直接在下方粘贴任意 B 站 BV / YouTube 视频链接即可在本 3D 银幕播放；使用 Mac 独立版「我的小屋.app」可直接把整个主页嵌在 3D 墙屏中浏览。';
+      }
+      if (ui.embedInput) ui.embedInput.value = '';
+      if (ui.embedCard) ui.embedCard.hidden = false;
+    }
+  }
   const canUseWallMode=()=>typeof projection!=='undefined' && !!projection && typeof scene!=='undefined' && scene==='影院' &&
     !!document.getElementById('cinemaWallStage') && !!document.getElementById('cinemaWallBar');
   const button=(id,fn)=>{ const el=document.getElementById(id); if(el) el.addEventListener('click',fn); };
@@ -810,7 +875,7 @@ const houseCinema = (() => {
       }
       return null;
     }
-    if (wallParked && hasVideo()) {
+    if (wallParked && (hasVideo() || (streamMode && !streamBridge && !!streamURL))) {
       const q = projectWallQuad(vp, vw, vh, WALL_CUTOUT_BLEED);
       const m = q ? matrix3dForQuad(WALL_BASE_W, WALL_BASE_H, q) : null;
       if (!m) { ui.wallStage.hidden = true; return null; }
@@ -899,14 +964,28 @@ const houseCinema = (() => {
     const native = typeof window !== 'undefined' && window.houseDesktop?.native &&
       typeof window.houseDesktop.postMessage === 'function' ? window.houseDesktop : null;
     if (!native) {
-      // Avoid window.open because room.js declares a global function open(machine).
-      if (typeof document !== 'undefined' && document.createElement) {
-        const a = document.createElement('a');
-        a.href = url;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.click();
+      if (liveStream) closeLiveStream();
+      if (videoURL) releaseVideo();
+      streamBridge = null;
+      streamMode = true;
+      streamURL = url;
+      streamTitle = preset ? preset.name : new URL(url).hostname;
+      if (ui?.streamURL) ui.streamURL.value = url;
+      if (ui?.dialog?.open) ui.dialog.close();
+      wallDocked = true;
+      wallParked = false;
+      lastDockKey = '';
+      lastQuadKey = '';
+      if (ui?.wallStage) {
+        ui.wallStage.classList.remove('parked', 'empty');
+        ui.wallStage.hidden = false;
       }
+      if (ui?.wallBar) ui.wallBar.hidden = false;
+      if (ui?.dock) ui.dock.hidden = true;
+      renderBrowserEmbed(url, streamTitle, opts.startSeconds || 0);
+      localClear();
+      syncDock();
+      if (!opts.fromRemote && typeof window !== 'undefined') window.houseCinemaSync?.broadcastSite?.(url, streamTitle);
       return true;
     }
     if (liveStream) closeLiveStream();
@@ -948,9 +1027,10 @@ const houseCinema = (() => {
         target = u.href;
       } catch {}
     }
-    return openStream(target, { fromRemote: true });
+    return openStream(target, { fromRemote: true, startSeconds });
   }
   function switchToLocal() {
+    clearBrowserEmbed();
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
     streamMode = false;
     streamURL = '';
@@ -989,6 +1069,7 @@ const houseCinema = (() => {
     const label = String(title ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120);
     if (liveStream === stream) { liveTitle = label; syncDock(); return true; }
     if (streamMode) {
+      clearBrowserEmbed();
       if (streamBridge) streamBridge.postMessage({ action: 'close' });
       streamMode = false; streamURL = ''; streamTitle = '';
       streamOpenSent = false; streamNativeOpened = false;
@@ -1078,7 +1159,7 @@ const houseCinema = (() => {
   }
   function parkWall() {
     if (!wallDocked) return;
-    if (!hasActiveMedia()) { closeScreen(); return; }
+    if (!hasActiveMedia() || (streamMode && !streamBridge && !streamEmbedURL(streamURL))) { closeScreen(); return; }
     wallDocked = false;
     wallParked = true;
     lastDockKey = '';
@@ -1119,6 +1200,7 @@ const houseCinema = (() => {
     syncDock();
   }
   function stopWallProjection() {
+    clearBrowserEmbed();
     if (liveStream) closeLiveStream();
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
     streamMode = false;
@@ -1151,6 +1233,7 @@ const houseCinema = (() => {
     if (typeof window !== 'undefined') window.houseCinemaSync?.broadcastStop?.();
   }
   function closeScreen() {
+    clearBrowserEmbed();
     const wasActive = isOpen() || wallParked || streamMode;
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
     streamMode = false;
@@ -1334,6 +1417,9 @@ const houseCinema = (() => {
       dockPlay:get('DockPlay'),dockBack:get('DockBack'),dockFwd:get('DockFwd'),
       dockMute:get('DockMute'),dockFull:get('DockFull'),
       wallStage:wget('Stage'),wallEmpty:wget('Empty'),wallEmptyLocal:wget('EmptyLocal'),
+      wallEmbed:wget('Embed'),embedFrame:get('EmbedFrame'),embedCard:get('EmbedCard'),
+      embedSite:get('EmbedSite'),embedMsg:get('EmbedMsg'),embedForm:get('EmbedForm'),
+      embedInput:get('EmbedInput'),embedExternal:get('EmbedExternal'),embedBack:get('EmbedBack'),
       emptyStreams:get('EmptyStreams'),wallBar:wget('Bar'),
       wallLocalGroup:wget('LocalGroup'),wallStreamGroup:wget('StreamGroup'),
       wallPlaylist:wget('Playlist'),wallPlay:wget('Play'),wallSpeed:wget('Speed'),
@@ -1392,9 +1478,18 @@ const houseCinema = (() => {
         e.preventDefault();
         if(ui.streamURL?.value) openStream(ui.streamURL.value);
       });
+      ui.embedForm?.addEventListener('submit',e=>{
+        e.preventDefault();
+        if(ui.embedInput?.value) openStream(ui.embedInput.value);
+      });
+      ui.embedExternal?.addEventListener('click',()=>{ if(streamURL) openExternalUrl(streamURL); });
+      ui.embedBack?.addEventListener('click',switchToLocal);
       button('cinemaStreamBack',()=>{ if(streamBridge) streamBridge.postMessage({ action: 'back' }); });
       button('cinemaStreamFwd',()=>{ if(streamBridge) streamBridge.postMessage({ action: 'forward' }); });
-      button('cinemaStreamReload',()=>{ if(streamBridge) streamBridge.postMessage({ action: 'reload' }); });
+      button('cinemaStreamReload',()=>{
+        if(streamBridge) streamBridge.postMessage({ action: 'reload' });
+        else if(streamMode && streamURL) renderBrowserEmbed(streamURL, streamTitle);
+      });
       button('cinemaStreamFill',()=>{
         streamFill=!streamFill;
         if(streamBridge) streamBridge.postMessage({ action: 'fill', fillVideo: streamFill });

@@ -10,8 +10,12 @@
 项目内置了零第三方依赖的 Swift `WKWebView` 原生桌面壳（仅使用 macOS 自带 `/usr/bin/swiftc`，**严格仅监听本机 `127.0.0.1`**）：
 
 ```zsh
-# 在项目根目录 <project> 下启动（首次自动编译至 desktop/mac/.build/HouseDesktop，后续秒开）
+# 方式 A：直接从源码启动（首次自动编译至 desktop/mac/.build/HouseDesktop，后续秒开）
 ./desktop/mac/run.sh
+
+# 方式 B：打包为独立 macOS 应用程序（含自定义绘本图标与内置全部资源，可拖入「应用程序」双击即开）
+./desktop/mac/build-app.sh
+# 生成产物：desktop/mac/.build/我的小屋.app
 ```
 
 > **重启提醒**：若改过 `arcade/` 或 `desktop/mac/HouseDesktop.swift`，请先在旧的小屋窗口按 **`Command + Q`** 彻底退出，再重新运行 `run.sh`。
@@ -100,6 +104,8 @@ deploy/hk-vps/        # 香港 VPS 一键部署套件（Caddy + coturn + systemd
 desktop/mac/
   HouseDesktop.swift  # 零依赖 macOS Swift WKWebView 原生壳（CATransform3D 单应投影、墙幕满屏、127.0.0.1 静态服）
   run.sh              # 自动增量编译并启动桌面端
+  build-app.sh        # 零依赖打包独立 macOS .app 应用包（我的小屋.app，含自定义绘本图标）
+  make-icon.swift     # 原生 CoreGraphics 绘本风应用图标生成器
 
 tools/                # 全套零依赖 Node/Chrome 自动化回归与视线校验套件
 output/pdf/           # 第 1–13 册完整开发复盘 PDF（Books 1–12 归档只读）

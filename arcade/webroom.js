@@ -283,9 +283,15 @@ const houseWebRoom = (() => {
     if(['bilibili.com','www.bilibili.com','m.bilibili.com','player.bilibili.com'].includes(host)) {
       const bvid=/^\/video\/(BV[\da-zA-Z]+)\/?$/.exec(url.pathname)?.[1] ||
         (host==='player.bilibili.com' ? url.searchParams.get('bvid') : '');
+      const aid=/^\/video\/av(\d+)\/?$/.exec(url.pathname)?.[1] ||
+        (host==='player.bilibili.com' ? url.searchParams.get('aid') : '');
+      const page=url.searchParams.get('p') || url.searchParams.get('page');
+      const pArg=/^\d+$/.test(page || '') ? '&page='+page : '';
       if(/^BV[0-9A-Za-z]{10}$/.test(bvid || '')) {
-        const page=url.searchParams.get('p') || url.searchParams.get('page');
-        return 'https://player.bilibili.com/player.html?bvid='+bvid+'&autoplay=0'+(/^\d+$/.test(page || '')?'&page='+page:'');
+        return 'https://player.bilibili.com/player.html?bvid='+bvid+'&autoplay=0'+pArg;
+      }
+      if(/^\d+$/.test(aid || '')) {
+        return 'https://player.bilibili.com/player.html?aid='+aid+'&high_quality=1&autoplay=0'+pArg;
       }
     }
     return null;
@@ -528,7 +534,18 @@ const houseWebRoom = (() => {
     close();
   }
   function browseInWindow() {
-    if(current) window.open(current,'_blank','popup,noopener,noreferrer,width=1060,height=760');
+    if (!current) return;
+    const realOpen = typeof window !== 'undefined' && typeof window.open === 'function'
+      && !String(window.open).includes('machine.game');
+    if (realOpen) {
+      window.open(current, '_blank', 'popup,noopener,noreferrer,width=1060,height=760');
+    } else if (typeof document !== 'undefined' && document.createElement) {
+      const a = document.createElement('a');
+      a.href = current;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.click();
+    }
   }
   function syncHistory() {
     ui.back.disabled=cursor<=0;
