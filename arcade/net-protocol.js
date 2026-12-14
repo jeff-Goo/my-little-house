@@ -3,16 +3,35 @@
 
   const VERSION = 1;
   const PUBLIC_ROOMS = Object.freeze(['大厅', '影院']);
-  const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房']);
+  const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房', '音乐室']);
+  const RTC_LIMITS = Object.freeze({
+    maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 4,
+  });
   const CINEMA_SEATS = Object.freeze(Array.from({ length: 6 }, (_, index) => 'seat-' + index));
   const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄' });
   const LIMITS = Object.freeze({
     maxName: 24, maxChat: 140, maxTitle: 120, maxUrl: 512, maxRoomGuests: 6, presenceHz: 10,
   });
 
+  function containsLocalReference(value) {
+    return /\b(?:blob|file):|(?:^|\s)(?:[a-z]:[\\/]|\\\\|\/(?:Users|home|private|tmp|var|Volumes|storage)\/)/i.test(value);
+  }
+
+  // TextEncoder is unavailable in a bare VM. Count UTF-8 bytes by code point.
+  function fitsSignal(value, limit) {
+    if (typeof value !== 'string' || value.length > limit || containsLocalReference(value)) return false;
+    for (const char of value) {
+      const code = char.codePointAt(0);
+      limit -= code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+      if (limit < 0) return false;
+    }
+    return true;
+  }
+
   function sanitizeText(value, maxLen) {
     if (typeof value !== 'string') return '';
     const cleaned = value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+    if (containsLocalReference(cleaned)) return '';
     return Array.from(cleaned).slice(0, maxLen).join('');
   }
 
@@ -24,7 +43,7 @@
   function sanitizeMediaUrl(value) {
     if (typeof value !== 'string' || /[\x00-\x1f\x7f-\x9f]/.test(value)) return '';
     const url = value.trim();
-    if (url.length > LIMITS.maxUrl || url.includes('\\')) return '';
+    if (containsLocalReference(url) || url.length > LIMITS.maxUrl || url.includes('\\')) return '';
     const authority = /^https?:\/\/([^/?#]+)/i.exec(url)?.[1];
     if (!authority || authority.includes('@')) return '';
 
@@ -146,8 +165,47 @@
         if (typeof raw.kind !== 'string' || !Object.hasOwn(EMOTES, raw.kind)) return invalid;
         msg.kind = raw.kind;
         break;
+      case 'rtc_offer':
+      case 'rtc_answer':
+        if (!identifier(raw.to) || !raw.sdp || !fitsSignal(raw.sdp, RTC_LIMITS.maxSdpBytes)) return invalid;
+        Object.assign(msg, { to: raw.to, sdp: raw.sdp });
+        break;
+      case 'rtc_ice':
+        if (!identifier(raw.to) || !Array.isArray(raw.cands)
+          || !raw.cands.length || raw.cands.length > RTC_LIMITS.maxIceBatch) return invalid;
+        msg.to = raw.to;
+        msg.cands = [];
+        for (const item of raw.cands) {
+          if (!item || !fitsSignal(item.candidate, RTC_LIMITS.maxCandidateBytes)) return invalid;
+          const { candidate, sdpMid, sdpMLineIndex } = item;
+          if (sdpMid != null && (typeof sdpMid !== 'string' || sdpMid.length > 64
+            || containsLocalReference(sdpMid))) return invalid;
+          if (sdpMLineIndex != null && (!Number.isInteger(sdpMLineIndex)
+            || sdpMLineIndex < 0 || sdpMLineIndex > 64)) return invalid;
+          const cand = { candidate };
+          if (sdpMid !== undefined) cand.sdpMid = sdpMid;
+          if (sdpMLineIndex !== undefined) cand.sdpMLineIndex = sdpMLineIndex;
+          msg.cands.push(cand);
+        }
+        break;
+      case 'rtc_state':
+        if (typeof raw.mic !== 'boolean' || typeof raw.speaking !== 'boolean'
+          || typeof raw.sharing !== 'boolean') return invalid;
+        Object.assign(msg, { mic: raw.mic, speaking: raw.speaking, sharing: raw.sharing });
+        break;
+      case 'piano_note':
+        if (!Number.isInteger(raw.key) || raw.key < 0 || raw.key > 12) return invalid;
+        msg.key = raw.key;
+        msg.vel = raw.vel === undefined ? 0.9 : raw.vel;
+        if (!finite(msg.vel) || msg.vel < 0.1 || msg.vel > 1) return invalid;
+        break;
+      case 'pet_cat':
+        if (typeof raw.room !== 'string' || Array.from(raw.room).length > 24) return invalid;
+        msg.room = sanitizeText(raw.room, 24);
+        if (!msg.room) return invalid;
+        break;
       case 'cinema_state':
-        if (!['none', 'file', 'site'].includes(raw.mode) || typeof raw.playing !== 'boolean'
+        if (!['none', 'file', 'site', 'live'].includes(raw.mode) || typeof raw.playing !== 'boolean'
           || !finite(raw.pos) || raw.pos < 0 || !finite(raw.rate) || raw.rate < 0.5
           || raw.rate > 2) return invalid;
         Object.assign(msg, {
@@ -185,7 +243,7 @@
   }
 
   globalThis.houseNetProtocol = Object.freeze({
-    VERSION, PUBLIC_ROOMS, OPTIONAL_ROOMS, CINEMA_SEATS, EMOTES, LIMITS,
+    VERSION, PUBLIC_ROOMS, OPTIONAL_ROOMS, CINEMA_SEATS, EMOTES, LIMITS, RTC_LIMITS,
     sanitizeText, sanitizeShirt, sanitizeMediaUrl, validateClientMessage,
     computeClockOffset, projectPlaybackPos,
   });

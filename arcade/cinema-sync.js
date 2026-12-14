@@ -11,6 +11,7 @@
   let remote = null, lastRevision = -1;
   let lastSent = null;        // host: what was last broadcast
   let hostSite = null;        // host: { src, title, startedAt }
+  let hostLive = null;        // host: { title } while sharing the screen over WebRTC
   let banner = null, dismissed = -1, autoLoaded = -1, blocked = false, controlledVideo = null, savedRate = null;
   const watched = typeof WeakSet === 'function' ? new WeakSet() : null;
 
@@ -19,6 +20,8 @@
   const isHost = () => !!(net() && net().isHost());
   const isGuest = () => !!(net() && net().isGuest());
   const serverNow = () => Date.now() + clockOffsetMs;
+  const cinemaApi = () => (typeof houseCinema !== 'undefined' ? houseCinema : root.houseCinema);
+  const liveOnScreen = () => !!(cinemaApi() && cinemaApi().isLiveStreaming && cinemaApi().isLiveStreaming());
 
   function recordPong(t0, serverTime) {
     if (!Number.isFinite(t0) || !Number.isFinite(serverTime)) return;
@@ -95,7 +98,7 @@
   }
 
   function broadcastSite(url, title) {
-    if (!isHost()) return;
+    if (!isHost() || hostLive) return;
     const site = parseSite(url);
     if (!site) {
       broadcastStop();        // unsupported link: stop advertising the old media
@@ -109,6 +112,23 @@
 
   function broadcastStop() {
     hostSite = null;
+    // Closing the local cinema screen must not end a live screen share.
+    if (isHost() && !hostLive) send(stopped());
+  }
+
+  const livePayload = () => ({ mode: 'live', src: '', title: hostLive.title, playing: true, pos: 0, rate: 1 });
+
+  function broadcastLive(title) {
+    if (!isHost()) return;
+    const clean = protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120);
+    hostLive = { title: clean || '房主的屏幕' };
+    hostSite = null;
+    send(livePayload());
+  }
+
+  function broadcastLiveStop() {
+    if (!hostLive) return;
+    hostLive = null;
     if (isHost()) send(stopped());
   }
 
@@ -122,6 +142,10 @@
   }
 
   function hostTick(force = false) {
+    if (hostLive) {
+      if (force || !lastSent || lastSent.mode !== 'live' || lastSent.title !== hostLive.title) send(livePayload());
+      return;
+    }
     if (!isInCinema()) return;
     const video = localVideo();
     if (video) {
@@ -161,7 +185,8 @@
   }
 
   function correctDrift() {
-    if (!isInCinema()) { releaseRate(); return; }
+    // Live screen share has no timeline: never seek or nudge the rate.
+    if (!isInCinema() || (remote && remote.mode === 'live') || liveOnScreen()) { releaseRate(); return; }
     const video = localVideo();
     if (!video || !remote || remote.mode !== 'file' || !protocol() || video.seeking) {
       if (!video && controlledVideo) releaseRate();
@@ -241,8 +266,20 @@
       dismissed = lastRevisionKey();
       box.hidden = true;
     });
-    box.append(text, open, close);
-    return { box, text, open };
+    const unmute = document.createElement('button');
+    unmute.type = 'button';
+    unmute.textContent = '🔊 打开声音';
+    unmute.addEventListener('click', () => {
+      unmute.blur();
+      const video = cinemaVideo();
+      if (!video) return;
+      video.muted = false;
+      const p = video.play && video.play();
+      if (p && p.catch) p.catch(() => {});
+      renderBanner();
+    });
+    box.append(text, open, unmute, close);
+    return { box, text, open, unmute };
   }
 
   // Heartbeats bump the revision; a dismissal lasts until the film changes.
@@ -267,12 +304,16 @@
     if (banner.box.parentNode !== parent) parent.appendChild(banner.box);
     const title = remote.title || '未命名影片';
     let message;
-    if (remote.mode === 'site') message = `房主正在播放《${title}》`;
+    if (remote.mode === 'live') message = liveOnScreen() ? `房主正在实时投屏《${title}》`
+      : `房主正在实时投屏《${title}》· 正在接收画面…`;
+    else if (remote.mode === 'site') message = `房主正在播放《${title}》`;
     else if (blocked) message = `房主正在放映《${title}》— 浏览器拦截了自动播放，请点一下播放键`;
     else if (localVideo()) message = `正在与房主同步《${title}》`;
     else message = `房主正在放映本地片《${title}》— 拖入或选择同一影片自动同步`;
     if (banner.text.textContent !== message) banner.text.textContent = message;
     banner.open.hidden = remote.mode !== 'site';
+    const video = cinemaVideo();
+    banner.unmute.hidden = !(remote.mode === 'live' && liveOnScreen() && video && video.muted);
     banner.box.hidden = false;
   }
 
@@ -288,7 +329,7 @@
   }
 
   function onSync(state, options) {
-    if (!state || !['none', 'file', 'site'].includes(state.mode)) return;
+    if (!state || !['none', 'file', 'site', 'live'].includes(state.mode)) return;
     const revision = Number.isFinite(state.revision) ? state.revision : 0;
     if (revision <= lastRevision) return;
     lastRevision = revision;
@@ -325,6 +366,7 @@
     clockOffsetMs = 0;
     remote = null;
     hostSite = null;
+    hostLive = null;
     lastRevision = -1;
     lastSent = null;
     dismissed = -1;
@@ -335,6 +377,8 @@
   }
 
   root.houseCinemaSync = Object.freeze({
-    reset, recordPong, serverNow, onSync, tick, broadcastSite, broadcastStop,
+    reset, recordPong, serverNow, onSync, tick, broadcastSite, broadcastStop, broadcastLive, broadcastLiveStop,
+    isLive: () => !!(remote && remote.mode === 'live'),
+    liveTitle: () => (remote && remote.mode === 'live' ? remote.title : ''),
   });
 })();

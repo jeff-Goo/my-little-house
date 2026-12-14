@@ -9,7 +9,8 @@
   const EMOTES = { wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄' };
   const SEATS = ['seat-0', 'seat-1', 'seat-2', 'seat-3', 'seat-4', 'seat-5'];
   const BASE_ROOMS = ['大厅', '影院'];
-  const EXTRA_ROOMS = ['花园', '网络房'];
+  const EXTRA_ROOMS = ['花园', '网络房', '音乐室'];
+  const MUSIC_ROOM = '音乐室', CINEMA_ROOM = '影院';
   const DENY_REASONS = {
     host_denied: '房主没有同意这次敲门', locked: '房间已上锁', room_locked: '房间已上锁',
     room_full: '房间人数已满', invalid_invite: '邀请链接无效', expired: '邀请链接已过期',
@@ -24,12 +25,18 @@
   const peers = new Map(), knocks = new Map();
   let seq = 0, lastPresence = null, lastSentAt = 0, lastCinemaTick = 0, lastState = null;
   let timers = [], warnedRoom = '', notice = '', lastLockToast = 0;
-  let rates = { chat: [], emote: [] };
+  let rates = { chat: [], emote: [], piano: [], pet: [] };
   let ui = null, invite = null;
+  // Voice / screen share / co-op
+  let myName = '', rtcState = null, shareTitle = '', wasSharing = false;
+  let liveRemote = null, liveDismissed = false, liveRoom = '', lastPetCheck = 0, wasPetting = false, pttKey = false;
 
   const protocol = () => root.houseNetProtocol;
   const avatars = () => root.houseAvatars;
   const sync = () => root.houseCinemaSync;
+  const rtc = () => root.houseRtc;
+  const coop = () => root.houseCoop;
+  const cinemaApi = () => (typeof houseCinema !== 'undefined' ? houseCinema : root.houseCinema);
   const clean = (v, max) => {
     const p = protocol();
     if (p && p.sanitizeText) return p.sanitizeText(v, max);
@@ -88,7 +95,7 @@
   }
 
   function sendCinemaState(payload) {
-    if (!isHost() || !payload || !['none', 'file', 'site'].includes(payload.mode)) return false;
+    if (!isHost() || !payload || !['none', 'file', 'site', 'live'].includes(payload.mode)) return false;
     const mode = payload.mode;
     const pos = Number.isFinite(Number(payload.pos)) ? Math.max(0, Number(payload.pos)) : 0;
     const rate = Number.isFinite(Number(payload.rate)) ? Math.max(0.5, Math.min(2, Number(payload.rate))) : 1;
@@ -106,6 +113,10 @@
       src = p && p.sanitizeMediaUrl ? p.sanitizeMediaUrl(String(payload.src || '')) : '';
       if (!/^https?:\/\//i.test(src)) return false;
       title = clean(payload.title, 120);
+    } else if (mode === 'live') {
+      // Live screen share: only a title, no timeline and never a URL.
+      title = clean(payload.title, 120) || '房主的屏幕';
+      return send({ type: 'cinema_state', mode, src: '', title, playing: true, pos: 0, rate: 1 });
     }
     return send({ type: 'cinema_state', mode, src, title, playing, pos, rate });
   }
@@ -149,7 +160,179 @@
     if (!isOnline()) return;
     sendPresence(state);
     tickCinema();
+    tickLive(state.room);
+    tickPet(state.room);
     if (avatars()) avatars().syncOverlay(state.vp, state.vw, state.vh, state.room);
+  }
+
+  // ------------------------------------------------------------ live screen share (guest side)
+
+  // Keep the host's live stream on the cinema wall only while we stand in the cinema.
+  // Leaving the cinema closes the screen; coming back re-projects it, unless the
+  // guest closed it themselves while inside.
+  function tickLive(room) {
+    const cinema = cinemaApi();
+    if (!cinema || !cinema.openLiveStream) return;
+    const inCinema = room === CINEMA_ROOM;
+    const showing = !!(cinema.isLiveStreaming && cinema.isLiveStreaming());
+    if (inCinema !== (liveRoom === CINEMA_ROOM)) liveDismissed = false;
+    if (inCinema && liveRoom === CINEMA_ROOM && liveRemote && !showing && liveRemote.shown) liveDismissed = true;
+    liveRoom = room;
+    const wanted = !!liveRemote && inCinema && !liveDismissed && (!sync() || !sync().isLive || sync().isLive());
+    if (wanted && !showing) {
+      liveRemote.shown = cinema.openLiveStream(liveRemote.stream, (sync() && sync().liveTitle && sync().liveTitle()) || '房主的屏幕');
+    } else if (!wanted && showing) {
+      cinema.closeLiveStream();
+      if (liveRemote) liveRemote.shown = false;
+    }
+  }
+
+  function onRemoteStream(fromPeerId, stream) {
+    const peer = peers.get(fromPeerId);
+    if (!peer || peer.role !== 'host' || !stream) return;   // only the host may project
+    const cinema = cinemaApi();
+    if (liveRemote && liveRemote.stream !== stream && cinema && cinema.isLiveStreaming && cinema.isLiveStreaming()) {
+      cinema.closeLiveStream();      // a fresh share replaces the old picture
+    }
+    liveRemote = { peerId: fromPeerId, stream, shown: false };
+    liveDismissed = false;
+    if (lastState) tickLive(lastState.room);
+  }
+
+  function onRemoteStreamEnd(fromPeerId) {
+    if (!liveRemote || liveRemote.peerId !== fromPeerId) return;
+    liveRemote = null;
+    const cinema = cinemaApi();
+    if (cinema && cinema.closeLiveStream) cinema.closeLiveStream();
+  }
+
+  // ------------------------------------------------------------ co-op
+
+  function allowBurst(kind, windowMs, max) {
+    const t = Date.now();
+    rates[kind] = rates[kind].filter(at => t - at < windowMs);
+    if (rates[kind].length >= max) return false;
+    rates[kind].push(t);
+    return true;
+  }
+
+  function sendPianoNote(n, vel) {
+    if (!isOnline() || !Number.isInteger(n) || n < 0 || n > 12) return false;
+    const room = lastState ? String(lastState.room ?? '') : '';
+    if (room !== MUSIC_ROOM || !canEnterRoom(MUSIC_ROOM)) return false;
+    if (!allowBurst('piano', 1000, 25)) return false;
+    const v = Number.isFinite(Number(vel)) ? Math.max(0.1, Math.min(1, Number(vel))) : 0.9;
+    return send({ type: 'piano_note', key: n, vel: Math.round(v * 100) / 100 });
+  }
+
+  function sendPetCat(room) {
+    if (!isOnline()) return false;
+    const r = clean(room ?? (lastState && lastState.room), 24);
+    if (!r || !canEnterRoom(r)) return false;
+    if (!allowBurst('pet', 5000, 3)) return false;
+    return send({ type: 'pet_cat', room: r });
+  }
+
+  // companion.js has no event for petting, so watch its debug snapshot for the rising edge.
+  function tickPet(room) {
+    const t = Date.now();
+    if (t - lastPetCheck < 200) return;
+    lastPetCheck = t;
+    const cat = typeof companion !== 'undefined' ? companion : root.companion;
+    if (!cat || typeof cat.debug !== 'function') return;
+    let petting = false;
+    try { petting = !!cat.debug().petting; } catch { return; }
+    if (petting && !wasPetting) sendPetCat(room);
+    wasPetting = petting;
+  }
+
+  function takePostcard() {
+    const c = coop();
+    if (!c || !isOnline()) return;
+    const room = lastState ? String(lastState.room ?? '') : '';
+    const names = [myName || '我'];
+    for (const [id, peer] of peers) {
+      const where = avatars() && avatars().peerRoom ? avatars().peerRoom(id) : room;
+      if (where === room) names.push(peer.name);
+    }
+    let movieTitle = '';
+    if (room === CINEMA_ROOM) {
+      const s = sync();
+      const cinema = cinemaApi();
+      movieTitle = (s && s.liveTitle && s.liveTitle()) || '';
+      if (!movieTitle && cinema && cinema.currentTitle) {
+        movieTitle = String(cinema.currentTitle() || '').split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,5}$/i, '');
+      }
+    }
+    if (c.capturePostcard({ room, peers: names, movieTitle: clean(movieTitle, 60) })) toast('📸 咔嚓！合影已保存到本机');
+  }
+
+  // ------------------------------------------------------------ voice
+
+  function startRtc(rtcConfig) {
+    const r = rtc();
+    if (!r) return;
+    r.configure(rtcConfig || null, {
+      peerId, role, send,
+      onStateChange: onRtcState,
+      onRemoteStream, onRemoteStreamEnd,
+    });
+    r.syncPeers([...peers.keys()]);
+  }
+
+  function onRtcState(state) {
+    rtcState = state;
+    if (avatars() && avatars().setPeerRtc && state) {
+      for (const p of state.remotePeers) avatars().setPeerRtc(p.peerId, p);
+    }
+    if (state && wasSharing && !state.sharing && sync() && sync().broadcastLiveStop) sync().broadcastLiveStop();
+    wasSharing = !!(state && state.sharing);
+    renderVoice();
+    render();
+  }
+
+  async function toggleShare() {
+    const r = rtc();
+    if (!r || !isHost()) return;
+    if (rtcState && rtcState.sharing) {
+      r.stopScreenShare();
+      return;
+    }
+    if (!peers.size) toast('房间里还没有朋友，先把邀请链接发出去吧');
+    const ok = await r.startScreenShare();
+    if (!ok) { toast('没有开始投屏（浏览器不支持或已取消）'); return; }
+    const title = clean(shareTitle, 120) || '房主的屏幕';
+    if (sync() && sync().broadcastLive) sync().broadcastLive(title);
+    toast(`📡 正在把屏幕投到朋友的影院：《${title}》`);
+  }
+
+  async function toggleMicUi() {
+    const r = rtc();
+    if (!r) return;
+    const want = !(rtcState && rtcState.micOpen);
+    const ok = await r.setMic(want);
+    if (want && !ok) toast('无法打开麦克风（没有设备或没有授权）');
+  }
+
+  function isTypingTarget(target) {
+    if (!target) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!target.isContentEditable;
+  }
+
+  function onKeyDown(event) {
+    if (event.code !== 'KeyT' || event.repeat || pttKey || !isOnline()) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
+    if (typeof desk !== 'undefined' && desk && desk.open) return;   // T is a piano key
+    if (!rtc() || !(rtcState && rtcState.supported)) return;
+    pttKey = true;
+    rtc().setPushToTalk(true);
+  }
+
+  function releasePttKey() {
+    if (!pttKey) return;
+    pttKey = false;
+    if (rtc()) rtc().setPushToTalk(false);
   }
 
   // ------------------------------------------------------------ connection
@@ -174,7 +357,17 @@
     knocks.clear();
     lastPresence = null;
     lastSentAt = 0;
-    rates = { chat: [], emote: [] };
+    rates = { chat: [], emote: [], piano: [], pet: [] };
+    if (rtc()) rtc().reset();
+    if (coop()) coop().reset();
+    if (liveRemote || (cinemaApi() && cinemaApi().isLiveStreaming && cinemaApi().isLiveStreaming())) {
+      liveRemote = null;
+      if (cinemaApi() && cinemaApi().closeLiveStream) cinemaApi().closeLiveStream();
+    }
+    rtcState = null;
+    wasSharing = false;
+    liveDismissed = false;
+    pttKey = false;
     if (avatars()) avatars().clear();
     if (sync()) sync().reset();
     notice = message || '';
@@ -255,6 +448,7 @@
       expiresAt = msg.expiresAt;
       allowedRooms = Array.isArray(msg.allowedRooms) ? msg.allowedRooms : BASE_ROOMS.slice();
       startOnline();
+      startRtc(msg.rtcConfig);
       applySeats(msg.seats);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: true });
       openPanel(true);
@@ -274,6 +468,7 @@
       if (sync()) sync().reset();
       (Array.isArray(msg.peers) ? msg.peers : []).forEach(addPeer);
       startOnline();
+      startRtc(msg.rtcConfig);
       applySeats(msg.seats);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: false });
       closeKnockDialog();
@@ -297,6 +492,7 @@
     },
     peer_joined(msg) {
       addPeer(msg.peer);
+      if (msg.peer && rtc() && typeof msg.peer.peerId === 'string') rtc().onPeerJoined(msg.peer.peerId);
       if (msg.peer) toast(`${clean(msg.peer.name, 24) || '朋友'} 进来了`);
       lastPresence = null;            // show ourselves to the newcomer quickly
       if (avatars()) avatars().applySeats(seats);
@@ -306,6 +502,8 @@
       if (!peers.has(msg.peerId)) return;
       toast(`${nameOf(msg.peerId)} 离开了`);
       peers.delete(msg.peerId);
+      if (rtc()) rtc().onPeerLeft(msg.peerId);
+      onRemoteStreamEnd(msg.peerId);
       if (avatars()) avatars().removePeer(msg.peerId);
       render();
     },
@@ -330,6 +528,36 @@
       if (!icon) return;
       if (avatars()) avatars().showEmote(msg.peerId, icon);
       addLog(clean(msg.name, 24) || '朋友', icon);
+      if (coop()) {
+        const mine = msg.peerId === peerId;
+        const room = mine ? (lastState ? String(lastState.room ?? '') : '')
+          : (avatars() && avatars().peerRoom ? avatars().peerRoom(msg.peerId) : '');
+        const seatId = mine ? mySeat : null;
+        coop().onEmote({ peerId: msg.peerId, name: clean(msg.name, 24), kind: msg.kind, icon, room, seatId });
+      }
+    },
+    rtc_offer(msg) {
+      if (rtc() && peers.has(msg.from)) rtc().onOffer(msg.from, msg.sdp);
+    },
+    rtc_answer(msg) {
+      if (rtc() && peers.has(msg.from)) rtc().onAnswer(msg.from, msg.sdp);
+    },
+    rtc_ice(msg) {
+      if (rtc() && peers.has(msg.from)) rtc().onIce(msg.from, msg.cands);
+    },
+    peer_rtc_state(msg) {
+      if (!peers.has(msg.peerId)) return;
+      const state = { mic: !!msg.mic, speaking: !!msg.speaking, sharing: !!msg.sharing };
+      if (rtc()) rtc().onPeerRtcState(msg.peerId, state);
+      else if (avatars() && avatars().setPeerRtc) avatars().setPeerRtc(msg.peerId, state);
+    },
+    piano_note(msg) {
+      if (msg.peerId === peerId || !peers.has(msg.peerId) || !coop()) return;
+      coop().onPianoNote({ peerId: msg.peerId, name: clean(msg.name, 24), shirt: msg.shirt, key: msg.key, vel: msg.vel });
+    },
+    pet_cat(msg) {
+      if (msg.peerId === peerId || !peers.has(msg.peerId) || !coop()) return;
+      coop().onPetCat({ peerId: msg.peerId, name: clean(msg.name, 24), room: clean(msg.room, 24) });
     },
     room_locked(msg) {
       locked = !!msg.locked;
@@ -451,6 +679,7 @@
       ]),
       button('创建房间', () => {
         const me = fields.read();
+        myName = me.name;
         hostAllowed = BASE_ROOMS.concat(boxes.filter(b => b.checked).map(b => b.value));
         connect(me.url, { type: 'create_room', name: me.name, shirt: me.shirt, allowedRooms: hostAllowed });
       }, 'mp-primary'),
@@ -459,10 +688,34 @@
 
   function peerList() {
     if (!peers.size) return el('p', { className: 'mp-muted', text: '还没有朋友在房间里' });
-    return el('ul', {}, [...peers].map(([id, peer]) => el('li', {}, [
-      el('span', { text: (peer.role === 'host' ? '🏠 ' : '') + peer.name }),
-      isHost() && button('请出', () => send({ type: 'kick', peerId: id })),
-    ])));
+    const voice = new Map(((rtcState && rtcState.remotePeers) || []).map(p => [p.peerId, p]));
+    return el('ul', {}, [...peers].map(([id, peer]) => {
+      const v = voice.get(id);
+      const mute = v && v.mic && button(v.muted ? '🔇 已静音' : '🔈 静音', () => {
+        if (rtc()) rtc().setPeerMuted(id, !v.muted);
+      });
+      if (mute) mute.setAttribute('aria-label', `${v.muted ? '取消静音' : '静音'} ${peer.name}`);
+      return el('li', {}, [
+        el('span', { text: (peer.role === 'host' ? '🏠 ' : '') + peer.name + (v && v.mic ? ' 🎙️' : '') }),
+        mute,
+        isHost() && button('请出', () => send({ type: 'kick', peerId: id })),
+      ]);
+    }));
+  }
+
+  // Voice settings in the panel: relay-only (only when the server offers TURN).
+  function voiceSettings() {
+    if (!rtcState || !rtcState.supported) {
+      return el('p', { className: 'mp-muted', text: '这个浏览器不支持语音通话' });
+    }
+    const nodes = [el('h3', { text: '语音' }),
+      el('p', { className: 'mp-muted', text: '麦克风默认关闭。点 🎙️ 开麦，或按住 T / 🗣️ 说话。' })];
+    if (rtcState.hasTurn) {
+      const box = el('input', { type: 'checkbox', checked: !!rtcState.relayOnly,
+        onchange: () => { if (rtc()) rtc().setRelayOnly(box.checked); } });
+      nodes.push(el('label', { className: 'mp-check' }, [box, el('span', { text: '只走中转服务器（隐藏我的网络地址）' })]));
+    }
+    return el('div', { className: 'mp-voice-settings' }, nodes);
   }
 
   function hostView() {
@@ -493,8 +746,17 @@
       ]))),
       el('h3', { text: '房间里的朋友' }),
       peerList(),
+      voiceSettings(),
+      shareTitleField(),
       button('关闭房间', () => teardown('房间已关闭')),
     ];
+  }
+
+  function shareTitleField() {
+    if (!rtcState || !rtcState.shareSupported) return null;
+    const input = el('input', { type: 'text', maxLength: 120, value: shareTitle, placeholder: '例如：千与千寻', autocomplete: 'off',
+      oninput: () => { shareTitle = input.value; } });
+    return el('label', { text: '📡 投屏到影院时显示的片名' }, [input]);
   }
 
   function guestView() {
@@ -502,6 +764,7 @@
       el('p', { text: `你在 ${hostName || '朋友'} 的家里做客` }),
       el('p', { className: 'mp-muted', text: `开放区域：${allowedRooms.join('、')}` }),
       peerList(),
+      voiceSettings(),
       button('离开房间', () => teardown('你已离开房间')),
     ];
   }
@@ -513,9 +776,10 @@
     ui.trigger.classList.toggle('mp-alert', knocks.size > 0);
     ui.chatBar.hidden = !isOnline();
     if (!isOnline()) ui.log.replaceChildren();
+    renderVoice();
     // Only rebuild on real changes, so a half-typed form is not wiped.
     const key = isOnline()
-      ? JSON.stringify([role, locked, [...knocks], [...peers], allowedRooms]) : `${status}|${notice}`;
+      ? JSON.stringify([role, locked, [...knocks], [...peers], allowedRooms, voiceKey()]) : `${status}|${notice}`;
     if (key === ui.renderKey) return;
     ui.renderKey = key;
     let view;
@@ -526,6 +790,62 @@
     else view = createView();
     ui.body.replaceChildren(...[notice && el('p', { className: 'mp-notice', text: notice }), ...view].filter(Boolean));
     renderKnockDialog();
+  }
+
+  function voiceKey() {
+    if (!rtcState) return '';
+    return [rtcState.supported, rtcState.hasTurn, rtcState.relayOnly, rtcState.shareSupported,
+      ...rtcState.remotePeers.map(p => `${p.peerId}:${p.mic}:${p.muted}`)].join('|');
+  }
+
+  // Voice / share / postcard row in the chat bar: updated in place, never rebuilt.
+  function renderVoice() {
+    if (!ui || !ui.voice) return;
+    const s = rtcState;
+    const supported = !!(s && s.supported);
+    const v = ui.voice;
+    v.row.hidden = !isOnline();
+    v.mic.hidden = v.ptt.hidden = !supported || !(s && s.micSupported);
+    v.share.hidden = !isHost() || !supported || !(s && s.shareSupported);
+    if (s) {
+      const micText = s.micOpen ? (s.speaking ? '🎙️ 说话中' : '🎙️ 开麦') : '🎙️ 关麦';
+      if (v.mic.textContent !== micText) v.mic.textContent = micText;
+      v.mic.setAttribute('aria-pressed', String(!!s.micOpen));
+      v.mic.classList.toggle('mp-live', !!s.micOpen);
+      v.mic.classList.toggle('mp-speaking', !!s.speaking);
+      v.ptt.classList.toggle('mp-live', !!s.ptt);
+      v.ptt.setAttribute('aria-pressed', String(!!s.ptt));
+      const shareText = s.sharing ? '⏹ 停止投屏' : '📡 投屏到影院';
+      if (v.share.textContent !== shareText) v.share.textContent = shareText;
+      v.share.classList.toggle('mp-live', !!s.sharing);
+    }
+  }
+
+  function buildVoiceRow() {
+    const mic = button('🎙️ 关麦', toggleMicUi);
+    mic.setAttribute('aria-pressed', 'false');
+    mic.title = '开关麦克风（默认关闭）';
+    const ptt = el('button', { type: 'button', text: '🗣️ 按住说话', title: '按住说话，也可按住键盘 T' });
+    const down = event => {
+      if (event.button !== undefined && event.button !== 0) return;
+      event.preventDefault();
+      if (ptt.setPointerCapture && event.pointerId !== undefined) {
+        try { ptt.setPointerCapture(event.pointerId); } catch {}
+      }
+      if (rtc()) rtc().setPushToTalk(true);
+    };
+    const up = () => { if (rtc()) rtc().setPushToTalk(false); };
+    ptt.addEventListener('pointerdown', down);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) ptt.addEventListener(type, up);
+    ptt.addEventListener('keydown', event => {
+      if ((event.code === 'Space' || event.code === 'Enter') && !event.repeat && rtc()) rtc().setPushToTalk(true);
+    });
+    ptt.addEventListener('keyup', event => { if (event.code === 'Space' || event.code === 'Enter') up(); });
+    const share = button('📡 投屏到影院', toggleShare);
+    const photo = button('📸 拍张合影', takePostcard);
+    photo.title = '把此刻的画面做成明信片，只保存在本机';
+    const row = el('div', { className: 'mp-voice', hidden: true }, [mic, ptt, share, photo]);
+    return { row, mic, ptt, share, photo };
   }
 
   function openPanel(open) {
@@ -557,6 +877,7 @@
     ui.knockState = el('p', { className: 'mp-notice', role: 'status' });
     ui.knockButton = button('敲门', () => {
       const me = fields.read();
+      myName = me.name;
       connect(me.url, { type: 'knock', roomId: invite.roomId, inviteCode: invite.inviteCode, name: me.name, shirt: me.shirt });
     }, 'mp-primary');
     ui.knock = el('div', { id: 'mpKnock', role: 'dialog', 'aria-label': '敲门进入朋友的家' }, [
@@ -628,15 +949,21 @@
       return b;
     }));
     const log = el('div', { className: 'mp-log', 'aria-live': 'polite' });
-    const chatBar = el('div', { id: 'mpChatBar', hidden: true }, [log, emotes, form]);
+    const voice = buildVoiceRow();
+    const chatBar = el('div', { id: 'mpChatBar', hidden: true }, [log, voice.row, emotes, form]);
     if (!document.getElementById('mpOverlay')) document.body.appendChild(el('div', { id: 'mpOverlay' }));
     ui = { trigger, panel, body, chatBar, log, toast: el('div', { id: 'mpToast', hidden: true, role: 'status' }),
-      toastTimer: 0, renderKey: '', knock: null };
+      toastTimer: 0, renderKey: '', knock: null, voice };
     guardKeys(panel);
     guardKeys(chatBar);
     guardKeys(trigger);
     document.body.append(bar, panel, chatBar, ui.toast);
+    root.addEventListener('keydown', onKeyDown);
+    root.addEventListener('keyup', event => { if (event.code === 'KeyT') releasePttKey(); });
+    root.addEventListener('blur', releasePttKey);
+    root.addEventListener('pagehide', () => { if (isOnline() || status !== 'offline') teardown(''); });
     render();
+    renderVoice();
   }
 
   function init() {
@@ -654,6 +981,7 @@
 
   root.houseNet = Object.freeze({
     isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, tick, init,
+    sendPianoNote, sendPetCat,
   });
 
   if (typeof document !== 'undefined') {

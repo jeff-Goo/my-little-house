@@ -23,7 +23,7 @@
   python3 -m http.server 8080 --bind 127.0.0.1 --directory ./arcade
   # 浏览器访问 http://127.0.0.1:8080/
   ```
-### 3. 联机小屋模式（Phase 1 MVP · 零外部依赖 · 大厅漫步 + 影院同座同步观影）
+### 3. 联机小屋模式（Phase 1 + 2 · 零外部依赖 · 语音连麦 + 3D 影院投屏 + 四手联弹）
 内置纯 Node 22+ 零 npm 依赖 HTTP/WebSocket 中继服务（**默认仅监听本机 `127.0.0.1:8790`**）：
 
 ```zsh
@@ -31,10 +31,11 @@
 node server/relay.mjs
 
 # 2. 在两个浏览器窗口中分别打开 http://127.0.0.1:8790/arcade/
-#    窗口 A 点右上角「🌐 联机」创建房间并复制邀请链接 -> 窗口 B 打开邀请链接敲门 -> 房主允许入屋
+#    窗口 A 点右上角「🌐 联机」创建房间（可勾选开放音乐室/花园/网络房）并复制邀请链接
+#    窗口 B 打开邀请链接敲门 -> 房主允许入屋 -> 支持开麦/按住 T 说话、📡 投屏到 3D 影院、🎹 四手联弹、📸 拍张本地合影
 ```
 
-> **公网部署参考（香港 VPS / 跨境联机）**：见 [`server/Caddyfile.example`](server/Caddyfile.example)，保持 `relay.mjs` 仅绑定 `127.0.0.1:8790`，由 Caddy 自动签发 HTTPS/WSS 反向代理。访客默认仅开放大厅与影院，私密房间锁门且绝不传输 `.house` 存档、日记、相册或本地文件路径。
+> **公网部署套件（香港 VPS / 欧↔中跨境联机）**：见 [`deploy/hk-vps/`](deploy/hk-vps/README.md)（含 `Caddyfile`、`turnserver.conf`、`house-relay.service`、`setup-ubuntu.sh` 一键部署脚本与 CN2/CMIN2 选型指南）。`relay.mjs` 始终仅绑定 `127.0.0.1:8790`，支持 `coturn` HMAC-SHA1 临时凭据与仅中继防暴露 IP；访客默认仅开放大厅与影院，绝不传输 `.house` 存档、日记、相册或本地路径。
 
 - **三方实时协作双语监视台**（本地只读查看协作记录与历史归档）：
   ```zsh
@@ -81,16 +82,20 @@ arcade/
   media-rooms.js      # 影院 & 网络房隔离空间管理、光庭传送框、staticScenery/sceneryCache
   cinema.js / .css    # 私人影院（本地 4K + 在线 5 站浏览器 + 三层 6 座可坐沙发布局）
   webroom.js / .css   # 3D 网络房（Digital Atelier 精装 + 墙屏停靠/漫步协议）
-  net-protocol.js     # 联机 v1 共享协议校验、文本净化、时钟同步与进度推算
-  avatars.js          # 远端 3D 访客小人（含坐姿）与屏幕空间名牌/聊天气泡
-  cinema-sync.js      # 影院 SyncPlay（本地同片时钟纠偏 + YouTube/Bilibili 链接同步）
-  net.js / net.css    # 联机客户端（敲门入屋、房间权限、座位仲裁、聊天/表情）
+  net-protocol.js     # 联机 v1 共享协议校验、文本净化、时钟同步与 WebRTC/钢琴/团子消息校验
+  rtc.js              # 原生 WebRTC 语音连麦（含说话压低影片音量）与房主非 DRM 实时投屏
+  coop.js             # 影院爆米花星河、本地合影明信片与四手联弹/团子互动桥接
+  avatars.js          # 远端 3D 访客小人（含坐姿）与屏幕空间名牌/说话光环/聊天气泡
+  cinema-sync.js      # 影院 SyncPlay（本地同片时钟纠偏 + 在线链接 + 实时投屏横幅）
+  net.js / net.css    # 联机客户端（敲门入屋、房间权限、座位仲裁、语音/投屏/聊天/表情）
   home.js / touch.js / gallery.js / memories.js / magic.js / companion.js / ...
 
 server/
   ws-lite.mjs         # 零依赖纯 Node 22+ RFC 6455 WebSocket 服务端
-  relay.mjs           # 零依赖静态服 + 联机房间/敲门/座位/影院同步中继（默认 127.0.0.1:8790）
-  Caddyfile.example   # VPS HTTPS/WSS 反向代理参考模板（含 Phase 2 LiveKit 占位）
+  relay.mjs           # 零依赖静态服 + 联机信令/TURN 临时凭据/座位/影院同步中继（默认 127.0.0.1:8790）
+  Caddyfile.example   # VPS HTTPS/WSS 反向代理精简模板
+
+deploy/hk-vps/        # 香港 VPS 一键部署套件（Caddy + coturn + systemd + 防火墙 + 选型指南）
 
 desktop/mac/
   HouseDesktop.swift  # 零依赖 macOS Swift WKWebView 原生壳（CATransform3D 单应投影、墙幕满屏、127.0.0.1 静态服）
@@ -140,9 +145,10 @@ cowork_CC_day3.md     # Day 3 详细三方协作中文日志
    node tools/magic-test.mjs
    node tools/starcatch-test.mjs
 
-   # 联机 Phase 1 协议/中继单元测试 + 双窗口无头 Chrome 端到端验收
+   # 联机 Phase 1 & 2 协议/中继/WebRTC 单元测试 + 双窗口无头 Chrome 端到端验收
    node tools/mp-phase1-test.mjs
-   node tools/mp-phase1-test.mjs --e2e
+   node tools/mp-phase2-test.mjs
+   node tools/mp-phase2-test.mjs --e2e
 
    # 全量真实 Chrome 端到端验收（串行运行）
    node tools/house-check.mjs

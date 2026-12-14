@@ -88,8 +88,12 @@ const pianoStudio = (() => {
     return new Blob([bytes],{type:'audio/wav'});
   }
 
+  // Keys of the piano panel that is open right now (null when closed).
+  let mounted=null;
+
   function mount(board,keys) {
     const id=world.id;
+    mounted={keys};
     const panel=element('div','',desk);
     panel.className='studio';
     desk.insertBefore(panel,board);
@@ -246,6 +250,7 @@ const pianoStudio = (() => {
       refresh();
     }
     function down(n) {
+      if (typeof window !== 'undefined') window.houseNet?.sendPianoNote?.(n, 0.9);
       if(step>=0 && demo[step].n===n) {step++;hint();}
       if(!recording) return;
       const start=(performance.now()-recording.start)/1000;
@@ -280,5 +285,43 @@ const pianoStudio = (() => {
     ready();
     return {down,up,stop};
   }
-  return {mount,strike,lit,learnedHere:id=>learned.has(id),renderDuet:()=>render(duet)};
+  // A friend's note from the relay: sound it (only if audio is already allowed),
+  // light the key in their shirt colour, and let Tuanzi bob along.
+  const friendGlow=new Map();
+  function playRemoteNote(n,shirt,name,velocity=.9) {
+    if(!Number.isInteger(n) || n<0 || n>12) return false;
+    const color=/^#[0-9a-f]{6}$/i.test(shirt)?shirt:'#ffd23f';
+    const vel=Number.isFinite(velocity)?Math.max(.1,Math.min(1,velocity)):.9;
+    let sounded=false;
+    try {
+      if(typeof synth!=='undefined' && typeof AudioContext==='function') {
+        const sound=()=>{
+          if(synth.state!=='running') return;
+          const damper=strike(synth,n,synth.currentTime,vel);
+          damper.gain.setTargetAtTime(0,synth.currentTime+.32,.055);
+        };
+        if(synth && synth.state==='running') {sound();sounded=true;}
+        else if(synth && synth.state==='suspended') synth.resume().then(sound,()=>{});
+      }
+    } catch {}
+    const ownLit=friendGlow.has(n) || !lit.has(n);
+    const key=mounted?.keys?.[n];
+    if(typeof setTimeout==='function') {
+      if(ownLit) lit.add(n);
+      if(key && key.isConnected) {
+        key.style.boxShadow='0 0 16px 5px '+color;
+        key.style.outline='3px solid '+color;
+        key.dataset.friend=String(name||'').slice(0,24);
+      }
+      if(typeof clearTimeout==='function') clearTimeout(friendGlow.get(n));
+      friendGlow.set(n,setTimeout(()=>{
+        friendGlow.delete(n);
+        if(ownLit) lit.delete(n);
+        if(key) {key.style.boxShadow='';key.style.outline='';delete key.dataset.friend;}
+      },260));
+    }
+    if(typeof companion!=='undefined') companion?.onNote?.(n);
+    return sounded;
+  }
+  return {mount,strike,lit,playRemoteNote,learnedHere:id=>learned.has(id),renderDuet:()=>render(duet)};
 })();

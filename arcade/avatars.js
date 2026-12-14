@@ -30,7 +30,8 @@
       peer = { peerId: data.peerId, name: '', shirt: '#e52521', role: 'guest', room: '',
         x: 0, z: 0, yaw: 0, moving: false, seatId: null, walk: 0,
         from: { x: 0, z: 0, yaw: 0 }, receivedAt: 0,
-        chat: '', chatUntil: 0, emote: '', emoteUntil: 0, el: null };
+        chat: '', chatUntil: 0, emote: '', emoteUntil: 0, el: null,
+        mic: false, speaking: false, sharing: false };
       peers.set(data.peerId, peer);
     }
     if (data.name !== undefined) peer.name = cleanText(data.name, 24);
@@ -117,6 +118,18 @@
     peer.emote = cleanText(icon, 8);
     peer.emoteUntil = now() + EMOTE_MS;
   }
+
+  // Voice / screen-share state from houseRtc: halo while talking, small badge on the name.
+  function setPeerRtc(peerId, state) {
+    const peer = peers.get(peerId);
+    if (!peer || !state) return;
+    peer.mic = !!state.mic;
+    peer.speaking = !!state.speaking;
+    peer.sharing = !!state.sharing;
+  }
+
+  const peerRoom = peerId => (peers.get(peerId) || {}).room || '';
+  const peerShirt = peerId => (peers.get(peerId) || {}).shirt || '';
 
   function seatOf(peer) {
     if (!peer.seatId) return null;
@@ -235,7 +248,11 @@
         continue;
       }
       if (!peer.el) peer.el = createTag(overlay);
-      setText(peer.el.name, (peer.role === 'host' ? '🏠 ' : '') + (peer.name || '朋友'));
+      const badge = (peer.sharing ? ' 📡' : '') + (peer.mic ? (peer.speaking ? ' 🔊' : ' 🎙️') : '');
+      setText(peer.el.name, (peer.role === 'host' ? '🏠 ' : '') + (peer.name || '朋友') + badge);
+      if (peer.el.name.classList.contains('mp-speaking') !== peer.speaking) {
+        peer.el.name.classList.toggle('mp-speaking', peer.speaking);
+      }
       setText(peer.el.bubble, t < peer.chatUntil ? peer.chat : '');
       setText(peer.el.emote, t < peer.emoteUntil ? peer.emote : '');
       peer.el.box.hidden = false;
@@ -246,6 +263,6 @@
 
   root.houseAvatars = Object.freeze({
     syncPeers, upsertPeer, removePeer, applyPresence, applySeats,
-    showChat, showEmote, clear, draw: drawPeers, syncOverlay,
+    showChat, showEmote, clear, draw: drawPeers, syncOverlay, setPeerRtc, peerRoom, peerShirt,
   });
 })();

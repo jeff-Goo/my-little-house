@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants, readFileSync } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -92,6 +92,16 @@ async function serveStatic(req, res, arcadeDir) {
   }
 }
 
+export function mintTurnCredentials({ peerId, expiresAt, turnSecret, turnUrls }) {
+  if (!turnSecret || typeof turnSecret !== 'string' || /^CHANGE_ME/i.test(turnSecret)
+    || !Array.isArray(turnUrls) || !turnUrls.length) {
+    return { iceServers: [], relayOnlyDefault: false, expiresAt };
+  }
+  const username = Math.floor(expiresAt / 1000) + ':' + peerId;
+  const credential = createHmac('sha1', turnSecret).update(username).digest('base64');
+  return { iceServers: [{ urls: turnUrls, username, credential }], relayOnlyDefault: true, expiresAt };
+}
+
 function hex(bytes) {
   return randomBytes(bytes).toString('hex');
 }
@@ -106,12 +116,25 @@ function broadcast(room, type, fields, except) {
   }
 }
 
+function broadcastRoomAllowed(room, requiredRoom, type, fields, except) {
+  for (const other of room.peers.values()) {
+    if (other.ws === except) continue;
+    if (other.info.role === 'host' || other.allowedRooms.includes(requiredRoom)) {
+      send(other.ws, type, fields);
+    }
+  }
+}
+
 function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
   return {
     ws, allowedRooms,
     presenceBucket: { tokens: 3, last: performance.now() },
-    chatTimes: [], emoteTimes: [], seatTimes: [],
-    info: { peerId, name, shirt, role, room: PUBLIC_ROOMS[0], x: 0, z: 0, yaw: 0, moving: false, seatId: null },
+    pianoBucket: { tokens: 40, last: performance.now() },
+    chatTimes: [], emoteTimes: [], seatTimes: [], petTimes: [],
+    info: {
+      peerId, name, shirt, role, room: PUBLIC_ROOMS[0], x: 0, z: 0, yaw: 0, moving: false, seatId: null,
+      mic: false, speaking: false, sharing: false,
+    },
   };
 }
 
@@ -142,6 +165,7 @@ export function createRelayServer({
   arcadeDir = defaultArcadeDir,
   host = '127.0.0.1',
   port = 8790,
+  turnSecret, turnUrls,
   inviteTtlMs = 2 * 3600 * 1000,
   maxRooms = 16,
   heartbeatMs = 25_000,
@@ -150,6 +174,7 @@ export function createRelayServer({
   const bindHost = host || '127.0.0.1';
   const root = path.resolve(arcadeDir);
   const rooms = new Map();
+  const createRoomByIp = new Map();
   const sockets = createWebSocketServer();
   const server = createServer((req, res) => void serveStatic(req, res, root));
   const sessions = new Map();
@@ -167,8 +192,21 @@ export function createRelayServer({
   }, heartbeatMs) : null;
   heartbeat?.unref();
 
+  function allowCreateRoom(ip) {
+    const now = Date.now();
+    const list = createRoomByIp.get(ip) || [];
+    while (list.length && now - list[0] >= 600_000) list.shift();
+    if (list.length >= 12) return false;
+    list.push(now);
+    if (!createRoomByIp.has(ip) && createRoomByIp.size >= 512) {
+      createRoomByIp.delete(createRoomByIp.keys().next().value);
+    }
+    createRoomByIp.set(ip, list);
+    return true;
+  }
+
   function createRoom(ws, session, msg) {
-    if (rooms.size >= maxRooms) {
+    if (rooms.size >= maxRooms || !allowCreateRoom(session.ip)) {
       send(ws, 'error', { reason: 'room_limit' });
       return;
     }
@@ -186,6 +224,7 @@ export function createRelayServer({
     rooms.set(roomId, room);
     Object.assign(session, { room, peer });
     send(ws, 'room_created', {
+      rtcConfig: mintTurnCredentials({ peerId, expiresAt, turnSecret, turnUrls }),
       roomId, inviteCode, peerId, expiresAt, allowedRooms: room.allowedRooms,
       seats: room.seats, cinema: room.cinema,
     });
@@ -234,6 +273,7 @@ export function createRelayServer({
     const peers = Array.from(room.peers.values(), other => visiblePeerInfo(other, peer));
     room.peers.set(peerId, peer);
     send(ws, 'welcome', {
+      rtcConfig: mintTurnCredentials({ peerId, expiresAt: room.expiresAt, turnSecret, turnUrls }),
       peerId, roomId: room.roomId, role: 'guest', hostName: room.host.info.name,
       allowedRooms: peer.allowedRooms, peers, seats: room.seats, cinema: room.cinema, serverTime: Date.now(),
     });
@@ -277,14 +317,22 @@ export function createRelayServer({
   }
 
   function receive(ws, session, message) {
-    if (!takeToken(session.msgBucket, performance.now(), 30, 60)) {
-      ws.close(1008, 'Rate limit exceeded');
-      return;
-    }
     let raw;
     try {
       raw = JSON.parse(message);
     } catch {
+      raw = null; // Malformed frames still count against the general limit.
+    }
+    const now = performance.now();
+    const isAdmitted = !!(session.peer && session.room && session.room.peers.has(session.peer.info.peerId));
+    if (isAdmitted && raw?.type === 'rtc_ice') {
+      if (!takeToken(session.rtcBucket, now, 60, 120)) return;
+    } else if (isAdmitted && (raw?.type === 'rtc_offer' || raw?.type === 'rtc_answer')) {
+      if (!takeToken(session.rtcSdpBucket, now, 6, 12)) return;
+    } else if (isAdmitted && raw?.type === 'piano_note') {
+      if (!takeToken(session.peer.pianoBucket, now, 25, 40)) return;
+    } else if (!takeToken(session.msgBucket, now, 30, 60)) {
+      ws.close(1008, 'Rate limit exceeded');
       return;
     }
     const { ok, msg } = validateClientMessage(raw);
@@ -307,6 +355,32 @@ export function createRelayServer({
     const { peerId, name } = peer.info;
 
     switch (msg.type) {
+      case 'rtc_offer':
+      case 'rtc_answer':
+      case 'rtc_ice': {
+        const target = room.peers.get(msg.to);
+        if (!target || msg.to === peerId) break;
+        const payload = msg.type === 'rtc_ice' ? { cands: msg.cands } : { sdp: msg.sdp };
+        send(target.ws, msg.type, { from: peerId, ...payload });
+        break;
+      }
+      case 'rtc_state': {
+        const state = { mic: msg.mic, speaking: msg.speaking, sharing: isHost && msg.sharing };
+        Object.assign(peer.info, state);
+        broadcast(room, 'peer_rtc_state', { peerId, ...state }, ws);
+        break;
+      }
+      case 'piano_note':
+        if (peer.info.room !== '音乐室' || !peer.allowedRooms.includes('音乐室')) break;
+        broadcastRoomAllowed(room, '音乐室', 'piano_note', {
+          peerId, name, shirt: peer.info.shirt, key: msg.key, vel: msg.vel, serverTime: Date.now(),
+        }, ws);
+        break;
+      case 'pet_cat':
+        if (msg.room !== peer.info.room || !peer.allowedRooms.includes(msg.room)
+          || !takeRateSlot(peer.petTimes, now, 3, 5000)) break;
+        broadcastRoomAllowed(room, msg.room, 'pet_cat', { peerId, name, room: msg.room, ts: Date.now() }, ws);
+        break;
       case 'admit':
         if (isHost) resolveKnock(room, msg.knockId, undefined, msg.allowedRooms);
         break;
@@ -389,8 +463,15 @@ export function createRelayServer({
     }
     const ws = sockets.handleUpgrade(req, socket, head);
     if (!ws) return;
+    const remoteIp = req.socket?.remoteAddress || 'local';
+    const ip = (remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === '::ffff:127.0.0.1')
+      ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || remoteIp
+      : remoteIp;
     const session = {
+      ip,
       awaitingPong: false,
+      rtcBucket: { tokens: 120, last: performance.now() },
+      rtcSdpBucket: { tokens: 12, last: performance.now() },
       msgBucket: { tokens: 60, last: performance.now() },
       joinTimer: null,
     };
@@ -458,7 +539,10 @@ export function createRelayServer({
 }
 
 async function main(args) {
-  const options = {};
+  const options = {
+    turnSecret: process.env.TURN_SECRET,
+    turnUrls: (process.env.TURN_URLS || '').split(',').map(url => url.trim()).filter(Boolean),
+  };
   const flags = new Map([['--host', 'host'], ['--port', 'port'], ['--arcade', 'arcadeDir']]);
   for (let index = 0; index < args.length; index += 2) {
     const key = flags.get(args[index]);

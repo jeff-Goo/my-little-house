@@ -1,0 +1,10 @@
+{
+	# Proxy failures can include the request URI. Keep access logs off too.
+	log default {
+		output discard
+	}
+}
+
+yourdomain.example {
+	reverse_proxy 127.0.0.1:8790
+}

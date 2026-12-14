@@ -867,6 +867,9 @@ function loop(now) {
     }
     if (wallCutout) punchWallCutout(wallCutout);
     setWallCutoutClass(!!wallCutout);
+    if (typeof window !== 'undefined' && typeof window.__housePostFrame === 'function') {
+      const cb = window.__housePostFrame; window.__housePostFrame = null; try { cb(canvas); } catch {}
+    }
     if (typeof houseNet !== 'undefined' && houseNet.tick) {
       houseNet.tick(dt, {
         room: currentRoomName(), x: kid.x, z: kid.z, yaw: kid.face, moving: kid.moving,
