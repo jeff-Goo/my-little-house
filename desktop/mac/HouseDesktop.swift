@@ -158,12 +158,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private var screenMediaAt = Date.distantPast
     private var screenMediaSentAt = Date.distantPast
     private static let mediaHandler = "houseMedia"
-    /// Read-only reporter: never touches the DOM, only reads the largest <video> and posts 3 numbers.
-    private static let mediaReporter = """
-    (() => {
-      'use strict';
-      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.houseMedia;
-      if (!handler) return;
+    /// The ONE <video> picker shared by the reporter and syncMedia: a playing video always wins,
+    /// then the largest. Multi-<video> feeds (Douyin) must report and control the same element.
+    private static let videoPicker = """
       const pick = () => {
         let best = null, bestArea = -1;
         for (const v of document.querySelectorAll('video')) {
@@ -174,13 +171,35 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         }
         return best;
       };
+    """
+    /// Read-only reporter: never touches the DOM, only reads the picked <video> and posts 3 numbers
+    /// (plus the clip id on douyin.com, whose feed URL never changes while scrolling).
+    private static let mediaReporter = """
+    (() => {
+      'use strict';
+      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.houseMedia;
+      if (!handler) return;
+    \(videoPicker)
+      const host = String(location.hostname || '').toLowerCase();
+      const isDouyin = host === 'douyin.com' || host.endsWith('.douyin.com');
+      const douyinVid = v => {
+        const own = v.closest && v.closest('[data-e2e-vid]');
+        const slide = own || document.querySelector('[data-e2e="feed-active-video"][data-e2e-vid], [data-e2e="feed-active-video"] [data-e2e-vid]');
+        const vid = slide ? String(slide.getAttribute('data-e2e-vid') || '') : '';
+        return /^\\d{15,22}$/.test(vid) ? vid : '';
+      };
       const report = () => {
         try {
           const v = pick();
           if (!v) return;
           const t = Number(v.currentTime), rate = Number(v.playbackRate);
           if (!Number.isFinite(t) || t < 0 || !Number.isFinite(rate)) return;
-          handler.postMessage({ t, paused: Boolean(v.paused), rate });
+          const message = { t, paused: Boolean(v.paused), rate };
+          if (isDouyin) {
+            const vid = douyinVid(v);
+            if (vid) message.vid = vid;
+          }
+          handler.postMessage(message);
         } catch (_) {}
       };
       for (const type of ['play', 'pause', 'seeked', 'ratechange', 'loadedmetadata']) {
@@ -722,10 +741,19 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         guard let web = screen, message.webView === web, message.frameInfo.isMainFrame,
               let frameURL = website(message.frameInfo.request.url),
               frameURL.host == web.url?.host,
-              let body = message.body as? [String: Any], body.count == 3,
+              let body = message.body as? [String: Any], body.count == 3 || body.count == 4,
               let t = Self.number(body["t"]), t >= 0, t < 1e7,
               let paused = Self.boolean(body["paused"]),
               let rawRate = Self.number(body["rate"]) else { return }
+        // Optional Douyin clip id: only from douyin.com pages, digits only, 15-22 long.
+        var vid: String?
+        if body.count == 4 {
+            let host = frameURL.host?.lowercased() ?? ""
+            guard host == "douyin.com" || host.hasSuffix(".douyin.com"),
+                  let raw = body["vid"] as? String,
+                  raw.range(of: "^[0-9]{15,22}$", options: .regularExpression) != nil else { return }
+            vid = raw
+        }
         let rate = min(2.0, max(0.5, rawRate))
         let now = Date()
         var urgent = true
@@ -733,8 +761,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
            let oldPaused = old["paused"] as? Bool, let oldRate = old["rate"] as? Double {
             let expected = oldT + (oldPaused ? 0 : now.timeIntervalSince(screenMediaAt) * oldRate)
             urgent = oldPaused != paused || oldRate != rate || abs(t - expected) > 1.0
+                || (old["vid"] as? String) != vid
         }
-        screenMedia = ["t": (t * 100).rounded() / 100, "paused": paused, "rate": rate]
+        var media: [String: Any] = ["t": (t * 100).rounded() / 100, "paused": paused, "rate": rate]
+        if let vid { media["vid"] = vid }
+        screenMedia = media
         screenMediaAt = now
         // Pause/play/seek/rate go out at once; steady playback is a ~1.5 s heartbeat at most.
         if urgent || now.timeIntervalSince(screenMediaSentAt) >= 1.4 {
@@ -813,8 +844,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
                 let val = Self.number(data["value"]) ?? 0
                 let js = """
                 (() => {
-                  const list = [...document.querySelectorAll('video')].filter(v => v.readyState >= 1);
-                  const v = list.sort((a,b) => (b.videoWidth*b.videoHeight) - (a.videoWidth*a.videoHeight))[0];
+                \(Self.videoPicker)
+                  const v = pick();
                   if (!v) return;
                   if (fn === 'playVideo') v.play?.()?.catch?.(() => {});
                   else if (fn === 'pauseVideo') v.pause?.();

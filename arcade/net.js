@@ -31,6 +31,23 @@
   let myName = '', rtcState = null, shareTitle = '', wasSharing = false;
   let liveRemote = null, liveDismissed = false, liveRoom = '', lastPetCheck = 0, wasPetting = false, pttKey = false;
   let sharedWebRoom = null; // cached latest host-shared Network Room page { url, title, revision }
+  // Host local-film live stream (canvas/element capture of #cinemaVideo; never the desktop).
+  let filmShare = null;          // { src } while the local film is being streamed
+  let filmManualStopSrc = '';    // host pressed ⏹ on this film: no auto restart until a new film or a click
+  let filmAutoFailSrc = '';      // auto start failed for this film: do not retry every tick
+  let filmSharePending = false;
+  const AUTO_SYNC_KINDS = ['youtube', 'bilibili', 'douyin', 'vimeo'];
+  const SYNC_TIP = '✅ 影院里的 YouTube / B站 / 抖音 / Vimeo 会自动同步到朋友银幕，不需要投屏';
+  const NATIVE_TAB_TIP = '在线网站（YouTube/B站/抖音）会自动同步；本地影片请先在影院打开文件再点直播；如需投其他网页标签页，请用 Chrome 打开小屋';
+  const SHARE_LABELS = {
+    stop: '⏹ 停止直播', film: '🎬 直播本片给朋友', synced: '✅ 影院已自动同步', tab: '🖥️ 投浏览器标签页',
+  };
+  const SHARE_HINTS = {
+    stop: '停止给朋友的直播',
+    film: '只把影院里这部本地影片的画面和声音直播给朋友（不会投你的桌面）',
+    synced: '在线视频会自动同步给朋友，不需要投屏',
+    tab: '投 Netflix / 爱奇艺等其他网页：在弹窗里只选那个标签页并勾选音频',
+  };
 
   const protocol = () => root.houseNetProtocol;
   const avatars = () => root.houseAvatars;
@@ -131,6 +148,8 @@
     if (!isOnline() || !sync() || t - lastCinemaTick < 240) return;
     lastCinemaTick = t;
     sync().tick();
+    tickFilmShare();
+    renderVoice();   // the share button follows the film / site on the wall right away
   }
 
   function sendPresence(state) {
@@ -311,36 +330,133 @@
     }
     if (state && wasSharing && !state.sharing && sync() && sync().broadcastLiveStop) sync().broadcastLiveStop();
     wasSharing = !!(state && state.sharing);
+    if (!wasSharing) filmShare = null;
     renderVoice();
     render();
+  }
+
+  // ------------------------------------------------------------ host share modes
+
+  function cinemaVideoEl() {
+    return typeof document !== 'undefined' && document.getElementById ? document.getElementById('cinemaVideo') : null;
+  }
+
+  // A film the host picked from disk (blob:/file:), never a URL or a guest's live stream.
+  function localFilmSrc(video) {
+    const src = video ? String(video.currentSrc || video.src || '') : '';
+    return /^(blob|file):/i.test(src) ? src : '';
+  }
+
+  function localFilm() {
+    const video = cinemaVideoEl();
+    return video && localFilmSrc(video) ? video : null;
+  }
+
+  // YouTube / Bilibili / Douyin / Vimeo on the host's cinema wall already sync on their own.
+  function onlineSiteSynced() {
+    const s = sync();
+    const kind = s && s.hostSiteKind ? s.hostSiteKind() : '';
+    if (!AUTO_SYNC_KINDS.includes(kind)) return false;
+    const cinema = cinemaApi();
+    if (!cinema || !cinema.isSiteOnWall) return true;
+    return !!(cinema.isSiteOnWall() || (cinema.isOpen && cinema.isOpen()));
+  }
+
+  // stop | synced | film | tab | hidden: what the host's chat-bar share button means right now.
+  function shareMode() {
+    const s = rtcState;
+    if (!isHost() || !s || !s.supported) return 'hidden';
+    if (s.sharing) return 'stop';
+    if (onlineSiteSynced()) return 'synced';
+    if (localFilm()) return 'film';
+    if (!isNativeApp() && s.shareSupported) return 'tab';
+    return 'hidden';
+  }
+
+  function filmTitle() {
+    const cinema = cinemaApi();
+    const fileTitle = cinema && cinema.currentTitle
+      ? String(cinema.currentTitle() || '').split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,5}$/i, '') : '';
+    return clean(shareTitle || fileTitle, 120) || '影院影片';
+  }
+
+  async function startFilmShare(video, auto) {
+    const r = rtc();
+    if (!r || !isHost() || filmSharePending || typeof r.startVideoElementShare !== 'function') return false;
+    const src = localFilmSrc(video);
+    filmSharePending = true;
+    let ok = false;
+    try { ok = await r.startVideoElementShare(video, { auto: !!auto }); } catch { ok = false; } finally { filmSharePending = false; }
+    if (!ok) {
+      filmAutoFailSrc = src;
+      toast(auto
+        ? '🎬 点一下「🎬 直播本片给朋友」即可带声音把本片直播给朋友'
+        : '⚠️ 这部影片暂时无法直播（可能是受保护的片源）。小屋不会改投你的桌面或游戏窗口');
+      renderVoice();
+      return false;
+    }
+    if (!isHost()) { r.stopScreenShare(); return false; }
+    filmShare = { src };
+    filmManualStopSrc = '';
+    filmAutoFailSrc = '';
+    const title = filmTitle();
+    if (sync() && sync().broadcastLive) sync().broadcastLive(title);
+    toast(auto
+      ? `🎬 已自动把本地影片直播给朋友：《${title}》（点「⏹ 停止直播」可关闭）`
+      : `🎬 正在直播本片给朋友（只有影片画面和声音）：《${title}》`);
+    renderVoice();
+    return true;
+  }
+
+  // Host side, every ~250 ms: auto-start the local film stream, follow film switches,
+  // and stop cleanly when the film is closed (src cleared / the wall switched to a site).
+  function tickFilmShare() {
+    if (!isHost()) return;
+    const r = rtc();
+    const s = rtcState;
+    const video = cinemaVideoEl();
+    const src = localFilmSrc(video);
+    if (filmShare && s && s.sharing) {
+      if (!src) {
+        filmShare = null;
+        if (r) r.stopScreenShare();
+        toast('本地影片已关闭，直播已停止');
+      } else if (src !== filmShare.src) {
+        filmShare.src = src;
+        if (sync() && sync().broadcastLive) sync().broadcastLive(filmTitle());
+      }
+      return;
+    }
+    if (!r || !s || !s.supported || s.sharing || filmSharePending || !peers.size || !src || onlineSiteSynced()) return;
+    if (src === filmManualStopSrc || src === filmAutoFailSrc) return;
+    if (!(video.readyState >= 2) || video.paused) return;
+    startFilmShare(video, true);
   }
 
   async function toggleShare(forceScreen = false) {
     const r = rtc();
     if (!r || !isHost()) return;
     if (rtcState && rtcState.sharing) {
+      // Remember a manual stop so the auto stream does not jump straight back on.
+      if (filmShare) filmManualStopSrc = filmShare.src;
       r.stopScreenShare();
       return;
     }
     if (!peers.size) toast('房间里还没有朋友，先把邀请链接发出去吧');
-    // Prefer direct movie-only capture if Host has a local file loaded in Cinema!
-    const video = typeof document !== 'undefined' ? document.getElementById('cinemaVideo') : null;
-    const hasLocalFilm = !forceScreen && video && video.readyState >= 2
-      && /^(blob|file):/i.test(video.currentSrc || video.src || '')
-      && typeof r.startVideoElementShare === 'function';
-    if (hasLocalFilm) {
-      const ok = await r.startVideoElementShare(video);
-      if (ok) {
-        const cinema = cinemaApi();
-        const fileTitle = cinema && cinema.currentTitle
-          ? String(cinema.currentTitle()).split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,5}$/i, '') : '';
-        const title = clean(shareTitle || fileTitle, 120) || '影院影片';
-        if (sync() && sync().broadcastLive) sync().broadcastLive(title);
-        toast(`🎬 正在高清直投影院影片（仅影片画面与声音）：《${title}》`);
-        return;
-      }
+    // A local film always streams just the movie (canvas / element capture). Never falls through
+    // to getDisplayMedia, which would capture the desktop or the game window itself.
+    const video = forceScreen === true ? null : localFilm();
+    if (video) {
+      if (!(video.readyState >= 2)) { toast('影片还在加载，等画面出来后再点「🎬 直播本片给朋友」'); return; }
+      filmManualStopSrc = '';
+      filmAutoFailSrc = '';
+      await startFilmShare(video, false);
+      return;
     }
-    toast('请在弹窗里选「标签页」里的 B 站 / YouTube 网页并勾选音频（不要选整个屏幕）');
+    if (forceScreen !== true && onlineSiteSynced()) { toast(SYNC_TIP); return; }
+    // WKWebView has no Chrome tab picker and would self-capture the game window.
+    if (isNativeApp()) { toast(NATIVE_TAB_TIP); return; }
+    toast('请在弹窗里选「标签页」里的 Netflix / 爱奇艺等网页并勾选音频（不要选整个屏幕）');
     const ok = await r.startScreenShare();
     if (!ok) { toast('没有开始投屏（浏览器不支持或已取消）'); return; }
     const title = clean(shareTitle, 120) || '房主的影院画面';
@@ -411,6 +527,9 @@
     sharedWebRoom = null;
     rtcState = null;
     wasSharing = false;
+    filmShare = null;
+    filmManualStopSrc = filmAutoFailSrc = '';
+    filmSharePending = false;
     liveDismissed = false;
     pttKey = false;
     if (avatars()) avatars().clear();
@@ -857,13 +976,19 @@
   }
 
   function shareTitleField() {
-    if (!rtcState || !rtcState.shareSupported) return null;
+    if (!rtcState || !rtcState.supported) return null;
+    const native = isNativeApp();
     const input = el('input', { type: 'text', maxLength: 120, value: shareTitle, placeholder: '例如：千与千寻', autocomplete: 'off',
       oninput: () => { shareTitle = input.value; } });
+    const explain = native
+      ? '🍎 Mac 小屋：YouTube/B站/抖音/Vimeo 放到影院自动同步；本地影片一播放就自动直播；投其他网页请用 Chrome 打开小屋。'
+      : '📺 YouTube/B站/抖音/Vimeo 放到影院自动同步；本地影片一播放就自动直播；只有 Netflix/爱奇艺等才需要「🖥️ 投浏览器标签页」（只选那个标签页并勾选音频）。';
+    const tabButton = !native && rtcState.shareSupported
+      && button('🖥️ 投浏览器标签页（Netflix / 爱奇艺 / 其他网站）', () => toggleShare(true));
     return el('div', { className: 'mp-voice-settings' }, [
-      el('label', { text: '📡 投屏到影院/网络房时显示的片名' }, [input]),
-      el('p', { className: 'mp-muted', text: '本地影片直接点「投屏」可只投影片画面；看 B 站/YouTube 时请点下面按钮并只选对应浏览器标签页（勾选音频）。' }),
-      button(rtcState.sharing ? '⏹ 停止投屏' : '🖥️ 投浏览器标签页（看 B 站 / YouTube）', () => toggleShare(true)),
+      el('label', { text: '📡 直播到影院/网络房时显示的片名' }, [input]),
+      el('p', { className: 'mp-muted', text: explain }),
+      rtcState.sharing ? button('⏹ 停止直播', () => toggleShare(false)) : tabButton,
       lastState && lastState.room === WEB_ROOM && button('🌐 把当前网络房页面分享给朋友', () => {
         const web = webRoomApi();
         if (web && web.shareCurrentPage && web.shareCurrentPage()) toast('已分享当前网络房页面给朋友');
@@ -912,7 +1037,7 @@
 
   function voiceKey() {
     if (!rtcState) return '';
-    return [rtcState.supported, rtcState.hasTurn, rtcState.relayOnly, rtcState.shareSupported,
+    return [rtcState.supported, rtcState.hasTurn, rtcState.relayOnly, rtcState.shareSupported, rtcState.sharing,
       ...rtcState.remotePeers.map(p => `${p.peerId}:${p.mic}:${p.muted}`)].join('|');
   }
 
@@ -924,7 +1049,17 @@
     const v = ui.voice;
     v.row.hidden = !isOnline();
     v.mic.hidden = v.ptt.hidden = !supported || !(s && s.micSupported);
-    v.share.hidden = !isHost() || !supported || !(s && s.shareSupported);
+    // The host's share button always says what a click will do (see shareMode()).
+    const mode = shareMode();
+    v.share.hidden = mode === 'hidden';
+    if (mode !== 'hidden') {
+      const label = SHARE_LABELS[mode];
+      if (v.share.textContent !== label) v.share.textContent = label;
+      if (v.share.title !== SHARE_HINTS[mode]) v.share.title = SHARE_HINTS[mode];
+    }
+    v.share.classList.toggle('mp-live', mode === 'stop');
+    v.share.classList.toggle('mp-synced', mode === 'synced');
+    v.share.setAttribute('data-mode', mode);
     if (s) {
       const micText = s.micOpen ? (s.speaking ? '🎙️ 说话中' : '🎙️ 开麦') : '🎙️ 关麦';
       if (v.mic.textContent !== micText) v.mic.textContent = micText;
@@ -933,9 +1068,6 @@
       v.mic.classList.toggle('mp-speaking', !!s.speaking);
       v.ptt.classList.toggle('mp-live', !!s.ptt);
       v.ptt.setAttribute('aria-pressed', String(!!s.ptt));
-      const shareText = s.sharing ? '⏹ 停止投屏' : '📡 投屏到影院';
-      if (v.share.textContent !== shareText) v.share.textContent = shareText;
-      v.share.classList.toggle('mp-live', !!s.sharing);
     }
   }
 
@@ -959,7 +1091,8 @@
       if ((event.code === 'Space' || event.code === 'Enter') && !event.repeat && rtc()) rtc().setPushToTalk(true);
     });
     ptt.addEventListener('keyup', event => { if (event.code === 'Space' || event.code === 'Enter') up(); });
-    const share = button('📡 投屏到影院', toggleShare);
+    const share = button(SHARE_LABELS.tab, () => toggleShare(false));
+    share.hidden = true;
     const photo = button('📸 拍张合影', takePostcard);
     photo.title = '把此刻的画面做成明信片，只保存在本机';
     const row = el('div', { className: 'mp-voice', hidden: true }, [mic, ptt, share, photo]);

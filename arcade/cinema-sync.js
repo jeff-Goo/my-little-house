@@ -75,8 +75,26 @@
       return { kind: 'bilibili', src: `https://www.bilibili.com/video/${bv}` + (page > 1 ? `?p=${page}` : '') };
     }
     if (host === 'b23.tv' && /^\/\w+\/?$/.test(path)) return { kind: 'bilibili', src: `https://b23.tv${path}` };
+    // Douyin / Vimeo: HTTPS only, exact hosts, strict numeric ids, rebuilt into one canonical link.
+    if (url.protocol !== 'https:' || (url.port && url.port !== '443')) return null;
+    const exact = url.hostname.toLowerCase();
+    if (['douyin.com', 'www.douyin.com', 'iesdouyin.com', 'www.iesdouyin.com', 'open.douyin.com'].includes(exact)) {
+      let id = '';
+      if (exact === 'open.douyin.com') id = path === '/player/video' ? url.searchParams.get('vid') : '';
+      else if (exact.endsWith('iesdouyin.com')) id = (path.match(/^\/share\/video\/(\d+)\/?$/) || [])[1];
+      else id = (path.match(/^\/video\/(\d+)\/?$/) || [])[1] || url.searchParams.get('modal_id');
+      return /^\d{15,22}$/.test(id || '') ? { kind: 'douyin', src: `https://www.douyin.com/video/${id}` } : null;
+    }
+    if (['vimeo.com', 'www.vimeo.com', 'player.vimeo.com'].includes(exact)) {
+      const id = (path.match(exact === 'player.vimeo.com' ? /^\/video\/(\d+)\/?$/ : /^\/(\d+)\/?$/) || [])[1];
+      return /^\d{5,15}$/.test(id || '') ? { kind: 'vimeo', src: `https://vimeo.com/${id}` } : null;
+    }
     return null;
   }
+
+  const SITE_NAMES = { youtube: 'YouTube 视频', bilibili: 'Bilibili 视频', douyin: '抖音视频', vimeo: 'Vimeo 视频' };
+  // Browser embeds that cannot be paused or seeked from the house page: guests get a manual action.
+  const MANUAL_SYNC_KINDS = ['bilibili', 'douyin'];
 
   function send(state) {
     const n = net();
@@ -123,23 +141,26 @@
   }
 
   function publishSite(url, title, media, opened) {
-    if (!isHost() || hostLive) return;
+    if (!isHost()) return;
     const site = parseSite(url);
     if (!site) {
       // Unsupported page (e.g. a site home): stop advertising the old media, once.
-      if (opened || hostSite) broadcastStop();
+      if (!hostLive && (opened || hostSite)) broadcastStop();
       return;
     }
     const clean = protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120);
     const m = cleanMedia(media);
     if (!hostSite || hostSite.src !== site.src) {
       hostSite = { src: site.src, kind: site.kind,
-        title: clean || (site.kind === 'youtube' ? 'YouTube 视频' : 'Bilibili 视频'),
+        title: clean || SITE_NAMES[site.kind] || '在线视频',
         startedAt: Date.now() - (m ? m.t * 1000 : 0), media: m };
     } else {
       if (clean) hostSite.title = clean;
       if (m) hostSite.media = m;
     }
+    // If a local-film live share is still tearing down, hostSite is preserved and broadcastLiveStop()
+    // will emit sitePayload() immediately instead of dropping the new online video.
+    if (hostLive) return;
     const state = sitePayload();
     if (siteChanged(state)) send(state);
   }
@@ -168,7 +189,7 @@
   function broadcastLiveStop() {
     if (!hostLive) return;
     hostLive = null;
-    if (isHost()) send(stopped());
+    if (isHost()) send(hostSite ? sitePayload() : stopped());
   }
 
   function watch(video) {
@@ -186,7 +207,8 @@
       return;
     }
     if (!isInCinema()) return;
-    const video = localVideo();
+    const cinema = cinemaApi();
+    const video = cinema && cinema.isSiteOnWall && cinema.isSiteOnWall() ? null : localVideo();
     if (video) {
       hostSite = null;
       const state = { mode: 'file', src: '', title: localTitle(), playing: !video.paused && !video.ended,
@@ -227,7 +249,8 @@
   function correctDrift() {
     // Live screen share has no timeline: never seek or nudge the rate.
     if (!isInCinema() || (remote && remote.mode === 'live') || liveOnScreen()) { releaseRate(); return; }
-    const video = localVideo();
+    const cinema = cinemaApi();
+    const video = cinema && cinema.isSiteOnWall && cinema.isSiteOnWall() ? null : localVideo();
     if (!video || !remote || remote.mode !== 'file' || !protocol() || video.seeking) {
       if (!video && controlledVideo) releaseRate();
       return;
@@ -281,7 +304,7 @@
       const ok = cinema.openRemoteSite(site.src, start, { park: true, title: remote.title }) !== false;
       if (ok) {
         follow = { src: site.src, kind: site.kind, playing: null, rate: 1, cmdAt: 0, seekAt: Date.now(),
-          loadStart: start, loadAt: Date.now() };
+          loadStart: site.kind === 'douyin' ? 0 : start, loadAt: Date.now() };
         return true;
       }
       if (!byUser) return false;
@@ -301,20 +324,23 @@
   const remoteSrc = () => { const site = remote && parseSite(remote.src); return site ? site.src : ''; };
   const siteOnWall = () => !!(cinemaApi() && cinemaApi().isSiteOnWall && cinemaApi().isSiteOnWall());
 
-  // Bilibili embeds cannot be paused or seeked from here: detect when the guest drifted away.
+  // Bilibili / Douyin / Vimeo browser embeds cannot be paused or seeked from here: detect when the
+  // guest drifted away. The Mac app's native wall follows play/pause/seek/rate itself (syncMedia).
   function bilibiliOutOfSync() {
-    if (!remote || remote.mode !== 'site' || !follow || follow.kind !== 'bilibili' || follow.src !== remoteSrc()) return false;
+    if (!remote || remote.mode !== 'site' || !follow || !MANUAL_SYNC_KINDS.includes(follow.kind) || follow.src !== remoteSrc()) return false;
     if (!siteOnWall()) return false;
+    const cinema = cinemaApi();
+    if (cinema && cinema.currentSiteKind && cinema.currentSiteKind() === 'native') return false;
     if (!remote.playing) return true;
     const expected = follow.loadStart + (Date.now() - follow.loadAt) / 1000;
     return Math.abs(remoteTarget() - expected) > 5;
   }
 
-  // Same video on the wall: drive the existing YouTube embed or native Mac WallWebView without reloading.
+  // Same video on the wall: drive YouTube / Vimeo embeds or native Mac WallWebView without reloading.
   function followSite(cinema) {
     if (!follow || follow.src !== remoteSrc() || !siteOnWall()) return;
     const kind = cinema.currentSiteKind ? cinema.currentSiteKind() : '';
-    if (!cinema.controlSiteEmbed || (kind !== 'youtube' && kind !== 'native')) return;
+    if (!cinema.controlSiteEmbed || (kind !== 'youtube' && kind !== 'vimeo' && kind !== 'native')) return;
     const now = Date.now();
     const known = cinema.siteEmbedPlaying ? cinema.siteEmbedPlaying() : null;
     if (follow.playing !== remote.playing || (known !== null && known !== remote.playing && now - follow.cmdAt > 2000)) {
@@ -402,8 +428,13 @@
       : `房主正在实时投屏《${title}》· 正在接收画面…`;
     else if (remote.mode === 'site') {
       message = `房主正在播放《${title}》`;
-      if (bilibiliOutOfSync()) message += remote.playing ? ' · 房主调整了进度，点「重新同步」跟上' : ' · 房主已暂停（B 站画面需手动暂停）';
-      else if (!remote.playing) message += ' · 已暂停';
+      if (bilibiliOutOfSync()) {
+        if (follow && follow.kind === 'douyin') {
+          message += remote.playing ? ' · 抖音网页端无法同步进度条，点「重新播放」可重播' : ' · 房主已暂停（抖音网页端需手动暂停）';
+        } else {
+          message += remote.playing ? ' · 房主调整了进度，点「重新同步」跟上' : ' · 房主已暂停（B 站画面需手动暂停）';
+        }
+      } else if (!remote.playing) message += ' · 已暂停';
     }
     else if (blocked) message = `房主正在放映《${title}》— 浏览器拦截了自动播放，请点一下播放键`;
     else if (localVideo()) message = `正在与房主同步《${title}》`;
@@ -413,7 +444,7 @@
     const onWall = remote.mode === 'site' && siteOnWall();
     const resync = remote.mode === 'site' && onWall && bilibiliOutOfSync() && remote.playing;
     banner.open.hidden = remote.mode !== 'site' || (onWall && !resync);
-    const openLabel = resync ? '🔄 重新同步' : '打开同步观看';
+    const openLabel = resync ? (follow && follow.kind === 'douyin' ? '🔄 重新播放' : '🔄 重新同步') : '打开同步观看';
     if (banner.open.textContent !== openLabel) banner.open.textContent = openLabel;
     const video = cinemaVideo();
     if (remote.mode === 'site') {
@@ -485,6 +516,7 @@
   }
 
   function reset() {
+    const prevAutoLoaded = autoLoaded;
     releaseRate();
     samples = [];
     clockOffsetMs = 0;
@@ -499,10 +531,16 @@
     blocked = false;
     if (banner) banner.box.remove();
     banner = null;
+    if (prevAutoLoaded !== -1) {
+      const cinema = cinemaApi();
+      if (cinema && cinema.stopWallProjection) cinema.stopWallProjection();
+    }
   }
 
   root.houseCinemaSync = Object.freeze({
     reset, recordPong, serverNow, onSync, tick, broadcastSite, updateSiteMedia, broadcastStop, broadcastLive, broadcastLiveStop,
+    parseSite,
+    hostSiteKind: () => (isHost() && hostSite && !hostLive ? hostSite.kind : ''),
     isLive: () => !!(remote && remote.mode === 'live'),
     liveTitle: () => (remote && remote.mode === 'live' ? remote.title : ''),
   });

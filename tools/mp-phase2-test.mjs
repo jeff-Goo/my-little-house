@@ -458,7 +458,7 @@ if (RUN_E2E) {
         const liveCanvasStream = c.captureStream(15);
         if (!navigator.mediaDevices) Object.defineProperty(navigator, 'mediaDevices', { value: {}, configurable: true });
         navigator.mediaDevices.getDisplayMedia = async () => liveCanvasStream;
-        [...document.querySelectorAll('#mpChatBar button')].find(b => b.textContent.includes('投屏')).click();
+        [...document.querySelectorAll('#mpChatBar button')].find(b => b.textContent.includes('投浏览器标签页')).click();
         document.querySelector('#mpChatBar button[aria-label="popcorn"]').click();
       })()`);
       await cdp.eval(guest.sessionId, `
@@ -510,7 +510,7 @@ if (RUN_E2E) {
 
       // Host clicks Stop Sharing -> Guest live stream closes cleanly via WebRTC/signaling!
       await cdp.eval(host.sessionId, `
-        [...document.querySelectorAll('#mpChatBar button')].find(b => b.textContent.includes('停止投屏')).click();
+        [...document.querySelectorAll('#mpChatBar button')].find(b => b.textContent.includes('停止直播')).click();
       `);
       const stoppedOnGuest = await cdp.waitFor(guest.sessionId, '!houseCinema.isLiveStreaming()', 'guest live stream stopped');
       assert.equal(stoppedOnGuest, true);

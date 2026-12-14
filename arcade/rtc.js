@@ -79,6 +79,7 @@
       shareSupported: !!(media() && typeof media().getDisplayMedia === 'function'),
       mic: !!(micTrack && micTrack.enabled),
       micOpen, ptt, speaking, sharing, relayOnly: relayOnly && hasTurn, hasTurn,
+      shareKind: sharing ? (film ? 'film' : 'screen') : '',
       remotePeers: [...remote].map(([peerId, r]) => ({
         peerId, mic: !!r.mic, speaking: !!(r.speaking || r.localSpeaking), sharing: !!r.sharing,
         muted: !!r.muted, volume: r.volume, connected: conns.has(peerId),
@@ -723,26 +724,273 @@
 
   let screenOwnsTracks = true;
 
-  async function startVideoElementShare(videoEl) {
-    if (!opts || opts.role !== 'host' || !hasPc() || sharing || !videoEl) return false;
-    const capture = videoEl.captureStream || videoEl.mozCaptureStream;
-    if (typeof capture !== 'function') return false;
-    try {
-      const stream = capture.call(videoEl, 30);
-      if (!stream || !stream.getVideoTracks || !stream.getVideoTracks().length) {
-        if (stream && stream.getTracks) stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
-        return false;
+  // ------------------------------------------------------------ local film share (host only)
+  // Only the <video> itself is captured, never the desktop or the game window (no hall of mirrors).
+  // WKWebView has no HTMLMediaElement.captureStream, and 4K films must be downscaled, so the
+  // universal path draws decoded frames onto ONE reusable canvas capped at 1920x1080.
+
+  const FILM_MAX_W = 1920, FILM_MAX_H = 1080, FILM_FPS = 30, FILM_BACKUP_MS = 33;
+  // videoEl -> { ctx, source }. Its own AudioContext: reset() closes the voice-chat context, never this.
+  // A media element can only ever get ONE MediaElementSource, so this cache makes start/stop repeatable.
+  const filmAudio = typeof WeakMap === 'function' ? new WeakMap() : null;
+  const filmContexts = [];
+  let filmCanvas = null, filmGesture = false;
+  let film = null;   // the active film share: { video, canvas, g, audio, dest, owned, rvfc, timer, drawnAt, listeners }
+
+  const stopTracks = stream => {
+    if (stream && typeof stream.getTracks === 'function') stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+  };
+
+  // Fit inside 1920x1080 keeping the aspect ratio; even numbers >= 2 (video encoders need even sizes).
+  function fitFilm(width, height) {
+    let w = Number(width) || 0, h = Number(height) || 0;
+    if (!(w > 0 && h > 0)) { w = 1280; h = 720; }
+    const scale = Math.min(1, FILM_MAX_W / w, FILM_MAX_H / h);
+    const even = n => Math.max(2, Math.floor((n * scale) / 2) * 2);
+    return { w: even(w), h: even(h) };
+  }
+
+  function wakeFilmAudio() {
+    for (const ac of filmContexts) {
+      if (ac.state !== 'running' && ac.resume) ac.resume().catch(() => {});
+    }
+  }
+
+  // The film audio now flows through Web Audio; if a context ever starts suspended (no user
+  // gesture yet), the next click or key press wakes it so the host never loses the sound.
+  function armFilmGesture() {
+    if (filmGesture || typeof document === 'undefined' || !document.addEventListener) return;
+    filmGesture = true;
+    for (const type of ['pointerdown', 'keydown', 'touchend']) document.addEventListener(type, wakeFilmAudio, true);
+  }
+
+  async function filmAudioFor(video) {
+    if (!filmAudio) return null;
+    const cached = filmAudio.get(video);
+    if (cached) {
+      if (cached.ctx.state && cached.ctx.state !== 'running' && cached.ctx.resume) {
+        try { await cached.ctx.resume(); } catch {}
       }
-      // captureStream() creates independent cloned MediaStreamTracks; stop them cleanly on teardown.
-      return activateHostStream(stream, true);
+      return !cached.ctx.state || cached.ctx.state === 'running' ? cached : null;
+    }
+    const AC = root.AudioContext || root.webkitAudioContext;
+    if (typeof AC !== 'function') return null;
+    let ac = null;
+    try {
+      ac = new AC();
+      if (ac.state && ac.state !== 'running' && ac.resume) {
+        try { await ac.resume(); } catch {}
+      }
+      // Never bind createMediaElementSource to a suspended AudioContext: doing so would
+      // permanently hijack the <video> speakers and silence the host's own movie!
+      if (ac.state && ac.state !== 'running') {
+        if (ac.close) ac.close().catch(() => {});
+        return null;
+      }
+      const source = ac.createMediaElementSource(video);
+      source.connect(ac.destination);   // permanent: the host always hears their movie
+      const entry = { ctx: ac, source };
+      filmAudio.set(video, entry);
+      filmContexts.push(ac);
+      armFilmGesture();
+      return entry;
     } catch {
+      if (ac && ac.close) ac.close().catch(() => {});
+      return null;
+    }
+  }
+
+  // Branch the film audio into a fresh MediaStream destination for this share only.
+  async function attachFilmAudio(f) {
+    const audio = await filmAudioFor(f.video);
+    if (!audio) return [];
+    try {
+      const dest = audio.ctx.createMediaStreamDestination();
+      audio.source.connect(dest);
+      f.audio = audio;
+      f.dest = dest;
+      const tracks = dest.stream.getAudioTracks();
+      f.owned.push(...tracks);
+      return tracks;
+    } catch {
+      return [];
+    }
+  }
+
+  function sizeFilmCanvas(f) {
+    if (!f.canvas) return;
+    const size = fitFilm(f.video.videoWidth, f.video.videoHeight);
+    if (f.canvas.width !== size.w) f.canvas.width = size.w;
+    if (f.canvas.height !== size.h) f.canvas.height = size.h;
+  }
+
+  function drawFilm(f) {
+    const v = f.video;
+    if (!(v.readyState >= 2) || !(v.videoWidth > 0)) return true;
+    sizeFilmCanvas(f);
+    try {
+      f.g.drawImage(v, 0, 0, f.canvas.width, f.canvas.height);
+      return true;
+    } catch (error) {
+      return !(error && error.name === 'SecurityError');
+    }
+  }
+
+  // One loop only: when requestVideoFrameCallback exists, reset a 200ms watchdog timer on every
+  // frame so normal playback has ZERO duplicate draws, while throttled/hidden tabs still stream.
+  function scheduleFilm(f) {
+    if (film !== f || !f.canvas) return;
+    const v = f.video;
+    const hasRvfc = typeof v.requestVideoFrameCallback === 'function';
+    if (f.rvfc === null && hasRvfc) {
+      try { f.rvfc = v.requestVideoFrameCallback(() => { f.rvfc = null; f.drawnPaused = false; filmTick(f); }); } catch { f.rvfc = null; }
+    }
+    if (f.timer) { clearTimeout(f.timer); f.timer = 0; }
+    if (typeof setTimeout === 'function') {
+      f.timer = setTimeout(() => { f.timer = 0; filmTick(f); }, hasRvfc ? 200 : FILM_BACKUP_MS);
+    }
+  }
+
+  function filmTick(f) {
+    if (film !== f) return;
+    const v = f.video;
+    if (v.paused && f.drawnPaused) {
+      scheduleFilm(f);
+      return;
+    }
+    const t = now();
+    if (t - f.drawnAt >= 12) {          // rVFC and the backup timer may land together: draw once
+      f.drawnAt = t;
+      if (!drawFilm(f)) { stopScreenShare(); return; }
+      f.drawnPaused = !!v.paused;
+    }
+    scheduleFilm(f);
+  }
+
+  function teardownFilm() {
+    const f = film;
+    if (!f) return;
+    film = null;
+    if (f.rvfc !== null && typeof f.video.cancelVideoFrameCallback === 'function') {
+      try { f.video.cancelVideoFrameCallback(f.rvfc); } catch {}
+    }
+    f.rvfc = null;
+    if (f.timer) clearTimeout(f.timer);
+    f.timer = 0;
+    for (const [type, fn] of f.listeners) {
+      try { f.video.removeEventListener(type, fn); } catch {}
+    }
+    f.listeners = [];
+    // Only this share's branch. source -> ctx.destination stays, so the host keeps hearing the film.
+    if (f.audio && f.dest) {
+      try { f.audio.source.disconnect(f.dest); } catch {}
+    }
+    f.owned.forEach(t => { try { t.stop(); } catch {} });
+    f.owned = [];
+    if (f.canvas) { f.canvas.width = 2; f.canvas.height = 2; }   // release the frame buffer, keep the element
+    f.canvas = f.g = f.dest = f.audio = null;
+  }
+
+  function newFilm(videoEl) {
+    return { video: videoEl, canvas: null, g: null, audio: null, dest: null, owned: [], rvfc: null, timer: 0, drawnAt: 0, drawnPaused: false, listeners: [] };
+  }
+
+  function activateFilm(f, stream) {
+    film = f;
+    if (activateHostStream(stream, true)) return true;
+    teardownFilm();
+    return false;
+  }
+
+  // Fast path (Chrome / Firefox, up to 1080p): the element's own capture, no re-encoding canvas.
+  async function startNativeFilm(videoEl) {
+    const capture = videoEl.captureStream || videoEl.mozCaptureStream;
+    let stream = null;
+    try { stream = capture.call(videoEl, FILM_FPS); } catch { return false; }
+    const videoTracks = stream && typeof stream.getVideoTracks === 'function' ? stream.getVideoTracks() : [];
+    if (!videoTracks.length) { stopTracks(stream); return false; }
+    const f = newFilm(videoEl);
+    f.owned.push(...stream.getTracks());
+    // Once the film is routed through Web Audio (an earlier canvas share), take the sound from there.
+    if (filmAudio && filmAudio.get(videoEl) && typeof MediaStream === 'function') {
+      const audioTracks = await attachFilmAudio(f);
+      if (audioTracks.length) {
+        stream.getAudioTracks().forEach(t => { try { t.stop(); } catch {} });
+        stream = new MediaStream([...videoTracks, ...audioTracks]);
+      }
+    }
+    if (!opts || opts.role !== 'host' || sharing) { stopTracks(stream); return false; }
+    return activateFilm(f, stream);
+  }
+
+  // Universal path (macOS WKWebView, Safari, 4K films): canvas frames + Web Audio branch.
+  async function startCanvasFilm(videoEl, shareOpts) {
+    if (typeof document === 'undefined' || !document.createElement) return false;
+    const gen = sessionGen;
+    const f = newFilm(videoEl);
+    try {
+      if (!filmCanvas) filmCanvas = document.createElement('canvas');
+      f.canvas = filmCanvas;
+      f.g = f.canvas.getContext('2d', { alpha: false }) || f.canvas.getContext('2d');
+    } catch { return false; }
+    if (!f.g || typeof f.canvas.captureStream !== 'function') return false;
+    sizeFilmCanvas(f);
+    let canvasStream = null;
+    try {
+      f.g.drawImage(videoEl, 0, 0, f.canvas.width, f.canvas.height);
+      canvasStream = f.canvas.captureStream(FILM_FPS);
+    } catch {
+      // SecurityError (tainted media) or a broken canvas: abort cleanly, and never reuse a tainted canvas.
+      filmCanvas = null;
       return false;
     }
+    const videoTracks = canvasStream && typeof canvasStream.getVideoTracks === 'function' ? canvasStream.getVideoTracks() : [];
+    if (!videoTracks.length) { stopTracks(canvasStream); return false; }
+    f.owned.push(...canvasStream.getTracks());
+    const hasAudioApi = typeof (root.AudioContext || root.webkitAudioContext) === 'function';
+    const audioTracks = await attachFilmAudio(f);
+    if (gen !== sessionGen || !opts || opts.role !== 'host' || sharing) {
+      f.owned.forEach(t => { try { t.stop(); } catch {} });
+      if (f.audio && f.dest) { try { f.audio.source.disconnect(f.dest); } catch {} }
+      return false;
+    }
+    // Auto-stream without a user gesture cannot unlock a suspended AudioContext: abort cleanly
+    // so the host keeps full speakers and gets a one-click button that unlocks audio immediately.
+    if (shareOpts && shareOpts.auto && hasAudioApi && !audioTracks.length) {
+      f.owned.forEach(t => { try { t.stop(); } catch {} });
+      return false;
+    }
+    const stream = typeof MediaStream === 'function' ? new MediaStream([...videoTracks, ...audioTracks]) : canvasStream;
+    // The host switched films or seeked while paused: follow size and redraw the new frame.
+    const resize = () => { if (film === f) { f.drawnPaused = false; sizeFilmCanvas(f); drawFilm(f); } };
+    const wake = () => { if (film === f) f.drawnPaused = false; };
+    for (const [type, fn] of [['loadedmetadata', resize], ['resize', resize], ['seeked', resize], ['play', wake]]) {
+      if (videoEl.addEventListener) {
+        videoEl.addEventListener(type, fn);
+        f.listeners.push([type, fn]);
+      }
+    }
+    f.drawnAt = now();
+    f.drawnPaused = !!videoEl.paused;
+    if (!activateFilm(f, stream)) return false;
+    scheduleFilm(f);
+    return true;
+  }
+
+  async function startVideoElementShare(videoEl, shareOpts) {
+    if (!opts || opts.role !== 'host' || !hasPc() || sharing || sharePending || !videoEl) return false;
+    const nativeCapture = typeof videoEl.captureStream === 'function' || typeof videoEl.mozCaptureStream === 'function';
+    if (nativeCapture && videoEl.videoWidth <= FILM_MAX_W && videoEl.videoHeight <= FILM_MAX_H) {
+      if (await startNativeFilm(videoEl)) return true;
+    }
+    return startCanvasFilm(videoEl, shareOpts);
   }
 
   async function startScreenShare() {
     if (!opts || opts.role !== 'host' || !hasPc() || sharing) return sharing;
     if (sharePending) return sharePending;
+    // The Mac app's WKWebView has no tab picker: getDisplayMedia would capture the game window itself.
+    if (root.houseDesktop && root.houseDesktop.native) return false;
     const md = media();
     if (!md || typeof md.getDisplayMedia !== 'function') return false;
     const gen = sessionGen;
@@ -773,6 +1021,7 @@
     if (!screenStream && !sharing) return false;
     for (const entry of conns.values()) removeScreenTracks(entry);
     if (screenStream && screenOwnsTracks) screenStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+    teardownFilm();
     screenStream = null;
     screenOwnsTracks = true;
     sharing = false;

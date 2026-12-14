@@ -597,6 +597,7 @@ const houseCinema = (() => {
   // Site opened by the multiplayer host (never echoed back), and the in-page YouTube/Bilibili embed state.
   let streamFromRemote=false, parkAfterOpen=false, siteEmbedMuted=false, siteEmbedKind='', siteClock=null, ytListening=false;
   const YT_ORIGIN = 'https://www.youtube-nocookie.com';
+  const VIMEO_ORIGIN = 'https://player.vimeo.com';
   const YT_COMMANDS = new Set(['playVideo', 'pauseVideo', 'seekTo', 'mute', 'unMute', 'setPlaybackRate']);
   // Live WebRTC screen share from the host (multiplayer). Lives in #cinemaVideo.srcObject.
   let liveStream=null, liveTitle='', liveMutedBefore=false;
@@ -648,7 +649,40 @@ const houseCinema = (() => {
         return `https://player.bilibili.com/player.html?aid=${aid}&high_quality=1&danmaku=0&autoplay=1${pArg}${tArg}`;
       }
     }
+    const douyin = douyinVideoId(u);
+    if (douyin) return `https://open.douyin.com/player/video?vid=${douyin}&autoplay=1`;
+    const vimeo = vimeoVideoId(u);
+    if (vimeo) return `https://player.vimeo.com/video/${vimeo}?autoplay=1&muted=1` + (start ? `#t=${start}s` : '');
     return null;
+  }
+  // HTTPS only, standard port, exact hosts, strict numeric ids.
+  function douyinVideoId(u) {
+    if (u.protocol !== 'https:' || (u.port && u.port !== '443')) return '';
+    const host = u.hostname.toLowerCase(), path = u.pathname;
+    let id = '';
+    if (host === 'open.douyin.com') id = path === '/player/video' ? u.searchParams.get('vid') : '';
+    else if (host === 'iesdouyin.com' || host === 'www.iesdouyin.com') id = /^\/share\/video\/(\d+)\/?$/.exec(path)?.[1];
+    else if (host === 'douyin.com' || host === 'www.douyin.com') {
+      id = /^\/video\/(\d+)\/?$/.exec(path)?.[1] || u.searchParams.get('modal_id');
+    }
+    return /^\d{15,22}$/.test(id || '') ? id : '';
+  }
+  function vimeoVideoId(u) {
+    if (u.protocol !== 'https:' || (u.port && u.port !== '443')) return '';
+    const host = u.hostname.toLowerCase();
+    const id = host === 'player.vimeo.com' ? /^\/video\/(\d+)\/?$/.exec(u.pathname)?.[1]
+      : (host === 'vimeo.com' || host === 'www.vimeo.com') ? /^\/(\d+)\/?$/.exec(u.pathname)?.[1] : '';
+    return /^\d{5,15}$/.test(id || '') ? id : '';
+  }
+  // A Douyin home / feed page (no /video/ and no modal_id): the playing clip only shows up as a vid.
+  function isDouyinFeed(url) {
+    try {
+      const u = new URL(url);
+      const host = u.hostname.toLowerCase();
+      return u.protocol === 'https:' && (!u.port || u.port === '443')
+        && (host === 'douyin.com' || host === 'www.douyin.com')
+        && !/^\/video\//.test(u.pathname) && !u.searchParams.has('modal_id');
+    } catch { return false; }
   }
   function clearBrowserEmbed() {
     if (ui?.embedFrame) { ui.embedFrame.removeAttribute('src'); ui.embedFrame.hidden = true; }
@@ -665,7 +699,11 @@ const houseCinema = (() => {
   }
   function embedKind(embed) {
     if (!embed) return '';
-    return embed.startsWith(YT_ORIGIN + '/') ? 'youtube' : (embed.startsWith('https://player.bilibili.com/') ? 'bilibili' : '');
+    if (embed.startsWith(YT_ORIGIN + '/')) return 'youtube';
+    if (embed.startsWith('https://player.bilibili.com/')) return 'bilibili';
+    if (embed.startsWith('https://open.douyin.com/player/video?')) return 'douyin';
+    if (embed.startsWith('https://player.vimeo.com/video/')) return 'vimeo';
+    return '';
   }
   // YouTube IFrame API (postMessage only, no external script): "listening" makes the player
   // report infoDelivery { currentTime, playerState, muted } back to this page.
@@ -701,11 +739,15 @@ const houseCinema = (() => {
     });
   }
   function siteEmbedTime() {
-    if (!siteClock || siteEmbedKind !== 'youtube') return null;
+    const kind = currentSiteKind();
+    if (!siteClock || (kind !== 'youtube' && kind !== 'vimeo' && kind !== 'native')) return null;
     const elapsed = siteClock.playing === false ? 0 : (Date.now() - siteClock.at) / 1000 * siteClock.rate;
     return Math.max(0, siteClock.t + elapsed);
   }
-  const siteEmbedPlaying = () => (siteClock && siteEmbedKind === 'youtube' ? siteClock.playing : null);
+  const siteEmbedPlaying = () => {
+    const kind = currentSiteKind();
+    return siteClock && (kind === 'youtube' || kind === 'vimeo' || kind === 'native') ? siteClock.playing : null;
+  };
   function controlSiteEmbed(func, args = []) {
     if (!YT_COMMANDS.has(func) || !Array.isArray(args)) return false;
     if (!args.every(a => typeof a === 'boolean' || Number.isFinite(a))) return false;
@@ -713,11 +755,22 @@ const houseCinema = (() => {
       streamBridge.postMessage({ action: 'syncMedia', func, value: typeof args[0] === 'number' ? args[0] : 0 });
       return true;
     }
-    if (siteEmbedKind !== 'youtube') return false;
+    if (siteEmbedKind !== 'youtube' && siteEmbedKind !== 'vimeo') return false;
     const target = ui?.embedFrame && !ui.embedFrame.hidden ? ui.embedFrame.contentWindow : null;
     if (!target) return false;
     try {
-      target.postMessage(JSON.stringify({ event: 'command', func, args }), YT_ORIGIN);
+      if (siteEmbedKind === 'vimeo') {
+        const post = (method, value) => target.postMessage(
+          JSON.stringify(value === undefined ? { method } : { method, value }), VIMEO_ORIGIN);
+        if (func === 'playVideo') post('play');
+        else if (func === 'pauseVideo') post('pause');
+        else if (func === 'seekTo') post('setCurrentTime', Math.max(0, args[0]));
+        else if (func === 'setPlaybackRate') post('setPlaybackRate', Math.max(0.5, Math.min(2, args[0])));
+        else if (func === 'unMute') { post('setMuted', false); post('setVolume', 1); }
+        else if (func === 'mute') post('setMuted', true);
+      } else {
+        target.postMessage(JSON.stringify({ event: 'command', func, args }), YT_ORIGIN);
+      }
     } catch { return false; }
     const now = Date.now();
     const clock = siteClock || (siteClock = { t: 0, at: now, playing: null, rate: 1 });
@@ -745,8 +798,8 @@ const houseCinema = (() => {
     if (!ui?.wallEmbed) return;
     const embed = streamEmbedURL(url, startSeconds, opts);
     siteEmbedKind = embedKind(embed);
-    siteEmbedMuted = !!(opts?.muted && siteEmbedKind === 'youtube');
-    siteClock = siteEmbedKind === 'youtube'
+    siteEmbedMuted = !!(siteEmbedKind === 'vimeo' || (opts?.muted && siteEmbedKind === 'youtube'));
+    siteClock = (siteEmbedKind === 'youtube' || siteEmbedKind === 'vimeo')
       ? { t: Number.isFinite(startSeconds) && startSeconds > 0 ? Math.floor(startSeconds) : 0, at: Date.now(), playing: null, rate: 1 }
       : null;
     if (siteEmbedKind === 'youtube') listenSiteEmbed();
@@ -1067,7 +1120,7 @@ const houseCinema = (() => {
       typeof window.houseDesktop.postMessage === 'function' ? window.houseDesktop : null;
     if (!native) {
       if (liveStream) closeLiveStream();
-      if (videoURL) releaseVideo();
+      if (videoURL || ui?.video?.src) releaseVideo();
       streamBridge = null;
       streamMode = true;
       streamFromRemote = !!opts.fromRemote;
@@ -1088,11 +1141,14 @@ const houseCinema = (() => {
       renderBrowserEmbed(url, streamTitle, opts.startSeconds || 0);
       localClear();
       syncDock();
-      if (!opts.fromRemote && typeof window !== 'undefined') window.houseCinemaSync?.broadcastSite?.(url, streamTitle);
+      if (!opts.fromRemote && typeof window !== 'undefined') {
+        if (window.houseRtc?.state?.()?.shareKind === 'film') window.houseRtc.stopScreenShare();
+        window.houseCinemaSync?.broadcastSite?.(url, streamTitle);
+      }
       return true;
     }
     if (liveStream) closeLiveStream();
-    if (videoURL) releaseVideo();
+    if (videoURL || ui?.video?.src) releaseVideo();
     streamBridge = native;
     streamMode = true;
     streamFromRemote = !!opts.fromRemote;
@@ -1117,7 +1173,10 @@ const houseCinema = (() => {
     if (ui?.dock) ui.dock.hidden = true;
     localClear();
     syncDock();
-    if (!opts.fromRemote && typeof window !== 'undefined') window.houseCinemaSync?.broadcastSite?.(url, streamTitle);
+    if (!opts.fromRemote && typeof window !== 'undefined') {
+      if (window.houseRtc?.state?.()?.shareKind === 'film') window.houseRtc.stopScreenShare();
+      window.houseCinemaSync?.broadcastSite?.(url, streamTitle);
+    }
     return true;
   }
   function openRemoteSite(rawUrl, startSeconds = 0, opts = {}) {
@@ -1134,7 +1193,7 @@ const houseCinema = (() => {
       if (!streamEmbedURL(base)) return park ? false : openStream(base, { fromRemote: true, startSeconds, title });
       if (!park) return openStream(base, { fromRemote: true, startSeconds, title });
       if (liveStream) closeLiveStream();
-      if (videoURL) releaseVideo();
+      if (videoURL || ui?.video?.src) releaseVideo();
       streamBridge = null;
       streamMode = true;
       streamURL = base;
@@ -1200,18 +1259,24 @@ const houseCinema = (() => {
       if (ui?.streamURL) ui.streamURL.value = u;
     }
     if (state.title && typeof state.title === 'string') {
-      streamTitle = state.title.replace(/^\(\d+\)\s*/, '').replace(/(?:\s+-\s+YouTube|_哔哩哔哩_bilibili)$/i, '').trim().slice(0, 200)
+      streamTitle = state.title.replace(/^\(\d+\)\s*/, '')
+        .replace(/(?:\s+-\s+YouTube|_哔哩哔哩_bilibili|\s*[-–—]\s*抖音|\s+on\s+Vimeo)$/i, '').trim().slice(0, 200)
         || streamTitle;
     }
-    // Host only: share what the wall page is really playing. A guest's wall opened from a
-    // remote sync must never echo back.
+    // Record native playback telemetry for both host and native Mac guest (so guest drift sync works),
+    // while only the host broadcasts it out to the room.
+    const m = state.media;
+    const media = m && typeof m === 'object' && Number.isFinite(m.t) && m.t >= 0 && typeof m.paused === 'boolean'
+      ? { t: m.t, paused: m.paused, rate: Number.isFinite(m.rate) ? Math.max(0.5, Math.min(2, m.rate)) : 1 } : null;
+    if (media) siteClock = { t: media.t, at: Date.now(), playing: !media.paused, rate: media.rate };
+    else if (urlChanged) siteClock = null;
     if (u && !streamFromRemote && typeof window !== 'undefined') {
-      const m = state.media;
-      const media = m && typeof m === 'object' && Number.isFinite(m.t) && m.t >= 0 && typeof m.paused === 'boolean'
-        ? { t: m.t, paused: m.paused, rate: Number.isFinite(m.rate) ? Math.max(0.5, Math.min(2, m.rate)) : 1 } : null;
+      // Douyin feed: the address bar never changes while scrolling, so share the playing clip's own link.
+      const vid = m && typeof m === 'object' && typeof m.vid === 'string' && /^\d{15,22}$/.test(m.vid) ? m.vid : '';
+      const shared = vid && isDouyinFeed(u) ? 'https://www.douyin.com/video/' + vid : u;
       const sync = window.houseCinemaSync;
-      if (urlChanged) sync?.broadcastSite?.(u, streamTitle, media);
-      else sync?.updateSiteMedia?.(u, streamTitle, media);
+      if (urlChanged) sync?.broadcastSite?.(shared, streamTitle, media);
+      else sync?.updateSiteMedia?.(shared, streamTitle, media);
     }
     if (ui?.streamBack) ui.streamBack.disabled = !state.canGoBack;
     if (ui?.streamFwd) ui.streamFwd.disabled = !state.canGoForward;
