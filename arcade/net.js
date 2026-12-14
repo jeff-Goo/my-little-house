@@ -624,7 +624,26 @@
     try { root.localStorage.setItem(`mp.${key}`, value); } catch { /* private mode */ }
   };
 
-  const servedByHttp = () => typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
+  const isNativeApp = () => !!(root.houseDesktop && root.houseDesktop.native);
+  const servedByHttp = () => !isNativeApp() && typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
+  function normalizeServerUrl(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return DEFAULT_SERVER;
+    const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(text)
+      ? text
+      : (/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(text) ? 'ws://' + text : 'wss://' + text);
+    try {
+      const u = new URL(withScheme);
+      if (u.protocol === 'https:') u.protocol = 'wss:';
+      else if (u.protocol === 'http:') u.protocol = 'ws:';
+      if (u.protocol !== 'ws:' && u.protocol !== 'wss:') return text;
+      if (!u.pathname || u.pathname === '/' || /\/arcade\/?$/i.test(u.pathname)) u.pathname = '/ws';
+      u.search = u.hash = '';
+      return u.href;
+    } catch {
+      return text;
+    }
+  }
   const defaultServer = () => servedByHttp()
     ? `${location.protocol === 'https:' ? 'wss://' : 'ws://'}${location.host}/ws`
     : load('server', DEFAULT_SERVER);
@@ -647,29 +666,51 @@
     const name = el('input', { type: 'text', maxLength: 24, value: load('name', fallbackName), autocomplete: 'off' });
     const shirt = el('input', { type: 'color', value: load('shirt', '#e52521') });
     const server = servedByHttp() ? null
-      : el('input', { type: 'text', value: defaultServer(), spellcheck: false, autocomplete: 'off' });
+      : el('input', {
+          type: 'text', value: defaultServer(), spellcheck: false, autocomplete: 'off',
+          placeholder: '填写你的域名（如 example.com）或 ws://127.0.0.1:8790/ws',
+        });
     const nodes = [
       el('label', { text: '昵称' }, [name]),
       el('label', { text: '衣服颜色' }, [shirt]),
-      server && el('label', { text: '服务器地址' }, [server]),
+      server && el('label', { text: '联机服务器（填域名即可，自动记住）' }, [server]),
     ];
     const read = () => {
       const value = {
         name: clean(name.value, 24) || fallbackName,
         shirt: shirt.value,
-        url: server ? server.value.trim() : defaultServer(),
+        url: server ? normalizeServerUrl(server.value) : defaultServer(),
       };
       store('name', value.name);
       store('shirt', value.shirt);
-      if (server) store('server', value.url);
+      if (server) { server.value = value.url; store('server', value.url); }
       return value;
     };
     return { nodes, read };
   }
 
+  function parseInviteInput(raw) {
+    try {
+      const u = new URL(String(raw || '').trim());
+      if (!/^https?:$/.test(u.protocol)) return null;
+      const room = u.searchParams.get('room');
+      const code = u.searchParams.get('invite');
+      const valid = v => /^[a-f0-9]{8,64}$/i.test(v || '');
+      if (!valid(room) || !valid(code)) return null;
+      const wsUrl = `${u.protocol === 'https:' ? 'wss://' : 'ws://'}${u.host}/ws`;
+      return { roomId: room, inviteCode: code, wsUrl };
+    } catch {
+      return null;
+    }
+  }
+
   function createView() {
     const fields = identityFields('小房主');
     const boxes = EXTRA_ROOMS.map(room => el('input', { type: 'checkbox', value: room, checked: hostAllowed.includes(room) }));
+    const joinInput = el('input', {
+      type: 'text', placeholder: '粘贴朋友的邀请链接 https://.../?room=...&invite=...',
+      spellcheck: false, autocomplete: 'off',
+    });
     return [
       el('p', { text: '开一个房间，把邀请链接发给朋友。朋友敲门后由你决定放不放进来。' }),
       ...fields.nodes,
@@ -683,6 +724,17 @@
         hostAllowed = BASE_ROOMS.concat(boxes.filter(b => b.checked).map(b => b.value));
         connect(me.url, { type: 'create_room', name: me.name, shirt: me.shirt, allowedRooms: hostAllowed });
       }, 'mp-primary'),
+      el('h3', { text: '或者去朋友家做客' }),
+      joinInput,
+      button('粘贴链接去敲门', () => {
+        const parsed = parseInviteInput(joinInput.value);
+        if (!parsed) { toast('邀请链接格式不对，请完整复制'); return; }
+        const me = fields.read();
+        myName = me.name;
+        connect(parsed.wsUrl, {
+          type: 'knock', roomId: parsed.roomId, inviteCode: parsed.inviteCode, name: me.name, shirt: me.shirt,
+        });
+      }),
     ];
   }
 
