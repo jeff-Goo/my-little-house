@@ -115,20 +115,20 @@ function useScene() {
   else workstation();
 }
 async function travel(name, index=-1, photo=-1) {
-  if(switching) return;
+  if(switching) return; if(typeof houseNet!=='undefined' && !houseNet.canEnterRoom(name)) { houseNet.notifyRoomLocked?.(); return; }
   desk.close();
   if(typeof mediaRooms!=='undefined' && scene && scene!==name) mediaRooms.leave(scene);
   switching = true;
   clearKeys();
   try {
     await arrange(index,photo<0 ? 0 : Math.floor(photo/PER_PAGE));
-    scene = scenes.includes(name) ? name : '';
+    scene = (typeof houseNet!=='undefined' && !houseNet.canEnterRoom(name)) ? '大厅' : (scenes.includes(name) ? name : '');
     Object.assign(kid,{x:name==='照片厅'?WALL+5:0,z:name==='大厅'?15:2,face:Math.PI,moving:false});
     cameraRig.resetHistory();
     cameraRig.setYaw(0);                 // a jump arrives facing the room's front wall
     if(photo>=0) show(photo);
   } catch { alert('无法打开房间'); }
-  finally { switching=false; }
+  finally { switching=false; if(typeof window!=='undefined' && window.__mpRelocate) { window.__mpRelocate=false; const cur=typeof currentRoomName==='function'?currentRoomName():(scene||''); if(typeof houseNet!=='undefined' && houseNet.isGuest() && !houseNet.canEnterRoom(cur)) setTimeout(()=>travel('大厅'),0); } }
   savePosition();
 }
 function sheet(title) {
@@ -536,4 +536,11 @@ canvas.onpointerup=e=>{
   if(!start || !start.tap || start.max>start.slop || !cameraInput() || !projection) return;
   clickWorld(e);
 };
+if(typeof window!=='undefined') window.addEventListener('house:net-welcome',()=>{
+  const cur = typeof currentRoomName === 'function' ? currentRoomName() : (scene || '');
+  if(typeof houseNet!=='undefined' && houseNet.isGuest() && !houseNet.canEnterRoom(cur)) {
+    if(switching) window.__mpRelocate = true;
+    else travel('大厅');
+  }
+});
 requestAnimationFrame(loop);

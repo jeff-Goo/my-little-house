@@ -761,6 +761,11 @@ function drawScenery() {
 // The kid's and Tuanzi's colours when seen through furniture.
 const TUANZI_SHADE = [0.98, 0.76, 0.54];
 const kidShade = () => rgb(world?.shirt || '#e52521').map((v, i) => mix(v, [1, 0.87, 0.64][i], 0.55));
+function currentRoomName() {
+  if (scene) return scene;
+  return typeof currentArea === 'function' ? (currentArea()?.name || '') : '';
+}
+let lastFrameDt = 0;
 function drawCharacters() {
   const tuanzi = !inRoom() && !mediaArea(currentArea().name) && typeof companion !== 'undefined';
   // With the camera pulled in to the kid's head, the kid is left out.
@@ -773,6 +778,9 @@ function drawCharacters() {
   }
   if (tuanzi) companion.draw();
   if (showKid) drawKid();
+  if (typeof houseAvatars !== 'undefined' && houseAvatars.draw) {
+    houseAvatars.draw(lastFrameDt, currentRoomName());
+  }
 }
 
 let wallCutoutOn = false;
@@ -805,6 +813,7 @@ function punchWallCutout(cutout) {
 
 function loop(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
+  lastFrameDt = dt;
   last = now;
   const frameStart = performance.now();
   perfBegin();
@@ -858,6 +867,12 @@ function loop(now) {
     }
     if (wallCutout) punchWallCutout(wallCutout);
     setWallCutoutClass(!!wallCutout);
+    if (typeof houseNet !== 'undefined' && houseNet.tick) {
+      houseNet.tick(dt, {
+        room: currentRoomName(), x: kid.x, z: kid.z, yaw: kid.face, moving: kid.moving,
+        seatId: kid.seated?.id || null, vp: projection, vw: canvas.clientWidth, vh: canvas.clientHeight,
+      });
+    }
   } else {
     setWallCutoutClass(false);
   }

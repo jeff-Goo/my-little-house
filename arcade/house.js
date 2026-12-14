@@ -86,6 +86,7 @@ function walkHouse(dx,dz) {
   }
   if(!passage && !interior(area,x-area.x,z-area.z)) return;
   if(area!==old) {
+    if(typeof houseNet!=='undefined' && !houseNet.canEnterRoom(area.name)) { houseNet.notifyRoomLocked?.(); return; }
     near=focus=null;
     scene=scenes.includes(area.name)?area.name:'';
     if(typeof companion!=='undefined') companion.enterRoom(area.name, old.name);

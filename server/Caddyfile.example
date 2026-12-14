@@ -1,0 +1,23 @@
+# Hong Kong VPS example. Replace the placeholder with your DNS name and
+# allow inbound ports 80 and 443 for automatic HTTPS. Keep the relay on loopback.
+yourdomain.example {
+	route {
+		# Phase 2 only. Enable after configuring LiveKit on this loopback port.
+		# @livekit path /livekit /livekit/*
+		# handle @livekit {
+		# 	uri strip_prefix /livekit
+		# 	reverse_proxy 127.0.0.1:7880
+		# }
+
+		# Caddy forwards the WebSocket upgrade automatically.
+		handle /ws {
+			reverse_proxy 127.0.0.1:8790
+		}
+
+		handle {
+			reverse_proxy 127.0.0.1:8790
+		}
+	}
+	# Access logging is disabled by default; avoid logging full request URIs in
+	# proxy or error logs because invite URLs carry ?invite=... query parameters.
+}

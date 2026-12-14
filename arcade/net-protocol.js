@@ -1,0 +1,193 @@
+(function () {
+  'use strict';
+
+  const VERSION = 1;
+  const PUBLIC_ROOMS = Object.freeze(['大厅', '影院']);
+  const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房']);
+  const CINEMA_SEATS = Object.freeze(Array.from({ length: 6 }, (_, index) => 'seat-' + index));
+  const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄' });
+  const LIMITS = Object.freeze({
+    maxName: 24, maxChat: 140, maxTitle: 120, maxUrl: 512, maxRoomGuests: 6, presenceHz: 10,
+  });
+
+  function sanitizeText(value, maxLen) {
+    if (typeof value !== 'string') return '';
+    const cleaned = value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+    return Array.from(cleaned).slice(0, maxLen).join('');
+  }
+
+  function sanitizeShirt(hex) {
+    return typeof hex === 'string' && hex.length === 7 && /^#[a-f\d]{6}$/i.test(hex)
+      ? hex.toLowerCase() : '#e52521';
+  }
+
+  function sanitizeMediaUrl(value) {
+    if (typeof value !== 'string' || /[\x00-\x1f\x7f-\x9f]/.test(value)) return '';
+    const url = value.trim();
+    if (url.length > LIMITS.maxUrl || url.includes('\\')) return '';
+    const authority = /^https?:\/\/([^/?#]+)/i.exec(url)?.[1];
+    if (!authority || authority.includes('@')) return '';
+
+    // Browser and Node expose URL, while a fresh VM can run the classic script alone.
+    if (typeof URL === 'function') {
+      try {
+        const parsed = new URL(url);
+        return parsed.hostname && !parsed.username && !parsed.password ? url : '';
+      } catch {
+        return '';
+      }
+    }
+
+    const host = /^(\[[a-f\d:.]+\]|[^\s:%[\]]+)(?::(\d*))?$/i.exec(authority);
+    if (!host || Number(host[2] || 0) > 65535) return '';
+    const name = host[1];
+    if (name.startsWith('[')) {
+      const blocks = name.slice(1, -1).split('::');
+      if (blocks.length > 2) return '';
+      const groups = blocks.flatMap(block => block ? block.split(':') : []);
+      let size = groups.length;
+      for (let index = 0; index < groups.length; index++) {
+        const group = groups[index];
+        if (/^[a-f\d]{1,4}$/i.test(group)) continue;
+        const octets = group.split('.');
+        if (index !== groups.length - 1 || octets.length !== 4
+          || !octets.every(octet => /^(?:0|[1-9]\d{0,2})$/.test(octet) && +octet <= 255)
+          || !name.endsWith(group + ']')) return '';
+        size++;
+      }
+      if (blocks.length === 2 ? size >= 8 : size !== 8) return '';
+    } else {
+      if (/[<>^|]/.test(name)) return '';
+      const labels = name.replace(/\.$/, '').split('.');
+      const isIpv4Number = label => /^(?:\d+|0x[a-f\d]*)$/i.test(label);
+      if (isIpv4Number(labels[labels.length - 1])) {
+        if (labels.length > 4 || !labels.every(isIpv4Number)) return '';
+        const numbers = labels.map(label => {
+          if (/^0x/i.test(label)) return Number('0x' + (label.slice(2) || '0'));
+          if (/^0\d/.test(label)) return /^[0-7]+$/.test(label) ? parseInt(label, 8) : NaN;
+          return Number(label);
+        });
+        if (!numbers.every((number, index) => number < (index === numbers.length - 1
+          ? 256 ** (5 - numbers.length) : 256))) return '';
+      }
+    }
+    return url;
+  }
+
+  function allowedRooms(value) {
+    return OPTIONAL_ROOMS.filter(room => PUBLIC_ROOMS.includes(room)
+      || (Array.isArray(value) && value.includes(room)));
+  }
+
+  function validateClientMessage(raw) {
+    const invalid = { ok: false, error: 'invalid_message' };
+    if (!raw || typeof raw !== 'object' || raw.v !== VERSION || typeof raw.type !== 'string') {
+      return invalid;
+    }
+
+    const msg = { v: VERSION, type: raw.type };
+    const finite = Number.isFinite;
+    const validId = id => typeof id === 'string' && id.length >= 8 && id.length <= 64
+      && /^[a-f\d]+$/i.test(id);
+    const identifier = id => typeof id === 'string' && id.length > 0;
+    const identity = () => ({
+      name: sanitizeText(raw.name, LIMITS.maxName) || '朋友',
+      shirt: sanitizeShirt(raw.shirt),
+    });
+
+    switch (raw.type) {
+      case 'create_room':
+        Object.assign(msg, identity(), { allowedRooms: allowedRooms(raw.allowedRooms) });
+        break;
+      case 'knock':
+        if (!validId(raw.roomId) || !validId(raw.inviteCode)) return invalid;
+        Object.assign(msg, identity(), {
+          roomId: raw.roomId.toLowerCase(), inviteCode: raw.inviteCode.toLowerCase(),
+        });
+        break;
+      case 'admit':
+        if (!identifier(raw.knockId)) return invalid;
+        msg.knockId = raw.knockId;
+        if (raw.allowedRooms !== undefined) msg.allowedRooms = allowedRooms(raw.allowedRooms);
+        break;
+      case 'deny':
+        if (!identifier(raw.knockId)) return invalid;
+        msg.knockId = raw.knockId;
+        break;
+      case 'kick':
+        if (!identifier(raw.peerId)) return invalid;
+        msg.peerId = raw.peerId;
+        break;
+      case 'lock_room':
+        if (typeof raw.locked !== 'boolean') return invalid;
+        msg.locked = raw.locked;
+        break;
+      case 'presence':
+        if (!Number.isInteger(raw.seq) || raw.seq < 0 || typeof raw.room !== 'string'
+          || !finite(raw.x) || !finite(raw.z) || !finite(raw.yaw) || typeof raw.moving !== 'boolean'
+          || (raw.seatId !== null && !CINEMA_SEATS.includes(raw.seatId))) return invalid;
+        Object.assign(msg, {
+          seq: raw.seq, room: sanitizeText(raw.room, 24),
+          x: Math.max(-40, Math.min(40, raw.x)), z: Math.max(-40, Math.min(40, raw.z)),
+          yaw: raw.yaw, moving: raw.moving, seatId: raw.seatId,
+        });
+        break;
+      case 'claim_seat':
+        if (!CINEMA_SEATS.includes(raw.seatId)) return invalid;
+        msg.seatId = raw.seatId;
+        break;
+      case 'release_seat':
+        break;
+      case 'chat':
+        msg.text = sanitizeText(raw.text, LIMITS.maxChat);
+        if (!msg.text) return invalid;
+        break;
+      case 'emote':
+        if (typeof raw.kind !== 'string' || !Object.hasOwn(EMOTES, raw.kind)) return invalid;
+        msg.kind = raw.kind;
+        break;
+      case 'cinema_state':
+        if (!['none', 'file', 'site'].includes(raw.mode) || typeof raw.playing !== 'boolean'
+          || !finite(raw.pos) || raw.pos < 0 || !finite(raw.rate) || raw.rate < 0.5
+          || raw.rate > 2) return invalid;
+        Object.assign(msg, {
+          mode: raw.mode, src: sanitizeMediaUrl(raw.src), title: sanitizeText(raw.title, LIMITS.maxTitle),
+          playing: raw.playing, pos: raw.pos, rate: raw.rate,
+        });
+        break;
+      case 'ping':
+        if (!finite(raw.t0)) return invalid;
+        msg.t0 = raw.t0;
+        break;
+      default:
+        return invalid;
+    }
+    return { ok: true, msg };
+  }
+
+  function computeClockOffset(samples) {
+    let lowestRtt = Infinity;
+    let offset = 0;
+    for (const { t0, t1, serverTime } of samples || []) {
+      const rtt = t1 - t0;
+      if (rtt >= 0 && rtt < lowestRtt && Number.isFinite(serverTime)) {
+        lowestRtt = rtt;
+        offset = serverTime - (t0 + t1) / 2;
+      }
+    }
+    return offset;
+  }
+
+  function projectPlaybackPos(sync, nowServerMs) {
+    if (!sync || sync.mode === 'none') return 0;
+    if (!sync.playing) return Math.max(0, sync.pos);
+    return Math.max(0, sync.pos + Math.max(0, (nowServerMs - sync.serverTime) / 1000) * (sync.rate || 1));
+  }
+
+  globalThis.houseNetProtocol = Object.freeze({
+    VERSION, PUBLIC_ROOMS, OPTIONAL_ROOMS, CINEMA_SEATS, EMOTES, LIMITS,
+    sanitizeText, sanitizeShirt, sanitizeMediaUrl, validateClientMessage,
+    computeClockOffset, projectPlaybackPos,
+  });
+  if (typeof module !== 'undefined') module.exports = globalThis.houseNetProtocol;
+})();

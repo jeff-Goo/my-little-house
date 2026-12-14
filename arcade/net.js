@@ -1,0 +1,663 @@
+/* Multiplayer client: WebSocket lifecycle, host/guest UI, presence, seats, chat.
+   Classic script, bare-VM safe. Offline it does nothing but show one button.
+   All dynamic text goes through textContent. */
+(() => {
+  'use strict';
+  const root = typeof window !== 'undefined' ? window : globalThis;
+
+  const DEFAULT_SERVER = 'ws://127.0.0.1:8790/ws';
+  const EMOTES = { wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄' };
+  const SEATS = ['seat-0', 'seat-1', 'seat-2', 'seat-3', 'seat-4', 'seat-5'];
+  const BASE_ROOMS = ['大厅', '影院'];
+  const EXTRA_ROOMS = ['花园', '网络房'];
+  const DENY_REASONS = {
+    host_denied: '房主没有同意这次敲门', locked: '房间已上锁', room_locked: '房间已上锁',
+    room_full: '房间人数已满', invalid_invite: '邀请链接无效', expired: '邀请链接已过期',
+    invite_expired: '邀请链接已过期', no_room: '房间不存在', room_not_found: '房间不存在',
+    room_unavailable: '房间不存在、已上锁或邀请已失效',
+  };
+
+  let ws = null, status = 'offline';   // offline | connecting | knocking | online
+  let role = null, peerId = null, roomId = '', inviteCode = '', expiresAt = 0;
+  let allowedRooms = BASE_ROOMS.slice(), hostAllowed = BASE_ROOMS.slice();
+  let seats = {}, mySeat = null, locked = false, serverUrl = '', hostName = '';
+  const peers = new Map(), knocks = new Map();
+  let seq = 0, lastPresence = null, lastSentAt = 0, lastCinemaTick = 0, lastState = null;
+  let timers = [], warnedRoom = '', notice = '', lastLockToast = 0;
+  let rates = { chat: [], emote: [] };
+  let ui = null, invite = null;
+
+  const protocol = () => root.houseNetProtocol;
+  const avatars = () => root.houseAvatars;
+  const sync = () => root.houseCinemaSync;
+  const clean = (v, max) => {
+    const p = protocol();
+    if (p && p.sanitizeText) return p.sanitizeText(v, max);
+    return String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+  };
+
+  const isOnline = () => status === 'online';
+  const isHost = () => isOnline() && role === 'host';
+  const isGuest = () => isOnline() && role === 'guest';
+  const canEnterRoom = roomName => !isGuest() || allowedRooms.includes(roomName);
+  function notifyRoomLocked() {
+    const t = Date.now();
+    if (t - lastLockToast < 1500) return;
+    lastLockToast = t;
+    toast('房主暂未开放该房间');
+  }
+
+  function send(message) {
+    if (!ws || ws.readyState !== 1) return false;
+    ws.send(JSON.stringify({ v: 1, ...message }));
+    return true;
+  }
+
+  // ------------------------------------------------------------ seats
+
+  function claimSeat(seatId) {
+    if (!isOnline()) return true;
+    if (!SEATS.includes(seatId)) return true;
+    const owner = seats[seatId];
+    if (owner && owner !== peerId) {
+      toast(`该座位已被 ${nameOf(owner)} 占用`);
+      return false;
+    }
+    mySeat = seatId;
+    send({ type: 'claim_seat', seatId });
+    return true;
+  }
+
+  function releaseSeat() {
+    mySeat = null;
+    if (isOnline()) send({ type: 'release_seat' });
+  }
+
+  function loseSeat(ownerName) {
+    mySeat = null;
+    toast(`该座位已被 ${ownerName} 占用`);
+    const cinema = typeof houseCinema !== 'undefined' ? houseCinema : root.houseCinema;
+    if (cinema && cinema.standUp) cinema.standUp();
+    emit('house:seat-denied');
+  }
+
+  const nameOf = id => (peers.get(id) && peers.get(id).name) || '其他人';
+
+  function emit(type) {
+    if (typeof CustomEvent === 'function' && root.dispatchEvent) root.dispatchEvent(new CustomEvent(type));
+  }
+
+  function sendCinemaState(payload) {
+    if (!isHost() || !payload || !['none', 'file', 'site'].includes(payload.mode)) return false;
+    const mode = payload.mode;
+    const pos = Number.isFinite(Number(payload.pos)) ? Math.max(0, Number(payload.pos)) : 0;
+    const rate = Number.isFinite(Number(payload.rate)) ? Math.max(0.5, Math.min(2, Number(payload.rate))) : 1;
+    let src = '';
+    let title = '';
+    let playing = !!payload.playing;
+    if (mode === 'none') {
+      playing = false;
+    } else if (mode === 'file') {
+      // Never leak file paths, blob URLs or extensions in file mode.
+      const base = String(payload.title || '').split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,5}$/i, '');
+      title = clean(base, 120);
+    } else if (mode === 'site') {
+      const p = protocol();
+      src = p && p.sanitizeMediaUrl ? p.sanitizeMediaUrl(String(payload.src || '')) : '';
+      if (!/^https?:\/\//i.test(src)) return false;
+      title = clean(payload.title, 120);
+    }
+    return send({ type: 'cinema_state', mode, src, title, playing, pos, rate });
+  }
+
+  // ------------------------------------------------------------ per frame
+
+  function tickCinema() {
+    const t = Date.now();
+    if (!isOnline() || !sync() || t - lastCinemaTick < 240) return;
+    lastCinemaTick = t;
+    sync().tick();
+  }
+
+  function sendPresence(state) {
+    const room = String(state.room ?? '');
+    if (isGuest() && !allowedRooms.includes(room)) {
+      if (warnedRoom !== room) toast('这个房间房主暂未开放，朋友看不到你');
+      warnedRoom = room;
+      return;
+    }
+    warnedRoom = '';
+    const t = Date.now();
+    const clamp = v => Math.max(-40, Math.min(40, Number.isFinite(v) ? v : 0));
+    const next = {
+      room, x: clamp(state.x), z: clamp(state.z), yaw: Number.isFinite(state.yaw) ? state.yaw : 0,
+      moving: !!state.moving, seatId: SEATS.includes(state.seatId) ? state.seatId : null,
+    };
+    const changed = !lastPresence || lastPresence.room !== next.room
+      || lastPresence.moving !== next.moving || lastPresence.seatId !== next.seatId;
+    const wait = next.moving || changed ? 100 : 500;
+    if (t - lastSentAt < wait) return;
+    if (send({ type: 'presence', seq: seq++, ...next })) {
+      lastSentAt = t;
+      lastPresence = next;
+    }
+  }
+
+  function tick(dt, state) {
+    if (!state) return;
+    lastState = state;
+    if (!isOnline()) return;
+    sendPresence(state);
+    tickCinema();
+    if (avatars()) avatars().syncOverlay(state.vp, state.vw, state.vh, state.room);
+  }
+
+  // ------------------------------------------------------------ connection
+
+  function teardown(message) {
+    const wasOnline = isOnline();
+    const sock = ws;
+    ws = null;
+    if (sock) {
+      try { sock.close(1000); } catch { /* already closed */ }
+    }
+    timers.forEach(t => { clearTimeout(t); clearInterval(t); });
+    timers = [];
+    status = 'offline';
+    role = peerId = mySeat = null;
+    roomId = inviteCode = hostName = '';
+    expiresAt = 0;
+    locked = false;
+    seats = {};
+    allowedRooms = BASE_ROOMS.slice();
+    peers.clear();
+    knocks.clear();
+    lastPresence = null;
+    lastSentAt = 0;
+    rates = { chat: [], emote: [] };
+    if (avatars()) avatars().clear();
+    if (sync()) sync().reset();
+    notice = message || '';
+    if (message) toast(message);
+    render();
+    if (wasOnline) emit('house:net-offline');
+  }
+
+  function connect(url, hello) {
+    if (typeof WebSocket !== 'function') return;
+    teardown('');
+    let sock;
+    try {
+      const parsed = new URL(url);
+      if (!/^wss?:$/.test(parsed.protocol)) throw new Error('scheme');
+      sock = new WebSocket(parsed.href);
+      serverUrl = parsed.href;
+    } catch {
+      teardown('服务器地址无效（应以 ws:// 或 wss:// 开头）');
+      return;
+    }
+    ws = sock;
+    status = 'connecting';
+    render();
+    const timeout = setTimeout(() => {
+      if (sock === ws && status === 'connecting') teardown('连接超时，请确认服务器已启动');
+    }, 8000);
+    timers.push(timeout);
+    sock.onopen = () => {
+      if (sock !== ws) return;
+      clearTimeout(timeout);
+      send(hello);
+    };
+    sock.onmessage = event => {
+      if (sock !== ws || typeof event.data !== 'string') return;
+      let msg;
+      try { msg = JSON.parse(event.data); } catch { return; }
+      if (msg && msg.v === 1 && typeof msg.type === 'string') receive(msg);
+    };
+    sock.onclose = () => {
+      if (sock !== ws) return;
+      teardown(status === 'online' ? '连接已断开' : '无法连接或加入房间');
+    };
+  }
+
+  function startOnline() {
+    status = 'online';
+    notice = '';
+    const ping = () => send({ type: 'ping', t0: Date.now() });
+    ping();
+    [300, 600, 900].forEach(ms => timers.push(setTimeout(ping, ms)));
+    timers.push(setInterval(ping, 10000));
+    // Not tied to the render loop, so the host heartbeat survives a hidden tab.
+    timers.push(setInterval(tickCinema, 250));
+    if (lastState && SEATS.includes(lastState.seatId)) claimSeat(lastState.seatId);
+    render();
+    emit('house:net-welcome');
+  }
+
+  function addPeer(peer) {
+    if (!peer || typeof peer.peerId !== 'string' || peer.peerId === peerId) return;
+    peers.set(peer.peerId, {
+      name: clean(peer.name, 24) || '朋友', role: peer.role === 'host' ? 'host' : 'guest',
+    });
+    if (avatars()) avatars().upsertPeer(peer);
+  }
+
+  function applySeats(map) {
+    seats = map && typeof map === 'object' ? { ...map } : {};
+    if (avatars()) avatars().applySeats(seats);
+    if (mySeat && seats[mySeat] && seats[mySeat] !== peerId) loseSeat(nameOf(seats[mySeat]));
+  }
+
+  const receivers = {
+    room_created(msg) {
+      role = 'host';
+      ({ roomId, inviteCode, peerId } = msg);
+      expiresAt = msg.expiresAt;
+      allowedRooms = Array.isArray(msg.allowedRooms) ? msg.allowedRooms : BASE_ROOMS.slice();
+      startOnline();
+      applySeats(msg.seats);
+      if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: true });
+      openPanel(true);
+    },
+    knocking() {
+      status = 'knocking';
+      render();
+    },
+    welcome(msg) {
+      role = 'guest';
+      peerId = msg.peerId;
+      roomId = msg.roomId;
+      hostName = clean(msg.hostName, 24);
+      allowedRooms = Array.isArray(msg.allowedRooms) ? msg.allowedRooms : BASE_ROOMS.slice();
+      peers.clear();
+      if (avatars()) avatars().clear();
+      if (sync()) sync().reset();
+      (Array.isArray(msg.peers) ? msg.peers : []).forEach(addPeer);
+      startOnline();
+      applySeats(msg.seats);
+      if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: false });
+      closeKnockDialog();
+      toast('欢迎进门！');
+    },
+    denied(msg) {
+      teardown(DENY_REASONS[msg.reason] || '没有进入房间');
+    },
+    error(msg) {
+      const code = msg.error || msg.reason;
+      const text = DENY_REASONS[code] || `服务器提示：${clean(code, 80) || '请求失败'}`;
+      if (isOnline()) toast(text);
+      else teardown(text);
+    },
+    knock_request(msg) {
+      if (!isHost() || typeof msg.knockId !== 'string') return;
+      const name = clean(msg.name, 24) || '朋友';
+      knocks.set(msg.knockId, { name, shirt: msg.shirt });
+      toast(`🚪 ${name} 在敲门`);
+      render();
+    },
+    peer_joined(msg) {
+      addPeer(msg.peer);
+      if (msg.peer) toast(`${clean(msg.peer.name, 24) || '朋友'} 进来了`);
+      lastPresence = null;            // show ourselves to the newcomer quickly
+      if (avatars()) avatars().applySeats(seats);
+      render();
+    },
+    peer_left(msg) {
+      if (!peers.has(msg.peerId)) return;
+      toast(`${nameOf(msg.peerId)} 离开了`);
+      peers.delete(msg.peerId);
+      if (avatars()) avatars().removePeer(msg.peerId);
+      render();
+    },
+    peer_presence(msg) {
+      if (avatars()) avatars().applyPresence(msg);
+    },
+    seat_update(msg) {
+      applySeats(msg.seats);
+    },
+    seat_denied(msg) {
+      if (msg.ownerPeerId) seats[msg.seatId] = msg.ownerPeerId;
+      if (mySeat === msg.seatId) loseSeat(clean(msg.ownerName, 24) || '其他人');
+    },
+    chat(msg) {
+      const text = clean(msg.text, 140);
+      if (!text) return;
+      if (avatars()) avatars().showChat(msg.peerId, text);
+      addLog(clean(msg.name, 24) || '朋友', text);
+    },
+    emote(msg) {
+      const icon = EMOTES[msg.kind];
+      if (!icon) return;
+      if (avatars()) avatars().showEmote(msg.peerId, icon);
+      addLog(clean(msg.name, 24) || '朋友', icon);
+    },
+    room_locked(msg) {
+      locked = !!msg.locked;
+      if (locked) knocks.clear();
+      render();
+    },
+    cinema_sync(msg) {
+      if (sync()) sync().onSync(msg.cinema, { isHost: isHost() });
+    },
+    pong(msg) {
+      if (sync()) sync().recordPong(msg.t0, msg.serverTime);
+    },
+    kicked() {
+      teardown('房主请你离开了房间');
+    },
+    room_closed() {
+      teardown('房主离开了，房间已关闭');
+    },
+  };
+
+  function receive(msg) {
+    if (Object.prototype.hasOwnProperty.call(receivers, msg.type)) receivers[msg.type](msg);
+  }
+
+  // ------------------------------------------------------------ UI
+
+  function el(tag, props, children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+      if (key === 'text') node.textContent = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else if (key in node) node[key] = value;
+      else node.setAttribute(key, value);
+    }
+    for (const child of children || []) if (child) node.appendChild(child);
+    return node;
+  }
+
+  const button = (text, onClick, className) => el('button', {
+    type: 'button', text, className: className || '',
+    onclick: event => { if (event.detail) event.currentTarget.blur(); onClick(); },
+  });
+
+  // Typing in our fields must not walk the kid or open the game menu.
+  function guardKeys(node) {
+    node.addEventListener('keydown', event => {
+      const tag = event.target.tagName;
+      if (event.code === 'Escape') {
+        event.target.blur();
+        if (node === ui.panel) openPanel(false);
+        if (node === ui.knock) cancelKnockDialog();
+        event.stopPropagation();
+      } else if (tag === 'INPUT' || (tag === 'BUTTON' && (event.code === 'Enter' || event.code === 'Space'))) {
+        if (event.code === 'Enter' && (event.isComposing || event.keyCode === 229)) event.preventDefault();
+        event.stopPropagation();
+      }
+    });
+  }
+
+  const load = (key, fallback) => {
+    try { return root.localStorage.getItem(`mp.${key}`) || fallback; } catch { return fallback; }
+  };
+  const store = (key, value) => {
+    try { root.localStorage.setItem(`mp.${key}`, value); } catch { /* private mode */ }
+  };
+
+  const servedByHttp = () => typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
+  const defaultServer = () => servedByHttp()
+    ? `${location.protocol === 'https:' ? 'wss://' : 'ws://'}${location.host}/ws`
+    : load('server', DEFAULT_SERVER);
+
+  function inviteLink() {
+    let base;
+    if (servedByHttp()) base = new URL(location.origin + location.pathname);
+    else {
+      base = new URL(serverUrl);
+      base.protocol = base.protocol === 'wss:' ? 'https:' : 'http:';
+      base.pathname = base.pathname.replace(/ws\/?$/, 'arcade/');
+      base.search = base.hash = '';
+    }
+    base.searchParams.set('room', roomId);
+    base.searchParams.set('invite', inviteCode);
+    return base.href;
+  }
+
+  function identityFields(fallbackName) {
+    const name = el('input', { type: 'text', maxLength: 24, value: load('name', fallbackName), autocomplete: 'off' });
+    const shirt = el('input', { type: 'color', value: load('shirt', '#e52521') });
+    const server = servedByHttp() ? null
+      : el('input', { type: 'text', value: defaultServer(), spellcheck: false, autocomplete: 'off' });
+    const nodes = [
+      el('label', { text: '昵称' }, [name]),
+      el('label', { text: '衣服颜色' }, [shirt]),
+      server && el('label', { text: '服务器地址' }, [server]),
+    ];
+    const read = () => {
+      const value = {
+        name: clean(name.value, 24) || fallbackName,
+        shirt: shirt.value,
+        url: server ? server.value.trim() : defaultServer(),
+      };
+      store('name', value.name);
+      store('shirt', value.shirt);
+      if (server) store('server', value.url);
+      return value;
+    };
+    return { nodes, read };
+  }
+
+  function createView() {
+    const fields = identityFields('小房主');
+    const boxes = EXTRA_ROOMS.map(room => el('input', { type: 'checkbox', value: room, checked: hostAllowed.includes(room) }));
+    return [
+      el('p', { text: '开一个房间，把邀请链接发给朋友。朋友敲门后由你决定放不放进来。' }),
+      ...fields.nodes,
+      el('fieldset', {}, [
+        el('legend', { text: '朋友可以去哪里（大厅、影院固定开放）' }),
+        ...boxes.map(box => el('label', { className: 'mp-check' }, [box, el('span', { text: box.value })])),
+      ]),
+      button('创建房间', () => {
+        const me = fields.read();
+        hostAllowed = BASE_ROOMS.concat(boxes.filter(b => b.checked).map(b => b.value));
+        connect(me.url, { type: 'create_room', name: me.name, shirt: me.shirt, allowedRooms: hostAllowed });
+      }, 'mp-primary'),
+    ];
+  }
+
+  function peerList() {
+    if (!peers.size) return el('p', { className: 'mp-muted', text: '还没有朋友在房间里' });
+    return el('ul', {}, [...peers].map(([id, peer]) => el('li', {}, [
+      el('span', { text: (peer.role === 'host' ? '🏠 ' : '') + peer.name }),
+      isHost() && button('请出', () => send({ type: 'kick', peerId: id })),
+    ])));
+  }
+
+  function hostView() {
+    const link = el('input', { type: 'text', readOnly: true, value: inviteLink() });
+    const url = new URL(link.value);
+    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    const answer = (id, type) => {
+      send(type === 'admit' ? { type, knockId: id, allowedRooms: hostAllowed } : { type, knockId: id });
+      knocks.delete(id);
+      render();
+    };
+    return [
+      el('label', { text: '邀请链接' }, [link]),
+      button('复制链接', () => {
+        const manual = () => { link.select(); toast('请按 Ctrl/⌘+C 复制'); };
+        const clip = root.navigator && root.navigator.clipboard;
+        if (clip) clip.writeText(link.value).then(() => toast('链接已复制'), manual);
+        else manual();
+      }, 'mp-primary'),
+      loopback && el('p', { className: 'mp-muted', text: '这个链接只能在本机打开。要邀请远方朋友，请用公网域名访问后再开房。' }),
+      expiresAt > 0 && el('p', { className: 'mp-muted', text: `链接有效至 ${new Date(expiresAt).toLocaleTimeString()}` }),
+      button(locked ? '🔒 已锁门（点此开门）' : '🔓 门开着（点此锁门）', () => send({ type: 'lock_room', locked: !locked })),
+      knocks.size > 0 && el('h3', { text: '敲门中' }),
+      knocks.size > 0 && el('ul', {}, [...knocks].map(([id, knock]) => el('li', {}, [
+        el('span', { text: knock.name }),
+        button('允许', () => answer(id, 'admit'), 'mp-primary'),
+        button('拒绝', () => answer(id, 'deny')),
+      ]))),
+      el('h3', { text: '房间里的朋友' }),
+      peerList(),
+      button('关闭房间', () => teardown('房间已关闭')),
+    ];
+  }
+
+  function guestView() {
+    return [
+      el('p', { text: `你在 ${hostName || '朋友'} 的家里做客` }),
+      el('p', { className: 'mp-muted', text: `开放区域：${allowedRooms.join('、')}` }),
+      peerList(),
+      button('离开房间', () => teardown('你已离开房间')),
+    ];
+  }
+
+  function render() {
+    if (!ui) return;
+    ui.trigger.textContent = knocks.size ? `🌐 联机 (${knocks.size})`
+      : isOnline() ? `🌐 联机中 · ${peers.size + 1}` : '🌐 联机';
+    ui.trigger.classList.toggle('mp-alert', knocks.size > 0);
+    ui.chatBar.hidden = !isOnline();
+    if (!isOnline()) ui.log.replaceChildren();
+    // Only rebuild on real changes, so a half-typed form is not wiped.
+    const key = isOnline()
+      ? JSON.stringify([role, locked, [...knocks], [...peers], allowedRooms]) : `${status}|${notice}`;
+    if (key === ui.renderKey) return;
+    ui.renderKey = key;
+    let view;
+    if (status === 'connecting') view = [el('p', { text: '正在连接…' }), button('取消', () => teardown(''))];
+    else if (status === 'knocking') view = [el('p', { text: '敲门中，等房主开门…' }), button('不等了', () => teardown(''))];
+    else if (isHost()) view = hostView();
+    else if (isGuest()) view = guestView();
+    else view = createView();
+    ui.body.replaceChildren(...[notice && el('p', { className: 'mp-notice', text: notice }), ...view].filter(Boolean));
+    renderKnockDialog();
+  }
+
+  function openPanel(open) {
+    if (!ui) return;
+    ui.panel.hidden = !open;
+    ui.trigger.setAttribute('aria-expanded', String(open));
+  }
+
+  function closeKnockDialog() {
+    if (ui && ui.knock) ui.knock.remove();
+    if (ui) ui.knock = null;
+  }
+
+  function renderKnockDialog() {
+    if (!ui || !ui.knock) return;
+    const state = ui.knockState;
+    state.textContent = status === 'connecting' ? '正在连接…'
+      : status === 'knocking' ? '敲门中，等房主开门…' : notice;
+    ui.knockButton.disabled = status !== 'offline';
+  }
+
+  function cancelKnockDialog() {
+    if (!isOnline()) teardown('');
+    closeKnockDialog();
+  }
+
+  function showKnockDialog() {
+    const fields = identityFields('小客人');
+    ui.knockState = el('p', { className: 'mp-notice', role: 'status' });
+    ui.knockButton = button('敲门', () => {
+      const me = fields.read();
+      connect(me.url, { type: 'knock', roomId: invite.roomId, inviteCode: invite.inviteCode, name: me.name, shirt: me.shirt });
+    }, 'mp-primary');
+    ui.knock = el('div', { id: 'mpKnock', role: 'dialog', 'aria-label': '敲门进入朋友的家' }, [
+      el('h2', { text: '🚪 去朋友家做客' }),
+      ...fields.nodes,
+      ui.knockState,
+      el('div', { className: 'mp-row' }, [
+        ui.knockButton,
+        button('先不去', cancelKnockDialog),
+      ]),
+    ]);
+    guardKeys(ui.knock);
+    document.body.appendChild(ui.knock);
+  }
+
+  function toast(text) {
+    if (!ui) return;
+    // Show above a modal dialog (cinema screen) if one is open.
+    const parent = document.querySelector('dialog[open]') || document.body;
+    if (ui.toast.parentNode !== parent) parent.appendChild(ui.toast);
+    ui.toast.textContent = text;
+    ui.toast.hidden = false;
+    clearTimeout(ui.toastTimer);
+    ui.toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 3500);
+  }
+
+  function addLog(name, text) {
+    if (!ui) return;
+    const line = el('div', {}, [el('b', { text: `${name}：` }), el('span', { text })]);
+    ui.log.appendChild(line);
+    while (ui.log.childElementCount > 4) ui.log.firstElementChild.remove();
+    setTimeout(() => line.remove(), 9000);
+  }
+
+  function allowRate(kind) {
+    const t = Date.now();
+    rates[kind] = rates[kind].filter(at => t - at < 5000);
+    if (rates[kind].length >= 5) {
+      toast('发得太快啦，稍等一下');
+      return false;
+    }
+    rates[kind].push(t);
+    return true;
+  }
+
+  function buildUi() {
+    const trigger = button('🌐 联机', () => openPanel(ui.panel.hidden));
+    trigger.id = 'mpTrigger';
+    const bar = el('div', { id: 'mpBar' }, [trigger]);
+    const body = el('div', { className: 'mp-body' });
+    const panel = el('div', { id: 'mpPanel', hidden: true, role: 'dialog', 'aria-label': '联机' }, [
+      el('div', { className: 'mp-row' }, [el('h2', { text: '联机小屋' }), button('×', () => openPanel(false))]),
+      body,
+    ]);
+    const input = el('input', { type: 'text', maxLength: 140, placeholder: '说点什么…', autocomplete: 'off', 'aria-label': '聊天内容' });
+    const form = el('form', {
+      onsubmit: event => {
+        event.preventDefault();
+        const text = clean(input.value, 140);
+        if (!text || !isOnline() || !allowRate('chat')) return;
+        send({ type: 'chat', text });
+        input.value = '';
+        input.blur();
+      },
+    }, [input, el('button', { type: 'submit', text: '发送' })]);
+    const emotes = el('div', { className: 'mp-emotes' }, Object.entries(EMOTES).map(([kind, icon]) => {
+      const b = button(icon, () => { if (isOnline() && allowRate('emote')) send({ type: 'emote', kind }); });
+      b.setAttribute('aria-label', kind);
+      return b;
+    }));
+    const log = el('div', { className: 'mp-log', 'aria-live': 'polite' });
+    const chatBar = el('div', { id: 'mpChatBar', hidden: true }, [log, emotes, form]);
+    if (!document.getElementById('mpOverlay')) document.body.appendChild(el('div', { id: 'mpOverlay' }));
+    ui = { trigger, panel, body, chatBar, log, toast: el('div', { id: 'mpToast', hidden: true, role: 'status' }),
+      toastTimer: 0, renderKey: '', knock: null };
+    guardKeys(panel);
+    guardKeys(chatBar);
+    guardKeys(trigger);
+    document.body.append(bar, panel, chatBar, ui.toast);
+    render();
+  }
+
+  function init() {
+    if (ui || typeof document === 'undefined' || !document.body || !document.createElement) return;
+    buildUi();
+    if (typeof location === 'undefined' || typeof URLSearchParams !== 'function') return;
+    const query = new URLSearchParams(location.search);
+    const room = query.get('room'), code = query.get('invite');
+    const valid = v => /^[a-f0-9]{8,64}$/i.test(v || '');
+    if (valid(room) && valid(code)) {
+      invite = { roomId: room, inviteCode: code };
+      showKnockDialog();
+    }
+  }
+
+  root.houseNet = Object.freeze({
+    isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, tick, init,
+  });
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+    else init();
+  }
+})();

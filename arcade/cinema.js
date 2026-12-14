@@ -455,10 +455,20 @@ const houseCinema = (() => {
     }
     return best;
   };
+  function seatCoords(id) {
+    const s = seats.find(seat => seat.id === id);
+    if (!s) return null;
+    return { x: s.x, y: s.y, z: s.z, face: Math.atan2(-s.x, -4.94 - s.z) };
+  }
+  function currentTitle() {
+    return (active >= 0 && files[active]?.name) ? files[active].name : '';
+  }
   // Sit the kid on a seat: room.js lowers the eye and bends the legs.
   function sitIn(id) {
     const s=seats.find(seat=>seat.id===id);
     if(!s || !hasKid()) return false;
+    const net = typeof window !== 'undefined' ? window.houseNet : null;
+    if (net?.claimSeat && !net.claimSeat(s.id)) return false;
     localClear();
     const faceToScreen = Math.atan2(-s.x, -4.94 - s.z);
     Object.assign(kid,{x:s.x,z:s.z,face:faceToScreen,moving:false,
@@ -468,6 +478,7 @@ const houseCinema = (() => {
   }
   function standUp(keepDestination=false) {
     if(!hasKid() || !kid.seated) return false;
+    if (typeof window !== 'undefined') window.houseNet?.releaseSeat?.();
     const {standX,standZ}=kid.seated;
     if(Number.isFinite(standX) && Number.isFinite(standZ)) { kid.x=standX; kid.z=standZ; }
     kid.seated=null;
@@ -870,7 +881,7 @@ const houseCinema = (() => {
     if (ui.dockPlay) ui.dockPlay.textContent = paused ? '▶' : '⏸';
     if (ui.dockMute) ui.dockMute.textContent = muted ? '🔇' : '🔊';
   }
-  function openStream(siteOrUrl = 'youtube') {
+  function openStream(siteOrUrl = 'youtube', opts = {}) {
     const preset = Object.hasOwn(streamSites, siteOrUrl) ? streamSites[siteOrUrl] : null;
     const url = preset ? preset.url : normalizeStreamURL(siteOrUrl);
     if (!url) return false;
@@ -878,8 +889,13 @@ const houseCinema = (() => {
     const native = typeof window !== 'undefined' && window.houseDesktop?.native &&
       typeof window.houseDesktop.postMessage === 'function' ? window.houseDesktop : null;
     if (!native) {
-      if (typeof window !== 'undefined' && typeof window.open === 'function') {
-        window.open(url, '_blank', 'popup,noopener,noreferrer,width=1060,height=760');
+      // Avoid window.open because room.js declares a global function open(machine).
+      if (typeof document !== 'undefined' && document.createElement) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.click();
       }
       return true;
     }
@@ -907,7 +923,21 @@ const houseCinema = (() => {
     if (ui?.dock) ui.dock.hidden = true;
     localClear();
     syncDock();
+    if (!opts.fromRemote && typeof window !== 'undefined') window.houseCinemaSync?.broadcastSite?.(url, streamTitle);
     return true;
+  }
+  function openRemoteSite(rawUrl, startSeconds = 0) {
+    const base = normalizeStreamURL(rawUrl);
+    if (!base) return false;
+    let target = base;
+    if (Number.isFinite(startSeconds) && startSeconds > 0) {
+      try {
+        const u = new URL(base);
+        u.searchParams.set('t', String(Math.floor(startSeconds)));
+        target = u.href;
+      } catch {}
+    }
+    return openStream(target, { fromRemote: true });
   }
   function switchToLocal() {
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
@@ -1026,6 +1056,7 @@ const houseCinema = (() => {
       ui.picker.value = ui.subtitles.value = ui.hud.textContent = ui.status.textContent = '';
     }
     syncDock();
+    if (typeof window !== 'undefined') window.houseCinemaSync?.broadcastStop?.();
   }
   function closeScreen() {
     const wasActive = isOpen() || wallParked || streamMode;
@@ -1072,11 +1103,15 @@ const houseCinema = (() => {
     else document.getElementById('homeButton')?.focus();
     focusBefore = undefined;
     syncDock();
+    if (typeof window !== 'undefined') window.houseCinemaSync?.broadcastStop?.();
   }
   // Leaving the cinema (mediaRooms.leave) never leaves kid.seated dangling.
   function close() {
     closeScreen();
-    if (hasKid() && kid.seated) kid.seated = null;
+    if (hasKid() && kid.seated) {
+      if (typeof window !== 'undefined') window.houseNet?.releaseSeat?.();
+      kid.seated = null;
+    }
   }
   function handleEscape() {
     if (wallDocked) { parkWall(); return; }
@@ -1352,6 +1387,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,sitIn,standUp,prompt,use,open,openStream,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,use,open,openStream,openRemoteSite,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;

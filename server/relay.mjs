@@ -1,0 +1,489 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { constants, readFileSync } from 'node:fs';
+import { open, realpath } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import { createWebSocketServer } from './ws-lite.mjs';
+
+const defaultArcadeDir = fileURLToPath(new URL('../arcade/', import.meta.url));
+const protocolSource = readFileSync(new URL('../arcade/net-protocol.js', import.meta.url), 'utf8');
+const sandbox = { URL };
+runInNewContext(protocolSource, sandbox, { filename: 'net-protocol.js' });
+const { VERSION, PUBLIC_ROOMS, LIMITS, EMOTES, validateClientMessage } = sandbox.houseNetProtocol;
+
+const MIME_TYPES = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.mjs', 'text/javascript; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.gif', 'image/gif'],
+  ['.webp', 'image/webp'],
+  ['.avif', 'image/avif'],
+  ['.svg', 'image/svg+xml'],
+  ['.ico', 'image/x-icon'],
+  ['.woff', 'font/woff'],
+  ['.woff2', 'font/woff2'],
+  ['.mp3', 'audio/mpeg'],
+  ['.ogg', 'audio/ogg'],
+  ['.wav', 'audio/wav'],
+  ['.mp4', 'video/mp4'],
+  ['.webm', 'video/webm'],
+]);
+
+function empty(res, status, headers) {
+  res.writeHead(status, headers);
+  res.end();
+}
+
+function restrictedSegment(segment) {
+  return segment.startsWith('.') || /[\\\x00-\x1f\x7f]/.test(segment);
+}
+
+async function serveStatic(req, res, arcadeDir) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'HEAD') return empty(res, 405, { Allow: 'GET, HEAD' });
+
+  const question = req.url.indexOf('?');
+  const pathname = question < 0 ? req.url : req.url.slice(0, question);
+  if (pathname === '/') {
+    const query = question < 0 ? '' : req.url.slice(question);
+    return empty(res, 302, { Location: '/arcade/' + query });
+  }
+  if (pathname === '/healthz') {
+    const body = '{"ok":true}';
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+    return res.end(req.method === 'HEAD' ? undefined : body);
+  }
+  if (!pathname.startsWith('/arcade/')) return empty(res, 404);
+
+  let file;
+  try {
+    const relative = decodeURIComponent(pathname.slice('/arcade/'.length)) || 'index.html';
+    const segments = relative.split('/');
+    const mime = MIME_TYPES.get(path.extname(relative).toLowerCase());
+    if (!mime || segments.some(segment => !segment || restrictedSegment(segment))) return empty(res, 404);
+
+    const root = await realpath(arcadeDir);
+    const target = await realpath(path.join(root, ...segments));
+    const canonical = path.relative(root, target);
+    if (!canonical || path.isAbsolute(canonical) || canonical.split(path.sep).some(restrictedSegment)
+      || MIME_TYPES.get(path.extname(target).toLowerCase()) !== mime) return empty(res, 404);
+
+    file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = await file.stat();
+    if (!stat.isFile()) return empty(res, 404);
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': stat.size });
+    if (req.method === 'HEAD') return res.end();
+    await pipeline(file.createReadStream(), res);
+  } catch {
+    if (!res.headersSent) empty(res, 404);
+    else res.destroy();
+  } finally {
+    await file?.close().catch(() => {});
+  }
+}
+
+function hex(bytes) {
+  return randomBytes(bytes).toString('hex');
+}
+
+function send(ws, type, fields) {
+  ws.sendJson({ v: VERSION, type, ...fields });
+}
+
+function broadcast(room, type, fields, except) {
+  for (const { ws } of room.peers.values()) {
+    if (ws !== except) send(ws, type, fields);
+  }
+}
+
+function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
+  return {
+    ws, allowedRooms,
+    presenceBucket: { tokens: 3, last: performance.now() },
+    chatTimes: [], emoteTimes: [], seatTimes: [],
+    info: { peerId, name, shirt, role, room: PUBLIC_ROOMS[0], x: 0, z: 0, yaw: 0, moving: false, seatId: null },
+  };
+}
+
+function takeRateSlot(times, now, max = 5, windowMs = 5000) {
+  while (times.length && now - times[0] >= windowMs) times.shift();
+  if (times.length >= max) return false;
+  times.push(now);
+  return true;
+}
+
+function takeToken(bucket, now, ratePerSec, burst) {
+  const dt = Math.max(0, (now - bucket.last) / 1000);
+  bucket.last = now;
+  bucket.tokens = Math.min(burst, bucket.tokens + dt * ratePerSec);
+  if (bucket.tokens < 1) return false;
+  bucket.tokens -= 1;
+  return true;
+}
+
+function visiblePeerInfo(targetPeer, viewerPeer) {
+  const info = targetPeer.info;
+  if (viewerPeer.info.role === 'host' || viewerPeer.allowedRooms.includes(info.room)) return info;
+  // Redact host's location when host is inside a room not open to this guest.
+  return { ...info, room: '', x: 0, z: 0, moving: false, seatId: null };
+}
+
+export function createRelayServer({
+  arcadeDir = defaultArcadeDir,
+  host = '127.0.0.1',
+  port = 8790,
+  inviteTtlMs = 2 * 3600 * 1000,
+  maxRooms = 16,
+  heartbeatMs = 25_000,
+  joinTimeoutMs = 10_000,
+} = {}) {
+  const bindHost = host || '127.0.0.1';
+  const root = path.resolve(arcadeDir);
+  const rooms = new Map();
+  const sockets = createWebSocketServer();
+  const server = createServer((req, res) => void serveStatic(req, res, root));
+  const sessions = new Map();
+  let shutdown;
+  const heartbeat = heartbeatMs > 0 ? setInterval(() => {
+    for (const [ws, session] of sessions) {
+      if (!ws.isOpen()) continue;
+      if (session.awaitingPong) {
+        ws.close(1001, 'Heartbeat timeout');
+        continue;
+      }
+      session.awaitingPong = true;
+      ws.ping();
+    }
+  }, heartbeatMs) : null;
+  heartbeat?.unref();
+
+  function createRoom(ws, session, msg) {
+    if (rooms.size >= maxRooms) {
+      send(ws, 'error', { reason: 'room_limit' });
+      return;
+    }
+    let roomId = hex(8);
+    while (rooms.has(roomId)) roomId = hex(8);
+    const inviteCode = hex(16);
+    const peerId = 'host-' + hex(4);
+    const expiresAt = Date.now() + inviteTtlMs;
+    const peer = makePeer(ws, peerId, 'host', msg.allowedRooms, msg);
+    const room = {
+      roomId, inviteCode, expiresAt, host: peer, locked: false, allowedRooms: msg.allowedRooms,
+      peers: new Map([[peerId, peer]]), pending: new Map(), seats: {},
+      cinema: { mode: 'none', src: '', title: '', playing: false, pos: 0, rate: 1, revision: 0, serverTime: Date.now() },
+    };
+    rooms.set(roomId, room);
+    Object.assign(session, { room, peer });
+    send(ws, 'room_created', {
+      roomId, inviteCode, peerId, expiresAt, allowedRooms: room.allowedRooms,
+      seats: room.seats, cinema: room.cinema,
+    });
+  }
+
+  function rejectGuest(ws, reason) {
+    send(ws, 'denied', { reason });
+    ws.close();
+  }
+
+  function knock(ws, session, msg) {
+    const room = rooms.get(msg.roomId);
+    if (!room || room.locked || Date.now() >= room.expiresAt
+      || msg.inviteCode.length !== room.inviteCode.length
+      || !timingSafeEqual(Buffer.from(msg.inviteCode, 'hex'), Buffer.from(room.inviteCode, 'hex'))) {
+      rejectGuest(ws, 'room_unavailable');
+      return;
+    }
+    if (room.peers.size >= 1 + LIMITS.maxRoomGuests || room.pending.size >= LIMITS.maxRoomGuests) {
+      rejectGuest(ws, 'room_full');
+      return;
+    }
+    let knockId = hex(8);
+    while (room.pending.has(knockId)) knockId = hex(8);
+    room.pending.set(knockId, { ws, session, name: msg.name, shirt: msg.shirt });
+    Object.assign(session, { room, knockId });
+    send(ws, 'knocking', { knockId, roomId: room.roomId });
+    send(room.host.ws, 'knock_request', { knockId, name: msg.name, shirt: msg.shirt });
+  }
+
+  function resolveKnock(room, knockId, reason, allowedRooms) {
+    const pending = room.pending.get(knockId);
+    if (!pending) return;
+    room.pending.delete(knockId);
+    const { ws, session } = pending;
+    if (!ws.isOpen()) return;
+    if (reason) return rejectGuest(ws, reason);
+    if (Date.now() >= room.expiresAt) return rejectGuest(ws, 'invite_expired');
+    if (room.peers.size >= 1 + LIMITS.maxRoomGuests) return rejectGuest(ws, 'room_full');
+
+    let peerId = 'guest-' + hex(4);
+    while (room.peers.has(peerId)) peerId = 'guest-' + hex(4);
+    const peer = makePeer(ws, peerId, 'guest', allowedRooms ?? room.allowedRooms, pending);
+    session.knockId = undefined;
+    session.peer = peer;
+    const peers = Array.from(room.peers.values(), other => visiblePeerInfo(other, peer));
+    room.peers.set(peerId, peer);
+    send(ws, 'welcome', {
+      peerId, roomId: room.roomId, role: 'guest', hostName: room.host.info.name,
+      allowedRooms: peer.allowedRooms, peers, seats: room.seats, cinema: room.cinema, serverTime: Date.now(),
+    });
+    broadcast(room, 'peer_joined', { peer: peer.info }, ws);
+  }
+
+  function clearSeat(room, peer) {
+    const { seatId, peerId } = peer.info;
+    if (seatId === null || room.seats[seatId] !== peerId) return false;
+    delete room.seats[seatId];
+    peer.info.seatId = null;
+    return true;
+  }
+
+  function removeGuest(room, peer, kicked = false) {
+    const { peerId } = peer.info;
+    if (!room.peers.delete(peerId)) return;
+    if (clearSeat(room, peer)) broadcast(room, 'seat_update', { seats: room.seats });
+    if (kicked) {
+      send(peer.ws, 'kicked');
+      peer.ws.close();
+    }
+    broadcast(room, 'peer_left', { peerId });
+  }
+
+  function disconnect(session) {
+    const { room, peer, knockId } = session;
+    if (!room || rooms.get(room.roomId) !== room) return;
+    if (knockId) room.pending.delete(knockId);
+    if (!peer) return;
+    if (peer !== room.host) return removeGuest(room, peer);
+
+    rooms.delete(room.roomId);
+    const notify = ({ ws }) => {
+      if (ws === peer.ws) return;
+      send(ws, 'room_closed', { reason: 'host_left' });
+      ws.close();
+    };
+    for (const member of room.peers.values()) notify(member);
+    for (const pending of room.pending.values()) notify(pending);
+  }
+
+  function receive(ws, session, message) {
+    if (!takeToken(session.msgBucket, performance.now(), 30, 60)) {
+      ws.close(1008, 'Rate limit exceeded');
+      return;
+    }
+    let raw;
+    try {
+      raw = JSON.parse(message);
+    } catch {
+      return;
+    }
+    const { ok, msg } = validateClientMessage(raw);
+    if (!ok) return;
+    if (msg.type === 'ping') return send(ws, 'pong', { t0: msg.t0, serverTime: Date.now() });
+    const { room, peer } = session;
+    if (!room) {
+      if (msg.type === 'create_room') {
+        clearTimeout(session.joinTimer);
+        createRoom(ws, session, msg);
+      }
+      if (msg.type === 'knock') {
+        clearTimeout(session.joinTimer);
+        knock(ws, session, msg);
+      }
+      return;
+    }
+    if (!peer || !room.peers.has(peer.info.peerId) || !rooms.has(room.roomId)) return;
+    const isHost = peer === room.host;
+    const { peerId, name } = peer.info;
+
+    switch (msg.type) {
+      case 'admit':
+        if (isHost) resolveKnock(room, msg.knockId, undefined, msg.allowedRooms);
+        break;
+      case 'deny':
+        if (isHost) resolveKnock(room, msg.knockId, 'host_denied');
+        break;
+      case 'kick': {
+        const target = room.peers.get(msg.peerId);
+        if (isHost && target && target !== room.host) removeGuest(room, target, true);
+        break;
+      }
+      case 'lock_room':
+        if (!isHost) break;
+        room.locked = msg.locked;
+        if (room.locked) {
+          for (const id of room.pending.keys()) resolveKnock(room, id, 'room_locked');
+        }
+        broadcast(room, 'room_locked', { locked: room.locked });
+        break;
+      case 'presence': {
+        if (!isHost && !peer.allowedRooms.includes(msg.room)) break;
+        if (!takeToken(peer.presenceBucket, performance.now(), LIMITS.presenceHz, 3)) break;
+        const { room: roomName, x, z, yaw, moving, seq } = msg;
+        const { seatId } = peer.info;
+        Object.assign(peer.info, { room: roomName, x, z, yaw, moving });
+        const serverTime = Date.now();
+        for (const other of room.peers.values()) {
+          if (other.ws === ws) continue;
+          const visible = visiblePeerInfo(peer, other);
+          send(other.ws, 'peer_presence', {
+            peerId, seq, room: visible.room, x: visible.x, z: visible.z,
+            yaw: visible.yaw, moving: visible.moving, seatId: visible.seatId, serverTime,
+          });
+        }
+        break;
+      }
+      case 'claim_seat': {
+        if (!takeRateSlot(peer.seatTimes, performance.now(), 6, 5000)) break;
+        const { seatId } = msg;
+        const ownerPeerId = room.seats[seatId];
+        if (ownerPeerId && ownerPeerId !== peerId) {
+          send(ws, 'seat_denied', { seatId, ownerPeerId, ownerName: room.peers.get(ownerPeerId).info.name });
+          break;
+        }
+        clearSeat(room, peer);
+        room.seats[seatId] = peerId;
+        peer.info.seatId = seatId;
+        broadcast(room, 'seat_update', { seats: room.seats });
+        break;
+      }
+      case 'release_seat':
+        if (!takeRateSlot(peer.seatTimes, performance.now(), 6, 5000)) break;
+        if (clearSeat(room, peer)) broadcast(room, 'seat_update', { seats: room.seats });
+        break;
+      case 'chat':
+        if (takeRateSlot(peer.chatTimes, performance.now())) {
+          broadcast(room, 'chat', { peerId, name, text: msg.text, ts: Date.now() });
+        }
+        break;
+      case 'emote':
+        if (takeRateSlot(peer.emoteTimes, performance.now())) {
+          broadcast(room, 'emote', { peerId, name, kind: msg.kind, icon: EMOTES[msg.kind], ts: Date.now() });
+        }
+        break;
+      case 'cinema_state': {
+        if (!isHost) break;
+        const { mode, src, title, playing, pos, rate } = msg;
+        room.cinema = { mode, src, title, playing, pos, rate, revision: room.cinema.revision + 1, serverTime: Date.now() };
+        broadcast(room, 'cinema_sync', { cinema: room.cinema });
+        break;
+      }
+    }
+  }
+
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url.split('?')[0] !== '/ws') {
+      socket.on('error', () => {});
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => socket.destroy());
+      return;
+    }
+    const ws = sockets.handleUpgrade(req, socket, head);
+    if (!ws) return;
+    const session = {
+      awaitingPong: false,
+      msgBucket: { tokens: 60, last: performance.now() },
+      joinTimer: null,
+    };
+    if (joinTimeoutMs > 0) {
+      session.joinTimer = setTimeout(() => {
+        if (!session.room && ws.isOpen()) ws.close(1008, 'Join timeout');
+      }, joinTimeoutMs);
+      session.joinTimer.unref();
+    }
+    sessions.set(ws, session);
+    ws.on('pong', () => { session.awaitingPong = false; });
+    ws.on('message', message => receive(ws, session, message));
+    ws.on('close', () => {
+      clearTimeout(session.joinTimer);
+      sessions.delete(ws);
+      disconnect(session);
+    });
+  });
+
+  function getAddress() {
+    return server.address();
+  }
+
+  function start() {
+    return new Promise((resolve, reject) => {
+      const onError = error => {
+        server.off('error', onError);
+        server.off('listening', onListen);
+        reject(error);
+      };
+      const onListen = () => {
+        server.off('error', onError);
+        resolve(getAddress());
+      };
+      server.once('error', onError);
+      server.once('listening', onListen);
+      try {
+        server.listen(port, bindHost);
+      } catch (error) {
+        onError(error);
+      }
+    });
+  }
+
+  function close() {
+    shutdown ??= new Promise((resolve, reject) => {
+      if (heartbeat) clearInterval(heartbeat);
+      for (const s of sessions.values()) clearTimeout(s.joinTimer);
+      const drained = Promise.all(Array.from(sockets.clients, ws => new Promise(done => ws.once('close', done))));
+      sockets.close();
+      server.close(error => {
+        if (error && error.code !== 'ERR_SERVER_NOT_RUNNING') reject(error);
+        else resolve(drained);
+      });
+      server.closeIdleConnections?.();
+    });
+    return shutdown;
+  }
+
+  function stats() {
+    return { rooms: rooms.size, connections: sockets.clients.size };
+  }
+
+  return { server, start, close, getAddress, stats };
+}
+
+async function main(args) {
+  const options = {};
+  const flags = new Map([['--host', 'host'], ['--port', 'port'], ['--arcade', 'arcadeDir']]);
+  for (let index = 0; index < args.length; index += 2) {
+    const key = flags.get(args[index]);
+    const value = args[index + 1];
+    if (!key || !value || value.startsWith('--')) throw new Error('Invalid relay arguments');
+    if (key === 'port' && (!/^\d+$/.test(value) || Number(value) > 65535)) throw new Error('Invalid relay port');
+    options[key] = key === 'port' ? Number(value) : value;
+  }
+
+  const relay = createRelayServer(options);
+  const address = await relay.start();
+  console.log(`Relay listening on ${address.address}:${address.port}`);
+  const stop = () => {
+    relay.close().catch(error => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch(error => {
+    console.error(`Relay: ${error.message}`);
+    process.exitCode = 1;
+  });
+}
