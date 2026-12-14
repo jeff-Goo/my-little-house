@@ -6,11 +6,14 @@
 
   const CINEMA_ROOM = '影院';
   const HEARTBEAT_MS = 3000;
+  const SITE_DRIFT_S = 1.5;      // host: resend a site state when the real position jumps this far
+  const EMBED_SEEK_S = 2.5;      // guest: seek the YouTube embed when it is this far off
 
   let samples = [], clockOffsetMs = 0;
   let remote = null, lastRevision = -1;
   let lastSent = null;        // host: what was last broadcast
-  let hostSite = null;        // host: { src, title, startedAt }
+  let hostSite = null;        // host: { src, kind, title, startedAt, media: { t, paused, rate, at } | null }
+  let follow = null;          // guest: { src, kind, playing, rate, cmdAt, seekAt, loadStart, loadAt }
   let hostLive = null;        // host: { title } while sharing the screen over WebRTC
   let banner = null, dismissed = -1, autoLoaded = -1, blocked = false, controlledVideo = null, savedRate = null;
   const watched = typeof WeakSet === 'function' ? new WeakSet() : null;
@@ -84,9 +87,31 @@
 
   const stopped = () => ({ mode: 'none', src: '', title: '', playing: false, pos: 0, rate: 1 });
 
+  function cleanMedia(media) {
+    if (!media || typeof media !== 'object') return null;
+    const t = Number(media.t), rate = Number(media.rate);
+    if (!Number.isFinite(t) || t < 0 || typeof media.paused !== 'boolean') return null;
+    return { t, paused: media.paused, rate: Number.isFinite(rate) ? Math.max(0.5, Math.min(2, rate)) : 1, at: Date.now() };
+  }
+
+  // Real player position when the page reported one; otherwise time since the link was opened.
   function sitePayload() {
+    const m = hostSite.media;
+    if (m) {
+      const pos = m.t + (m.paused ? 0 : (Date.now() - m.at) / 1000 * m.rate);
+      return { mode: 'site', src: hostSite.src, title: hostSite.title, playing: !m.paused,
+        pos: Math.max(0, pos), rate: m.rate };
+    }
     return { mode: 'site', src: hostSite.src, title: hostSite.title, playing: true,
       pos: Math.max(0, (Date.now() - hostSite.startedAt) / 1000), rate: 1 };
+  }
+
+  function siteChanged(state) {
+    if (!lastSent || lastSent.mode !== 'site' || lastSent.src !== state.src || lastSent.title !== state.title
+      || lastSent.playing !== state.playing || lastSent.rate !== state.rate) return true;
+    const elapsed = (Date.now() - lastSent.at) / 1000;
+    const expected = lastSent.pos + (lastSent.playing ? elapsed * lastSent.rate : 0);
+    return Math.abs(state.pos - expected) > SITE_DRIFT_S || elapsed * 1000 >= HEARTBEAT_MS;
   }
 
   function isInCinema() {
@@ -97,18 +122,32 @@
     return room === CINEMA_ROOM;
   }
 
-  function broadcastSite(url, title) {
+  function publishSite(url, title, media, opened) {
     if (!isHost() || hostLive) return;
     const site = parseSite(url);
     if (!site) {
-      broadcastStop();        // unsupported link: stop advertising the old media
+      // Unsupported page (e.g. a site home): stop advertising the old media, once.
+      if (opened || hostSite) broadcastStop();
       return;
     }
     const clean = protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120);
-    hostSite = { src: site.src, title: clean || (site.kind === 'youtube' ? 'YouTube 视频' : 'Bilibili 视频'),
-      startedAt: Date.now() };
-    send(sitePayload());
+    const m = cleanMedia(media);
+    if (!hostSite || hostSite.src !== site.src) {
+      hostSite = { src: site.src, kind: site.kind,
+        title: clean || (site.kind === 'youtube' ? 'YouTube 视频' : 'Bilibili 视频'),
+        startedAt: Date.now() - (m ? m.t * 1000 : 0), media: m };
+    } else {
+      if (clean) hostSite.title = clean;
+      if (m) hostSite.media = m;
+    }
+    const state = sitePayload();
+    if (siteChanged(state)) send(state);
   }
+
+  // A new link was opened (or the wall page navigated to another video).
+  function broadcastSite(url, title, media) { publishSite(url, title, media, true); }
+  // Playback report for the current page: { t, paused, rate } from the real <video>.
+  function updateSiteMedia(url, title, media) { publishSite(url, title, media, false); }
 
   function broadcastStop() {
     hostSite = null;
@@ -162,7 +201,8 @@
       }
       if (changed) send(state);
     } else if (hostSite) {
-      if (force || !lastSent || lastSent.mode !== 'site' || lastSent.src !== hostSite.src) send(sitePayload());
+      const state = sitePayload();
+      if (force || siteChanged(state)) send(state);
     } else if (lastSent && lastSent.mode !== 'none') {
       send(stopped());
     }
@@ -228,16 +268,24 @@
     }
   }
 
-  function openSite() {
-    if (!remote || remote.mode !== 'site') return;
+  const remoteTarget = () => (protocol() ? Math.max(0, protocol().projectPlaybackPos(remote, serverNow())) : 0);
+
+  // byUser: a banner click may fall back to a new tab; auto-loading never leaves the 3D room.
+  function openSite(byUser = false) {
+    if (!remote || remote.mode !== 'site') return false;
     const site = parseSite(remote.src);
-    if (!site) return;
-    const start = Math.floor(protocol() ? protocol().projectPlaybackPos(remote, serverNow()) : 0);
-    const cinema = typeof houseCinema !== 'undefined' ? houseCinema : root.houseCinema;
+    if (!site) return false;
+    const start = Math.floor(remoteTarget());
+    const cinema = cinemaApi();
     if (cinema && cinema.openRemoteSite) {
-      cinema.openRemoteSite(site.src, start);
-      return;
-    }
+      const ok = cinema.openRemoteSite(site.src, start, { park: true, title: remote.title }) !== false;
+      if (ok) {
+        follow = { src: site.src, kind: site.kind, playing: null, rate: 1, cmdAt: 0, seekAt: Date.now(),
+          loadStart: start, loadAt: Date.now() };
+        return true;
+      }
+      if (!byUser) return false;
+    } else if (!byUser) return false;
     const url = new URL(site.src);
     if (start > 0) url.searchParams.set('t', String(start));
     if (typeof document !== 'undefined' && document.createElement) {
@@ -246,6 +294,40 @@
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
       a.click();
+    }
+    return true;
+  }
+
+  const remoteSrc = () => { const site = remote && parseSite(remote.src); return site ? site.src : ''; };
+  const siteOnWall = () => !!(cinemaApi() && cinemaApi().isSiteOnWall && cinemaApi().isSiteOnWall());
+
+  // Bilibili embeds cannot be paused or seeked from here: detect when the guest drifted away.
+  function bilibiliOutOfSync() {
+    if (!remote || remote.mode !== 'site' || !follow || follow.kind !== 'bilibili' || follow.src !== remoteSrc()) return false;
+    if (!siteOnWall()) return false;
+    if (!remote.playing) return true;
+    const expected = follow.loadStart + (Date.now() - follow.loadAt) / 1000;
+    return Math.abs(remoteTarget() - expected) > 5;
+  }
+
+  // Same video on the wall: drive the existing YouTube embed or native Mac WallWebView without reloading.
+  function followSite(cinema) {
+    if (!follow || follow.src !== remoteSrc() || !siteOnWall()) return;
+    const kind = cinema.currentSiteKind ? cinema.currentSiteKind() : '';
+    if (!cinema.controlSiteEmbed || (kind !== 'youtube' && kind !== 'native')) return;
+    const now = Date.now();
+    const known = cinema.siteEmbedPlaying ? cinema.siteEmbedPlaying() : null;
+    if (follow.playing !== remote.playing || (known !== null && known !== remote.playing && now - follow.cmdAt > 2000)) {
+      if (cinema.controlSiteEmbed(remote.playing ? 'playVideo' : 'pauseVideo')) {
+        follow.playing = remote.playing;
+        follow.cmdAt = now;
+      }
+    }
+    if (follow.rate !== remote.rate && cinema.controlSiteEmbed('setPlaybackRate', [remote.rate])) follow.rate = remote.rate;
+    const pos = cinema.siteEmbedTime ? cinema.siteEmbedTime() : null;
+    const target = remoteTarget();
+    if (pos !== null && Math.abs(target - pos) > EMBED_SEEK_S && now - follow.seekAt > 3000) {
+      if (cinema.controlSiteEmbed('seekTo', [Math.floor(target), true])) follow.seekAt = now;
     }
   }
 
@@ -257,7 +339,7 @@
     const open = document.createElement('button');
     open.type = 'button';
     open.textContent = '打开同步观看';
-    open.addEventListener('click', () => { open.blur(); openSite(); });
+    open.addEventListener('click', () => { open.blur(); openSite(true); renderBanner(); });
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = '×';
@@ -271,6 +353,12 @@
     unmute.textContent = '🔊 打开声音';
     unmute.addEventListener('click', () => {
       unmute.blur();
+      const cinema = cinemaApi();
+      if (remote && remote.mode === 'site') {
+        if (cinema && cinema.unmuteSiteEmbed) cinema.unmuteSiteEmbed(remote.playing);
+        renderBanner();
+        return;
+      }
       const video = cinemaVideo();
       if (video) {
         video.muted = false;
@@ -312,27 +400,48 @@
     let message;
     if (remote.mode === 'live') message = anyLiveOnScreen ? `房主正在实时投屏《${title}》`
       : `房主正在实时投屏《${title}》· 正在接收画面…`;
-    else if (remote.mode === 'site') message = `房主正在播放《${title}》`;
+    else if (remote.mode === 'site') {
+      message = `房主正在播放《${title}》`;
+      if (bilibiliOutOfSync()) message += remote.playing ? ' · 房主调整了进度，点「重新同步」跟上' : ' · 房主已暂停（B 站画面需手动暂停）';
+      else if (!remote.playing) message += ' · 已暂停';
+    }
     else if (blocked) message = `房主正在放映《${title}》— 浏览器拦截了自动播放，请点一下播放键`;
     else if (localVideo()) message = `正在与房主同步《${title}》`;
     else message = `房主正在放映本地片《${title}》— 拖入或选择同一影片自动同步`;
     if (banner.text.textContent !== message) banner.text.textContent = message;
-    banner.open.hidden = remote.mode !== 'site';
+    const cinema = cinemaApi();
+    const onWall = remote.mode === 'site' && siteOnWall();
+    const resync = remote.mode === 'site' && onWall && bilibiliOutOfSync() && remote.playing;
+    banner.open.hidden = remote.mode !== 'site' || (onWall && !resync);
+    const openLabel = resync ? '🔄 重新同步' : '打开同步观看';
+    if (banner.open.textContent !== openLabel) banner.open.textContent = openLabel;
     const video = cinemaVideo();
-    const isMuted = (liveOnScreen() && video && video.muted) || (webLive && web && web.isLiveMuted && web.isLiveMuted());
-    banner.unmute.hidden = !(remote.mode === 'live' && anyLiveOnScreen && isMuted);
+    if (remote.mode === 'site') {
+      const siteMuted = !!(cinema && cinema.isSiteEmbedMuted && cinema.isSiteEmbedMuted());
+      if (banner.unmute.textContent !== '🔊 点此开声音') banner.unmute.textContent = '🔊 点此开声音';
+      banner.unmute.hidden = !siteMuted;
+    } else {
+      const isMuted = (liveOnScreen() && video && video.muted) || (webLive && web && web.isLiveMuted && web.isLiveMuted());
+      if (banner.unmute.textContent !== '🔊 打开声音') banner.unmute.textContent = '🔊 打开声音';
+      banner.unmute.hidden = !(remote.mode === 'live' && anyLiveOnScreen && isMuted);
+    }
     banner.box.hidden = false;
   }
 
+  // Every guest (Chrome, Safari, iPad, Mac app) gets the host's video right on the 3D cinema wall.
+  // Missing clock samples just mean offset 0, so the video appears immediately.
   function autoLoadSite() {
-    // Only auto-load onto the native 3D wall screen; plain browsers let the guest click the banner.
-    if (!root.houseDesktop?.native) return;
-    const cinema = typeof houseCinema !== 'undefined' ? houseCinema : root.houseCinema;
+    const cinema = cinemaApi();
     const room = typeof scene !== 'undefined' ? scene : '';
-    if (!remote || remote.mode !== 'site' || room !== CINEMA_ROOM || !samples.length) return;
-    if (!cinema || !cinema.openRemoteSite || autoLoaded === remote.src) return;
-    autoLoaded = remote.src;
-    openSite();
+    if (!remote || remote.mode !== 'site' || !cinema || !cinema.openRemoteSite) return;
+    if (room !== CINEMA_ROOM) {
+      // Leaving the cinema closes the wall; coming back loads the film again.
+      if (!siteOnWall()) autoLoaded = -1;
+      return;
+    }
+    if (autoLoaded === remote.src) { followSite(cinema); return; }
+    if (!parseSite(remote.src)) return;
+    if (openSite(false)) autoLoaded = remote.src;
   }
 
   function onSync(state, options) {
@@ -341,6 +450,7 @@
     if (revision <= lastRevision) return;
     lastRevision = revision;
     if (options && options.isHost) return;
+    const prevAutoLoaded = autoLoaded;
     remote = {
       mode: state.mode,
       src: typeof state.src === 'string' ? state.src : '',
@@ -350,7 +460,14 @@
       rate: Number.isFinite(state.rate) ? Math.max(0.5, Math.min(2, state.rate)) : 1,
       serverTime: Number.isFinite(state.serverTime) ? state.serverTime : serverNow(),
     };
-    if (remote.mode !== 'site') autoLoaded = -1;
+    if (remote.mode !== 'site') {
+      autoLoaded = -1;
+      follow = null;
+      if (remote.mode === 'none' && prevAutoLoaded !== -1) {
+        const cinema = cinemaApi();
+        if (cinema && cinema.stopWallProjection) cinema.stopWallProjection();
+      }
+    }
     if (remote.mode !== 'file') { releaseRate(); blocked = false; }
     tick();
   }
@@ -374,6 +491,7 @@
     remote = null;
     hostSite = null;
     hostLive = null;
+    follow = null;
     lastRevision = -1;
     lastSent = null;
     dismissed = -1;
@@ -384,7 +502,7 @@
   }
 
   root.houseCinemaSync = Object.freeze({
-    reset, recordPong, serverNow, onSync, tick, broadcastSite, broadcastStop, broadcastLive, broadcastLiveStop,
+    reset, recordPong, serverNow, onSync, tick, broadcastSite, updateSiteMedia, broadcastStop, broadcastLive, broadcastLiveStop,
     isLive: () => !!(remote && remote.mode === 'live'),
     liveTitle: () => (remote && remote.mode === 'live' ? remote.title : ''),
   });

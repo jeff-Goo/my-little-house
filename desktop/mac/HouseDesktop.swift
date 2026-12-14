@@ -153,6 +153,42 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private var supportsCutout = false
     private var parkToken = 0
     private var wallBaseSize = NSSize(width: 1120, height: 560)
+    /// Last validated playback report from the wall page's main-frame <video>: { t, paused, rate }.
+    private var screenMedia: [String: Any]?
+    private var screenMediaAt = Date.distantPast
+    private var screenMediaSentAt = Date.distantPast
+    private static let mediaHandler = "houseMedia"
+    /// Read-only reporter: never touches the DOM, only reads the largest <video> and posts 3 numbers.
+    private static let mediaReporter = """
+    (() => {
+      'use strict';
+      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.houseMedia;
+      if (!handler) return;
+      const pick = () => {
+        let best = null, bestArea = -1;
+        for (const v of document.querySelectorAll('video')) {
+          if (!(v.readyState >= 1) && v.paused) continue;
+          const area = (v.videoWidth || v.clientWidth || 0) * (v.videoHeight || v.clientHeight || 0)
+            + (v.paused ? 0 : 1e9);
+          if (area > bestArea) { best = v; bestArea = area; }
+        }
+        return best;
+      };
+      const report = () => {
+        try {
+          const v = pick();
+          if (!v) return;
+          const t = Number(v.currentTime), rate = Number(v.playbackRate);
+          if (!Number.isFinite(t) || t < 0 || !Number.isFinite(rate)) return;
+          handler.postMessage({ t, paused: Boolean(v.paused), rate });
+        } catch (_) {}
+      };
+      for (const type of ['play', 'pause', 'seeked', 'ratechange', 'loadedmetadata']) {
+        document.addEventListener(type, report, true);
+      }
+      setInterval(report, 1500);
+    })();
+    """
     private let portKey = "house-desktop-loopback-port"
 
     init(root: URL) { self.root = root }
@@ -256,6 +292,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         config.mediaTypesRequiringUserActionForPlayback = []
         if #available(macOS 12.3, *) { config.preferences.isElementFullscreenEnabled = true }
         config.allowsAirPlayForMediaPlayback = true
+        config.userContentController.addUserScript(WKUserScript(
+            source: Self.mediaReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        config.userContentController.add(self, name: Self.mediaHandler)
         let web = WallWebView(frame: NSRect(origin: .zero, size: wallBaseSize), configuration: config)
         web.wantsLayer = true
         web.navigationDelegate = self
@@ -268,7 +307,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             DispatchQueue.main.async { self?.sendState(view) }
         }
         observations = [
-            web.observe(\.url, options: .new) { view, _ in sync(view) },
+            web.observe(\.url, options: .new) { [weak self] view, _ in
+                // Same-document (SPA) video switches never start a provisional navigation.
+                DispatchQueue.main.async { self?.clearScreenMedia() }
+                sync(view)
+            },
             web.observe(\.title, options: .new) { view, _ in sync(view) },
             web.observe(\.isLoading, options: .new) { view, _ in sync(view) },
             web.observe(\.canGoBack, options: .new) { view, _ in sync(view) },
@@ -281,9 +324,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         parked = false
         fillVideoActive = false
         parkToken &+= 1
+        clearScreenMedia()
         guard let screen else { return }
         self.screen = nil
         observations.removeAll()
+        // The controller retains its handler (self): drop it so nothing outlives the screen.
+        screen.configuration.userContentController.removeScriptMessageHandler(forName: Self.mediaHandler)
+        screen.configuration.userContentController.removeAllUserScripts()
         if #available(macOS 12.0, *) { screen.pauseAllMediaPlayback(completionHandler: nil) }
         screen.stopLoading()
         screen.removeFromSuperview()
@@ -653,7 +700,51 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         return url
     }
 
+    private func clearScreenMedia() {
+        screenMedia = nil
+        screenMediaAt = .distantPast
+        screenMediaSentAt = .distantPast
+    }
+
+    /// A JSON number that is not a boolean (NSNumber bridges both).
+    private static func number(_ value: Any?) -> Double? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        let d = n.doubleValue
+        return d.isFinite ? d : nil
+    }
+
+    private static func boolean(_ value: Any?) -> Bool? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+        return n.boolValue
+    }
+
+    private func receiveMedia(_ message: WKScriptMessage) {
+        guard let web = screen, message.webView === web, message.frameInfo.isMainFrame,
+              let frameURL = website(message.frameInfo.request.url),
+              frameURL.host == web.url?.host,
+              let body = message.body as? [String: Any], body.count == 3,
+              let t = Self.number(body["t"]), t >= 0, t < 1e7,
+              let paused = Self.boolean(body["paused"]),
+              let rawRate = Self.number(body["rate"]) else { return }
+        let rate = min(2.0, max(0.5, rawRate))
+        let now = Date()
+        var urgent = true
+        if let old = screenMedia, let oldT = old["t"] as? Double,
+           let oldPaused = old["paused"] as? Bool, let oldRate = old["rate"] as? Double {
+            let expected = oldT + (oldPaused ? 0 : now.timeIntervalSince(screenMediaAt) * oldRate)
+            urgent = oldPaused != paused || oldRate != rate || abs(t - expected) > 1.0
+        }
+        screenMedia = ["t": (t * 100).rounded() / 100, "paused": paused, "rate": rate]
+        screenMediaAt = now
+        // Pause/play/seek/rate go out at once; steady playback is a ~1.5 s heartbeat at most.
+        if urgent || now.timeIntervalSince(screenMediaSentAt) >= 1.4 {
+            screenMediaSentAt = now
+            sendState(web)
+        }
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == Self.mediaHandler { receiveMedia(message); return }
         guard message.name == "houseBrowser", message.webView === house, message.frameInfo.isMainFrame,
               let frameURL = message.frameInfo.request.url, isHouseURL(frameURL),
               let data = message.body as? [String: Any], let action = data["action"] as? String else { return }
@@ -711,16 +802,34 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
                     load(url, in: web)
                 }
             } else if action == "open" { sendState(web) }
-        case "back": browserError = nil; commandURL = nil; web.goBack()
-        case "forward": browserError = nil; commandURL = nil; web.goForward()
+        case "back": clearScreenMedia(); browserError = nil; commandURL = nil; web.goBack()
+        case "forward": clearScreenMedia(); browserError = nil; commandURL = nil; web.goForward()
         case "reload":
+            clearScreenMedia()
             if browserError != nil, let commandURL { load(commandURL, in: web) }
             else { browserError = nil; commandURL = nil; web.reload() }
+        case "syncMedia":
+            if let fn = data["func"] as? String {
+                let val = Self.number(data["value"]) ?? 0
+                let js = """
+                (() => {
+                  const list = [...document.querySelectorAll('video')].filter(v => v.readyState >= 1);
+                  const v = list.sort((a,b) => (b.videoWidth*b.videoHeight) - (a.videoWidth*a.videoHeight))[0];
+                  if (!v) return;
+                  if (fn === 'playVideo') v.play?.()?.catch?.(() => {});
+                  else if (fn === 'pauseVideo') v.pause?.();
+                  else if (fn === 'seekTo' && Number.isFinite(val) && val >= 0) v.currentTime = val;
+                  else if (fn === 'setPlaybackRate' && Number.isFinite(val)) v.playbackRate = Math.max(0.5, Math.min(2, val));
+                })();
+                """
+                web.callAsyncJavaScript(js, arguments: ["fn": fn, "val": val], in: nil, in: .page, completionHandler: nil)
+            }
         default: break
         }
     }
 
     private func load(_ url: URL, in web: WKWebView) {
+        clearScreenMedia()
         browserError = nil
         commandURL = url
         web.load(URLRequest(url: url))
@@ -729,12 +838,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
 
     private func sendState(_ web: WKWebView) {
         guard web === screen, let house else { return }
-        let state: [String: Any] = [
+        var state: [String: Any] = [
             "url": (commandURL ?? web.url)?.absoluteString ?? "",
             "title": web.title ?? "", "loading": web.isLoading,
             "canGoBack": web.canGoBack, "canGoForward": web.canGoForward,
             "error": browserError ?? ""
         ]
+        if let screenMedia { state["media"] = screenMedia }
         // Pass JSON as an argument so web-provided strings never become JS source.
         house.callAsyncJavaScript("window.houseWebRoom?.nativeState(state); window.houseCinema?.nativeState?.(state);", arguments: ["state": state],
                                   in: nil, in: .page, completionHandler: nil)
@@ -792,7 +902,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        if webView === screen { browserError = nil; sendState(webView) }
+        if webView === screen { browserError = nil; clearScreenMedia(); sendState(webView) }
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView === screen { commandURL = nil; sendState(webView) }

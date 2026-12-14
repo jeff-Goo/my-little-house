@@ -594,6 +594,10 @@ const houseCinema = (() => {
   let wallDocked=false, wallParked=false, lightsDim=true, lastDockKey='', lastQuadKey='';
   let streamMode=false, streamBridge=null, streamURL='', streamTitle='', streamFill=false, streamOpenSent=false, streamNativeOpened=false;
   let lastStreamRect=null, lastStreamQuad=null, lastVP=null, lastVW=0, lastVH=0;
+  // Site opened by the multiplayer host (never echoed back), and the in-page YouTube/Bilibili embed state.
+  let streamFromRemote=false, parkAfterOpen=false, siteEmbedMuted=false, siteEmbedKind='', siteClock=null, ytListening=false;
+  const YT_ORIGIN = 'https://www.youtube-nocookie.com';
+  const YT_COMMANDS = new Set(['playVideo', 'pauseVideo', 'seekTo', 'mute', 'unMute', 'setPlaybackRate']);
   // Live WebRTC screen share from the host (multiplayer). Lives in #cinemaVideo.srcObject.
   let liveStream=null, liveTitle='', liveMutedBefore=false;
   const DOCK_EYE = { x: 0, y: 2.12, z: 0.25 };
@@ -614,7 +618,7 @@ const houseCinema = (() => {
     a.rel = 'noopener noreferrer';
     a.click();
   }
-  function streamEmbedURL(rawUrl, startSeconds = 0) {
+  function streamEmbedURL(rawUrl, startSeconds = 0, opts = {}) {
     const normalized = normalizeStreamURL(rawUrl);
     if (!normalized) return null;
     const u = new URL(normalized), host = u.hostname.toLowerCase().replace(/^(www|m)\./, '');
@@ -623,7 +627,10 @@ const houseCinema = (() => {
       const id = host === 'youtu.be' ? u.pathname.split('/')[1]
         : (u.pathname === '/watch' ? u.searchParams.get('v') : /^\/(?:embed|shorts|live)\/([^/]+)\/?$/.exec(u.pathname)?.[1]);
       if (/^[\w-]{6,20}$/.test(id || '')) {
-        return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0` + (start ? `&start=${start}` : '');
+        const origin = typeof location !== 'undefined' && /^https?:$/.test(location.protocol || '') ? location.origin : '';
+        return `${YT_ORIGIN}/embed/${id}?autoplay=1&rel=0&enablejsapi=1&playsinline=1`
+          + (opts?.muted ? '&mute=1' : '') + (start ? `&start=${start}` : '')
+          + (origin ? `&origin=${encodeURIComponent(origin)}` : '');
       }
     }
     if (host === 'bilibili.com' || host === 'player.bilibili.com') {
@@ -649,9 +656,100 @@ const houseCinema = (() => {
     if (ui?.wallEmbed) ui.wallEmbed.hidden = true;
     if (ui?.video) ui.video.hidden = false;
   }
-  function renderBrowserEmbed(url, title, startSeconds = 0) {
+  function resetSiteEmbed() {
+    siteEmbedMuted = false;
+    siteEmbedKind = '';
+    siteClock = null;
+    streamFromRemote = false;
+    parkAfterOpen = false;
+  }
+  function embedKind(embed) {
+    if (!embed) return '';
+    return embed.startsWith(YT_ORIGIN + '/') ? 'youtube' : (embed.startsWith('https://player.bilibili.com/') ? 'bilibili' : '');
+  }
+  // YouTube IFrame API (postMessage only, no external script): "listening" makes the player
+  // report infoDelivery { currentTime, playerState, muted } back to this page.
+  function listenSiteEmbed() {
+    if (ytListening || typeof window === 'undefined' || !window.addEventListener || !ui?.embedFrame) return;
+    ytListening = true;
+    ui.embedFrame.addEventListener('load', () => {
+      if (siteEmbedKind !== 'youtube') return;
+      try {
+        ui.embedFrame.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'house-cinema', channel: 'widget' }), YT_ORIGIN);
+      } catch {}
+    });
+    window.addEventListener('message', e => {
+      if (e.origin !== YT_ORIGIN || siteEmbedKind !== 'youtube' || !ui?.embedFrame || e.source !== ui.embedFrame.contentWindow) return;
+      if (typeof e.data !== 'string' || e.data.length > 20000) return;
+      let data;
+      try { data = JSON.parse(e.data); } catch { return; }
+      const info = data && (data.event === 'infoDelivery' || data.event === 'initialDelivery') && data.info;
+      if (!info || typeof info !== 'object') return;
+      const clock = siteClock || { t: 0, at: Date.now(), playing: null, rate: 1 };
+      const now = Date.now();
+      if (Number.isFinite(info.currentTime) && info.currentTime >= 0) { clock.t = info.currentTime; clock.at = now; }
+      else if (clock.playing) { clock.t += (now - clock.at) / 1000 * clock.rate; clock.at = now; }
+      if (Number.isFinite(info.playbackRate)) clock.rate = Math.max(0.5, Math.min(2, info.playbackRate));
+      if (Number.isInteger(info.playerState)) clock.playing = info.playerState === 1 || info.playerState === 3;
+      if (info.muted === false) siteEmbedMuted = false;
+      siteClock = clock;
+      // A host watching in a plain browser shares the real embed position too.
+      if (streamMode && !streamBridge && !streamFromRemote && clock.playing !== null) {
+        window.houseCinemaSync?.updateSiteMedia?.(streamURL, streamTitle,
+          { t: clock.t, paused: !clock.playing, rate: clock.rate });
+      }
+    });
+  }
+  function siteEmbedTime() {
+    if (!siteClock || siteEmbedKind !== 'youtube') return null;
+    const elapsed = siteClock.playing === false ? 0 : (Date.now() - siteClock.at) / 1000 * siteClock.rate;
+    return Math.max(0, siteClock.t + elapsed);
+  }
+  const siteEmbedPlaying = () => (siteClock && siteEmbedKind === 'youtube' ? siteClock.playing : null);
+  function controlSiteEmbed(func, args = []) {
+    if (!YT_COMMANDS.has(func) || !Array.isArray(args)) return false;
+    if (!args.every(a => typeof a === 'boolean' || Number.isFinite(a))) return false;
+    if (streamMode && streamBridge) {
+      streamBridge.postMessage({ action: 'syncMedia', func, value: typeof args[0] === 'number' ? args[0] : 0 });
+      return true;
+    }
+    if (siteEmbedKind !== 'youtube') return false;
+    const target = ui?.embedFrame && !ui.embedFrame.hidden ? ui.embedFrame.contentWindow : null;
+    if (!target) return false;
+    try {
+      target.postMessage(JSON.stringify({ event: 'command', func, args }), YT_ORIGIN);
+    } catch { return false; }
+    const now = Date.now();
+    const clock = siteClock || (siteClock = { t: 0, at: now, playing: null, rate: 1 });
+    if (func === 'seekTo') { clock.t = Math.max(0, args[0]); clock.at = now; }
+    else if (func === 'playVideo' || func === 'pauseVideo') {
+      clock.t = siteEmbedTime() ?? clock.t; clock.at = now; clock.playing = func === 'playVideo';
+    } else if (func === 'setPlaybackRate') {
+      clock.t = siteEmbedTime() ?? clock.t; clock.at = now; clock.rate = Math.max(0.5, Math.min(2, args[0]));
+    } else if (func === 'unMute') siteEmbedMuted = false;
+    else if (func === 'mute') siteEmbedMuted = true;
+    return true;
+  }
+  function unmuteSiteEmbed(shouldPlay = true) {
+    if (!isSiteEmbedMuted()) return false;
+    const ok = controlSiteEmbed('unMute');
+    if (shouldPlay !== false) controlSiteEmbed('playVideo');
+    if (ok) siteEmbedMuted = false;
+    syncDock();
+    return ok;
+  }
+  const isSiteEmbedMuted = () => !!(streamMode && !streamBridge && siteEmbedMuted && ui?.embedFrame && !ui.embedFrame.hidden);
+  const isSiteOnWall = () => !!(streamMode && !!streamURL && (wallParked || wallDocked));
+  const currentSiteKind = () => (streamMode ? (streamBridge ? 'native' : siteEmbedKind) : '');
+  function renderBrowserEmbed(url, title, startSeconds = 0, opts = {}) {
     if (!ui?.wallEmbed) return;
-    const embed = streamEmbedURL(url, startSeconds);
+    const embed = streamEmbedURL(url, startSeconds, opts);
+    siteEmbedKind = embedKind(embed);
+    siteEmbedMuted = !!(opts?.muted && siteEmbedKind === 'youtube');
+    siteClock = siteEmbedKind === 'youtube'
+      ? { t: Number.isFinite(startSeconds) && startSeconds > 0 ? Math.floor(startSeconds) : 0, at: Date.now(), playing: null, rate: 1 }
+      : null;
+    if (siteEmbedKind === 'youtube') listenSiteEmbed();
     ui.wallEmbed.hidden = false;
     if (ui.wallEmpty) ui.wallEmpty.hidden = true;
     if (ui.video) ui.video.hidden = true;
@@ -808,6 +906,10 @@ const houseCinema = (() => {
     }
     if (streamMode && streamBridge) {
       if (!ui.wallStage.hidden) ui.wallStage.hidden = true;
+      if (parkAfterOpen && wallDocked && streamOpenSent && streamNativeOpened) {
+        parkAfterOpen = false;
+        parkWall();
+      }
       if (wallDocked) {
         const q = projectWallQuad(vp, vw, vh, 0);
         if (!q) return null;
@@ -968,8 +1070,9 @@ const houseCinema = (() => {
       if (videoURL) releaseVideo();
       streamBridge = null;
       streamMode = true;
+      streamFromRemote = !!opts.fromRemote;
       streamURL = url;
-      streamTitle = preset ? preset.name : new URL(url).hostname;
+      streamTitle = opts.title || (preset ? preset.name : new URL(url).hostname);
       if (ui?.streamURL) ui.streamURL.value = url;
       if (ui?.dialog?.open) ui.dialog.close();
       wallDocked = true;
@@ -992,8 +1095,9 @@ const houseCinema = (() => {
     if (videoURL) releaseVideo();
     streamBridge = native;
     streamMode = true;
+    streamFromRemote = !!opts.fromRemote;
     streamURL = url;
-    streamTitle = preset ? preset.name : new URL(url).hostname;
+    streamTitle = opts.title || (preset ? preset.name : new URL(url).hostname);
     if (ui?.streamURL) ui.streamURL.value = url;
     if (wallDocked) {
       if (streamOpenSent) {
@@ -1016,9 +1120,43 @@ const houseCinema = (() => {
     if (!opts.fromRemote && typeof window !== 'undefined') window.houseCinemaSync?.broadcastSite?.(url, streamTitle);
     return true;
   }
-  function openRemoteSite(rawUrl, startSeconds = 0) {
+  function openRemoteSite(rawUrl, startSeconds = 0, opts = {}) {
     const base = normalizeStreamURL(rawUrl);
     if (!base) return false;
+    const title = typeof opts?.title === 'string' ? opts.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120) : '';
+    const native = typeof window !== 'undefined' && window.houseDesktop?.native &&
+      typeof window.houseDesktop.postMessage === 'function';
+    if (!native) {
+      if (!ui && typeof document !== 'undefined' && document.getElementById('cinemaOverlay')) init();
+      const inCinema = typeof scene !== 'undefined' && scene === '影院';
+      const park = opts?.park !== false && inCinema;
+      // Auto-parking needs a real embed; a link that cannot be embedded waits for the guest's click.
+      if (!streamEmbedURL(base)) return park ? false : openStream(base, { fromRemote: true, startSeconds, title });
+      if (!park) return openStream(base, { fromRemote: true, startSeconds, title });
+      if (liveStream) closeLiveStream();
+      if (videoURL) releaseVideo();
+      streamBridge = null;
+      streamMode = true;
+      streamURL = base;
+      streamTitle = title || new URL(base).hostname;
+      if (ui?.streamURL) ui.streamURL.value = base;
+      if (ui?.dialog?.open) ui.dialog.close();
+      // Stay in 3D roaming: the film appears on the cinema wall with depth occlusion.
+      wallDocked = false;
+      wallParked = true;
+      lastDockKey = '';
+      lastQuadKey = '';
+      if (ui?.wallStage) {
+        ui.wallStage.classList.remove('empty');
+        ui.wallStage.classList.add('parked');
+        ui.wallStage.hidden = false;
+      }
+      if (ui?.wallBar) ui.wallBar.hidden = true;
+      renderBrowserEmbed(base, streamTitle, startSeconds, { muted: true });
+      streamFromRemote = true;
+      syncDock();
+      return true;
+    }
     let target = base;
     if (Number.isFinite(startSeconds) && startSeconds > 0) {
       try {
@@ -1027,10 +1165,15 @@ const houseCinema = (() => {
         target = u.href;
       } catch {}
     }
-    return openStream(target, { fromRemote: true, startSeconds });
+    const inCinema = typeof scene !== 'undefined' && scene === '影院';
+    const ok = openStream(target, { fromRemote: true, startSeconds, title });
+    // Native wall: the page must be opened once before it can be parked on the 3D wall.
+    if (ok) parkAfterOpen = opts?.park !== false && inCinema;
+    return ok;
   }
   function switchToLocal() {
     clearBrowserEmbed();
+    resetSiteEmbed();
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
     streamMode = false;
     streamURL = '';
@@ -1051,11 +1194,25 @@ const houseCinema = (() => {
   function nativeState(state) {
     if (!streamMode || (!wallDocked && !wallParked) || !streamBridge || !state) return;
     const u = normalizeStreamURL(state.url);
-    if (u && u !== streamURL) {
+    const urlChanged = !!u && u !== streamURL;
+    if (urlChanged) {
       streamURL = u;
       if (ui?.streamURL) ui.streamURL.value = u;
     }
-    if (state.title) streamTitle = state.title;
+    if (state.title && typeof state.title === 'string') {
+      streamTitle = state.title.replace(/^\(\d+\)\s*/, '').replace(/(?:\s+-\s+YouTube|_哔哩哔哩_bilibili)$/i, '').trim().slice(0, 200)
+        || streamTitle;
+    }
+    // Host only: share what the wall page is really playing. A guest's wall opened from a
+    // remote sync must never echo back.
+    if (u && !streamFromRemote && typeof window !== 'undefined') {
+      const m = state.media;
+      const media = m && typeof m === 'object' && Number.isFinite(m.t) && m.t >= 0 && typeof m.paused === 'boolean'
+        ? { t: m.t, paused: m.paused, rate: Number.isFinite(m.rate) ? Math.max(0.5, Math.min(2, m.rate)) : 1 } : null;
+      const sync = window.houseCinemaSync;
+      if (urlChanged) sync?.broadcastSite?.(u, streamTitle, media);
+      else sync?.updateSiteMedia?.(u, streamTitle, media);
+    }
     if (ui?.streamBack) ui.streamBack.disabled = !state.canGoBack;
     if (ui?.streamFwd) ui.streamFwd.disabled = !state.canGoForward;
     syncDock();
@@ -1068,6 +1225,7 @@ const houseCinema = (() => {
     if (!ui?.video) return false;
     const label = String(title ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120);
     if (liveStream === stream) { liveTitle = label; syncDock(); return true; }
+    resetSiteEmbed();
     if (streamMode) {
       clearBrowserEmbed();
       if (streamBridge) streamBridge.postMessage({ action: 'close' });
@@ -1201,6 +1359,7 @@ const houseCinema = (() => {
   }
   function stopWallProjection() {
     clearBrowserEmbed();
+    resetSiteEmbed();
     if (liveStream) closeLiveStream();
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
     streamMode = false;
@@ -1234,6 +1393,7 @@ const houseCinema = (() => {
   }
   function closeScreen() {
     clearBrowserEmbed();
+    resetSiteEmbed();
     const wasActive = isOpen() || wallParked || streamMode;
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
     streamMode = false;
@@ -1574,6 +1734,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,use,open,openStream,openRemoteSite,openLiveStream,closeLiveStream,isLiveStreaming,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;
