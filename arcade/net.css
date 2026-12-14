@@ -221,8 +221,9 @@
   .mp-constellation-label, .mp-petcat-label { animation: none; }
 }
 
-/* Touch screens keep the bottom corners for the on-screen controls. */
+/* Touch screens (iPad / phone) keep top-center clear of toasts, left chat bar, and bottom dock/prompt. */
 @media (pointer: coarse) {
-  #mpChatBar { top: calc(60px + env(safe-area-inset-top, 0px)); bottom: auto; width: min(60vw, 260px); }
-  #mpCinemaBanner { top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  #mpChatBar { top: calc(60px + env(safe-area-inset-top, 0px)); bottom: auto; width: min(38vw, 240px); }
+  #mpCinemaBanner { top: calc(56px + env(safe-area-inset-top, 0px)); bottom: auto; max-width: min(46vw, 400px); }
+  #cinemaDock { bottom: 64px; }
 }

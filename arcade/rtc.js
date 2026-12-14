@@ -343,10 +343,33 @@
     } catch {}
   }
 
+  function tuneScreenSender(sender) {
+    if (!sender || !sender.track || sender.track.kind !== 'video') return;
+    if (typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
+    try {
+      const params = sender.getParameters() || {};
+      if (!Array.isArray(params.encodings) || !params.encodings.length) params.encodings = [{}];
+      params.encodings[0].maxBitrate = 5_000_000;
+      params.encodings[0].maxFramerate = 30;
+      params.degradationPreference = 'maintain-resolution';
+      const p = sender.setParameters(params);
+      if (p && p.catch) p.catch(() => {});
+    } catch {}
+  }
+
+  function retuneEntry(entry) {
+    if (!entry) return;
+    for (const sender of entry.screenSenders) tuneScreenSender(sender);
+  }
+
   function addScreenTracks(entry) {
     if (!screenStream || entry.screenSenders.length) return;
     for (const track of screenStream.getTracks()) {
-      try { entry.screenSenders.push(entry.pc.addTrack(track, screenStream)); } catch {}
+      try {
+        const sender = entry.pc.addTrack(track, screenStream);
+        entry.screenSenders.push(sender);
+        tuneScreenSender(sender);
+      } catch {}
     }
   }
 
@@ -438,6 +461,7 @@
       await entry.pc.setRemoteDescription({ type: 'answer', sdp });
       entry.ignoreOffer = false;
       await drainIce(entry);
+      retuneEntry(entry);
     } catch {} finally {
       entry.isSettingRemoteAnswerPending = false;
     }
@@ -677,6 +701,45 @@
 
   // ------------------------------------------------------------ screen share (host only)
 
+  function activateHostStream(stream, ownsTracks) {
+    const video = stream.getVideoTracks()[0];
+    if (!video) {
+      if (ownsTracks) stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+      return false;
+    }
+    if ('contentHint' in video) video.contentHint = 'motion';
+    video.addEventListener && video.addEventListener('ended', () => { if (screenStream === stream) stopScreenShare(); });
+    screenStream = stream;
+    screenOwnsTracks = ownsTracks;
+    sharing = true;
+    for (const id of remote.keys()) {
+      const entry = ensureConn(id);
+      if (entry) addScreenTracks(entry);
+    }
+    publishState();
+    changed();
+    return true;
+  }
+
+  let screenOwnsTracks = true;
+
+  async function startVideoElementShare(videoEl) {
+    if (!opts || opts.role !== 'host' || !hasPc() || sharing || !videoEl) return false;
+    const capture = videoEl.captureStream || videoEl.mozCaptureStream;
+    if (typeof capture !== 'function') return false;
+    try {
+      const stream = capture.call(videoEl, 30);
+      if (!stream || !stream.getVideoTracks || !stream.getVideoTracks().length) {
+        if (stream && stream.getTracks) stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+        return false;
+      }
+      // captureStream() creates independent cloned MediaStreamTracks; stop them cleanly on teardown.
+      return activateHostStream(stream, true);
+    } catch {
+      return false;
+    }
+  }
+
   async function startScreenShare() {
     if (!opts || opts.role !== 'host' || !hasPc() || sharing) return sharing;
     if (sharePending) return sharePending;
@@ -685,25 +748,18 @@
     const gen = sessionGen;
     sharePending = (async () => {
       try {
-        const stream = await md.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: true });
+        const stream = await md.getDisplayMedia({
+          video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } },
+          audio: true,
+          selfBrowserSurface: 'exclude',
+          preferCurrentTab: false,
+          surfaceSwitching: 'include',
+        });
         if (gen !== sessionGen || !opts || opts.role !== 'host') {
           stream.getTracks().forEach(t => t.stop());
           return false;
         }
-        const video = stream.getVideoTracks()[0];
-        if (!video) { stream.getTracks().forEach(t => t.stop()); return false; }
-        if ('contentHint' in video) video.contentHint = 'motion';
-        // The browser's own "stop sharing" bar ends the track.
-        video.addEventListener && video.addEventListener('ended', () => { if (screenStream === stream) stopScreenShare(); });
-        screenStream = stream;
-        sharing = true;
-        for (const id of remote.keys()) {
-          const entry = ensureConn(id);
-          if (entry) addScreenTracks(entry);
-        }
-        publishState();
-        changed();
-        return true;
+        return activateHostStream(stream, true);
       } catch {
         return false;
       } finally {
@@ -716,8 +772,9 @@
   function stopScreenShare() {
     if (!screenStream && !sharing) return false;
     for (const entry of conns.values()) removeScreenTracks(entry);
-    if (screenStream) screenStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+    if (screenStream && screenOwnsTracks) screenStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
     screenStream = null;
+    screenOwnsTracks = true;
     sharing = false;
     publishState();
     changed();
@@ -771,7 +828,7 @@
     configure, syncPeers, onPeerJoined, onPeerLeft,
     onOffer, onAnswer, onIce, onPeerRtcState,
     toggleMic, setMic, setPushToTalk, setPeerMuted, setPeerVolume,
-    setRelayOnly, startScreenShare, stopScreenShare,
+    setRelayOnly, startScreenShare, startVideoElementShare, stopScreenShare,
     state: snapshot, reset,
   });
 })();

@@ -220,13 +220,14 @@ export function createRelayServer({
       roomId, inviteCode, expiresAt, host: peer, locked: false, allowedRooms: msg.allowedRooms,
       peers: new Map([[peerId, peer]]), pending: new Map(), seats: {},
       cinema: { mode: 'none', src: '', title: '', playing: false, pos: 0, rate: 1, revision: 0, serverTime: Date.now() },
+      webroom: { url: '', title: '', revision: 0, serverTime: Date.now() },
     };
     rooms.set(roomId, room);
     Object.assign(session, { room, peer });
     send(ws, 'room_created', {
       rtcConfig: mintTurnCredentials({ peerId, expiresAt, turnSecret, turnUrls }),
       roomId, inviteCode, peerId, expiresAt, allowedRooms: room.allowedRooms,
-      seats: room.seats, cinema: room.cinema,
+      seats: room.seats, cinema: room.cinema, webroom: room.webroom,
     });
   }
 
@@ -275,7 +276,9 @@ export function createRelayServer({
     send(ws, 'welcome', {
       rtcConfig: mintTurnCredentials({ peerId, expiresAt: room.expiresAt, turnSecret, turnUrls }),
       peerId, roomId: room.roomId, role: 'guest', hostName: room.host.info.name,
-      allowedRooms: peer.allowedRooms, peers, seats: room.seats, cinema: room.cinema, serverTime: Date.now(),
+      allowedRooms: peer.allowedRooms, peers, seats: room.seats, cinema: room.cinema,
+      webroom: peer.allowedRooms.includes('网络房') ? room.webroom : null,
+      serverTime: Date.now(),
     });
     broadcast(room, 'peer_joined', { peer: peer.info }, ws);
   }
@@ -450,6 +453,12 @@ export function createRelayServer({
         const { mode, src, title, playing, pos, rate } = msg;
         room.cinema = { mode, src, title, playing, pos, rate, revision: room.cinema.revision + 1, serverTime: Date.now() };
         broadcast(room, 'cinema_sync', { cinema: room.cinema });
+        break;
+      }
+      case 'webroom_state': {
+        if (!isHost) break;
+        room.webroom = { url: msg.url, title: msg.title, revision: room.webroom.revision + 1, serverTime: Date.now() };
+        broadcastRoomAllowed(room, '网络房', 'webroom_sync', { webroom: room.webroom }, ws);
         break;
       }
     }

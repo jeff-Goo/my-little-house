@@ -30,6 +30,7 @@
   // Voice / screen share / co-op
   let myName = '', rtcState = null, shareTitle = '', wasSharing = false;
   let liveRemote = null, liveDismissed = false, liveRoom = '', lastPetCheck = 0, wasPetting = false, pttKey = false;
+  let sharedWebRoom = null; // cached latest host-shared Network Room page { url, title, revision }
 
   const protocol = () => root.houseNetProtocol;
   const avatars = () => root.houseAvatars;
@@ -37,6 +38,8 @@
   const rtc = () => root.houseRtc;
   const coop = () => root.houseCoop;
   const cinemaApi = () => (typeof houseCinema !== 'undefined' ? houseCinema : root.houseCinema);
+  const webRoomApi = () => (typeof houseWebRoom !== 'undefined' ? houseWebRoom : root.houseWebRoom);
+  const WEB_ROOM = '网络房';
   const clean = (v, max) => {
     const p = protocol();
     if (p && p.sanitizeText) return p.sanitizeText(v, max);
@@ -167,32 +170,44 @@
 
   // ------------------------------------------------------------ live screen share (guest side)
 
-  // Keep the host's live stream on the cinema wall only while we stand in the cinema.
-  // Leaving the cinema closes the screen; coming back re-projects it, unless the
-  // guest closed it themselves while inside.
+  // Keep the host's live stream synced on BOTH the 3D Cinema screen AND the 3D Network Room screen!
   function tickLive(room) {
     const cinema = cinemaApi();
-    if (!cinema || !cinema.openLiveStream) return;
+    const web = webRoomApi();
     const inCinema = room === CINEMA_ROOM;
-    const showing = !!(cinema.isLiveStreaming && cinema.isLiveStreaming());
-    if (inCinema !== (liveRoom === CINEMA_ROOM)) liveDismissed = false;
-    if (inCinema && liveRoom === CINEMA_ROOM && liveRemote && !showing && liveRemote.shown) liveDismissed = true;
-    liveRoom = room;
-    const wanted = !!liveRemote && inCinema && !liveDismissed && (!sync() || !sync().isLive || sync().isLive());
-    if (wanted && !showing) {
-      liveRemote.shown = cinema.openLiveStream(liveRemote.stream, (sync() && sync().liveTitle && sync().liveTitle()) || '房主的屏幕');
-    } else if (!wanted && showing) {
-      cinema.closeLiveStream();
-      if (liveRemote) liveRemote.shown = false;
+    const inWeb = room === WEB_ROOM;
+    const liveActive = !!liveRemote && (!sync() || !sync().isLive || sync().isLive());
+    const title = (sync() && sync().liveTitle && sync().liveTitle()) || '房主的屏幕';
+
+    if (cinema && cinema.openLiveStream) {
+      const showing = !!(cinema.isLiveStreaming && cinema.isLiveStreaming());
+      if (inCinema !== (liveRoom === CINEMA_ROOM)) liveDismissed = false;
+      if (inCinema && liveRoom === CINEMA_ROOM && liveRemote && !showing && liveRemote.shown) liveDismissed = true;
+      const wanted = liveActive && inCinema && !liveDismissed;
+      if (wanted && !showing) {
+        liveRemote.shown = cinema.openLiveStream(liveRemote.stream, title);
+      } else if (!wanted && showing) {
+        cinema.closeLiveStream();
+        if (liveRemote) liveRemote.shown = false;
+      }
     }
+    if (web && web.openLiveStream) {
+      const showingWeb = !!(web.isLiveStreaming && web.isLiveStreaming());
+      const wantedWeb = liveActive && inWeb;
+      if (wantedWeb && !showingWeb) web.openLiveStream(liveRemote.stream, title);
+      else if (!wantedWeb && showingWeb) web.closeLiveStream();
+    }
+    liveRoom = room;
   }
 
   function onRemoteStream(fromPeerId, stream) {
     const peer = peers.get(fromPeerId);
     if (!peer || peer.role !== 'host' || !stream) return;   // only the host may project
     const cinema = cinemaApi();
-    if (liveRemote && liveRemote.stream !== stream && cinema && cinema.isLiveStreaming && cinema.isLiveStreaming()) {
-      cinema.closeLiveStream();      // a fresh share replaces the old picture
+    const web = webRoomApi();
+    if (liveRemote && liveRemote.stream !== stream) {
+      if (cinema && cinema.isLiveStreaming && cinema.isLiveStreaming()) cinema.closeLiveStream();
+      if (web && web.isLiveStreaming && web.isLiveStreaming()) web.closeLiveStream();
     }
     liveRemote = { peerId: fromPeerId, stream, shown: false };
     liveDismissed = false;
@@ -203,7 +218,16 @@
     if (!liveRemote || liveRemote.peerId !== fromPeerId) return;
     liveRemote = null;
     const cinema = cinemaApi();
+    const web = webRoomApi();
     if (cinema && cinema.closeLiveStream) cinema.closeLiveStream();
+    if (web && web.closeLiveStream) web.closeLiveStream();
+  }
+
+  function sendWebRoomState(url, title) {
+    if (!isHost()) return false;
+    const p = protocol();
+    const cleanUrl = p && p.sanitizeMediaUrl ? p.sanitizeMediaUrl(String(url || '')) : '';
+    return send({ type: 'webroom_state', url: cleanUrl, title: clean(title, 120) });
   }
 
   // ------------------------------------------------------------ co-op
@@ -291,7 +315,7 @@
     render();
   }
 
-  async function toggleShare() {
+  async function toggleShare(forceScreen = false) {
     const r = rtc();
     if (!r || !isHost()) return;
     if (rtcState && rtcState.sharing) {
@@ -299,11 +323,29 @@
       return;
     }
     if (!peers.size) toast('房间里还没有朋友，先把邀请链接发出去吧');
+    // Prefer direct movie-only capture if Host has a local file loaded in Cinema!
+    const video = typeof document !== 'undefined' ? document.getElementById('cinemaVideo') : null;
+    const hasLocalFilm = !forceScreen && video && video.readyState >= 2
+      && /^(blob|file):/i.test(video.currentSrc || video.src || '')
+      && typeof r.startVideoElementShare === 'function';
+    if (hasLocalFilm) {
+      const ok = await r.startVideoElementShare(video);
+      if (ok) {
+        const cinema = cinemaApi();
+        const fileTitle = cinema && cinema.currentTitle
+          ? String(cinema.currentTitle()).split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,5}$/i, '') : '';
+        const title = clean(shareTitle || fileTitle, 120) || '影院影片';
+        if (sync() && sync().broadcastLive) sync().broadcastLive(title);
+        toast(`🎬 正在高清直投影院影片（仅影片画面与声音）：《${title}》`);
+        return;
+      }
+    }
+    toast('请在弹窗里选「标签页」里的 B 站 / YouTube 网页并勾选音频（不要选整个屏幕）');
     const ok = await r.startScreenShare();
     if (!ok) { toast('没有开始投屏（浏览器不支持或已取消）'); return; }
-    const title = clean(shareTitle, 120) || '房主的屏幕';
+    const title = clean(shareTitle, 120) || '房主的影院画面';
     if (sync() && sync().broadcastLive) sync().broadcastLive(title);
-    toast(`📡 正在把屏幕投到朋友的影院：《${title}》`);
+    toast(`📡 正在 1080p 投送到朋友的影院/网络房：《${title}》`);
   }
 
   async function toggleMicUi() {
@@ -360,10 +402,13 @@
     rates = { chat: [], emote: [], piano: [], pet: [] };
     if (rtc()) rtc().reset();
     if (coop()) coop().reset();
-    if (liveRemote || (cinemaApi() && cinemaApi().isLiveStreaming && cinemaApi().isLiveStreaming())) {
+    if (liveRemote || (cinemaApi() && cinemaApi().isLiveStreaming && cinemaApi().isLiveStreaming())
+      || (webRoomApi() && webRoomApi().isLiveStreaming && webRoomApi().isLiveStreaming())) {
       liveRemote = null;
       if (cinemaApi() && cinemaApi().closeLiveStream) cinemaApi().closeLiveStream();
+      if (webRoomApi() && webRoomApi().closeLiveStream) webRoomApi().closeLiveStream();
     }
+    sharedWebRoom = null;
     rtcState = null;
     wasSharing = false;
     liveDismissed = false;
@@ -471,6 +516,7 @@
       startRtc(msg.rtcConfig);
       applySeats(msg.seats);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: false });
+      if (msg.webroom && msg.webroom.url) sharedWebRoom = msg.webroom;
       closeKnockDialog();
       toast('欢迎进门！');
     },
@@ -566,6 +612,12 @@
     },
     cinema_sync(msg) {
       if (sync()) sync().onSync(msg.cinema, { isHost: isHost() });
+    },
+    webroom_sync(msg) {
+      if (isHost() || !msg || !msg.webroom || !msg.webroom.url) return;
+      sharedWebRoom = msg.webroom;
+      render();
+      toast('🌐 房主在网络房分享了页面，点联机面板可同步打开');
     },
     pong(msg) {
       if (sync()) sync().recordPong(msg.t0, msg.serverTime);
@@ -808,13 +860,27 @@
     if (!rtcState || !rtcState.shareSupported) return null;
     const input = el('input', { type: 'text', maxLength: 120, value: shareTitle, placeholder: '例如：千与千寻', autocomplete: 'off',
       oninput: () => { shareTitle = input.value; } });
-    return el('label', { text: '📡 投屏到影院时显示的片名' }, [input]);
+    return el('div', { className: 'mp-voice-settings' }, [
+      el('label', { text: '📡 投屏到影院/网络房时显示的片名' }, [input]),
+      el('p', { className: 'mp-muted', text: '本地影片直接点「投屏」可只投影片画面；看 B 站/YouTube 时请点下面按钮并只选对应浏览器标签页（勾选音频）。' }),
+      button(rtcState.sharing ? '⏹ 停止投屏' : '🖥️ 投浏览器标签页（看 B 站 / YouTube）', () => toggleShare(true)),
+      lastState && lastState.room === WEB_ROOM && button('🌐 把当前网络房页面分享给朋友', () => {
+        const web = webRoomApi();
+        if (web && web.shareCurrentPage && web.shareCurrentPage()) toast('已分享当前网络房页面给朋友');
+        else toast('请先在网络房里打开一个页面');
+      }),
+    ]);
   }
 
   function guestView() {
     return [
       el('p', { text: `你在 ${hostName || '朋友'} 的家里做客` }),
       el('p', { className: 'mp-muted', text: `开放区域：${allowedRooms.join('、')}` }),
+      sharedWebRoom && sharedWebRoom.url && allowedRooms.includes(WEB_ROOM)
+        && button(`🌐 打开房主分享的网络房页面${sharedWebRoom.title ? `（${clean(sharedWebRoom.title, 20)}）` : ''}`, () => {
+          const web = webRoomApi();
+          if (web && web.openRemoteUrl) { openPanel(false); web.openRemoteUrl(sharedWebRoom.url, sharedWebRoom.title); }
+        }, 'mp-primary'),
       peerList(),
       voiceSettings(),
       button('离开房间', () => teardown('你已离开房间')),
@@ -1032,7 +1098,7 @@
   }
 
   root.houseNet = Object.freeze({
-    isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, tick, init,
+    isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, tick, init,
     sendPianoNote, sendPetCat,
   });
 

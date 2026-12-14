@@ -97,3 +97,18 @@
   border-color: #9cddd4;
   font-weight: 600;
 }
+.web-live-stage {
+  position: fixed;
+  z-index: -1;
+  transform-origin: 0 0;
+  overflow: hidden;
+  background: #0c090d;
+  pointer-events: none;
+}
+.web-live-stage[hidden] { display: none !important; }
+.web-live-stage video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #0c090d;
+}

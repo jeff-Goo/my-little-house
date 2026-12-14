@@ -272,10 +272,13 @@
     unmute.addEventListener('click', () => {
       unmute.blur();
       const video = cinemaVideo();
-      if (!video) return;
-      video.muted = false;
-      const p = video.play && video.play();
-      if (p && p.catch) p.catch(() => {});
+      if (video) {
+        video.muted = false;
+        const p = video.play && video.play();
+        if (p && p.catch) p.catch(() => {});
+      }
+      const web = typeof houseWebRoom !== 'undefined' ? houseWebRoom : root.houseWebRoom;
+      if (web && web.unmuteLive) web.unmuteLive();
       renderBanner();
     });
     box.append(text, open, unmute, close);
@@ -292,8 +295,10 @@
     const dialog = document.getElementById('cinemaOverlay');
     const inDialog = !!(dialog && dialog.open);
     const room = typeof scene !== 'undefined' ? scene : '';
-    const show = !!remote && remote.mode !== 'none' && isGuest() && dismissed !== lastRevisionKey()
-      && (inDialog || room === CINEMA_ROOM);
+    const web = typeof houseWebRoom !== 'undefined' ? houseWebRoom : root.houseWebRoom;
+    const webLive = !!(web && web.isLiveStreaming && web.isLiveStreaming());
+    const inLiveRoom = inDialog || room === CINEMA_ROOM || (remote && remote.mode === 'live' && room === '网络房');
+    const show = !!remote && remote.mode !== 'none' && isGuest() && dismissed !== lastRevisionKey() && inLiveRoom;
     if (!show) {
       if (banner) banner.box.hidden = true;
       return;
@@ -303,8 +308,9 @@
     const parent = inDialog ? dialog : document.body;
     if (banner.box.parentNode !== parent) parent.appendChild(banner.box);
     const title = remote.title || '未命名影片';
+    const anyLiveOnScreen = liveOnScreen() || webLive;
     let message;
-    if (remote.mode === 'live') message = liveOnScreen() ? `房主正在实时投屏《${title}》`
+    if (remote.mode === 'live') message = anyLiveOnScreen ? `房主正在实时投屏《${title}》`
       : `房主正在实时投屏《${title}》· 正在接收画面…`;
     else if (remote.mode === 'site') message = `房主正在播放《${title}》`;
     else if (blocked) message = `房主正在放映《${title}》— 浏览器拦截了自动播放，请点一下播放键`;
@@ -313,7 +319,8 @@
     if (banner.text.textContent !== message) banner.text.textContent = message;
     banner.open.hidden = remote.mode !== 'site';
     const video = cinemaVideo();
-    banner.unmute.hidden = !(remote.mode === 'live' && liveOnScreen() && video && video.muted);
+    const isMuted = (liveOnScreen() && video && video.muted) || (webLive && web && web.isLiveMuted && web.isLiveMuted());
+    banner.unmute.hidden = !(remote.mode === 'live' && anyLiveOnScreen && isMuted);
     banner.box.hidden = false;
   }
 

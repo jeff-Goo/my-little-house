@@ -213,6 +213,12 @@
           playing: raw.playing, pos: raw.pos, rate: raw.rate,
         });
         break;
+      case 'webroom_state':
+        Object.assign(msg, {
+          url: sanitizeMediaUrl(raw.url),
+          title: sanitizeText(raw.title, LIMITS.maxTitle),
+        });
+        break;
       case 'ping':
         if (!finite(raw.t0)) return invalid;
         msg.t0 = raw.t0;

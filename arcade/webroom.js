@@ -307,6 +307,8 @@ const houseWebRoom = (() => {
 
   let ui, observer, bridge, history=[], cursor=-1, current='', focusBefore, bookmarks;
   let wallDocked=false, wallParked=false, keepAudio=true, wallFill=false, wallOpenSent=false, nativeOpened=false, lastWallRect=null, lastQuad=null;
+  let liveStream=null, liveStage=null, liveVideo=null, lastLiveQuad='';
+  const LIVE_BASE_W = 1120, LIVE_BASE_H = 560;
   let lastVP=null, lastVW=0, lastVH=0;
   const DOCK_EYE = { x: 0, y: 1.95, z: 0.10 };
   const DOCK_TARGET = { x: 0, y: 1.95, z: -4.94 };
@@ -431,8 +433,91 @@ const houseWebRoom = (() => {
     return false;
   }
 
+  function matrix3dForQuad(w, h, q) {
+    const pts = [[0, 0, q.tlx, q.tly], [w, 0, q.trx, q.try], [w, h, q.brx, q.bry], [0, h, q.blx, q.bly]];
+    const A = [];
+    for (const [x, y, u, v] of pts) {
+      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+      A.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+    }
+    for (let i = 0; i < 8; i++) {
+      let piv = i;
+      for (let r = i + 1; r < 8; r++) if (Math.abs(A[r][i]) > Math.abs(A[piv][i])) piv = r;
+      if (Math.abs(A[piv][i]) < 1e-10) return null;
+      [A[i], A[piv]] = [A[piv], A[i]];
+      const f = A[i][i];
+      for (let c = i; c < 9; c++) A[i][c] /= f;
+      for (let r = 0; r < 8; r++) {
+        if (r === i) continue;
+        const g = A[r][i];
+        for (let c = i; c < 9; c++) A[r][c] -= g * A[i][c];
+      }
+    }
+    const [a, b, c, d, e, f, g, hh] = A.map(r => r[8]);
+    return `matrix3d(${a},${d},0,${g},${b},${e},0,${hh},0,0,1,0,${c},${f},0,1)`;
+  }
+
+  function ensureLiveStage() {
+    if (liveStage || typeof document === 'undefined' || !document.body) return liveStage;
+    liveStage = document.createElement('div');
+    liveStage.id = 'webRoomLiveStage';
+    liveStage.className = 'web-live-stage';
+    liveStage.hidden = true;
+    liveVideo = document.createElement('video');
+    liveVideo.autoplay = true;
+    liveVideo.playsInline = true;
+    liveStage.appendChild(liveVideo);
+    document.body.appendChild(liveStage);
+    return liveStage;
+  }
+
+  function openLiveStream(stream) {
+    if (!stream || typeof document === 'undefined') return false;
+    // Suspend any open modal/docked/parked browser so live projection is never covered or competing in audio.
+    if (isOpen() || wallParked) close();
+    ensureLiveStage();
+    if (!liveVideo) return false;
+    if (liveStream === stream) return true;
+    liveStream = stream;
+    lastLiveQuad = '';
+    liveVideo.muted = false;
+    try { liveVideo.srcObject = stream; } catch { liveStream = null; return false; }
+    const p = liveVideo.play?.();
+    if (p && p.catch) p.catch(() => {
+      if (liveStream !== stream) return;
+      liveVideo.muted = true;
+      liveVideo.play?.()?.catch?.(() => {});
+    });
+    return true;
+  }
+
+  function unmuteLive() {
+    if (!liveVideo) return false;
+    liveVideo.muted = false;
+    const p = liveVideo.play?.();
+    if (p && p.catch) p.catch(() => {});
+    return !liveVideo.muted;
+  }
+
+  const isLiveMuted = () => !!(liveStream && liveVideo && liveVideo.muted);
+
+  function closeLiveStream() {
+    if (!liveStream) return false;
+    liveStream = null;
+    lastLiveQuad = '';
+    if (liveVideo) {
+      try { liveVideo.pause(); } catch {}
+      try { liveVideo.srcObject = null; } catch {}
+    }
+    if (liveStage) liveStage.hidden = true;
+    return true;
+  }
+
+  const isLiveStreaming = () => !!liveStream;
+
   function syncWallViewport(vp, vw, vh) {
     if (typeof scene === 'undefined' || scene !== '网络房') {
+      if (liveStage && !liveStage.hidden) liveStage.hidden = true;
       if (wallParked && bridge && lastQuad) {
         lastQuad = null;
         bridge.postMessage({ action: 'quad', quad: null });
@@ -440,6 +525,22 @@ const houseWebRoom = (() => {
       return null;
     }
     lastVP = vp; lastVW = vw; lastVH = vh;
+    if (liveStream && liveStage && !wallDocked) {
+      const quad = projectWallQuad(vp, vw, vh, WALL_CUTOUT_BLEED);
+      const m = quad ? matrix3dForQuad(LIVE_BASE_W, LIVE_BASE_H, quad) : null;
+      if (!m) { liveStage.hidden = true; return null; }
+      if (m !== lastLiveQuad || liveStage.hidden) {
+        lastLiveQuad = m;
+        liveStage.style.left = '0px';
+        liveStage.style.top = '0px';
+        liveStage.style.width = LIVE_BASE_W + 'px';
+        liveStage.style.height = LIVE_BASE_H + 'px';
+        liveStage.style.transform = m;
+        liveStage.hidden = false;
+      }
+      return wallAperture();
+    }
+    if (liveStage && !liveStage.hidden) liveStage.hidden = true;
     if (wallDocked && ui?.wallBar) {
       const rect = projectWallRect(vp, vw, vh);
       if (!rect) return null;
@@ -577,7 +678,7 @@ const houseWebRoom = (() => {
     if(ui.wallUrl) ui.wallUrl.value=url;
     ui.popup.disabled=ui.star.disabled=!url;
   }
-  function navigate(value,action='navigate') {
+  function navigate(value,action='navigate',fromRemote=false) {
     const url=normalizeURL(value);
     if(!url) {
       ui.status.textContent='请输入有效的 HTTP(S) 网址';
@@ -594,6 +695,43 @@ const houseWebRoom = (() => {
       syncHistory();
       renderFallback();
     }
+    if (!fromRemote && typeof window !== 'undefined' && action === 'share') {
+      window.houseNet?.sendWebRoomState?.(url, ui.status?.textContent || '');
+    }
+    return true;
+  }
+  function shareCurrentPage() {
+    if (!current || typeof window === 'undefined' || !window.houseNet?.sendWebRoomState) return false;
+    const ok = window.houseNet.sendWebRoomState(current, ui?.status?.textContent || new URL(current).hostname);
+    if (ok && ui?.status) ui.status.textContent = '已向网络房里的朋友同步当前页面';
+    return ok;
+  }
+  function openRemoteUrl(rawUrl, title) {
+    const url = normalizeURL(rawUrl);
+    if (!url || typeof document === 'undefined') return false;
+    if (liveStream) return false;
+    if (!ui) init();
+    if (!ui) return false;
+    bookmarks ||= loadBookmarks();
+    refreshBookmarks();
+    bridge = typeof window !== 'undefined' && window.houseDesktop?.native &&
+      typeof window.houseDesktop.postMessage === 'function' ? window.houseDesktop : null;
+    if (bridge && canUseWallMode()) {
+      wallDocked = true;
+      wallParked = false;
+      wallOpenSent = false;
+      lastWallRect = null;
+      setLocation(url);
+      if (ui.wallBar) ui.wallBar.hidden = false;
+      return true;
+    }
+    if (!ui.dialog.open) {
+      ui.frame.classList.remove('has-embed');
+      ui.card.hidden = !!bridge;
+      ui.dialog.showModal();
+    }
+    navigate(url, 'navigate', true);
+    if (title && ui.status) ui.status.textContent = `房主同步：${title}`;
     return true;
   }
   function move(delta) {
@@ -773,6 +911,6 @@ const houseWebRoom = (() => {
     else document.getElementById('webRoomClose').focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,prompt,use,open,close,isOpen,isWallDocked,dockCamera,syncWallViewport,parkWall,handleEscape,normalizeURL,embedURL,nativeState});
+  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,prompt,use,open,close,isOpen,isWallDocked,dockCamera,syncWallViewport,parkWall,handleEscape,normalizeURL,embedURL,nativeState,shareCurrentPage,openRemoteUrl,openLiveStream,closeLiveStream,isLiveStreaming,isLiveMuted,unmuteLive});
 })();
 if(typeof window!=='undefined') window.houseWebRoom=houseWebRoom;
