@@ -34,6 +34,16 @@ render_config() {
 render_config env.example > /etc/house-relay.env
 install -o root -g turnserver -m 640 /dev/null /etc/turnserver.conf
 render_config turnserver.conf > /etc/turnserver.conf
+# Cloud VPSs (Tencent/Aliyun/AWS) sit behind 1:1 VPC NAT; tell coturn the public/private IP pair.
+priv_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)
+pub_ip=${2:-$(getent ahostsv4 "$domain" 2>/dev/null | awk 'NR==1{print $1}' || true)}
+if [[ -n $pub_ip && $pub_ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+  if [[ -n $priv_ip && $priv_ip != "$pub_ip" ]]; then
+    printf '\nexternal-ip=%s/%s\n' "$pub_ip" "$priv_ip" >> /etc/turnserver.conf
+  else
+    printf '\nexternal-ip=%s\n' "$pub_ip" >> /etc/turnserver.conf
+  fi
+fi
 unset secret
 systemctl daemon-reload
 systemctl enable --now house-relay coturn caddy
