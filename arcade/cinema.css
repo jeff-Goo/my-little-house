@@ -115,7 +115,7 @@
   color-scheme: dark;
 }
 #cinemaWallStage[hidden] { display: none !important; }
-#cinemaWallStage.parked { pointer-events: none; }
+#cinemaWallStage.parked { z-index: -1; pointer-events: none; }
 #cinemaWallStage video {
   display: block;
   width: 100%;

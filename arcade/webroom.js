@@ -300,7 +300,7 @@ const houseWebRoom = (() => {
   }
 
   let ui, observer, bridge, history=[], cursor=-1, current='', focusBefore, bookmarks;
-  let wallDocked=false, wallParked=false, keepAudio=true, wallFill=false, wallOpenSent=false, lastWallRect=null, lastQuad=null;
+  let wallDocked=false, wallParked=false, keepAudio=true, wallFill=false, wallOpenSent=false, nativeOpened=false, lastWallRect=null, lastQuad=null;
   let lastVP=null, lastVW=0, lastVH=0;
   const DOCK_EYE = { x: 0, y: 1.95, z: 0.10 };
   const DOCK_TARGET = { x: 0, y: 1.95, z: -4.94 };
@@ -368,10 +368,25 @@ const houseWebRoom = (() => {
     return { x: (cx / cw * 0.5 + 0.5) * vw, y: (0.5 - cy / cw * 0.5) * vh };
   }
 
-  function projectWallQuad(vp, vw, vh) {
+  const WALL_CUTOUT_BLEED = 0.015;
+  function wallAperture() {
+    return { x: 0, y: screen.dims[1], z: -4.936, w: screen.dims[3] - 0.08, h: screen.dims[4] - 0.08 };
+  }
+  function isValidWallHomography(bl, br, tr, tl) {
+    const dx1 = br.x - tr.x, dy1 = tr.y - br.y;
+    const dx2 = tl.x - tr.x, dy2 = tr.y - tl.y;
+    const sx = bl.x - br.x + tr.x - tl.x;
+    const sy = -bl.y + br.y - tr.y + tl.y;
+    const det = dx1 * dy2 - dx2 * dy1;
+    if (!Number.isFinite(det) || Math.abs(det) <= 1e-6) return false;
+    const g = (sx * dy2 - sy * dx2) / det;
+    const h = (dx1 * sy - dy1 * sx) / det;
+    return Number.isFinite(g) && Number.isFinite(h) && (1 + g > 0.05) && (1 + h > 0.05) && (1 + g + h > 0.05);
+  }
+  function projectWallQuad(vp, vw, vh, bleed = 0) {
     if (!vp || !(vw > 0 && vh > 0)) return null;
     if (typeof cutaway === 'function' && cutaway()?.hiddenGroups?.has('webroom-north')) return null;
-    const hw = (screen.dims[3] - 0.08) / 2, hh = (screen.dims[4] - 0.08) / 2;
+    const hw = (screen.dims[3] - 0.08) / 2 + bleed, hh = (screen.dims[4] - 0.08) / 2 + bleed;
     const cy = screen.dims[1], z = -4.936;
     const bl = projectPoint(vp, -hw, cy - hh, z, vw, vh);
     const br = projectPoint(vp,  hw, cy - hh, z, vw, vh);
@@ -380,7 +395,7 @@ const houseWebRoom = (() => {
     if (!bl || !br || !tr || !tl) return null;
     // Front-face check in top-left CSS coords: (br - bl) x (tl - bl) < 0 means facing camera.
     const cross = (br.x - bl.x) * (tl.y - bl.y) - (br.y - bl.y) * (tl.x - bl.x);
-    if (!(cross < -400)) return null;
+    if (!(cross < -400) || !isValidWallHomography(bl, br, tr, tl)) return null;
     return {
       blx: bl.x, bly: bl.y, brx: br.x, bry: br.y,
       trx: tr.x, try: tr.y, tlx: tl.x, tly: tl.y,
@@ -411,11 +426,17 @@ const houseWebRoom = (() => {
   }
 
   function syncWallViewport(vp, vw, vh) {
-    if (typeof scene === 'undefined' || scene !== '网络房') return;
+    if (typeof scene === 'undefined' || scene !== '网络房') {
+      if (wallParked && bridge && lastQuad) {
+        lastQuad = null;
+        bridge.postMessage({ action: 'quad', quad: null });
+      }
+      return null;
+    }
     lastVP = vp; lastVW = vw; lastVH = vh;
     if (wallDocked && ui?.wallBar) {
       const rect = projectWallRect(vp, vw, vh);
-      if (!rect) return;
+      if (!rect) return null;
       const topBar = Math.max(12, Math.round(rect.y - 58));
       if (ui.wallBar.style.top !== topBar + 'px') ui.wallBar.style.top = topBar + 'px';
       const changed = !lastWallRect ||
@@ -426,29 +447,38 @@ const houseWebRoom = (() => {
       if (!wallOpenSent) {
         wallOpenSent = true;
         lastWallRect = rect;
-        if (bridge) sendRect('open', rect, current, { fillVideo: wallFill });
+        if (bridge) {
+          nativeOpened = true;
+          sendRect('open', rect, current, { fillVideo: wallFill });
+        }
       } else if (changed) {
         lastWallRect = rect;
         if (bridge) sendRect('resize', rect, current);
       }
-      return;
+      return null;
     }
     if (wallParked && bridge) {
-      const quad = projectWallQuad(vp, vw, vh);
+      if (!nativeOpened) return null;
+      const canCut = !!bridge.cutout;
+      const quad = projectWallQuad(vp, vw, vh, canCut ? WALL_CUTOUT_BLEED : 0);
       if (quadChanged(quad, lastQuad)) {
         lastQuad = quad;
         bridge.postMessage({ action: 'quad', quad });
       }
+      return canCut && quad ? wallAperture() : null;
     }
+    return null;
   }
 
   function parkWall() {
     if (!wallDocked) return;
+    if (bridge && !nativeOpened) { close(); return; }
     wallDocked = false;
     wallOpenSent = false;
     wallParked = true;
     lastWallRect = null;
-    const immediateQuad = projectWallQuad(lastVP, lastVW, lastVH);
+    const bleed = bridge?.cutout ? WALL_CUTOUT_BLEED : 0;
+    const immediateQuad = projectWallQuad(lastVP, lastVW, lastVH, bleed);
     lastQuad = immediateQuad;
     if (ui?.wallBar) ui.wallBar.hidden = true;
     // Automatically go full-bleed inside the 3D wall screen when a video is playing during 3D roaming!
@@ -597,6 +627,7 @@ const houseWebRoom = (() => {
     wallDocked=false;
     wallParked=false;
     wallOpenSent=false;
+    nativeOpened=false;
     lastWallRect=null;
     lastQuad=null;
     if(ui?.wallBar) ui.wallBar.hidden=true;
@@ -709,8 +740,8 @@ const houseWebRoom = (() => {
     if(ui.dockBtn) ui.dockBtn.hidden=!(bridge && canUseWallMode());
     ui.dialog.showModal();
     const url=Object.hasOwn(sites,id) ? sites[id] : id==='screen' ? sites.youtube : '';
-    if(url) navigate(url,'open');
-    else if(bridge) send('open','');
+    if(url) { if(bridge) nativeOpened=true; navigate(url,'open'); }
+    else if(bridge) { nativeOpened=true; send('open',''); }
     else renderFallback();
     if(bridge) {
       if(typeof ResizeObserver==='function') {

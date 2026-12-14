@@ -150,6 +150,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private var parked = false
     private var keepAudioActive = true
     private var fillVideoActive = false
+    private var supportsCutout = false
     private var parkToken = 0
     private var wallBaseSize = NSSize(width: 1120, height: 560)
     private let portKey = "house-desktop-loopback-port"
@@ -200,9 +201,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         origin = url
         let config = WKWebViewConfiguration()
         if #available(macOS 12.3, *) { config.preferences.isElementFullscreenEnabled = true }
+        let cutoutEnabled = WKWebView.instancesRespond(to: Selector(("_setDrawsBackground:")))
         let bridge = """
         Object.defineProperty(window, 'houseDesktop', {
-          value: Object.freeze({native: true, postMessage(value) {
+          value: Object.freeze({native: true, cutout: \(cutoutEnabled ? "true" : "false"), postMessage(value) {
             window.webkit.messageHandlers.houseBrowser.postMessage(value);
           }}), enumerable: true
         });
@@ -211,6 +213,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.add(self, name: "houseBrowser")
         let base = WKWebView(frame: .zero, configuration: config)
+        if cutoutEnabled {
+            base.setValue(false, forKey: "drawsBackground")
+        }
+        supportsCutout = cutoutEnabled
         base.navigationDelegate = self
         base.uiDelegate = self
         // CSS pixels are Cocoa points at this zoom, regardless of Retina scale.
@@ -225,6 +231,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = "我的小屋 · 七扇门"
+        window.backgroundColor = NSColor(calibratedRed: 0.035, green: 0.027, blue: 0.043, alpha: 1)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentMinSize = NSSize(width: 720, height: 540)
         window.contentView = content
@@ -313,6 +320,21 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         t.m31 = 0;  t.m32 = 0;  t.m33 = 1; t.m34 = 0
         t.m41 = c;  t.m42 = f;  t.m43 = 0; t.m44 = 1
         return t
+    }
+
+    /// Reorder WallWebView below/above house in-place without detaching it, so WebKit media never pauses.
+    private func setWallBelowHouse(_ below: Bool) {
+        guard supportsCutout, let content = window?.contentView,
+              let house, let screen else { return }
+        let bottomView: NSView = below ? screen : house
+        let ctx = Unmanaged.passUnretained(bottomView).toOpaque()
+        content.sortSubviews({ a, b, rawCtx in
+            guard let rawCtx else { return .orderedSame }
+            let bottom = Unmanaged<NSView>.fromOpaque(rawCtx).takeUnretainedValue()
+            if a === bottom && b !== bottom { return .orderedAscending }
+            if b === bottom && a !== bottom { return .orderedDescending }
+            return .orderedSame
+        }, context: ctx)
     }
 
     private func setWallVisible(_ web: WallWebView, visible: Bool) {
@@ -590,6 +612,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             if #available(macOS 12.0, *) { screen.pauseAllMediaPlayback(completionHandler: nil) }
         }
         window?.makeFirstResponder(house)
+        setWallBelowHouse(true)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         screen.layer?.transform = CATransform3DIdentity
@@ -664,9 +687,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             parked = false
             parkToken &+= 1
             web.passThrough = false
+            setWallBelowHouse(false)
             applyWallFill(web, active: (data["fillVideo"] as? Bool) ?? false, isParked: false)
-        } else if action == "open", let fill = data["fillVideo"] as? Bool {
-            applyWallFill(web, active: fill, isParked: false)
+        } else if action == "open" {
+            setWallBelowHouse(false)
+            if let fill = data["fillVideo"] as? Bool {
+                applyWallFill(web, active: fill, isParked: false)
+            }
         }
         if let rect = data["rect"] as? [String: Double] { placeScreen(web, rect: rect) }
         switch action {

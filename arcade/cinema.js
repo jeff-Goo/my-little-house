@@ -581,7 +581,7 @@ const houseCinema = (() => {
 
   let ui, files=[], active=-1, videoURL, subtitleURL, track, subtitleTicket=0, session=0, focusBefore;
   let wallDocked=false, wallParked=false, lightsDim=true, lastDockKey='', lastQuadKey='';
-  let streamMode=false, streamBridge=null, streamURL='', streamTitle='', streamFill=false, streamOpenSent=false;
+  let streamMode=false, streamBridge=null, streamURL='', streamTitle='', streamFill=false, streamOpenSent=false, streamNativeOpened=false;
   let lastStreamRect=null, lastStreamQuad=null, lastVP=null, lastVW=0, lastVH=0;
   const DOCK_EYE = { x: 0, y: 2.12, z: 0.25 };
   const DOCK_TARGET = { x: 0, y: 2.12, z: -4.94 };
@@ -641,10 +641,25 @@ const houseCinema = (() => {
     return { x: (cx / cw * 0.5 + 0.5) * vw, y: (0.5 - cy / cw * 0.5) * vh };
   }
 
-  function projectWallQuad(vp, vw, vh) {
+  const WALL_CUTOUT_BLEED = 0.015;
+  function wallAperture() {
+    return { x: 0, y: screen.dims[1], z: -4.936, w: screen.dims[3] - 0.08, h: screen.dims[4] - 0.08 };
+  }
+  function isValidWallHomography(bl, br, tr, tl) {
+    const dx1 = br.x - tr.x, dy1 = tr.y - br.y;
+    const dx2 = tl.x - tr.x, dy2 = tr.y - tl.y;
+    const sx = bl.x - br.x + tr.x - tl.x;
+    const sy = -bl.y + br.y - tr.y + tl.y;
+    const det = dx1 * dy2 - dx2 * dy1;
+    if (!Number.isFinite(det) || Math.abs(det) <= 1e-6) return false;
+    const g = (sx * dy2 - sy * dx2) / det;
+    const h = (dx1 * sy - dy1 * sx) / det;
+    return Number.isFinite(g) && Number.isFinite(h) && (1 + g > 0.05) && (1 + h > 0.05) && (1 + g + h > 0.05);
+  }
+  function projectWallQuad(vp, vw, vh, bleed = 0) {
     if (!vp || !(vw > 0 && vh > 0)) return null;
     if (typeof cutaway === 'function' && cutaway()?.hiddenGroups?.has('cinema-north')) return null;
-    const hw = (screen.dims[3] - 0.08) / 2, hh = (screen.dims[4] - 0.08) / 2;
+    const hw = (screen.dims[3] - 0.08) / 2 + bleed, hh = (screen.dims[4] - 0.08) / 2 + bleed;
     const cy = screen.dims[1], z = -4.936;
     const bl = projectPoint(vp, -hw, cy - hh, z, vw, vh);
     const br = projectPoint(vp,  hw, cy - hh, z, vw, vh);
@@ -652,7 +667,7 @@ const houseCinema = (() => {
     const tl = projectPoint(vp, -hw, cy + hh, z, vw, vh);
     if (!bl || !br || !tr || !tl) return null;
     const cross = (br.x - bl.x) * (tl.y - bl.y) - (br.y - bl.y) * (tl.x - bl.x);
-    if (!(cross < -400)) return null;
+    if (!(cross < -400) || !isValidWallHomography(bl, br, tr, tl)) return null;
     return { bl, br, tr, tl };
   }
 
@@ -701,24 +716,28 @@ const houseCinema = (() => {
     if (ui.wallBar.style.top !== topBar + 'px') ui.wallBar.style.top = topBar + 'px';
   }
   function syncWallViewport(vp, vw, vh) {
-    if (!ui?.wallStage) return;
+    if (!ui?.wallStage) return null;
     lastVP = vp; lastVW = vw; lastVH = vh;
     if (typeof scene === 'undefined' || scene !== '影院' || (!wallDocked && !isWallProjecting())) {
       if (!ui.wallStage.hidden) ui.wallStage.hidden = true;
       if (ui.wallBar && !ui.wallBar.hidden) ui.wallBar.hidden = true;
-      return;
+      if (streamMode && streamBridge && wallParked && lastStreamQuad) {
+        lastStreamQuad = null;
+        streamBridge.postMessage({ action: 'quad', quad: null });
+      }
+      return null;
     }
-    const q = projectWallQuad(vp, vw, vh);
     if (streamMode && streamBridge) {
       if (!ui.wallStage.hidden) ui.wallStage.hidden = true;
       if (wallDocked) {
-        if (!q) return;
+        const q = projectWallQuad(vp, vw, vh, 0);
+        if (!q) return null;
         const minX = Math.min(q.bl.x, q.br.x, q.tr.x, q.tl.x);
         const maxX = Math.max(q.bl.x, q.br.x, q.tr.x, q.tl.x);
         const minY = Math.min(q.bl.y, q.br.y, q.tr.y, q.tl.y);
         const maxY = Math.max(q.bl.y, q.br.y, q.tr.y, q.tl.y);
         const rect = { x: Math.round(minX), y: Math.round(minY), width: Math.round(maxX - minX), height: Math.round(maxY - minY), viewportHeight: vh };
-        if (rect.width < 40 || rect.height < 40) return;
+        if (rect.width < 40 || rect.height < 40) return null;
         positionWallBar(vp, rect.y, vw, vh);
         const changed = !lastStreamRect ||
           Math.abs(rect.x - lastStreamRect.x) >= 2 ||
@@ -727,39 +746,42 @@ const houseCinema = (() => {
           Math.abs(rect.height - lastStreamRect.height) >= 2;
         if (!streamOpenSent) {
           streamOpenSent = true;
+          streamNativeOpened = true;
           lastStreamRect = rect;
           streamBridge.postMessage({ action: 'open', url: streamURL, rect, fillVideo: streamFill });
         } else if (changed) {
           lastStreamRect = rect;
           streamBridge.postMessage({ action: 'resize', url: streamURL, rect });
         }
-        return;
+        return null;
       }
       if (wallParked) {
+        if (!streamNativeOpened) return null;
+        const canCut = !!streamBridge.cutout;
+        const q = projectWallQuad(vp, vw, vh, canCut ? WALL_CUTOUT_BLEED : 0);
         const sq = streamQuadFrom(q, vh);
         if (streamQuadChanged(sq, lastStreamQuad)) {
           lastStreamQuad = sq;
           streamBridge.postMessage({ action: 'quad', quad: sq });
         }
+        return canCut && q ? wallAperture() : null;
       }
-      return;
+      return null;
     }
     if (document.fullscreenElement || ui.video?.webkitDisplayingFullscreen) {
       if (ui.wallStage.style.transform) ui.wallStage.style.transform = '';
-      return;
-    }
-    if (!q) {
-      ui.wallStage.hidden = true;
-      return;
+      return null;
     }
     if (wallDocked) {
+      const q = projectWallQuad(vp, vw, vh, 0);
+      if (!q) { ui.wallStage.hidden = true; return null; }
       const minX = Math.min(q.bl.x, q.br.x, q.tr.x, q.tl.x);
       const maxX = Math.max(q.bl.x, q.br.x, q.tr.x, q.tl.x);
       const minY = Math.min(q.bl.y, q.br.y, q.tr.y, q.tl.y);
       const maxY = Math.max(q.bl.y, q.br.y, q.tr.y, q.tl.y);
       const x = Math.round(minX), y = Math.round(minY);
       const width = Math.round(maxX - minX), height = Math.round(maxY - minY);
-      if (width < 40 || height < 40) { ui.wallStage.hidden = true; return; }
+      if (width < 40 || height < 40) { ui.wallStage.hidden = true; return null; }
       const key = `${x},${y},${width},${height}`;
       if (key !== lastDockKey || ui.wallStage.hidden) {
         lastDockKey = key;
@@ -772,11 +794,12 @@ const houseCinema = (() => {
         ui.wallStage.hidden = false;
         positionWallBar(vp, y, vw, vh);
       }
-      return;
+      return null;
     }
     if (wallParked && videoURL) {
-      const m = matrix3dForQuad(WALL_BASE_W, WALL_BASE_H, q);
-      if (!m) { ui.wallStage.hidden = true; return; }
+      const q = projectWallQuad(vp, vw, vh, WALL_CUTOUT_BLEED);
+      const m = q ? matrix3dForQuad(WALL_BASE_W, WALL_BASE_H, q) : null;
+      if (!m) { ui.wallStage.hidden = true; return null; }
       if (m !== lastQuadKey || ui.wallStage.hidden) {
         lastQuadKey = m;
         lastDockKey = '';
@@ -787,7 +810,9 @@ const houseCinema = (() => {
         ui.wallStage.style.transform = m;
         ui.wallStage.hidden = false;
       }
+      return wallAperture();
     }
+    return null;
   }
 
   function mountVideoToWall() {
@@ -890,6 +915,7 @@ const houseCinema = (() => {
     streamURL = '';
     streamTitle = '';
     streamOpenSent = false;
+    streamNativeOpened = false;
     lastStreamRect = null;
     lastStreamQuad = null;
     lastDockKey = '';
@@ -938,9 +964,10 @@ const houseCinema = (() => {
     lastQuadKey = '';
     if (ui?.wallBar) ui.wallBar.hidden = true;
     if (streamMode && streamBridge) {
+      if (!streamNativeOpened) { closeScreen(); return; }
       streamOpenSent = false;
       lastStreamRect = null;
-      const immediateQuad = streamQuadFrom(projectWallQuad(lastVP, lastVW, lastVH), lastVH);
+      const immediateQuad = streamQuadFrom(projectWallQuad(lastVP, lastVW, lastVH, streamBridge.cutout ? WALL_CUTOUT_BLEED : 0), lastVH);
       lastStreamQuad = immediateQuad;
       streamBridge.postMessage({
         action: 'park', keepAudio: true, fillVideo: true,
@@ -976,6 +1003,7 @@ const houseCinema = (() => {
     streamURL = '';
     streamTitle = '';
     streamOpenSent = false;
+    streamNativeOpened = false;
     lastStreamRect = null;
     lastStreamQuad = null;
     wallParked = false;
@@ -1006,6 +1034,7 @@ const houseCinema = (() => {
     streamURL = '';
     streamTitle = '';
     streamOpenSent = false;
+    streamNativeOpened = false;
     lastStreamRect = null;
     lastStreamQuad = null;
     wallDocked = false;

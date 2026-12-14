@@ -775,6 +775,34 @@ function drawCharacters() {
   if (showKid) drawKid();
 }
 
+let wallCutoutOn = false;
+function setWallCutoutClass(active) {
+  const on = !!active;
+  if (on === wallCutoutOn) return;
+  wallCutoutOn = on;
+  if (typeof document !== 'undefined' && document.documentElement?.classList) {
+    document.documentElement.classList.toggle('wall-cutout', on);
+  }
+}
+// Punches a depth-tested transparent (0,0,0,0) portal through the WebGL canvas
+// so parked 3D wall media behind the canvas is cleanly occluded by closer 3D objects.
+function punchWallCutout(cutout) {
+  if (!cutout || !gl || !projection || !(cutout.w > 0 && cutout.h > 0)) return;
+  gl.uniformMatrix4fv(U.viewProj, false, projection);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.depthMask(false);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ZERO, gl.ZERO);
+  try {
+    emit(QUAD, chain(translate(cutout.x, cutout.y, cutout.z), scale(cutout.w, cutout.h, 1)), [0, 0, 0], null, 1, 'cutout');
+  } finally {
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ZERO);
+  }
+}
+
 function loop(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
@@ -821,12 +849,17 @@ function loop(now) {
     perfPhase(inRoom() ? 'scene' : 'house', drawScenery);
     perfPhase('kid', drawCharacters);
     perfPhase(inRoom() ? 'scene' : 'house', drawLight);
+    let wallCutout = null;
     if (typeof houseWebRoom !== 'undefined' && houseWebRoom.syncWallViewport) {
-      houseWebRoom.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight);
+      wallCutout = houseWebRoom.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
     }
     if (typeof houseCinema !== 'undefined' && houseCinema.syncWallViewport) {
-      houseCinema.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight);
+      wallCutout = houseCinema.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
     }
+    if (wallCutout) punchWallCutout(wallCutout);
+    setWallCutoutClass(!!wallCutout);
+  } else {
+    setWallCutoutClass(false);
   }
   perfEnd(performance.now() - frameStart);
   requestAnimationFrame(loop);

@@ -111,7 +111,7 @@ async function enterWorld(chosen, startInLobby = false) {
     const spot = startInLobby || !chosen.room
       ? { scene: '大厅', x: 0, z: 15, face: Math.PI, page: 0, album: null }
       : chosen.room;
-    scene = scenes.includes(spot?.scene) ? spot.scene : '';
+    if (typeof mediaRooms !== 'undefined' && scene) mediaRooms.leave(scene); scene = scenes.includes(spot?.scene) ? spot.scene : '';
     const index = spot && spot.album ? albums.findIndex(a => a.name === spot.album) : -1;
     const pages = index < 0 ? 1 : Math.ceil(albums[index].photos.length / PER_PAGE);
     await arrange(index, index < 0 ? 0 : Math.min(spot.page || 0, pages - 1));
