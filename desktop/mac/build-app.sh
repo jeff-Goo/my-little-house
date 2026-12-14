@@ -100,3 +100,9 @@ EOF
 rm -rf "$app"
 mv "$stage_app" "$app"
 printf 'Built standalone app: %s\n' "$app"
+
+if [ "${1:-}" = "--install" ]; then
+  rm -rf "/Applications/$app_name"
+  cp -R "$app" "/Applications/$app_name"
+  printf 'Installed to: /Applications/%s\n' "$app_name"
+fi

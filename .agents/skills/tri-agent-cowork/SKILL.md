@@ -19,6 +19,7 @@ Coordinate **Antigravity**, **Claude Code**, and **Codex CLI** as a disciplined 
 3. **Quota Hard-Stop & Clean Handoff**: Never silently retry after a usage cap. Stop the capped agent immediately, record the last green commit, checkpoint artifacts, and reset time in `handoff.md`, then either pause or hand off to an uncapped peer against the frozen contract.
 4. **Minimal Disclosure & Loopback Only**: Never send real user saves, private photos, credentials, emails, personal home paths, or private LAN/Tailscale IPs to CLIs, logs, or commits. Monitor servers bind literal `127.0.0.1` only.
 5. **Honest Evidence**: Attach every check result to a specific revision and explicitly list what remains untested (especially real physical devices vs. headless browsers).
+6. **User-Ready Delivery & Plain-Language Operation Guide**: Never leave user-facing deliverables buried inside hidden dot-directories (e.g., `.build/`) without surfacing or installing them to a standard visible location (e.g., `/Applications/<App>.app` on macOS). Every shipped milestone must end with a concise, plain-language **"How You Operate It"** checklist (how to launch, configure, use core features, update, and troubleshoot — written for the user, not just file paths and commit hashes). When external paid services, domain registration, or server accounts are needed, navigate to official pages and explain forms clearly while always letting the user complete login, payment, and secrets entry themselves.
 
 ## Standard 5-Step Workflow
 
@@ -74,7 +75,8 @@ Follow [references/verification-gates.md](./references/verification-gates.md):
    node <skill-dir>/scripts/privacy-scan.mjs --staged
    ```
 3. Update `.cowork-runs/<run-id>/handoff.md` with base/head revisions, verification counts, deviations from plan, and explicitly untested paths (e.g., physical phone/desktop hardware).
-4. Commit only when authorized by the user.
+4. Ensure user-facing deliverables (desktop apps, web URLs, deployment scripts) are placed in a visible location and close the reply with a concrete, step-by-step **User Operations Checklist** (launch, configure, daily use, update, and rollback/troubleshooting).
+5. Commit only when authorized by the user.
 
 ## Skill Self-Test
 
