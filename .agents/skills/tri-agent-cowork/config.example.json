@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "comment": "Editable defaults for tri-agent-cowork. Roles come first; update model IDs here when vendors release newer tiers.",
+  "binaries": {
+    "claude": {
+      "override": "",
+      "env": "CLAUDE_BIN",
+      "fallbacks": [
+        "~/.local/bin/claude"
+      ]
+    },
+    "codex": {
+      "override": "",
+      "env": "CODEX_BIN",
+      "fallbacks": [
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+      ]
+    }
+  },
+  "modelTiers": {
+    "light": {
+      "useFor": "Round-1 design alignment, scaffolding, tests, factual proofreads, routine fixes",
+      "claude": "sonnet",
+      "codex": "gpt-6.2-sol"
+    },
+    "blindReview": {
+      "useFor": "Independent read-only blind review by a different agent than the author",
+      "claude": "sonnet",
+      "codex": "gpt-6.3-astra"
+    },
+    "flagship": {
+      "useFor": "Core architecture, 3D/visual art direction, editorial layout, unresolved blockers",
+      "claude": "opus",
+      "codex": "gpt-6.3-astra"
+    }
+  },
+  "notes": {
+    "comment": "Informational conventions only (not auto-enforced by scripts): monitor-server.mjs hardcodes literal 127.0.0.1 and accepts --port; pass this file via --config <path> to cowork-init.mjs to apply binary overrides/fallbacks.",
+    "defaultMonitorPort": 8788,
+    "quotaPolicy": {
+      "retryOnCap": false,
+      "recordResetTime": true,
+      "allowTakeoverOnlyFromCommittedOrFrozenCheckpoint": true
+    }
+  }
+}

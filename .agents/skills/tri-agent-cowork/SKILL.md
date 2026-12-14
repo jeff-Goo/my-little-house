@@ -1,0 +1,86 @@
+---
+name: tri-agent-cowork
+description: >-
+  Orchestrate multi-agent collaboration across Antigravity, Claude Code, and Codex CLI
+  with isolated working copies, cross-agent read-only blind review, quota-aware model
+  tiering, a loopback-only bilingual SSE monitor, and strict privacy scanning. Use when
+  the user asks for multi-agent cowork, cross-agent review, or a non-trivial feature
+  benefiting from independent implementation and verification. Skip for tiny one-file edits.
+---
+
+# Tri-Agent Cowork
+
+Coordinate **Antigravity**, **Claude Code**, and **Codex CLI** as a disciplined engineering team. Keep main-repository writes under one sole integrator, build candidates in isolated copies, blind-review across different agents, and stop cleanly at quota boundaries.
+
+## Core Rules (Non-Negotiable)
+
+1. **Sole Integrator Lock**: Coordination may rotate between sessions, but **at most one agent** edits the main checkout and runs `git commit`. Peers write only inside `.cowork-runs/<run-id>/copies/<agent>/`.
+2. **Author != Reviewer (Blind & Read-Only)**: Every major deliverable is reviewed in a **fresh, read-only session** by a different agent before seeing the author's rationale. Record findings, close or explicitly justify every item, and re-verify. Direct fixes by the integrator must be labeled honestly as unreviewed or post-reviewed.
+3. **Quota Hard-Stop & Clean Handoff**: Never silently retry after a usage cap. Stop the capped agent immediately, record the last green commit, checkpoint artifacts, and reset time in `handoff.md`, then either pause or hand off to an uncapped peer against the frozen contract.
+4. **Minimal Disclosure & Loopback Only**: Never send real user saves, private photos, credentials, emails, personal home paths, or private LAN/Tailscale IPs to CLIs, logs, or commits. Monitor servers bind literal `127.0.0.1` only.
+5. **Honest Evidence**: Attach every check result to a specific revision and explicitly list what remains untested (especially real physical devices vs. headless browsers).
+
+## Standard 5-Step Workflow
+
+### Step 1 — Initialize Run & Check Tools
+
+Run [cowork-init.mjs](./scripts/cowork-init.mjs) from the repository root:
+
+```sh
+node <skill-dir>/scripts/cowork-init.mjs <run-id>
+```
+
+- Verifies `.cowork-runs/` is git-ignored (warns if not or if tracked files exist), captures the full base `HEAD` SHA, detects local `claude` and `codex` binaries (never installs anything), scaffolds `.cowork-runs/<run-id>/`, and atomically updates `.cowork-runs/current`.
+- Never overwrites an existing run directory.
+
+### Step 2 — Optional Loopback Bilingual Monitor
+
+Start [monitor-server.mjs](./scripts/monitor-server.mjs) (strictly `127.0.0.1`, Host-header guarded):
+
+```sh
+node <skill-dir>/scripts/monitor-server.mjs --run <run-id> --port 8788
+```
+
+Publish bilingual updates (`--zh` summary + English technical `--body` or `--file`) via [chat-bus.mjs](./scripts/chat-bus.mjs):
+
+```sh
+node <skill-dir>/scripts/chat-bus.mjs post --run <run-id> \
+  --from antigravity --to all --phase "<phase>" --kind decision \
+  --title "<title>" --zh "<中文导读>" --body "<concise English note>"
+```
+
+Update per-agent status atomically with `status` or stream live CLI JSON output through `pipe` (use `set -o pipefail`). `pipe` automatically redacts sensitive patterns before persisting stream logs and status details; raw capture (`--raw`) is opt-in and must remain strictly inside git-ignored `.cowork-runs/`.
+
+### Step 3 — Freeze Contracts Before Coding
+
+- For architectural or multi-module work, run one short read-only Round 1 design prompt with peers using lightweight models, then write `.cowork-runs/<run-id>/contracts.md` (interfaces, CLI flags, exit codes, invariants, and file ownership).
+- See [references/dispatch-and-models.md](./references/dispatch-and-models.md) for concise English CLI dispatch templates, role-first model tiering, and editable [config.example.json](./config.example.json) defaults.
+- Run [privacy-scan.mjs](./scripts/privacy-scan.mjs) on every outgoing prompt/packet before invoking any external CLI.
+
+### Step 4 — Isolated Build & Cross-Agent Blind Review
+
+1. Prepare `.cowork-runs/<run-id>/copies/<agent>/` containing only the frozen `contracts.md` and minimal required source excerpts.
+2. Dispatch each implementer in a fresh session scoped to its copy. Capture stdout/stderr/replies under `.cowork-runs/<run-id>/agents/<agent>/`.
+3. Freeze the candidate diff/files and launch a **different agent** in a **fresh read-only session** with only `contracts.md` + candidate files (withhold author rationale).
+4. Record review findings under `.cowork-runs/<run-id>/review/`, close all blockers, and integrate into the main checkout as sole integrator.
+
+### Step 5 — Layered Verification, Privacy Gate & Handoff
+
+Follow [references/verification-gates.md](./references/verification-gates.md):
+
+1. Run syntax/unit/offline tests, native/build checks (if applicable), and serialized browser/visual checks.
+2. Run the mandatory pre-commit privacy scan on staged changes:
+   ```sh
+   node <skill-dir>/scripts/privacy-scan.mjs --staged
+   ```
+3. Update `.cowork-runs/<run-id>/handoff.md` with base/head revisions, verification counts, deviations from plan, and explicitly untested paths (e.g., physical phone/desktop hardware).
+4. Commit only when authorized by the user.
+
+## Skill Self-Test
+
+Verify all bundled scripts on synthetic fixtures (no real agent CLI invocations or external network access; spins up an ephemeral `127.0.0.1` loopback server) and recursively scan the skill directory:
+
+```sh
+node <skill-dir>/scripts/self-test.mjs
+node <skill-dir>/scripts/privacy-scan.mjs <skill-dir>
+```

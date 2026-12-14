@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tri-Agent Cowork Monitor · 127.0.0.1</title>
+  <style>
+    :root {
+      --bg: #f6f1e8;
+      --bg-glow-1: rgba(232, 179, 128, 0.22);
+      --bg-glow-2: rgba(138, 184, 198, 0.18);
+      --surface: rgba(255, 253, 248, 0.92);
+      --surface-solid: #fffdf9;
+      --surface-soft: #f2ebe0;
+      --border: rgba(96, 78, 56, 0.14);
+      --border-strong: rgba(96, 78, 56, 0.24);
+      --text: #2c241d;
+      --text-soft: #64584c;
+      --text-muted: #8c7e70;
+      --shadow-sm: 0 2px 10px rgba(72, 52, 32, 0.05);
+      --claude: #c95f3c;
+      --claude-bg: rgba(201, 95, 60, 0.10);
+      --codex: #2b6b8f;
+      --codex-bg: rgba(43, 107, 143, 0.10);
+      --ag: #427a5b;
+      --ag-bg: rgba(66, 122, 91, 0.10);
+      --user: #8a4f7d;
+      --user-bg: rgba(138, 79, 125, 0.10);
+      --alert: #b85d19;
+      --alert-bg: rgba(184, 93, 25, 0.12);
+      --code-bg: #f3ece1;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #171412;
+      --bg-glow-1: rgba(201, 114, 68, 0.12);
+      --bg-glow-2: rgba(65, 130, 165, 0.12);
+      --surface: rgba(34, 30, 27, 0.94);
+      --surface-solid: #231f1c;
+      --surface-soft: #2c2723;
+      --border: rgba(242, 228, 210, 0.11);
+      --border-strong: rgba(242, 228, 210, 0.22);
+      --text: #efe7dc;
+      --text-soft: #bfb3a4;
+      --text-muted: #8d8174;
+      --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.30);
+      --claude: #e58360;
+      --claude-bg: rgba(229, 131, 96, 0.16);
+      --codex: #64a9cf;
+      --codex-bg: rgba(100, 169, 207, 0.16);
+      --ag: #73b48e;
+      --ag-bg: rgba(115, 180, 142, 0.16);
+      --user: #c986ba;
+      --user-bg: rgba(201, 134, 186, 0.16);
+      --alert: #e89b52;
+      --alert-bg: rgba(232, 155, 82, 0.16);
+      --code-bg: #312b26;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans GB", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(900px 520px at 12% -10%, var(--bg-glow-1), transparent 65%),
+        radial-gradient(760px 480px at 92% 4%, var(--bg-glow-2), transparent 60%),
+        var(--bg);
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 18px 16px;
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+      overflow-y: auto;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #e7a977, #c95f3c 55%, #427a5b);
+      display: grid;
+      place-items: center;
+      color: #fffdf9;
+      font-size: 16px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .brand h1 { margin: 0; font-size: 15px; font-weight: 700; }
+    .brand p { margin: 2px 0 0; font-size: 11.5px; color: var(--text-muted); word-break: break-all; }
+
+    .conn-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 11px;
+      border-radius: 11px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-soft);
+    }
+
+    .conn-left { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #4caf73; }
+    .dot.offline { background: #d96b43; }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin: 0 0 6px 2px;
+    }
+
+    .row-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+    .btn {
+      padding: 6px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-solid);
+      color: var(--text-soft);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover { border-color: var(--border-strong); color: var(--text); }
+    .btn.active { background: var(--text); color: var(--surface-solid); border-color: var(--text); }
+
+    .agents { display: flex; flex-direction: column; gap: 8px; }
+    .agent-card {
+      padding: 10px 11px;
+      border-radius: 12px;
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+    }
+    .agent-card.active { border-color: var(--border-strong); outline: 2px solid var(--border-strong); }
+    .agent-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+    .agent-name { font-size: 13px; font-weight: 700; }
+    .state-pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      color: var(--text-soft);
+    }
+    .state-working { background: var(--ag-bg); color: var(--ag); }
+    .state-error, .state-quota_wait { background: var(--alert-bg); color: var(--alert); }
+    .agent-detail { font-size: 11.5px; color: var(--text-soft); line-height: 1.4; word-break: break-word; }
+
+    .main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      height: 100vh;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      flex-wrap: wrap;
+    }
+
+    .search {
+      padding: 6px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-solid);
+      color: var(--text);
+      font-size: 12.5px;
+      min-width: 210px;
+    }
+
+    .content {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 320px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .feed, .stream-pane {
+      overflow-y: auto;
+      padding: 16px 20px;
+    }
+
+    .stream-pane {
+      border-left: 1px solid var(--border);
+      background: var(--surface);
+      padding: 14px;
+    }
+
+    .msg {
+      margin-bottom: 12px;
+      padding: 12px 14px;
+      border-radius: 13px;
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--border-strong);
+      box-shadow: var(--shadow-sm);
+    }
+    .msg.from-claude { border-left-color: var(--claude); }
+    .msg.from-codex { border-left-color: var(--codex); }
+    .msg.from-antigravity { border-left-color: var(--ag); }
+    .msg.from-user { border-left-color: var(--user); }
+
+    .msg-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+    .msg-who { font-size: 13px; font-weight: 700; }
+    .msg-meta { font-size: 11px; color: var(--text-muted); }
+
+    .msg-zh {
+      padding: 7px 10px;
+      border-radius: 9px;
+      background: var(--surface-soft);
+      font-size: 12.5px;
+      line-height: 1.5;
+      margin-bottom: 8px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .msg-body {
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--text-soft);
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: "SF Mono", Menlo, ui-monospace, monospace;
+      margin: 0;
+    }
+
+    .stream-item {
+      padding: 7px 9px;
+      margin-bottom: 6px;
+      border-radius: 9px;
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .stream-meta { font-size: 10.5px; color: var(--text-muted); margin-bottom: 2px; }
+
+    .empty { color: var(--text-muted); font-size: 12.5px; padding: 24px 0; text-align: center; }
+
+    @media (max-width: 980px) {
+      .app { grid-template-columns: 1fr; height: auto; overflow: visible; }
+      .main { height: auto; }
+      .content { grid-template-columns: 1fr; }
+      .stream-pane { border-left: none; border-top: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">3A</div>
+        <div>
+          <h1>Tri-Agent Cowork</h1>
+          <p id="runLabel">run: loading...</p>
+        </div>
+      </div>
+
+      <div class="conn-pill">
+        <span class="conn-left"><span class="dot offline" id="connDot"></span><span id="connText">Connecting</span></span>
+        <span>127.0.0.1</span>
+      </div>
+
+      <div id="channelBox" hidden>
+        <div class="section-label">Channel</div>
+        <div class="row-btns">
+          <button class="btn active" id="chanLive" type="button">Live</button>
+          <button class="btn" id="chanArchive" type="button">Archive</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label">Agents (click to filter)</div>
+        <div class="agents" id="agentList"></div>
+      </div>
+
+      <div>
+        <div class="section-label">Tools</div>
+        <div class="row-btns">
+          <button class="btn" id="themeBtn" type="button">Dark / Light</button>
+          <a class="btn" id="mdLink" href="/api/live-chat.md" target="_blank" rel="noopener">Markdown</a>
+          <button class="btn" id="clearFilterBtn" type="button">All Agents</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="row-btns">
+          <span id="countLabel" style="font-size:12.5px;font-weight:700;">0 messages</span>
+        </div>
+        <input class="search" id="searchInput" type="search" placeholder="Filter messages / phases..." />
+      </header>
+
+      <div class="content">
+        <section class="feed" id="feed"></section>
+        <aside class="stream-pane">
+          <div class="section-label">Live Stream Activity</div>
+          <div id="streamList"></div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(location.search);
+      let channel = params.get('channel') === 'archive' ? 'archive' : 'live';
+      let filterAgent = '';
+      let searchQuery = '';
+      let messages = [];
+      let streamItems = [];
+      let agentStatus = {};
+      let es = null;
+      let requestGen = 0;
+      let activeAbort = null;
+      let pendingSse = [];
+      let snapshotLoading = false;
+
+      const els = {
+        runLabel: document.getElementById('runLabel'),
+        connDot: document.getElementById('connDot'),
+        connText: document.getElementById('connText'),
+        channelBox: document.getElementById('channelBox'),
+        chanLive: document.getElementById('chanLive'),
+        chanArchive: document.getElementById('chanArchive'),
+        agentList: document.getElementById('agentList'),
+        feed: document.getElementById('feed'),
+        streamList: document.getElementById('streamList'),
+        countLabel: document.getElementById('countLabel'),
+        searchInput: document.getElementById('searchInput'),
+        themeBtn: document.getElementById('themeBtn'),
+        mdLink: document.getElementById('mdLink'),
+        clearFilterBtn: document.getElementById('clearFilterBtn'),
+      };
+
+      const ROLE_NAMES = {
+        claude: 'Claude Code',
+        codex: 'Codex CLI',
+        antigravity: 'Antigravity',
+        user: 'User',
+        system: 'System',
+      };
+
+      function fmtTime(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+      }
+
+      function setConn(online, label) {
+        els.connDot.className = online ? 'dot' : 'dot offline';
+        els.connText.textContent = label;
+      }
+
+      function renderAgents() {
+        els.agentList.textContent = '';
+        const keys = Array.from(new Set(['antigravity', 'claude', 'codex', ...Object.keys(agentStatus)]));
+        for (const id of keys) {
+          const st = agentStatus[id] || { state: 'idle', detail: 'No updates yet', phase: '' };
+          const card = document.createElement('div');
+          card.className = 'agent-card' + (filterAgent === id ? ' active' : '');
+          card.addEventListener('click', () => {
+            filterAgent = filterAgent === id ? '' : id;
+            renderAgents();
+            renderMessages();
+          });
+
+          const head = document.createElement('div');
+          head.className = 'agent-head';
+
+          const name = document.createElement('span');
+          name.className = 'agent-name';
+          name.textContent = ROLE_NAMES[id] || id;
+
+          const badge = document.createElement('span');
+          const safeState = String(st.state || 'idle').replace(/[^a-z0-9_-]/gi, '');
+          badge.className = 'state-pill state-' + safeState;
+          badge.textContent = String(st.state || 'idle');
+
+          head.appendChild(name);
+          head.appendChild(badge);
+
+          const detail = document.createElement('div');
+          detail.className = 'agent-detail';
+          detail.textContent = (st.phase ? '[' + st.phase + '] ' : '') + (st.detail || '');
+
+          card.appendChild(head);
+          card.appendChild(detail);
+          els.agentList.appendChild(card);
+        }
+      }
+
+      function renderMessages() {
+        els.feed.textContent = '';
+        const q = searchQuery.trim().toLowerCase();
+        const filtered = messages.filter((m) => {
+          if (filterAgent && m.from !== filterAgent && m.to !== filterAgent) return false;
+          if (!q) return true;
+          const hay = [m.from, m.to, m.phase, m.kind, m.title, m.zh, m.body].join(' ').toLowerCase();
+          return hay.includes(q);
+        });
+
+        els.countLabel.textContent = filtered.length + ' / ' + messages.length + ' messages';
+        if (filtered.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'empty';
+          empty.textContent = 'No messages match the current filter.';
+          els.feed.appendChild(empty);
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const m of filtered) {
+          const safeFrom = String(m.from || 'system').replace(/[^a-z0-9_-]/gi, '');
+          const box = document.createElement('article');
+          box.className = 'msg from-' + safeFrom;
+
+          const head = document.createElement('div');
+          head.className = 'msg-head';
+
+          const who = document.createElement('div');
+          who.className = 'msg-who';
+          const fromLabel = ROLE_NAMES[m.from] || String(m.from || 'system');
+          const toLabel = m.to === 'all' ? 'All' : (ROLE_NAMES[m.to] || String(m.to || 'all'));
+          who.textContent = fromLabel + ' -> ' + toLabel + (m.title ? ' · ' + m.title : '');
+
+          const meta = document.createElement('div');
+          meta.className = 'msg-meta';
+          meta.textContent = [fmtTime(m.ts), m.phase, m.kind, m.source].filter(Boolean).join(' · ');
+
+          head.appendChild(who);
+          head.appendChild(meta);
+          box.appendChild(head);
+
+          if (m.zh) {
+            const zh = document.createElement('div');
+            zh.className = 'msg-zh';
+            zh.textContent = m.zh;
+            box.appendChild(zh);
+          }
+
+          if (m.body) {
+            const body = document.createElement('pre');
+            body.className = 'msg-body';
+            body.textContent = m.body;
+            box.appendChild(body);
+          }
+
+          frag.appendChild(box);
+        }
+        els.feed.appendChild(frag);
+        els.feed.scrollTop = els.feed.scrollHeight;
+      }
+
+      function renderStream() {
+        els.streamList.textContent = '';
+        if (streamItems.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'empty';
+          empty.textContent = 'Waiting for live stream events...';
+          els.streamList.appendChild(empty);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const ev of streamItems.slice(-120)) {
+          const item = document.createElement('div');
+          item.className = 'stream-item';
+          const meta = document.createElement('div');
+          meta.className = 'stream-meta';
+          meta.textContent = [fmtTime(ev.ts), ROLE_NAMES[ev.agent] || ev.agent, ev.phase, ev.kind].filter(Boolean).join(' · ');
+          const text = document.createElement('div');
+          text.textContent = String(ev.text || '');
+          item.appendChild(meta);
+          item.appendChild(text);
+          frag.appendChild(item);
+        }
+        els.streamList.appendChild(frag);
+        els.streamList.scrollTop = els.streamList.scrollHeight;
+      }
+
+      function mergeById(list, incoming, maxLen) {
+        if (!incoming) return list;
+        if (incoming.id && list.some((x) => x.id === incoming.id)) return list;
+        list.push(incoming);
+        return list.length > maxLen ? list.slice(-maxLen) : list;
+      }
+
+      function applySseEvent(type, payload) {
+        if (type === 'message') {
+          messages = mergeById(messages, payload, 500);
+          renderMessages();
+        } else if (type === 'stream') {
+          streamItems = mergeById(streamItems, payload, 200);
+          renderStream();
+        } else if (type === 'status' && payload && typeof payload === 'object') {
+          agentStatus = payload;
+          renderAgents();
+        }
+      }
+
+      function enqueueOrApply(type, payload) {
+        if (snapshotLoading) {
+          pendingSse.push({ type, payload });
+          return;
+        }
+        applySseEvent(type, payload);
+      }
+
+      async function loadSnapshot(targetChannel) {
+        const myGen = ++requestGen;
+        if (activeAbort) {
+          activeAbort.abort();
+          activeAbort = null;
+        }
+        const controller = new AbortController();
+        activeAbort = controller;
+        snapshotLoading = true;
+        pendingSse = [];
+        try {
+          const res = await fetch('/api/snapshot?channel=' + encodeURIComponent(targetChannel), {
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          if (!res.ok) throw new Error('Snapshot failed: ' + res.status);
+          const data = await res.json();
+          if (myGen !== requestGen || targetChannel !== channel) return;
+          els.runLabel.textContent = 'run: ' + String(data.runId || 'unknown');
+          els.channelBox.hidden = !data.hasArchive;
+          els.chanLive.classList.toggle('active', channel === 'live');
+          els.chanArchive.classList.toggle('active', channel === 'archive');
+          els.mdLink.href = '/api/live-chat.md?channel=' + encodeURIComponent(channel);
+          messages = Array.isArray(data.messages) ? data.messages : [];
+          streamItems = Array.isArray(data.stream) ? data.stream : [];
+          agentStatus = data.status && typeof data.status === 'object' ? data.status : {};
+          const buffered = pendingSse;
+          pendingSse = [];
+          snapshotLoading = false;
+          for (const ev of buffered) {
+            if (ev.type === 'message') messages = mergeById(messages, ev.payload, 500);
+            else if (ev.type === 'stream') streamItems = mergeById(streamItems, ev.payload, 200);
+            else if (ev.type === 'status' && ev.payload && typeof ev.payload === 'object') agentStatus = ev.payload;
+          }
+          renderAgents();
+          renderMessages();
+          renderStream();
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          if (myGen === requestGen) {
+            snapshotLoading = false;
+            setConn(false, 'Disconnected');
+          }
+        }
+      }
+
+      function closeSSE() {
+        if (es) {
+          es.close();
+          es = null;
+        }
+      }
+
+      function startChannel(nextChannel) {
+        channel = nextChannel;
+        closeSSE();
+        if (channel !== 'live') {
+          setConn(true, 'Archive');
+          loadSnapshot('archive');
+          return;
+        }
+        // Subscribe to SSE first, then reconcile snapshot on open (and on every reconnect).
+        es = new EventSource('/api/events');
+        es.onopen = () => {
+          if (channel !== 'live') return;
+          setConn(true, 'Live SSE');
+          loadSnapshot('live');
+        };
+        es.onerror = () => {
+          if (channel === 'live') setConn(false, 'Reconnecting...');
+        };
+        es.addEventListener('message', (e) => {
+          if (channel !== 'live') return;
+          try { enqueueOrApply('message', JSON.parse(e.data)); } catch {}
+        });
+        es.addEventListener('stream', (e) => {
+          if (channel !== 'live') return;
+          try { enqueueOrApply('stream', JSON.parse(e.data)); } catch {}
+        });
+        es.addEventListener('status', (e) => {
+          if (channel !== 'live') return;
+          try { enqueueOrApply('status', JSON.parse(e.data)); } catch {}
+        });
+        es.addEventListener('reset', () => {
+          if (channel !== 'live') return;
+          loadSnapshot('live');
+        });
+        loadSnapshot('live');
+      }
+
+      els.searchInput.addEventListener('input', () => {
+        searchQuery = els.searchInput.value;
+        renderMessages();
+      });
+
+      els.clearFilterBtn.addEventListener('click', () => {
+        filterAgent = '';
+        searchQuery = '';
+        els.searchInput.value = '';
+        renderAgents();
+        renderMessages();
+      });
+
+      els.themeBtn.addEventListener('click', () => {
+        const cur = document.documentElement.getAttribute('data-theme');
+        const next = cur === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        try { localStorage.setItem('cowork-monitor-theme', next); } catch {}
+      });
+
+      els.chanLive.addEventListener('click', () => startChannel('live'));
+      els.chanArchive.addEventListener('click', () => startChannel('archive'));
+
+      try {
+        const savedTheme = localStorage.getItem('cowork-monitor-theme');
+        if (savedTheme === 'dark' || savedTheme === 'light') {
+          document.documentElement.setAttribute('data-theme', savedTheme);
+        }
+      } catch {}
+
+      startChannel(channel);
+    })();
+  </script>
+</body>
+</html>
