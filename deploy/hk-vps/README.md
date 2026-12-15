@@ -22,3 +22,20 @@ The installer rejects example names and existing configurations. It installs dis
 - Open `https://yourdomain.example/arcade/` on two different networks. Create a room, admit the guest and test voice with relay-only mode enabled. Verify the selected candidate type is relay without copying candidate details or invite URLs into logs.
 
 Anyone able to create a room can obtain temporary credentials. Limit access to the intended audience at the network edge and monitor bandwidth. Credentials expire with the invitation. To rotate the key, update both installed files with the same new random hex value and restart coturn and house-relay during a maintenance window. Restarting the relay closes active rooms.
+
+## Incremental Update (macOS -> Ubuntu VPS)
+
+The installed app lives under `/opt/house/arcade/` and `/opt/house/server/` (never `/opt/my-little-house/`). From the project root on macOS, use `COPYFILE_DISABLE=1 tar --no-xattrs` to avoid harmless macOS extended-attribute warnings on Linux:
+
+```sh
+COPYFILE_DISABLE=1 tar --no-xattrs -czf - arcade server | ssh ubuntu@<VPS_IP> \
+  'mkdir -p ~/house-src && tar -xzf - -C ~/house-src \
+   && sudo cp -R ~/house-src/arcade/. /opt/house/arcade/ \
+   && sudo cp -R ~/house-src/server/. /opt/house/server/ \
+   && sudo chmod -R a+rX /opt/house/arcade /opt/house/server \
+   && sudo systemctl restart house-relay && systemctl is-active house-relay'
+```
+
+- Health check: `ssh ubuntu@<VPS_IP> 'systemctl is-active house-relay coturn caddy' && curl -fsS https://yourdomain.example/healthz`
+- Recent relay logs: `ssh ubuntu@<VPS_IP> 'sudo journalctl -u house-relay -n 40 --no-pager'`
+- Rebuild & install the standalone macOS desktop app: `./desktop/mac/build-app.sh --install` (then `Command + Q` and relaunch `/Applications/我的小屋.app`).
