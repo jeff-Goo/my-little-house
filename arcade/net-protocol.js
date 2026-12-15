@@ -11,7 +11,7 @@
     maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 4,
   });
   const CINEMA_SEATS = Object.freeze(Array.from({ length: 6 }, (_, index) => 'seat-' + index));
-  const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄' });
+  const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄', tvlive: '📡' });
   const LIMITS = Object.freeze({
     maxName: 24, maxChat: 140, maxTitle: 120, maxUrl: 512, maxRoomGuests: 6, presenceHz: 10,
   });

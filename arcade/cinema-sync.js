@@ -93,14 +93,30 @@
   }
 
   const SITE_NAMES = { youtube: 'YouTube 视频', bilibili: 'Bilibili 视频', douyin: '抖音视频', vimeo: 'Vimeo 视频' };
+  // Sites that guests can play directly in full quality: YouTube, canonical Bilibili BV, and Vimeo.
+  // Short b23.tv links wait for redirect resolution; Douyin stays Shared TV live.
+  const DIRECT_KINDS = ['youtube', 'bilibili', 'vimeo'];
+  function isDirectEligible(url) {
+    const site = parseSite(url);
+    if (!site || !DIRECT_KINDS.includes(site.kind)) return false;
+    if (site.kind === 'bilibili' && !/bilibili\.com\/video\/BV/i.test(site.src)) return false;
+    return true;
+  }
+  // Host: Shared TV owns (or is about to own) the screen, so URL sync must stay quiet.
+  const tvHandling = () => {
+    const n = net();
+    try { return !!(n && typeof n.isTvHandlingSite === 'function' && n.isTvHandlingSite()); } catch { return false; }
+  };
   // Browser embeds that cannot be paused or seeked from the house page: guests get a manual action.
   const MANUAL_SYNC_KINDS = ['bilibili', 'douyin'];
 
   function send(state) {
     const n = net();
-    if (!n || !n.isHost()) return;
-    n.sendCinemaState(state);
+    if (!n || !n.isHost()) return false;
+    const ok = n.sendCinemaState(state);
+    if (ok === false) return false;
     lastSent = { ...state, at: Date.now() };
+    return true;
   }
 
   const stopped = () => ({ mode: 'none', src: '', title: '', playing: false, pos: 0, rate: 1 });
@@ -145,7 +161,8 @@
     // While Shared TV is streaming live, never cache URL-sync state (prevents leaking an old URL on stop).
     const r = root.houseRtc;
     const tvLive = !!(hostLive && r && r.state && r.state().shareKind === 'tv');
-    if (tvLive) { hostSite = null; return; }
+    // Also quiet while Shared TV is starting up: no Douyin / Bilibili banner flash before the live picture.
+    if (tvLive || tvHandling()) { hostSite = null; return; }
     const site = parseSite(url);
     if (!site) {
       // Unsupported page (e.g. a site home): clear stale site state, and stop advertising if not live.
@@ -202,6 +219,32 @@
     return true;
   }
 
+  // LIVE -> DIRECT hand-off: replace the live state with the site state in ONE message, so guests go
+  // straight from the WebRTC picture to their own full-quality player with no 'none' gap in between.
+  function liveToSite(url, title, media) {
+    if (!isHost()) return false;
+    const site = parseSite(url);
+    if (!site) return false;
+    const clean = protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120);
+    const m = cleanMedia(media);
+    const prevLive = hostLive, prevSite = hostSite;
+    hostLive = null;
+    hostSite = { src: site.src, kind: site.kind,
+      title: clean || SITE_NAMES[site.kind] || '在线视频',
+      startedAt: Date.now() - (m ? m.t * 1000 : 0), media: m };
+    if (!send(sitePayload())) {
+      hostLive = prevLive;
+      hostSite = prevSite;
+      return false;
+    }
+    return true;
+  }
+
+  // Forget the live state WITHOUT telling guests (the hand-off already sent the next state).
+  function stopLiveSilent() {
+    hostLive = null;
+  }
+
   function broadcastLiveStop() {
     if (!hostLive) return;
     hostLive = null;
@@ -238,6 +281,8 @@
         changed = Math.abs(state.pos - expected) > 1 || elapsed * 1000 >= HEARTBEAT_MS;
       }
       if (changed) send(state);
+    } else if (tvHandling()) {
+      // DIRECT -> LIVE: keep the guests' last picture until broadcastLive() replaces it (no blank flash).
     } else if (hostSite) {
       const state = sitePayload();
       if (force || siteChanged(state)) send(state);
@@ -411,8 +456,17 @@
       if (web && web.unmuteLive) web.unmuteLive();
       renderBanner();
     });
-    box.append(text, open, unmute, close);
-    return { box, text, open, unmute };
+    // Direct sync not working for this guest (e.g. YouTube blocked on their network): ask for the live TV.
+    const live = document.createElement('button');
+    live.type = 'button';
+    live.textContent = '📡 改看房主直播';
+    live.addEventListener('click', () => {
+      live.blur();
+      const n = net();
+      if (n && typeof n.requestLiveTv === 'function') n.requestLiveTv();
+    });
+    box.append(text, open, unmute, live, close);
+    return { box, text, open, unmute, live };
   }
 
   // Heartbeats bump the revision; a dismissal lasts until the film changes.
@@ -467,7 +521,9 @@
       const siteMuted = !!(cinema && cinema.isSiteEmbedMuted && cinema.isSiteEmbedMuted());
       if (banner.unmute.textContent !== '🔊 点此开声音') banner.unmute.textContent = '🔊 点此开声音';
       banner.unmute.hidden = !siteMuted;
+      banner.live.hidden = false;
     } else {
+      banner.live.hidden = true;
       const isMuted = (liveOnScreen() && video && video.muted) || (webLive && web && web.isLiveMuted && web.isLiveMuted());
       if (banner.unmute.textContent !== '🔊 打开声音') banner.unmute.textContent = '🔊 打开声音';
       banner.unmute.hidden = !(remote.mode === 'live' && anyLiveOnScreen && isMuted);
@@ -555,7 +611,7 @@
 
   root.houseCinemaSync = Object.freeze({
     reset, recordPong, serverNow, onSync, tick, broadcastSite, updateSiteMedia, broadcastStop, broadcastLive, broadcastLiveStop,
-    updateLiveTitle, parseSite,
+    updateLiveTitle, parseSite, isDirectEligible, liveToSite, stopLiveSilent,
     isHostLive: () => !!(isHost() && hostLive),
     hostSiteKind: () => (isHost() && hostSite && !hostLive ? hostSite.kind : ''),
     isLive: () => !!(remote && remote.mode === 'live'),

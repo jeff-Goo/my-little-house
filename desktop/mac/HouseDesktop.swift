@@ -20,12 +20,13 @@ private func makeTvToken() -> String {
     return bytes.map { String(format: "%02x", $0) }.joined()
 }
 
-/// CGImage -> JPEG (quality 0.58: light frames keep the Shared TV at a steady 24 fps).
+/// CGImage -> JPEG (quality 0.84: the loopback hop to 127.0.0.1 is effectively free, so a cleaner
+/// source frame without mosquito noise lets WebRTC's H.264 spend its bitrate on real detail).
 /// Runs on the background encode queue only.
 private func encodeJpeg(_ image: CGImage) -> Data? {
     let out = NSMutableData()
     guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-    CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.58] as CFDictionary)
+    CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.84] as CFDictionary)
     guard CGImageDestinationFinalize(dest) else { return nil }
     return out as Data
 }
@@ -485,8 +486,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var tvSnapshotInFlight = false
     private var tvSnapshotStartedAt = Date.distantPast
     private var tvEncodeBusy = false
-    /// Snapshot width in pixels: 960 (smooth, default) or 1280 (HD), chosen by the house page.
-    private var tvTargetWidth: Double = 960
+    /// Snapshot width in pixels: 1280 (HD, default) or 960 (smooth), chosen by the house page.
+    private var tvTargetWidth: Double = 1280
     // Mouse-look pointer lock (WKWebView has no usable Pointer Lock API of its own).
     private var pointerLocked = false
     private var mouseDisassociated = false
@@ -1320,7 +1321,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     // MARK: Shared TV
 
     private static func tvWidth(_ value: Any?) -> Double {
-        (number(value) ?? 960) >= 1280 ? 1280 : 960
+        (number(value) ?? 1280) >= 1280 ? 1280 : 960
     }
 
     private func startTvShare(width: Double) {

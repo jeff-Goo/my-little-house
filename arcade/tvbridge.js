@@ -8,8 +8,8 @@
   'use strict';
   const root = typeof window !== 'undefined' ? window : globalThis;
 
-  // 'smooth' (default) 960x540 keeps every frame light enough for 24 fps on a home uplink;
-  // options.hd asks for 1280x720. The Mac app snapshots at the matching width.
+  // 1280x720 HD is the default (matches houseRtc's default 'hd' preset); options.hd === false asks for
+  // the lighter 'smooth' 960x540. The Mac app snapshots at the matching width.
   const MAX_W = 960, MAX_H = 540, FPS = 24;
   const HD_W = 1280, HD_H = 720;
   // Detached canvases may be throttled by WebKit: keep the capture canvas in the DOM, invisible.
@@ -40,6 +40,12 @@
 
   // Fit inside the session's box (960x540, or 1280x720 for HD), keep the aspect ratio,
   // even numbers (video encoders need them).
+  // High-quality resampling keeps text and thumbnails crisp when the snapshot is scaled into the canvas.
+  function smoothing(g) {
+    if (!g) return;
+    try { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; } catch { /* older engines */ }
+  }
+
   function fit(width, height, maxW = MAX_W, maxH = MAX_H) {
     let w = Number(width) || 0, h = Number(height) || 0;
     if (!(w > 0 && h > 0)) { w = maxW; h = maxH; }
@@ -70,6 +76,7 @@
       s.canvas.width = size.w;
       s.canvas.height = size.h;
     }
+    smoothing(s.g);   // a canvas resize resets the 2D context state
     try { s.g.drawImage(image, 0, 0, s.canvas.width, s.canvas.height); } catch { /* a broken frame */ return; }
     // Push every decoded frame into WebRTC immediately instead of waiting for WebKit's capture tick.
     const track = s.videoTrack;
@@ -288,7 +295,7 @@
       return Promise.reject(new Error('unsupported'));
     }
     if (session) teardown(session, true);
-    const hd = !!(options && options.hd);
+    const hd = !(options && options.hd === false);
     const s = {
       ws: null, canvas: null, g: null, videoTrack: null, tracks: [], closed: false, decoding: false, pendingBlob: null,
       maxW: hd ? HD_W : MAX_W, maxH: hd ? HD_H : MAX_H,
@@ -301,6 +308,7 @@
       s.canvas.width = s.maxW;
       s.canvas.height = s.maxH;
       s.g = s.canvas.getContext('2d', { alpha: false }) || s.canvas.getContext('2d');
+      if (s.g) { s.g.imageSmoothingEnabled = true; s.g.imageSmoothingQuality = 'high'; }
     } catch { s.g = null; }
     if (!s.g || typeof s.canvas.captureStream !== 'function') return Promise.reject(new Error('canvas'));
     paintBackdrop(s);

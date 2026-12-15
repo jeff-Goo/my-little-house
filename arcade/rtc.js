@@ -41,14 +41,16 @@
   let lastSentState = '';
   let duck = { factor: 1, userVolume: null, lastSet: null, video: null, timer: 0, at: 0 };
 
-  // Screen / film / TV video presets. 'smooth' (default) keeps 24-30 fps on ordinary home uplinks;
-  // 'hd' trades headroom for sharpness. The encoder always keeps the frame rate and drops resolution.
-  const VIDEO_BITRATE = { smooth: 2_200_000, hd: 3_400_000 };
+  // Screen / film / TV video presets. 'hd' (default) is a crisp 720p H.264 stream; 'smooth' is the
+  // one-click 540p fallback for slower uplinks. The encoder always keeps the frame rate and drops resolution.
+  const VIDEO_BITRATE = { smooth: 2_400_000, hd: 3_600_000 };
   const QUALITY_KEY = 'house-video-quality';
-  let videoQuality = 'smooth';
+  let videoQuality = 'hd';
   try {
-    if (root.localStorage && root.localStorage.getItem(QUALITY_KEY) === 'hd') videoQuality = 'hd';
+    if (root.localStorage && root.localStorage.getItem(QUALITY_KEY) === 'smooth') videoQuality = 'smooth';
   } catch { /* storage blocked: keep the default */ }
+  // 'motion' while a video plays; 'detail' for a still homepage / paused video (sharp text & thumbnails).
+  let contentHint = 'motion';
 
   // ------------------------------------------------------------ helpers
 
@@ -487,7 +489,7 @@
         // Never synthesize encodings=[{}]: browsers reject encoding-count changes with InvalidModificationError.
         if (!params || !Array.isArray(params.encodings) || !params.encodings.length) return false;
         const enc = params.encodings[0];
-        enc.maxBitrate = VIDEO_BITRATE[videoQuality] || VIDEO_BITRATE.smooth;
+        enc.maxBitrate = VIDEO_BITRATE[videoQuality] || VIDEO_BITRATE.hd;
         enc.maxFramerate = 30;
         enc.scaleResolutionDownBy = scaleDown >= 1 ? scaleDown : 1;
         params.degradationPreference = 'maintain-framerate';
@@ -538,11 +540,12 @@
 
   function addScreenTracks(entry) {
     if (!screenStream || entry.screenSenders.length) return;
-    if (countMediaPeers('screen') >= limits().maxVoicePeers) return;
+    if (countMediaPeers('screen') >= maxPeers()) return;
     entry.scaleDown = 1;
     entry.statPrev = null;
     entry.badTicks = 0;
     entry.healthySince = 0;
+    entry.screenStartedAt = now();
     for (const track of screenStream.getTracks()) {
       try {
         const sender = entry.pc.addTrack(track, screenStream);
@@ -566,8 +569,11 @@
 
   // ------------------------------------------------------------ adaptive share quality
 
-  const SCALE_STEPS = [1, 1.5, 2];
-  const QUALITY_TICK_MS = 2000, HEALTHY_RECOVER_MS = 10_000, BAD_FPS = 12, GOOD_FPS = 20, STATS_TIMEOUT_MS = 1500;
+  // Never below 1.5x (720p -> 480p): a 2x step turned the TV into a 480x270 potato that never came back.
+  // Extreme spikes are left to the encoder's own maintain-framerate scaling instead of double-fighting it.
+  const SCALE_STEPS = [1, 1.5];
+  const QUALITY_TICK_MS = 2000, WARMUP_MS = 8_000, BAD_TICKS_TO_STEP = 3, HEALTHY_RECOVER_MS = 6_000;
+  const BAD_FPS = 12, GOOD_FPS = 15, STATS_TIMEOUT_MS = 1500;
   let qualityTimer = 0, qualityBusy = false, shareGen = 0;
 
   function timedStats(sender) {
@@ -619,56 +625,89 @@
     };
   }
 
-  async function applyScale(entry, scale, expectedGen) {
+  let qualityGen = 0;
+
+  async function applyScale(entry, scale, expectedGen, expectedQGen) {
     if (entry.scaleDown === scale) return false;
     const ok = await retuneEntry(entry, scale);
-    if (ok && expectedGen === shareGen && entry.screenSenders.length) {
+    if (ok && expectedGen === shareGen && expectedQGen === qualityGen && entry.screenSenders.length) {
       entry.scaleDown = scale;
       return true;
     }
     return false;
   }
 
-  // A paused film or a still desktop legitimately sends few frames: only judge fps on moving sources.
-  const sourceMoving = () => (film ? !film.video.paused : !!external);
+  // A paused film, a still desktop or a Shared TV parked on a homepage legitimately sends few frames:
+  // only judge fps on sources that are really moving.
+  const sourceMoving = () => (film ? !film.video.paused : (external ? contentHint === 'motion' : false));
 
-  async function adapt(entry, s, expectedGen) {
-    if (!s.measured) return;   // the first read only seeds the deltas
-    const t = now();
+  // Pure decision step (no I/O), exposed as houseRtc.adaptPolicy for tests.
+  // state: { scaleDown, badTicks, healthySince, screenStartedAt }
+  // s:     { measured, fps, limitReason }
+  // ctx:   { t, kind: 'film' | 'tv' | 'screen', moving }
+  // Returns the next { scaleDown, badTicks, healthySince } (scaleDown may be unchanged).
+  function adaptPolicy(state, s, ctx) {
+    const scaleDown = SCALE_STEPS.includes(state && state.scaleDown) ? state.scaleDown : 1;
+    const next = {
+      scaleDown,
+      badTicks: (state && state.badTicks) || 0,
+      healthySince: (state && state.healthySince) || 0,
+    };
+    if (!s || !s.measured) return next;   // the first read only seeds the deltas
+    const t = ctx && typeof ctx.t === 'number' ? ctx.t : now();
+    const kind = (ctx && ctx.kind) || 'screen';
+    const moving = !!(ctx && ctx.moving);
+    const startedAt = state && typeof state.screenStartedAt === 'number' && Number.isFinite(state.screenStartedAt)
+      ? state.screenStartedAt : null;
+    // Warmup: the bandwidth estimator ramps up during the first seconds; never judge it.
+    if (startedAt !== null && t - startedAt < WARMUP_MS) {
+      next.badTicks = 0;
+      next.healthySince = 0;
+      return next;
+    }
     const limited = s.limitReason === 'bandwidth' || s.limitReason === 'cpu';
-    const slow = sourceMoving() && s.fps < BAD_FPS;
-    const step = SCALE_STEPS.indexOf(entry.scaleDown);
+    // Shared TV reacts ONLY to real encoder limits: a static homepage sends few frames on purpose.
+    const slow = kind === 'film' && moving && s.fps < BAD_FPS;
+    const step = SCALE_STEPS.indexOf(scaleDown);
     if (limited || slow) {
-      entry.healthySince = 0;
-      // Two bad reads in a row (4 s): ignore the bandwidth estimator's normal start-up ramp.
-      entry.badTicks = (entry.badTicks || 0) + 1;
-      if (entry.badTicks >= 2 && step < SCALE_STEPS.length - 1) {
-        entry.badTicks = 0;
-        await applyScale(entry, SCALE_STEPS[Math.max(0, step) + 1], expectedGen);
+      next.healthySince = 0;
+      next.badTicks += 1;
+      if (next.badTicks >= BAD_TICKS_TO_STEP) {
+        next.badTicks = 0;
+        if (step < SCALE_STEPS.length - 1) next.scaleDown = SCALE_STEPS[step + 1];
       }
-      return;
+      return next;
     }
-    entry.badTicks = 0;
-    const healthy = s.limitReason === 'none' && (s.fps >= GOOD_FPS || !sourceMoving());
-    if (!healthy) { entry.healthySince = 0; return; }
-    if (!entry.healthySince) entry.healthySince = t;
-    if (step > 0 && t - entry.healthySince >= HEALTHY_RECOVER_MS) {
-      entry.healthySince = t;
-      await applyScale(entry, SCALE_STEPS[step - 1], expectedGen);
+    next.badTicks = 0;
+    const healthy = s.limitReason === 'none' && (s.fps >= GOOD_FPS || !moving);
+    if (!healthy) { next.healthySince = 0; return next; }
+    if (!next.healthySince) next.healthySince = t;
+    if (step > 0 && t - next.healthySince >= HEALTHY_RECOVER_MS) {
+      next.healthySince = t;
+      next.scaleDown = SCALE_STEPS[step - 1];
     }
+    return next;
+  }
+
+  async function adapt(entry, s, expectedGen, expectedQGen) {
+    const kind = film ? 'film' : (external ? 'tv' : 'screen');
+    const next = adaptPolicy(entry, s, { t: now(), kind, moving: sourceMoving() });
+    entry.badTicks = next.badTicks;
+    entry.healthySince = next.healthySince;
+    if (next.scaleDown !== entry.scaleDown) await applyScale(entry, next.scaleDown, expectedGen, expectedQGen);
   }
 
   async function qualityTick() {
     if (!sharing) { stopQualityMonitor(); return; }
     if (qualityBusy) return;
     qualityBusy = true;
-    const gen = sessionGen, sGen = shareGen;
+    const gen = sessionGen, sGen = shareGen, qGen = qualityGen;
     try {
       for (const [peerId, entry] of [...conns]) {
         if (!entry.screenSenders.length) continue;
         const s = await readVideoStats(entry, true, sGen);
-        if (gen !== sessionGen || sGen !== shareGen || !sharing) return;
-        if (s && conns.get(peerId) === entry) await adapt(entry, s, sGen);
+        if (gen !== sessionGen || sGen !== shareGen || qGen !== qualityGen || !sharing) return;
+        if (s && conns.get(peerId) === entry) await adapt(entry, s, sGen, qGen);
       }
     } finally {
       qualityBusy = false;
@@ -711,9 +750,29 @@
     if (film && film.canvas) sizeFilmCanvas(film);
     const b = root.houseTvBridge;
     if (b && typeof b.setQuality === 'function') { try { b.setQuality(next === 'hd'); } catch {} }
-    for (const entry of conns.values()) retuneEntry(entry);
+    // A fresh preset is a fresh start: invalidate any in-flight adaptive scale commit and reset warmup.
+    qualityGen++;
+    const t = now();
+    for (const entry of conns.values()) {
+      entry.scaleDown = 1;
+      entry.statPrev = null;
+      entry.badTicks = 0;
+      entry.healthySince = 0;
+      entry.screenStartedAt = t;
+      retuneEntry(entry);
+    }
     if (switched) changed();
     return videoQuality;
+  }
+
+  // 'detail' (static homepage / paused video) or 'motion' (a video is playing) for the active share.
+  function setContentHint(hint) {
+    const next = hint === 'detail' ? 'detail' : 'motion';
+    if (next === contentHint) return contentHint;
+    contentHint = next;
+    const video = external && screenStream && typeof screenStream.getVideoTracks === 'function' ? screenStream.getVideoTracks()[0] : null;
+    if (video && 'contentHint' in video) { try { video.contentHint = contentHint; } catch {} }
+    return contentHint;
   }
 
   function onTrack(peerId, entry, event) {
@@ -1047,7 +1106,8 @@
       if (ownsTracks) stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
       return false;
     }
-    if ('contentHint' in video) video.contentHint = 'motion';
+    // Films / desktop shares are always 'motion'; the Shared TV follows setContentHint().
+    if ('contentHint' in video) video.contentHint = external ? contentHint : 'motion';
     video.addEventListener && video.addEventListener('ended', () => { if (screenStream === stream) stopScreenShare(); });
     shareGen++;
     screenStream = stream;
@@ -1072,7 +1132,7 @@
   // smooth motion on a home uplink beats a sharper 1080p slideshow.
 
   const FILM_BOX = { smooth: { w: 960, h: 540 }, hd: { w: 1280, h: 720 } };
-  const filmBox = () => FILM_BOX[videoQuality] || FILM_BOX.smooth;
+  const filmBox = () => FILM_BOX[videoQuality] || FILM_BOX.hd;
   const FILM_FPS = 24, FILM_BACKUP_MS = 42, FILM_RVFC_WATCHDOG_MS = 85;
   // Detached canvases may be throttled by WebKit: keep the capture canvas in the DOM, invisible.
   const OFFSCREEN_CSS = 'position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0.01;pointer-events:none;';
@@ -1439,6 +1499,7 @@
     teardownFilm();
     const ext = external;
     external = null;
+    contentHint = 'motion';
     screenStream = null;
     screenOwnsTracks = true;
     sharing = false;
@@ -1502,7 +1563,7 @@
     onOffer, onAnswer, onIce, onPeerRtcState,
     toggleMic, setMic, setPushToTalk, setPeerMuted, setPeerVolume,
     setRelayOnly, startScreenShare, startVideoElementShare, startExternalStream, stopScreenShare,
-    setVideoQuality, debugStats,
+    setVideoQuality, setContentHint, adaptPolicy, debugStats,
     setDataPeer, sendData, dataChannel, dataMaxMessageSize,
     state: snapshot, reset,
   });

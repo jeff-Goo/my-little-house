@@ -46,6 +46,14 @@
   let tvScreenOpen = false;      // last seen "a native TV page is open" (to reset tvManualStop)
   let tvFailAt = 0;              // last auto-start failure: retry gently, not every tick
   const TV_RETRY_MS = 5000;
+  // Hybrid dual mode: 📺 满屏 + YouTube / Bilibili / Vimeo on the cinema wall hands the Shared TV live
+  // stream off to direct full-quality site sync; anything else goes back to the live picture.
+  let guestForcedLive = false;   // a guest pressed 📡 (or the host started the TV by hand): stay live
+  let directReadySince = 0;      // first tick the screen became a direct candidate (0 = not a candidate)
+  let directCandidateUrl = '';   // canonical URL for the current direct candidate stability window
+  let tvStartGen = 0;            // invalidated on stop/handoff so stale async b.start() never fires
+  let lastTvLiveReqAt = 0;       // host-side cooldown for guest 📡 requests
+  const DIRECT_STABLE_MS = 1200; // rapid page transitions must not flap between LIVE and DIRECT
   const AUTO_SYNC_KINDS = ['youtube', 'bilibili', 'douyin', 'vimeo'];
   const SYNC_TIP = '✅ 影院里的 YouTube / B站 / 抖音 / Vimeo 会自动同步到朋友银幕，不需要投屏';
   const NATIVE_TAB_TIP = '在线网站（YouTube/B站/抖音）会自动同步；本地影片请先在影院打开文件再点直播；如需投其他网页标签页，请用 Chrome 打开小屋';
@@ -450,6 +458,7 @@
     if (rtcState && rtcState.sharing) r.stopScreenShare();   // a local film stream gives way to the TV
     tvPending = true;
     const gen = roomGen;
+    const startGen = ++tvStartGen;
     const owner = {};
     let handle = null;
     try {
@@ -464,8 +473,9 @@
       renderVoice();
       return false;
     }
-    // The TV closed, the room ended/reconnected or a stop was pressed while connecting.
-    if (gen !== roomGen || !isHost() || !tvScreen() || (rtcState && rtcState.sharing) || (auto && tvManualStop)) {
+    // The TV closed, the room ended/reconnected, a stop was pressed, or host already switched to DIRECT.
+    if (gen !== roomGen || startGen !== tvStartGen || !isHost() || !tvScreen()
+      || (rtcState && rtcState.sharing) || (auto && (tvManualStop || isDirectCandidate()))) {
       handle.stop();
       return false;
     }
@@ -489,6 +499,7 @@
   }
 
   function stopTvShare(manual) {
+    tvStartGen++;
     if (manual) tvManualStop = true;
     const r = rtc();
     const live = tvShare;
@@ -500,8 +511,105 @@
     renderVoice();
   }
 
+  // LIVE -> DIRECT: tear the Shared TV down WITHOUT broadcasting a stop; the hand-off already
+  // told guests the next state (mode: 'site'), so they never see a blank 'none' in between.
+  function stopTvShareSilent() {
+    tvStartGen++;
+    const r = rtc();
+    const live = tvShare;
+    tvShare = null;
+    if (sync() && sync().stopLiveSilent) sync().stopLiveSilent();
+    if (r && rtcState && rtcState.sharing && rtcState.shareKind === 'tv') r.stopScreenShare();
+    else if (live && live.handle) live.handle.stop();
+    renderVoice();
+  }
+
+  // Cinema wall only (the Network Room always stays live): native page + 📺 满屏 ON + a
+  // YouTube / Bilibili / Vimeo video page, and no guest asked for the live picture.
+  function isDirectCandidate() {
+    if (!isHost() || guestForcedLive) return false;
+    const cinema = cinemaApi(), s = sync();
+    if (!cinema || !s || typeof s.isDirectEligible !== 'function') return false;
+    if (!(cinema.hasNativeStream && cinema.hasNativeStream())) return false;
+    if (!(cinema.isStreamFilled && cinema.isStreamFilled())) return false;
+    return !!s.isDirectEligible(cinema.currentStreamUrl ? cinema.currentStreamUrl() : '');
+  }
+
+  // Host: Shared TV owns (or is about to own, e.g. the ~250 ms start-up window) the screen, so
+  // cinema-sync must not publish URL state that would flash a stale site banner on guests.
+  function isTvHandlingSite() {
+    if (!tvAvailable() || tvManualStop) return false;
+    if (!rtcState || !rtcState.supported) return false;
+    if (!tvShare && tvFailAt && Date.now() - tvFailAt < TV_RETRY_MS) return false;   // fall back to URL sync
+    return !isDirectCandidate();
+  }
+
+  // Is the host's TV playing a video right now? Unknown (no player report) counts as moving,
+  // except on the cinema wall where a missing report means a homepage / non-video page.
+  function screenPlaying() {
+    const cinema = cinemaApi();
+    if (cinema && cinema.hasNativeStream && cinema.hasNativeStream()) {
+      const m = cinema.currentStreamMedia ? cinema.currentStreamMedia() : null;
+      return !!(m && !m.paused);
+    }
+    return true;
+  }
+
+  function handOffToDirect() {
+    const cinema = cinemaApi(), s = sync();
+    if (!cinema || !s || typeof s.liveToSite !== 'function') return false;
+    const url = cinema.currentStreamUrl ? cinema.currentStreamUrl() : '';
+    const title = tvTitle({ title: cinema.currentStreamTitle ? cinema.currentStreamTitle() : '' });
+    const media = cinema.currentStreamMedia ? cinema.currentStreamMedia() : null;
+    if (!s.liveToSite(url, title, media)) return false;   // the site state goes out FIRST
+    stopTvShareSilent();
+    toast('✨ 满屏播放中：已自动切为高清原画同步（退满屏或回首页自动切回共享电视）');
+    return true;
+  }
+
+  // Guest: ask the host to switch back to the Shared TV live picture.
+  function requestLiveTv() {
+    if (!isGuest() || !isOnline() || !allowRate('emote')) return false;
+    if (!send({ type: 'emote', kind: 'tvlive' })) return false;
+    toast('📡 已通知房主切回共享电视直播…');
+    return true;
+  }
+
+  // Host: a guest pressed 📡 改看房主直播.
+  // Never overrides the host's explicit manual stop, only accepts during an active DIRECT cinema session,
+  // and applies a 5-second host-side cooldown against spam.
+  function onTvLiveRequest(msg) {
+    if (!isHost() || tvManualStop) return;
+    const peer = peers.get(msg.peerId);
+    if (!peer || peer.role !== 'guest') return;
+    if (!isDirectCandidate()) return;
+    const t = Date.now();
+    if (t - lastTvLiveReqAt < 5000) return;
+    lastTvLiveReqAt = t;
+    if (!tvSupported()) {
+      toast(`📡 ${clean(msg.name, 24) || '朋友'} 想改看直播，但这台设备不支持共享电视`);
+      return;
+    }
+    guestForcedLive = true;
+    directReadySince = 0;
+    directCandidateUrl = '';
+    tvFailAt = 0;
+    toast('📡 朋友请求改看共享电视直播，已自动切回实时画面');
+    if (tvAvailable() && !tvShare && !tvPending) startTvShare(true);
+    render();
+  }
+
+  // Host: undo a 📡 request so 📺 满屏 hands off to direct HD sync again.
+  function resumeAutoDirect() {
+    guestForcedLive = false;
+    directReadySince = 0;
+    toast('✨ 已恢复：满屏播放 YouTube / B站 / Vimeo 时自动切为高清原画同步');
+    render();
+  }
+
   // Host side, every ~250 ms: auto-start when a friend is here and a TV page is open,
-  // follow the page title, and stop the moment the TV screen closes.
+  // follow the page title, stop the moment the TV screen closes, and switch between the
+  // live picture and direct HD site sync (hybrid dual mode).
   function tickTvShare() {
     if (!isHost() || !tvSupported()) return;
     const screen = tvScreen();
@@ -510,13 +618,27 @@
       tvScreenOpen = open;
       tvManualStop = false;      // closing and reopening the TV starts a fresh session
       tvFailAt = 0;
+      if (!open) guestForcedLive = false;   // the host closed the TV: the next one starts fresh
     }
+    const direct = open && isDirectCandidate();
+    const curUrl = direct && cinemaApi()?.currentStreamUrl ? cinemaApi().currentStreamUrl() : '';
+    if (!direct) {
+      directReadySince = 0;
+      directCandidateUrl = '';
+    } else if (!directReadySince || curUrl !== directCandidateUrl) {
+      directReadySince = Date.now();
+      directCandidateUrl = curUrl;
+    }
+    const directReady = direct && Date.now() - directReadySince >= DIRECT_STABLE_MS;
     if (tvShare) {
       if (!open) {
         stopTvShare(false);
         toast('电视已关闭，共享电视已停止');
         return;
       }
+      if (directReady && handOffToDirect()) return;
+      const r = rtc();
+      if (r && typeof r.setContentHint === 'function') r.setContentHint(screenPlaying() ? 'motion' : 'detail');
       const title = tvTitle(screen);
       if (title !== tvShare.title) {
         tvShare.title = title;
@@ -524,6 +646,8 @@
       }
       return;
     }
+    // DIRECT: cinema-sync keeps publishing the site state on its own.
+    if (direct) return;
     const s = rtcState;
     if (!open || tvManualStop || tvPending || !peers.size || !s || !s.supported) return;
     if (s.sharing && s.shareKind !== 'film') return;
@@ -622,6 +746,8 @@
     if (forceScreen !== true && tvAvailable()) {
       tvManualStop = false;
       tvFailAt = 0;
+      // A click on 📺 while 满屏 would hand off to direct sync means "I want the live picture".
+      if (isDirectCandidate()) { guestForcedLive = true; directReadySince = 0; render(); }
       await startTvShare(false);
       return;
     }
@@ -721,6 +847,8 @@
     tvPending = false;
     tvManualStop = tvScreenOpen = false;
     tvFailAt = 0;
+    guestForcedLive = false;
+    directReadySince = 0;
     liveDismissed = false;
     pttKey = false;
     if (avatars()) avatars().clear();
@@ -896,6 +1024,7 @@
       addLog(clean(msg.name, 24) || '朋友', text);
     },
     emote(msg) {
+      if (msg.kind === 'tvlive') { onTvLiveRequest(msg); return; }   // a request, not a floating emote
       const icon = EMOTES[msg.kind];
       if (!icon) return;
       if (avatars()) avatars().showEmote(msg.peerId, icon);
@@ -1248,15 +1377,15 @@
     ];
   }
 
-  const videoQuality = () => (rtcState && rtcState.videoQuality === 'hd' ? 'hd' : 'smooth');
+  const videoQuality = () => (rtcState && rtcState.videoQuality === 'smooth' ? 'smooth' : 'hd');
 
-  // Smooth 540p (default, no stutter) or HD 720p: single authoritative update via houseRtc,
+  // Crisp 720p (default) or data-saving 540p: single authoritative update via houseRtc,
   // which also propagates to any active Shared TV bridge and local film canvas.
   function setVideoQuality(mode) {
     const r = rtc();
     if (!r || typeof r.setVideoQuality !== 'function') return;
     const next = r.setVideoQuality(mode);
-    toast(next === 'hd' ? '✨ 已切换到高清 720p（网络好时更清楚）' : '⚡ 已切换到流畅 540p（默认防卡顿）');
+    toast(next === 'hd' ? '✨ 已切换到清晰 720p（默认）' : '⚡ 已切换到省流 540p（网络慢时更稳）');
   }
 
   function qualityToggle() {
@@ -1268,8 +1397,8 @@
     };
     const row = el('div', { className: 'mp-quality', role: 'group', 'aria-label': '直播画质' }, [
       el('span', { className: 'mp-muted', text: '画质：' }),
-      option('smooth', '⚡ 流畅 540p（默认防卡顿）'),
-      option('hd', '✨ 高清 720p'),
+      option('hd', '✨ 清晰 720p（默认）'),
+      option('smooth', '⚡ 省流 540p'),
     ]);
     row.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:4px';
     return row;
@@ -1295,6 +1424,7 @@
       rtcState.sharing
         ? button(rtcState.shareKind === 'tv' ? SHARE_LABELS.tvstop : '⏹ 停止直播', () => toggleShare(false))
         : (native && tv ? button(SHARE_LABELS.tv, () => toggleShare(false)) : tabButton),
+      native && tv && guestForcedLive && button('✨ 恢复满屏自动高清同步', resumeAutoDirect),
       lastState && lastState.room === WEB_ROOM && button('🌐 把当前网络房页面分享给朋友', () => {
         if (tvShare) { toast('📺 共享电视进行中，朋友已经在实时看你的网络房屏幕'); return; }
         const web = webRoomApi();
@@ -1329,7 +1459,7 @@
     renderVoice();
     // Only rebuild on real changes, so a half-typed form is not wiped.
     const key = isOnline()
-      ? JSON.stringify([role, locked, [...knocks], [...peers], allowedRooms, voiceKey()]) : `${status}|${notice}`;
+      ? JSON.stringify([role, locked, [...knocks], [...peers], allowedRooms, voiceKey(), guestForcedLive]) : `${status}|${notice}`;
     if (key === ui.renderKey) return;
     ui.renderKey = key;
     let view;
@@ -1549,6 +1679,7 @@
     isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, tick, init,
     sendPianoNote, sendPetCat, handleEscape,
     currentSub, peerAllowedRooms, allowedRoomList, hostPeerId,
+    requestLiveTv, isTvHandlingSite,
   });
 
   if (typeof document !== 'undefined') {

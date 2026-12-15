@@ -593,6 +593,8 @@ const houseCinema = (() => {
   let ui, files=[], active=-1, videoURL, subtitleURL, track, subtitleTicket=0, session=0, focusBefore;
   let wallDocked=false, wallParked=false, lightsDim=true, lastDockKey='', lastQuadKey='';
   let streamMode=false, streamBridge=null, streamURL='', streamTitle='', streamFill=false, streamOpenSent=false, streamNativeOpened=false;
+  // Latest native playback report { t, paused, rate } for the page on the wall (null until one arrives).
+  let streamLastMedia=null;
   let lastStreamRect=null, lastStreamQuad=null, lastVP=null, lastVW=0, lastVH=0;
   // Site opened by the multiplayer host (never echoed back), and the in-page YouTube/Bilibili embed state.
   let streamFromRemote=false, parkAfterOpen=false, siteEmbedMuted=false, siteEmbedKind='', siteClock=null, ytListening=false;
@@ -605,7 +607,8 @@ const houseCinema = (() => {
   const DOCK_TARGET = { x: 0, y: 2.12, z: -4.94 };
   const DOCK_FOV = 0.85;
   const FRAME_TOP = 3.84;   // walnut header bar over the screen (northParts)
-  const WALL_BASE_W = 1280, WALL_BASE_H = 592;  // = inner screen 6.32 × 2.92 m
+  const WALL_BASE_W = 1280, WALL_BASE_H = 592;  // = inner screen 6.32 × 2.92 m (no horizontal stretch)
+  const WALL_FILL_BASE_W = WALL_BASE_W, WALL_FILL_BASE_H = WALL_BASE_H;
   const isOpen=()=>!!ui?.dialog.open || wallDocked;
   const isWallDocked=()=>wallDocked;
   const hasVideo=()=>!!videoURL || !!liveStream;
@@ -797,6 +800,10 @@ const houseCinema = (() => {
   // Mac app: a real web page is on the native TV screen (docked or parked), even a homepage.
   const hasNativeStream = () => !!(streamMode && !!streamBridge && (wallDocked || wallParked));
   const currentStreamTitle = () => (streamMode ? String(streamTitle || '') : '');
+  // Read-only views for the host's hybrid LIVE ⇄ DIRECT switch (net.js).
+  const isStreamFilled = () => !!(streamMode && streamFill);
+  const currentStreamUrl = () => (streamMode ? (streamURL || '') : '');
+  const currentStreamMedia = () => (streamMode && streamLastMedia ? { ...streamLastMedia } : null);
   function renderBrowserEmbed(url, title, startSeconds = 0, opts = {}) {
     if (!ui?.wallEmbed) return;
     const embed = streamEmbedURL(url, startSeconds, opts);
@@ -1127,6 +1134,7 @@ const houseCinema = (() => {
       streamBridge = null;
       streamMode = true;
       streamFromRemote = !!opts.fromRemote;
+      if (streamURL !== url) streamLastMedia = null;
       streamURL = url;
       streamTitle = opts.title || (preset ? preset.name : new URL(url).hostname);
       if (ui?.streamURL) ui.streamURL.value = url;
@@ -1155,6 +1163,7 @@ const houseCinema = (() => {
     streamBridge = native;
     streamMode = true;
     streamFromRemote = !!opts.fromRemote;
+    if (streamURL !== url) streamLastMedia = null;
     streamURL = url;
     streamTitle = opts.title || (preset ? preset.name : new URL(url).hostname);
     if (ui?.streamURL) ui.streamURL.value = url;
@@ -1185,6 +1194,8 @@ const houseCinema = (() => {
   function openRemoteSite(rawUrl, startSeconds = 0, opts = {}) {
     const base = normalizeStreamURL(rawUrl);
     if (!base) return false;
+    // Host switched LIVE -> DIRECT: drop the WebRTC picture first so two soundtracks never overlap.
+    if (liveStream) closeLiveStream();
     const title = typeof opts?.title === 'string' ? opts.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120) : '';
     const native = typeof window !== 'undefined' && window.houseDesktop?.native &&
       typeof window.houseDesktop.postMessage === 'function';
@@ -1238,7 +1249,7 @@ const houseCinema = (() => {
     resetSiteEmbed();
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
     streamMode = false;
-    streamURL = '';
+    streamURL = ''; streamLastMedia = null;
     streamTitle = '';
     streamOpenSent = false;
     streamNativeOpened = false;
@@ -1266,13 +1277,18 @@ const houseCinema = (() => {
         .replace(/(?:\s+-\s+YouTube|_哔哩哔哩_bilibili|\s*[-–—]\s*抖音|\s+on\s+Vimeo)$/i, '').trim().slice(0, 200)
         || streamTitle;
     }
-    // Record native playback telemetry for both host and native Mac guest (so guest drift sync works),
-    // while only the host broadcasts it out to the room.
+    // Clear stale telemetry on URL change BEFORE accepting new media so video A never contaminates video B.
+    if (urlChanged) {
+      siteClock = null;
+      streamLastMedia = null;
+    }
     const m = state.media;
-    const media = m && typeof m === 'object' && Number.isFinite(m.t) && m.t >= 0 && typeof m.paused === 'boolean'
+    const media = !urlChanged && m && typeof m === 'object' && Number.isFinite(m.t) && m.t >= 0 && typeof m.paused === 'boolean'
       ? { t: m.t, paused: m.paused, rate: Number.isFinite(m.rate) ? Math.max(0.5, Math.min(2, m.rate)) : 1 } : null;
-    if (media) siteClock = { t: media.t, at: Date.now(), playing: !media.paused, rate: media.rate };
-    else if (urlChanged) siteClock = null;
+    if (media) {
+      siteClock = { t: media.t, at: Date.now(), playing: !media.paused, rate: media.rate };
+      streamLastMedia = media;
+    }
     if (u && !streamFromRemote && typeof window !== 'undefined') {
       // Douyin feed: the address bar never changes while scrolling, so share the playing clip's own link.
       const vid = m && typeof m === 'object' && typeof m.vid === 'string' && /^\d{15,22}$/.test(m.vid) ? m.vid : '';
@@ -1297,7 +1313,7 @@ const houseCinema = (() => {
     if (streamMode) {
       clearBrowserEmbed();
       if (streamBridge) streamBridge.postMessage({ action: 'close' });
-      streamMode = false; streamURL = ''; streamTitle = '';
+      streamMode = false; streamURL = ''; streamLastMedia = null; streamTitle = '';
       streamOpenSent = false; streamNativeOpened = false;
       lastStreamRect = null; lastStreamQuad = null;
     }
@@ -1403,7 +1419,8 @@ const houseCinema = (() => {
       lastStreamQuad = immediateQuad;
       streamBridge.postMessage({
         action: 'park', keepAudio: true, fillVideo,
-        baseWidth: WALL_BASE_W, baseHeight: WALL_BASE_H, quad: immediateQuad,
+        baseWidth: fillVideo ? WALL_FILL_BASE_W : WALL_BASE_W,
+        baseHeight: fillVideo ? WALL_FILL_BASE_H : WALL_BASE_H, quad: immediateQuad,
       });
     } else {
       if (ui?.wallStage) ui.wallStage.classList.add('parked');
@@ -1435,7 +1452,7 @@ const houseCinema = (() => {
     if (liveStream) closeLiveStream();
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
     streamMode = false;
-    streamURL = '';
+    streamURL = ''; streamLastMedia = null;
     streamTitle = '';
     streamOpenSent = false;
     streamNativeOpened = false;
@@ -1469,7 +1486,7 @@ const houseCinema = (() => {
     const wasActive = isOpen() || wallParked || streamMode;
     if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
     streamMode = false;
-    streamURL = '';
+    streamURL = ''; streamLastMedia = null;
     streamTitle = '';
     streamOpenSent = false;
     streamNativeOpened = false;
@@ -1807,6 +1824,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;

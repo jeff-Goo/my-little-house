@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build standalone macOS app bundle: desktop/mac/.build/我的小屋.app
-# Zero external dependencies: uses only Apple swiftc, sips, iconutil, and codesign.
+# Zero external dependencies: uses only Apple swiftc, lipo, sips, iconutil, and codesign.
+#   UNIVERSAL=1 bash desktop/mac/build-app.sh   -> arm64 + x86_64 when this SDK can target Intel
 set -eu
 
 if [ "$(uname -s)" != Darwin ]; then
@@ -23,9 +24,35 @@ trap 'rm -rf -- "$staging"' EXIT
 mkdir -p "$build"
 
 # 1. Compile HouseDesktop binary with warnings as errors
-/usr/bin/swiftc -parse-as-library -warnings-as-errors -O \
-  -module-cache-path "$build/ModuleCache" \
-  "$here/HouseDesktop.swift" -o "$staging/HouseDesktop"
+compile_house() {   # $1 = output path, $2 = optional -target triple
+  if [ -n "${2:-}" ]; then
+    /usr/bin/swiftc -parse-as-library -warnings-as-errors -O -target "$2" \
+      -module-cache-path "$build/ModuleCache" \
+      "$here/HouseDesktop.swift" -o "$1"
+  else
+    /usr/bin/swiftc -parse-as-library -warnings-as-errors -O \
+      -module-cache-path "$build/ModuleCache" \
+      "$here/HouseDesktop.swift" -o "$1"
+  fi
+}
+
+if [ "${UNIVERSAL:-0}" = 1 ]; then
+  # Probe once with a tiny program: some SDK / toolchain installs ship without the Intel slice.
+  probe_src="$staging/probe.swift"
+  printf '%s\n' '@main struct Probe { static func main() {} }' > "$probe_src"
+  if /usr/bin/swiftc -parse-as-library -target x86_64-apple-macosx12.0 \
+       -module-cache-path "$build/ModuleCache" "$probe_src" -o "$staging/probe-x86_64" >/dev/null 2>&1; then
+    compile_house "$staging/HouseDesktop-arm64" arm64-apple-macosx12.0
+    compile_house "$staging/HouseDesktop-x86_64" x86_64-apple-macosx12.0
+    /usr/bin/lipo -create "$staging/HouseDesktop-arm64" "$staging/HouseDesktop-x86_64" -output "$staging/HouseDesktop"
+    printf 'Universal binary: %s\n' "$(/usr/bin/lipo -archs "$staging/HouseDesktop")"
+  else
+    compile_house "$staging/HouseDesktop"
+    printf 'Note: this SDK cannot target x86_64 (Intel); built native %s only. Apple-silicon Macs run it; Intel Macs need a universal build.\n' "$(uname -m)"
+  fi
+else
+  compile_house "$staging/HouseDesktop"
+fi
 
 # Keep .build/HouseDesktop updated for ./desktop/mac/run.sh too
 cp -f "$staging/HouseDesktop" "$build/HouseDesktop"
@@ -51,8 +78,8 @@ cp -f "$staging/HouseDesktop" "$stage_app/Contents/MacOS/HouseDesktop"
 chmod +x "$stage_app/Contents/MacOS/HouseDesktop"
 cp -f "$staging/AppIcon.icns" "$stage_app/Contents/Resources/AppIcon.icns"
 
-# Copy arcade/ without macOS metadata junk
-/usr/bin/rsync -a --exclude='.DS_Store' "$repo/arcade/" "$stage_app/Contents/Resources/arcade/"
+# Copy arcade/ runtime assets without macOS metadata junk or internal dev PDFs
+/usr/bin/rsync -a --exclude='.DS_Store' --exclude='docs/' "$repo/arcade/" "$stage_app/Contents/Resources/arcade/"
 
 cat > "$stage_app/Contents/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -94,8 +121,10 @@ cat > "$stage_app/Contents/Info.plist" << 'EOF'
 </plist>
 EOF
 
-# Ad-hoc sign so macOS recognizes bundle identity cleanly
-/usr/bin/codesign --force --deep --sign - "$stage_app" >/dev/null 2>&1 || true
+# Ad-hoc sign so macOS recognizes bundle identity cleanly; a broken signature fails the build.
+/usr/bin/codesign --force --deep --sign - "$stage_app" >/dev/null
+/usr/bin/codesign --verify --deep --strict "$stage_app"
+printf '%s\n' 'codesign --verify --deep --strict: OK'
 
 rm -rf "$app"
 mv "$stage_app" "$app"
