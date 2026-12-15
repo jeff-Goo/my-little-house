@@ -377,7 +377,7 @@ await test('wiring: travel / enterWorld / album rooms reset the camera history',
   const go = GALLERY.slice(GALLERY.indexOf('async function go('), GALLERY.indexOf('// ----', GALLERY.indexOf('async function go(')));
   assert.ok(go.indexOf('cameraRig.resetHistory()') > go.indexOf('Object.assign(kid'));
   // The loop hands the rig the area offset; album rooms are their own origin.
-  assert.match(ROOM, /cameraRig\.frame\(\{ firstPerson, x: kid\.x, z: kid\.z, face: kid\.face,\s*area: inRoom\(\) \? null : currentArea\(\), aspect: w \/ h, dt \}\)/);
+  assert.match(ROOM, /cameraRig\.frame\(\{ firstPerson, x: kid\.x, y: inRoom\(\) \? 0 : kidLocalY\(\), z: kid\.z, face: kid\.face,\s*area: inRoom\(\) \? null : currentArea\(\), aspect: w \/ h, dt \}\)/);   // day6: + y (two-storey hall)
   assert.match(ROOM, /projection = cam\.viewProj;/);
 });
 

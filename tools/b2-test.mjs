@@ -273,7 +273,8 @@ test('picking: a narrow photo answers on its frame, not on the blank wall beside
 test('rotated view: apply() cuts the walls behind the eye and the captured structure agrees', () => {
   const app = load();
   app.run('let albums = []; const wallPhotos = () => [], wallPhotoSize = () => 0');
-  for (const [x, yaw, wall] of [[10, Math.PI / 2, 'hall-west'], [-10, -Math.PI / 2, 'memory-west'], [0, Math.PI, 'memory-north']]) {
+  // day6: 回忆馆 is upstairs; the hall wall beside it is the gallery wall 'hall-west2' (plinth on the gallery floor).
+  for (const [x, yaw, wall] of [[10, Math.PI / 2, 'hall-west2'], [-10, -Math.PI / 2, 'memory-west'], [0, Math.PI, 'memory-north']]) {
     app.stand('回忆馆', x, 1, yaw);                      // stand() runs houseCutaway.apply()
     assert.ok(app.hidden().includes(wall), wall + ' is behind the eye: ' + app.hidden() + ' ' + JSON.stringify(app.run('houseCutaway.cutawayState().eye')));
     const drawn = [...app.run('houseCutaway.captureDrawnStructure()')];
@@ -304,7 +305,8 @@ test('mats: named at the threshold only when the wall is down, turned to the cam
   assert.equal(flat().length, 0, 'walls up: no mats');
   app.stand('大厅', 0, 0, -Math.PI / 2);
   const mats = flat();
-  assert.equal(mats.length, 3, 'one for each west doorway');
+  // day6: the ground floor's west doorways are 游戏室 and 影院 (音乐室 / 回忆馆 open off the gallery).
+  assert.equal(mats.length, 2, 'one for each ground-floor west doorway');
   assert.ok(app.texts.includes('游戏室'));
   // Texture top points the way the camera looks (+x from the west side).
   assert.ok(mats[0].model[4] > 1.7);

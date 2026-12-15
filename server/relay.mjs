@@ -132,7 +132,7 @@ function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
     pianoBucket: { tokens: 40, last: performance.now() },
     chatTimes: [], emoteTimes: [], seatTimes: [], petTimes: [], roomsTimes: [], lastSeq: 0,
     info: {
-      peerId, name, shirt, role, room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, yaw: 0, moving: false, seatId: null,
+      peerId, name, shirt, role, room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null,
       mic: false, speaking: false, sharing: false,
     },
   };
@@ -158,7 +158,7 @@ function visiblePeerInfo(targetPeer, viewerPeer) {
   const info = targetPeer.info;
   if (viewerPeer.info.role === 'host' || viewerPeer.allowedRooms.includes(info.room)) return info;
   // Redact host's location and orientation when inside a room not open to this guest.
-  return { ...info, room: '', sub: -1, x: 0, z: 0, yaw: 0, moving: false, seatId: null };
+  return { ...info, room: '', sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null };
 }
 
 // One peer's current position, as each other peer is allowed to see it.
@@ -169,7 +169,7 @@ function broadcastPresence(room, target) {
     if (other === target) continue;
     const visible = visiblePeerInfo(target, other);
     send(other.ws, 'peer_presence', {
-      peerId, seq: target.lastSeq, room: visible.room, sub: visible.sub, x: visible.x, z: visible.z,
+      peerId, seq: target.lastSeq, room: visible.room, sub: visible.sub, x: visible.x, z: visible.z, lv: visible.lv === 1 ? 1 : 0,
       yaw: visible.yaw, moving: visible.moving, seatId: visible.seatId, serverTime,
     });
   }
@@ -426,9 +426,11 @@ export function createRelayServer({
         if (!isHost && !peer.allowedRooms.includes(msg.room)) break;
         if (!takeToken(peer.presenceBucket, performance.now(), LIMITS.presenceHz, 3)) break;
         const { room: roomName, x, z, yaw, moving, seq } = msg;
+        // 'lv' (0 = ground floor / town, 1 = upper gallery) only means something in the hall.
+        const lv = roomName === '大厅' && msg.lv === 1 ? 1 : 0;
         // 'sub' (the open album) only means something inside the photo gallery.
         const sub = roomName === '照片厅' ? msg.sub : -1;
-        Object.assign(peer.info, { room: roomName, sub, x, z, yaw, moving });
+        Object.assign(peer.info, { room: roomName, sub, x, z, lv, yaw, moving });
         peer.lastSeq = seq;
         broadcastPresence(room, peer);
         break;
@@ -462,7 +464,7 @@ export function createRelayServer({
             || (!removed.includes(r) && (other.allowedRooms.includes(r) || added.includes(r))));
           other.allowedRooms = updated;
           if (!updated.includes(other.info.room)) {
-            Object.assign(other.info, { room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, moving: false });
+            Object.assign(other.info, { room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, lv: 0, moving: false });
             moved.push(other);
           }
         }

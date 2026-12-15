@@ -236,21 +236,21 @@ test('browser fallback only auto-embeds recognized videos and offers popup and b
   assert.equal(messages.length, 0);
 });
 
-test('map, wall portals, isolated walkable rooms, seven physical doors and camera groups', async () => {
+test('map, physical annex doors, isolated walkable rooms, nine physical doors and camera groups', async () => {
   const index = read('index.html');
   for (const script of modules) assert.ok(index.includes('<script src="' + script + '"></script>'));
   assert.match(index, /\.\/desktop\/mac\/run\.sh/);
   const app = load();
-  for (const script of modules) app.run(read(script), script);
+  for (const script of ['house-levels.js', 'cinema-foyer.js', 'entry-door.js', ...modules]) app.run(read(script), script);
   const house = read('house.js'), home = read('home.js');
   assert.match(house, /^const hall = \{name:'大厅',x:0,z:0\};$/m);
   assert.match(house, /function interior\(area,x,z\) \{\n  if\(area===hall\) return/);
-  assert.deepEqual(plain(app.run('wings.map(({name,side,row})=>[name,side,row])')), [
-    ['音乐室',-1,-17], ['日记室',1,-17], ['游戏室',-1,0], ['编程室',1,0],
-    ['照片厅',1,12], ['回忆馆',-1,12], ['花园',0,-23],
+  assert.deepEqual(plain(app.run('wings.map(({name,side,row,y})=>[name,side,row,y])')), [
+    ['音乐室',-1,-17,5.4], ['日记室',1,-17,5.4], ['游戏室',-1,0,0], ['网络房',1,0,0],
+    ['影院',-1,12,0], ['照片厅',1,12,0], ['回忆馆',-1,12,5.4], ['编程室',1,12,5.4], ['花园',0,-23,0],
   ]);
-  assert.equal(app.run('Object.keys(hallCourt.JEWEL).length'), 7);
-  assert.equal(app.run('houseColliders.buildLayout().portals.length'), 7);
+  assert.equal(app.run('Object.keys(hallCourt.JEWEL).length'), 8);
+  assert.equal(app.run('houseColliders.buildLayout().portals.length'), 9);
   assert.equal(app.run('interior(hall,0,20.45)'), true);
   app.run(`
     let switching=false, shown=-1;
@@ -263,19 +263,19 @@ test('map, wall portals, isolated walkable rooms, seven physical doors and camer
   app.run('houseMap()');
   for (const [name,id,side] of [['影院','cinema',-1],['网络房','webroom',1]]) {
     app.run("scene='大厅'; firstPerson=false; setCutawayState(null)");
-    assert.equal(app.run(`mediaRooms.nearbyPortal(${side}*5.7,15.12).name`), name);
-    assert.equal(app.run(`mediaRooms.hitPortal({origin:{x:${side}*5,y:2.25,z:15.12},direction:{x:${side}*3,y:0,z:0}}).id`), name);
+    assert.equal(app.run(`mediaRooms.nearbyPortal(${side}*5.7,15.12)`), null);
+    assert.equal(app.run(`mediaRooms.hitPortal({origin:{x:${side}*5,y:2.25,z:15.12},direction:{x:${side}*3,y:0,z:0}})`), null);
     await app.run(`mapLinks.find(([label])=>label==='${name}')[1]()`);
-    assert.equal(app.run('currentArea().id'), id);
+    assert.equal(app.run('currentArea().name'), name);
     assert.equal(app.run('nearbyDoor()'), undefined);
-    assert.equal(app.run('walkHouse(0,-.8); kid.z'), 1.2);
-    assert.equal(app.run('walkHouse(0,-12); kid.z'), 1.2);
+    assert.ok(Math.abs(app.run('walkHouse(0,-.8); kid.z') - 1.2) < 1e-12);
+    assert.ok(Math.abs(app.run('walkHouse(0,-12); kid.z') - 1.2) < 1e-12);
     assert.equal(app.run('restorePosition({x:0,z:0,face:0})'), true);
     for (const first of [true,false]) {
       app.frame(first);
       assert.equal(app.run('houseDebug.cutawayState().activeArea'), id);
       assert.ok(app.fullFrame().length > 20);
-      assert.ok(app.run(`houseCutaway.solids().every(b=>b.area==='${id}')`));
+      assert.ok(app.run(`houseCutaway.solids().every(b=>b.area==='${id}' || b.door==='${id}')`));
     }
     app.frame(true);
     assert.equal(app.run(`mediaRooms.engine(scene).hit({origin:{x:0,y:2.7,z:1},direction:{x:0,y:0,z:-10}}).id`), 'screen');

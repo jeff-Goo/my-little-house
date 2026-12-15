@@ -55,8 +55,8 @@ test('bays: 花之厅 pergola (z -23..-8), 光之庭 lantern (-8..6), 星之厅 
   assert.ok(!ceil.some(p => !(p.w > 10 && p.d < .3) && Math.abs(p.x) < 5.4 && !(p.w < .2) && overlaps(bound(p), opening)), 'pergola lattice is open between joists');
   const lantern = ceil.filter(p => bound(p).min.y >= 5 - 1e-9 && bound(p).max.z <= 6.2 && bound(p).min.z >= -8.2);
   assert.ok(lantern.length > 40, 'lantern parts ' + lantern.length);
-  close(Math.max(...lantern.map(p => bound(p).max.y)), 9.8, 1e-6);
-  assert.ok(lantern.some(p => Math.abs(bound(p).max.y - 9.7) < 1e-9 && p.w > 14), 'roof at 9.5..9.7 m');
+  close(Math.max(...lantern.map(p => bound(p).max.y)), 9.8 + plan.LIFT, 1e-6);
+  assert.ok(lantern.some(p => Math.abs(bound(p).max.y - (9.7 + plan.LIFT)) < 1e-9 && p.w > 14), 'cupola roof at 12.5..12.7 m');
   const coffers = ceil.filter(p => p.color === '#e9c98f' && p.z >= 6 && p.z <= 18.01);
   assert.equal(coffers.length, 9, 'coffer beams under 星之厅');
   assert.ok(ceil.some(p => p.proxy && p.z === 12 && p.w >= 2.4), 'chandelier proxy');
@@ -137,26 +137,24 @@ test('lantern: 9.5 m clerestory in hall-ceil, cuttable high layer; skylight open
   assert.ok(blocked(xyz(5.5, 6, -6.5), xyz(0, 1, 0)), 'roof corner');
 });
 
-test('oculus: the south wall has a real round opening, framed, with solid wall round it', () => {
+test('oculus: the south wall has a 4 m doorway and a half-round fanlight above it, framed with solid wall round them', () => {
   const south = hallBoxes.filter(b => b.group === 'hall-south');
   const hits = (o, d) => south.some(b => app.run(`houseColliders.rayBox(${JSON.stringify(o)}, ${JSON.stringify(d)}, ${JSON.stringify(b)})`) !== null);
-  const O = plan.oculus;
-  for (let k = 0; k < 12; k++) for (const r of [0, .6, 1.2]) {
-    // (ring segments are rotated; their collider AABBs reach in to ~1.25 m, the drawn ring to 1.51 m)
-    const a = k * Math.PI / 6;
-    assert.ok(!hits(xyz(r * Math.cos(a), O.cy + r * Math.sin(a), 15), xyz(0, 0, 1)), `open at r=${r}`);
+  const O = plan.oculus, E = plan.entry;
+  // Automatic glass door opening (|x| < 1.85, y ∈ 0.2..2.95) is clear of wall plaster.
+  for (const x of [-1.5, 0, 1.5]) for (const y of [.4, 1.6, 2.8]) {
+    assert.ok(!hits(xyz(x, y, 15), xyz(0, 0, 1)), `door open at ${x},${y}`);
   }
-  for (let k = 0; k < 24; k++) for (const r of [1.6, 2.1, 3]) {
-    const a = k * Math.PI / 12, y = O.cy + r * Math.sin(a);
-    if (y <= 0 || y >= 5) continue;
-    assert.ok(hits(xyz(r * Math.cos(a), y, 15), xyz(0, 0, 1)), `wall/frame at r=${r} a=${k}`);
+  // Upper half-round fanlight (cy 3.25, r 1.6) is open inside its archivolt.
+  for (const a of [.35, .8, Math.PI / 2, Math.PI - .8, Math.PI - .35]) for (const r of [.4, 1.1]) {
+    assert.ok(!hits(xyz(r * Math.cos(a), O.cy + r * Math.sin(a), 15), xyz(0, 0, 1)), `fanlight open at r=${r} a=${a}`);
   }
-  // Cut away, the south wall leaves its plinth: only the bottom band reaches the base layer.
-  const base = south.filter(b => b.layer === 'base');
-  assert.equal(base.length, 1);
-  close(base[0].max.y, .45);
-  // From the hall, first person, the kid looks out through it (B4's town).
-  const eye = xyz(0, 1.7, 10), d = xyz(0, O.cy - 1.7, 11);
+  // Flanking walls outside the 4 m door opening are solid.
+  for (const s of [-1, 1]) for (const y of [.8, 2.5, 4.5]) {
+    assert.ok(hits(xyz(s * 4.5, y, 15), xyz(0, 0, 1)), `flanking wall at x=${s * 4.5} y=${y}`);
+  }
+  // From the hall, first person, the kid looks out through the opening (B4's town).
+  const eye = xyz(0, 1.7, 10), d = xyz(0, E.height * .7 - 1.7, 11);
   assert.ok(!hallBoxes.filter(b => b.kind !== 'floor').some(b =>
     app.run(`houseColliders.rayBox(${JSON.stringify(eye)}, ${JSON.stringify(d)}, ${JSON.stringify(b)})`)?.tMin <= 1.6));
 });
@@ -165,8 +163,9 @@ test('oculus: the south wall has a real round opening, framed, with solid wall r
 test('L2: every plan part is a layout box, and a first-person frame draws exactly those boxes', () => {
   const same = (a, b) => ['x', 'y', 'z'].every(k => Math.abs(a.min[k] - b.min[k]) < 2e-3 && Math.abs(a.max[k] - b.max[k]) < 2e-3);
   for (const p of plan.parts) {
-    const b = bound(p);
-    for (const [layer, lo, hi] of [['base', -Infinity, .45], ['upper', .45, 5], ['high', 5, Infinity]]) {
+    if (p.ghost) continue;
+    const b = bound(p), f = app.run(`houseColliders.groupFloor(${JSON.stringify(p.group)})`);
+    for (const [layer, lo, hi] of [['base', -Infinity, f + .45], ['upper', f + .45, f + 5], ['high', f + 5, Infinity]]) {
       const y0 = Math.max(b.min.y, lo), y1 = Math.min(b.max.y, hi);
       if (y1 - y0 <= 1e-10) continue;
       const want = { min: { ...b.min, y: y0 }, max: { ...b.max, y: y1 } };
@@ -193,13 +192,13 @@ test('L2: every plan part is a layout box, and a first-person frame draws exactl
 test('L1: chandelier and star lamps hang inside their hall-ceil proxies, high above the kid', () => {
   app.at(0, 12, { pitch: deg(40) });
   app.frame(true);
-  const proxies = plan.parts.filter(p => p.proxy).map(bound);
-  const hung = app.drawsOf(`cutGroup('hall-ceil', () => hallCourt.draw(0, 12))`).filter(d => !d.blend && d.count === 36 && d.z > 6.5 && d.z < 18 && d.high < 4.77 && d.low > 3.5);
+  const proxies = plan.parts.filter(p => p.proxy && p.group === 'hall-ceil').map(bound);
+  const hung = app.drawsOf(`cutGroup('hall-ceil', () => hallCourt.draw(0, 12))`).filter(d => !d.blend && d.count === 36 && d.z > 6.5 && d.z < 18 && d.high < 10.6 && d.low > 6.6);
   assert.ok(hung.length >= 20, 'chandelier parts ' + hung.length);
   for (const d of hung) assert.ok(proxies.some(b => d.low >= b.min.y - 1e-6 && d.high <= b.max.y + 1e-6 &&
     d.minX >= b.min.x - 1e-6 && d.maxX <= b.max.x + 1e-6 && d.minZ >= b.min.z - 1e-6 && d.maxZ <= b.max.z + 1e-6),
   `chandelier part outside its proxy at ${d.x.toFixed(2)},${d.low.toFixed(2)},${d.z.toFixed(2)}`);
-  assert.ok(proxies.every(b => b.min.y >= 3.8), 'nothing hangs below 3.8 m');
+  assert.ok(proxies.every(b => b.min.y >= 6.8), 'nothing hangs below 6.8 m');
 });
 
 test('L1: third-person sweep along the hall: eye never inside a visible solid; arches between eye and kid come down', () => {
@@ -297,11 +296,11 @@ test('threshold mats: seven jewel trims; a visited room lights its mat and its p
   a.frame(false);
   const jewel = a.run('hallCourt.JEWEL');
   const hex = c => '#' + c.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
-  const trims = () => a.drawsOf('hallCourt.draw(0, 2)').filter(d => d.color && Math.abs(d.y - .0395) < 1e-6);
+  const trims = () => a.drawsOf('hallCourt.draw(0, 2)').filter(d => d.color && (d.high - d.low) < .005 && (Math.abs(d.y - .0395) < 1e-6 || Math.abs(d.y - (5.4 + .0395)) < 1e-6));
   const t = trims();
-  assert.equal(t.length, 7);
+  assert.equal(t.length, Object.keys(jewel).length);
   assert.deepEqual(new Set(t.map(d => hex(d.color))), new Set(Object.values(jewel)));
-  for (const d of t) assert.ok(d.high < .045, 'below the cut-away name mat');
+  for (const d of t) assert.ok(d.high - (d.y > 2 ? 5.4 : 0) < .045, 'below the cut-away name mat');
   const queued = () => { a.run('lightQueue.length = 0'); a.run('hallCourt.draw(0, 2)'); return a.run('lightQueue.length'); };
   const dark = queued();
   // Walking into the music room lights it.
@@ -309,7 +308,7 @@ test('threshold mats: seven jewel trims; a visited room lights its mat and its p
   a.run('hallCourt.draw(0, 2)');
   a.run(`scene = '大厅'; Object.assign(kid, {x: 0, z: 2})`);
   assert.deepEqual([...a.run('hallCourt.visited()')], ['音乐室']);
-  const inner = a.drawsOf('hallCourt.draw(0, 2)').filter(d => d.color && Math.abs(d.y - .0415) < 1e-6);
+  const inner = a.drawsOf('hallCourt.draw(0, 2)').filter(d => d.color && (Math.abs(d.y - .0415) < 1e-6 || Math.abs(d.y - (5.4 + .0415)) < 1e-6));
   assert.equal(inner.filter(d => d.glow === 1).length, 1, 'one mat glows');
   assert.ok(queued() >= dark + 2, 'mat halo + petal glow');
   a.run(`world = {...world, id: 'w2'}`);
@@ -344,8 +343,8 @@ test('museum plaque: brass-and-cream, on the south face of the wooden base, with
   a.frame(false);
   const draws = a.drawsOf('hallCourt.plaque()');
   const q = draws.find(d => d.tex);
-  assert.ok(q && q.z > 21.28 && q.z < 21.31 && q.high < -.4 && q.low > -1.02, 'on the middle layer of the base, south face');
-  assert.ok(draws.some(d => d.color && d.z > 21.27 && d.z < 21.3), 'brass frame');
+  assert.ok(q && q.z > 21.85 && q.z < 21.92 && q.high < -.4 && q.low > -1.02, 'on the south face of the stone porch apron');
+  assert.ok(draws.some(d => d.color && d.z > 21.86 && d.z < 21.9), 'brass frame');
   assert.ok(a.texts.includes('我的小屋 · 七扇门'));
   assert.ok(a.texts.some(s => s.includes('光庭小屋')), 'world name');
   // Below the floors and outside every collider, like the base itself.

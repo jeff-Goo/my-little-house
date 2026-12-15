@@ -69,10 +69,10 @@ let lastSpot = '';
 
 function savePosition() {
   if (!world || menuOpen || switching || (typeof window !== 'undefined' && window.houseGalleryRemote?.())) return;
-  const round = v => Math.round(v * 100) / 100;
+  if (typeof syncLevel === 'function') syncLevel(); const round = v => Math.round(v * 100) / 100;
   const spot = {
     x: round(kid.x), z: round(kid.z), face: round(kid.face),
-    scene, album: inRoom() ? albums[place].name : null, page,
+    scene, album: inRoom() ? albums[place].name : null, page, lv: kid.level === 1 ? 1 : 0,
   };
   const text = JSON.stringify(spot);
   if (text === lastSpot) return;

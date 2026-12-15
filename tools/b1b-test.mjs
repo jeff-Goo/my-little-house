@@ -302,7 +302,9 @@ test('areas: music and game shells never draw together; solver sees only drawn a
   app.run('firstPerson = true; for (const r of wings) r.angle = 1.5;');
   assert.equal(shown('音乐室', '游戏室'), false);
   assert.equal(shown('游戏室', '音乐室'), false);
-  assert.equal(shown('回忆馆', '游戏室'), true);
+  // day6: 回忆馆 moved upstairs; a 1F wing still sees the other 1F wing across the hall.
+  assert.equal(shown('回忆馆', '游戏室'), false);
+  assert.equal(shown('照片厅', '游戏室'), true);
   app.run(`firstPerson = false; place = 0; scene = ''; kid.x = WALL + 5; kid.z = 2;`);
   app.frame();
   assert.equal(app.state().activeArea, 'gallery');
@@ -322,7 +324,8 @@ test('captureDrawnStructure: drawn boxes match buildLayout in world space, cut o
     const groups = new Set(log.map(r => r.group));
     for (const r of log) assert.ok(!(r.cuttable && hidden.has(r.group)), `${r.group}/${r.layer} drawn above the cut`);
     const same = (a, b) => ['x', 'y', 'z'].every(k => Math.abs(a.min[k] - b.min[k]) < 2e-3 && Math.abs(a.max[k] - b.max[k]) < 2e-3);
-    const missing = layout.boxes.filter(b => b.kind === 'structure' && groups.has(b.group) &&
+    // day6: proxy boxes (stair flights, gallery rails, lamps) collide for finer drawn parts.
+    const missing = layout.boxes.filter(b => b.kind === 'structure' && !b.proxy && groups.has(b.group) &&
       (b.layer === 'base' || !hidden.has(b.group)) &&
       !log.some(r => r.group === b.group && r.layer === b.layer && same(r, b)));
     assert.equal(missing.map(b => `${b.group}/${b.layer}`).join(' '), '', `${scene} ${x},${z}`);

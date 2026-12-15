@@ -105,9 +105,12 @@ const cameraRig = (() => {
     });
   }
 
-  // Pure poses (world space), used by frame() and by the tests.
+  // Pure poses (world space), used by frame() and by the tests. target.y is the
+  // ground under the kid (0 on the old single floor; the 2F balcony, stairs and the
+  // town lift or lower it). Without it the pose is exactly the old one.
   function thirdPersonPose(target, yaw, elevation, L) {
-    const ty = 1 + PIVOT_K * L;
+    const gy = finite(target.y) ? target.y : 0;
+    const ty = gy ? gy + (1 + PIVOT_K * L) : 1 + PIVOT_K * L;
     const flat = L * Math.cos(elevation);
     return Object.freeze({
       target: Object.freeze({ x: target.x, y: ty, z: target.z }),
@@ -131,7 +134,7 @@ const cameraRig = (() => {
     idle: Infinity,      // s since the last pitch input
     reduced: false,
     epoch: 0,            // counts history resets, for the spring arm's own history
-    follow: null,        // smoothed third-person target, world space {x, z}
+    follow: null,        // smoothed third-person target, world space {x, y, z} (y = ground)
     last: null,          // last frame's raw target, world space
   };
 
@@ -220,17 +223,23 @@ const cameraRig = (() => {
   }
 
   // The frame's camera. x / z / face are the kid in area-local coordinates,
-  // area is the current area (anything with x / z, or null for the origin).
-  function frame({ firstPerson = false, x = 0, z = 0, face = Math.PI, area = null, aspect = 1, dt = 1 / 60, eyeY } = {}) {
+  // area is the current area (anything with x / z and optionally y, or null for
+  // the origin). y is the ground under the kid, area-local (default 0). With
+  // y = 0 and no area.y every number is bit-identical to the single-floor rig.
+  function frame({ firstPerson = false, x = 0, y = 0, z = 0, face = Math.PI, area = null, aspect = 1, dt = 1 / 60, eyeY } = {}) {
     if (!finite(aspect) || aspect <= 0) aspect = 1;
+    if (!finite(y)) y = 0;
     const ax = area && finite(area.x) ? area.x : 0, az = area && finite(area.z) ? area.z : 0;
-    const world = { x: x + ax, z: z + az };
-    const jumped = !st.last || Math.hypot(world.x - st.last.x, world.z - st.last.z) > SNAP_DIST;
+    const ay = area && finite(area.y) ? area.y : 0;
+    const world = { x: x + ax, y: y + ay, z: z + az };
+    const dist = (a, b) => a.y !== b.y ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : Math.hypot(a.x - b.x, a.z - b.z);
+    const jumped = !st.last || dist(world, { y: 0, ...st.last }) > SNAP_DIST;
     st.last = world;
 
     if (firstPerson) {
       st.follow = null;                               // no lag through the eyes
-      const ey = finite(eyeY) ? eyeY : st.eyeY;
+      // An explicit eyeY (a cinema seat) is area-local; otherwise stand on the ground.
+      const ey = finite(eyeY) ? eyeY : y ? y + st.eyeY : st.eyeY;
       const fov = firstPersonFov(aspect);
       const rot = firstPersonRotation(face, st.pitch);
       const view = mul(rot, translate(-x, -ey, -z));
@@ -239,7 +248,7 @@ const cameraRig = (() => {
         mode: 'first', view, proj, viewProj: mul(proj, view),
         fov, tanHalfFov: Math.tan(fov / 2), aspect, near: NEAR, far: FAR_1P,
         cameraRotation: rotationOf(rot),
-        eyeWorld: Object.freeze({ x: world.x, y: ey, z: world.z }),
+        eyeWorld: Object.freeze({ x: world.x, y: ay ? ey + ay : ey, z: world.z }),
         eyeLocal: Object.freeze({ x, y: ey, z }),
         pitch: st.pitch, elevation: st.elevation, yaw: st.yaw, arm: st.arm, reduced: st.reduced,
       });
@@ -247,19 +256,21 @@ const cameraRig = (() => {
 
     // Follow in world space. Converged or snapped -> use the exact local target.
     let exact = true;
-    if (jumped || st.reduced || !st.follow || !finite(dt) || dt <= 0) st.follow = { x: world.x, z: world.z };
+    if (jumped || st.reduced || !st.follow || !finite(dt) || dt <= 0) st.follow = { x: world.x, y: world.y, z: world.z };
     else {
       const k = 1 - Math.exp(-dt / FOLLOW_TAU);
       st.follow.x += (world.x - st.follow.x) * k;
       st.follow.z += (world.z - st.follow.z) * k;
-      if (Math.hypot(world.x - st.follow.x, world.z - st.follow.z) < 1e-4) st.follow = { x: world.x, z: world.z };
+      if (!finite(st.follow.y)) st.follow.y = world.y;
+      else if (st.follow.y !== world.y) st.follow.y += (world.y - st.follow.y) * k;
+      if (dist(world, st.follow) < 1e-4) st.follow = { x: world.x, y: world.y, z: world.z };
       else exact = false;
     }
     const c = composition(aspect, st.arm);
     const poseWorld = thirdPersonPose(st.follow, st.yaw, st.elevation, c.arm);
     // Local eye: exact arithmetic when following exactly (bit-stable with the old camera).
-    const local = exact ? thirdPersonPose({ x, z }, st.yaw, st.elevation, c.arm).eye
-      : { x: poseWorld.eye.x - ax, y: poseWorld.eye.y, z: poseWorld.eye.z - az };
+    const local = exact ? thirdPersonPose({ x, y, z }, st.yaw, st.elevation, c.arm).eye
+      : { x: poseWorld.eye.x - ax, y: ay ? poseWorld.eye.y - ay : poseWorld.eye.y, z: poseWorld.eye.z - az };
     const rot = thirdPersonRotation(st.yaw, st.elevation);
     const view = mul(rot, translate(-local.x, -local.y, -local.z));
     const proj = perspective(c.fov, aspect, NEAR, FAR_3P);
@@ -268,7 +279,7 @@ const cameraRig = (() => {
       fov: c.fov, tanHalfFov: c.tanHalfFov, aspect, near: NEAR, far: FAR_3P,
       cameraRotation: rotationOf(rot),
       eyeWorld: poseWorld.eye, eyeLocal: Object.freeze({ x: local.x, y: local.y, z: local.z }),
-      target: poseWorld.target, armLength: c.arm,
+      target: poseWorld.target, armLength: c.arm, groundY: st.follow.y, areaY: ay,
       pitch: st.pitch, elevation: st.elevation, yaw: st.yaw, arm: st.arm, reduced: st.reduced,
     });
   }
@@ -278,9 +289,12 @@ const cameraRig = (() => {
   function reframe(cam, aspect) {
     if (cam.mode !== 'third' || !finite(aspect) || aspect <= 0) return cam;
     const c = composition(aspect, cam.arm);
-    const pose = thirdPersonPose(cam.target, cam.yaw, cam.elevation, c.arm);
+    // The pivot keeps its ground: the floor under the kid, not the arm's height.
+    const ground = finite(cam.groundY) ? cam.groundY : 0;
+    const pose = thirdPersonPose({ x: cam.target.x, y: ground, z: cam.target.z }, cam.yaw, cam.elevation, c.arm);
+    const ay = finite(cam.areaY) ? cam.areaY : 0;
     const eyeLocal = Object.freeze({
-      x: cam.eyeLocal.x + (pose.eye.x - cam.eyeWorld.x), y: pose.eye.y,
+      x: cam.eyeLocal.x + (pose.eye.x - cam.eyeWorld.x), y: ay ? pose.eye.y - ay : pose.eye.y,
       z: cam.eyeLocal.z + (pose.eye.z - cam.eyeWorld.z),
     });
     const view = mul(thirdPersonRotation(cam.yaw, cam.elevation), translate(-eyeLocal.x, -eyeLocal.y, -eyeLocal.z));
@@ -296,7 +310,7 @@ const cameraRig = (() => {
     const k = Math.max(0, arm) / cam.armLength, t = cam.target, e = cam.eyeWorld;
     const eyeWorld = Object.freeze({ x: t.x + (e.x - t.x) * k, y: t.y + (e.y - t.y) * k, z: t.z + (e.z - t.z) * k });
     const eyeLocal = Object.freeze({
-      x: cam.eyeLocal.x + (eyeWorld.x - e.x), y: eyeWorld.y, z: cam.eyeLocal.z + (eyeWorld.z - e.z),
+      x: cam.eyeLocal.x + (eyeWorld.x - e.x), y: cam.areaY ? eyeWorld.y - cam.areaY : eyeWorld.y, z: cam.eyeLocal.z + (eyeWorld.z - e.z),
     });
     const view = mul(thirdPersonRotation(cam.yaw, cam.elevation), translate(-eyeLocal.x, -eyeLocal.y, -eyeLocal.z));
     return Object.freeze({ ...cam, view, viewProj: mul(cam.proj, view), eyeWorld, eyeLocal, armLength: Math.max(0, arm) });

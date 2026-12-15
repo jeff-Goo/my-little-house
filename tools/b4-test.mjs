@@ -116,7 +116,7 @@ test('town draws with the world matrix even from a wing', () => {
   app.at(0, 0);
   app.run("scene = '音乐室'");
   app.frame(false);
-  const expected = [...app.run('mul(projection, translate(-currentArea().x, 0, -currentArea().z))')];
+  const expected = [...app.run('mul(projection, translate(-currentArea().x, -(currentArea().y || 0), -currentArea().z))')];
   const draws = app.fullFrame();
   const sign = app.run('houseTown.BAKERY');
   const plank = draws.find(d => close(d.x, sign.x - sign.w / 2 - .63) && close(d.z, sign.z - .5));
@@ -183,7 +183,7 @@ test('reducedMotion freezes sail and weather vane models, and cutaway hides the 
   function movingModels(t) {
     const draws = app.drawsOf(`clock = ${t}; houseTown.draw()`);
     const sail = draws.find(d => close(d.z, 50.55) && close(d.y, 8.6));
-    const arrow = draws.find(d => close(d.z, -1) && close(d.y, 9.8));
+    const arrow = draws.find(d => close(d.z, -1) && close(d.y, 12.8));
     assert.ok(sail && arrow);
     return [sail.model, arrow.model];
   }
@@ -194,7 +194,7 @@ test('reducedMotion freezes sail and weather vane models, and cutaway hides the 
   assert.deepEqual(movingModels(3), movingModels(20));
   app.frame(false);
   assert.equal(app.run("roofShown('hall-ceil')"), false);
-  assert.ok(!app.drawsOf('houseTown.draw()').some(d => close(d.z, -1) && close(d.y, 9.8)));
+  assert.ok(!app.drawsOf('houseTown.draw()').some(d => close(d.z, -1) && close(d.y, 12.8)));
 });
 
 test('Hall+Town draw budgets hold in day, dusk and night at x = 0 and ±4', () => {

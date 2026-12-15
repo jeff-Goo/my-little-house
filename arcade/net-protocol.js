@@ -6,6 +6,7 @@
   const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房', '音乐室', '照片厅', '回忆馆']);
   // Private rooms that no host setting, admit list or live toggle can ever open to guests.
   const NEVER_SHARED = Object.freeze(['日记室', '编程室']);
+  const Z_MIN = -60, Z_MAX = 80;   // presence z: garden (north) .. storybook town (south)
   const MAX_SUB = 19;   // gallery album index (20 albums): presence 'sub' inside 照片厅
   const RTC_LIMITS = Object.freeze({
     maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 4,
@@ -151,13 +152,17 @@
         if (!Number.isInteger(raw.seq) || raw.seq < 0 || typeof raw.room !== 'string'
           || !finite(raw.x) || !finite(raw.z) || !finite(raw.yaw) || typeof raw.moving !== 'boolean'
           || (raw.seatId !== null && !CINEMA_SEATS.includes(raw.seatId))
-          || (raw.sub !== undefined && !Number.isInteger(raw.sub))) return invalid;
+          || (raw.sub !== undefined && !Number.isInteger(raw.sub))
+          || (raw.lv !== undefined && raw.lv !== 0 && raw.lv !== 1)) return invalid;
         Object.assign(msg, {
           seq: raw.seq, room: sanitizeText(raw.room, 24),
-          // x is wide enough for a 20-door photo gallery hallway.
-          x: Math.max(-160, Math.min(160, raw.x)), z: Math.max(-40, Math.min(40, raw.z)),
+          // x is wide enough for a 20-door photo gallery hallway; z reaches from the
+          // garden (-29) to the far end of the walkable storybook town (z 50+).
+          x: Math.max(-160, Math.min(160, raw.x)), z: Math.max(Z_MIN, Math.min(Z_MAX, raw.z)),
           yaw: raw.yaw, moving: raw.moving, seatId: raw.seatId,
           sub: raw.sub === undefined ? -1 : Math.max(-1, Math.min(MAX_SUB, raw.sub)),
+          // 小屋 2.0: the hall floor a peer stands on (0 = 1F / stairs / town, 1 = 2F).
+          lv: raw.lv === 1 ? 1 : 0,
         });
         break;
       case 'claim_seat':

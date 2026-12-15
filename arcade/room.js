@@ -198,10 +198,10 @@ const QUAD = mesh([[[0, 0, 1], [[-A,-A,0], [A,-A,0], [A,A,0], [-A,A,0]]]]);
 const CUT_Y = 0.45, HIGH_Y = 5, CAP_HEIGHT = 0.03, CAP_MIN_THICKNESS = 0.12;
 const CAP_COLOR = [0.91, 0.75, 0.54];
 let cutawayState = null, activeGroup = null, silhouetteColor = null, structureLog = null;
-const drawOrigin = { x: 0, z: 0 };       // world position of the area being drawn
+const drawOrigin = { x: 0, y: 0, z: 0 }; // world position of the area being drawn
 function setCutawayState(state) { cutawayState = state || null; }
 function getCutawayState() { return cutawayState; }
-function setDrawOrigin(x = 0, z = 0) { drawOrigin.x = x; drawOrigin.z = z; }
+function setDrawOrigin(x = 0, z = 0, y = 0) { drawOrigin.x = x; drawOrigin.z = z; drawOrigin.y = y; }
 function cutGroup(group, fn) {
   const before = activeGroup;
   activeGroup = group;
@@ -240,16 +240,20 @@ function modelBounds(m, model) {
   return { min, max };
 }
 // One entry per layer the mesh reaches, in world space, like buildLayout().
+// Floor a wall group stands on, in its area (the hall's upstairs walls: the gallery).
+const groupFloor = group => (typeof houseColliders !== 'undefined' && houseColliders.groupFloor
+  ? houseColliders.groupFloor(group) : 0);
 function logStructure(m, bounds, group, from, to) {
-  for (const [layer, low, high] of [['base', -Infinity, CUT_Y], ['upper', CUT_Y, HIGH_Y], ['high', HIGH_Y, Infinity]]) {
+  const f = groupFloor(group);
+  for (const [layer, low, high] of [['base', -Infinity, f + CUT_Y], ['upper', f + CUT_Y, f + HIGH_Y], ['high', f + HIGH_Y, Infinity]]) {
     const y0 = Math.max(from, low), y1 = Math.min(to, high);
     // A flat quad has no height: it counts in the one layer that holds it.
     if (from === to ? !(from > low && from <= high) : y1 - y0 <= 1e-6) continue;
     structureLog.push({
       group, layer, shape: m === QUAD ? 'quad' : 'box',
       cuttable: layer !== 'base' && !group.endsWith('-floor'),
-      min: { x: bounds.min[0] + drawOrigin.x, y: y0, z: bounds.min[2] + drawOrigin.z },
-      max: { x: bounds.max[0] + drawOrigin.x, y: y1, z: bounds.max[2] + drawOrigin.z },
+      min: { x: bounds.min[0] + drawOrigin.x, y: y0 + drawOrigin.y, z: bounds.min[2] + drawOrigin.z },
+      max: { x: bounds.max[0] + drawOrigin.x, y: y1 + drawOrigin.y, z: bounds.max[2] + drawOrigin.z },
     });
   }
 }
@@ -262,16 +266,17 @@ function drawStructure(m, model, color, tex, glow, group, layer) {
   const hidden = layer !== 'base' && !!cutawayState && cutawayState.hiddenGroups.has(group);
   if (!hidden && !structureLog) return emit(m, model, color, tex, glow, group);
   const bounds = modelBounds(m, model), low = bounds.min[1], high = bounds.max[1];
-  if (!hidden || (!layer && high <= CUT_Y + 1e-6)) {
+  const cutY = groupFloor(group) + CUT_Y;
+  if (!hidden || (!layer && high <= cutY + 1e-6)) {
     if (structureLog) logStructure(m, bounds, group, low, high);
     return emit(m, model, color, tex, glow, group);
   }
   // Cut: only an upright box that reaches below the cut leaves a stump.
   const upright = !model[1] && !model[4] && !model[6] && !model[9];
-  if (layer || low >= CUT_Y - 1e-6 || m !== CUBE || !upright) return;
+  if (layer || low >= cutY - 1e-6 || m !== CUBE || !upright) return;
   const width = Math.hypot(model[0], model[2]), deep = Math.hypot(model[8], model[10]);
   const capped = Math.min(width, deep) >= CAP_MIN_THICKNESS;
-  const top = CUT_Y - (capped ? CAP_HEIGHT : 0.02);
+  const top = cutY - (capped ? CAP_HEIGHT : 0.02);
   const slice = (y0, y1) => {
     const o = new Float32Array(model);
     o[5] = y1 - y0;
@@ -280,12 +285,12 @@ function drawStructure(m, model, color, tex, glow, group, layer) {
   };
   if (top > low) emit(m, slice(low, top), color, tex, glow, group);
   if (capped) {
-    const cap = slice(Math.max(low, top), CUT_Y);
+    const cap = slice(Math.max(low, top), cutY);
     for (const [col, size] of [[0, width], [8, deep]]) for (let i = col; i < col + 3; i++) cap[i] *= 1 + 0.03 / size;
     emit(m, cap, silhouetteColor || CAP_COLOR, null, silhouetteColor ? 1 : 0, group);
   }
   // An uncapped thin piece stops short of the cut: record what was emitted.
-  const drawn = capped ? CUT_Y : top;
+  const drawn = capped ? cutY : top;
   if (structureLog && drawn > low) logStructure(m, bounds, group, low, drawn);
 }
 
@@ -342,7 +347,7 @@ function addLight(m, model, color, alpha, group, filter = false) {
   const g = group || activeGroup;
   if (g && cutawayState && cutawayState.hiddenGroups.has(g)) return false;
   const a = Math.min(1, alpha);
-  lightQueue.push({ m, model, x: drawOrigin.x, z: drawOrigin.z, filter: !!filter,
+  lightQueue.push({ m, model, x: drawOrigin.x, y: drawOrigin.y, z: drawOrigin.z, filter: !!filter,
     color: filter ? color.map(v => 1 - a + a * v) : color, alpha: a });
   return true;
 }
@@ -358,8 +363,8 @@ function drawLight() {
       else gl.blendFuncSeparate(gl.CONSTANT_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
       for (const l of lightQueue) {
         if (l.filter !== filter) continue;
-        const key = l.x + ',' + l.z;
-        if (key !== at) { gl.uniformMatrix4fv(U.viewProj, false, mul(lightView, translate(l.x, 0, l.z))); at = key; }
+        const key = l.x + ',' + l.y + ',' + l.z;
+        if (key !== at) { gl.uniformMatrix4fv(U.viewProj, false, mul(lightView, translate(l.x, l.y || 0, l.z))); at = key; }
         if (!filter) gl.blendColor(0, 0, 0, l.alpha);
         emit(l.m, l.model, l.color, null, 1, 'light');
       }
@@ -515,7 +520,8 @@ const machines = slots.map((game, i) => {
 const banner = paint(1024, 128, (c, w, h) =>
   label(c, w, h, [['★  GAME ROOM  ★', 80, h / 2 + 4]], '#7a2ea8'));
 
-const kid = { x: 0, z: 2, face: Math.PI, walk: 0, moving: false };
+// y / level: height and floor in the two-storey hall (house-levels.js); 0 everywhere else.
+const kid = { x: 0, y: 0, z: 2, level: 0, face: Math.PI, walk: 0, moving: false };
 let near = null, playing = false, clock = 0;
 let menuOpen = true;                     // the saved-worlds menu (saves.js)
 
@@ -554,10 +560,21 @@ function drawMachine(m) {
 
 // The kid is a stack of boxes; arms and legs swing from their top ends.
 // only = 'head' draws the head alone (visibility sampling).
+// The kid's height in the drawn area: stairs, gallery and ramp in the hall; wings are flat.
+function kidLocalY() {
+  if (scene !== '大厅' || !Number.isFinite(kid.y)) return 0;
+  return kid.y;
+}
+// Outside the glass door the hall prompt names the storybook town instead.
+function outdoorPrompt() {
+  if (scene !== '大厅' || typeof prompt_ === 'undefined' || !prompt_) return;
+  if (kid.z > 21.5) prompt_.textContent = '绘本小镇 · 室外 · 走回玻璃门进大厅 · H 地图';
+  else if (kid.level === 1 && prompt_.textContent.startsWith('中央大厅')) prompt_.textContent = '二楼回廊 · 走近门按 E 或点击门 · 楼梯下楼';
+}
 function drawKid(only) {
   const shirt = world?.shirt || '#e52521';
   const seated = kid.seated;
-  const yOff = seated ? (seated.y - 0.56) : (kid.moving ? Math.abs(Math.sin(kid.walk))*.06 : 0);
+  const yOff = seated ? (seated.y - 0.56) : kidLocalY() + (kid.moving ? Math.abs(Math.sin(kid.walk))*.06 : 0);
   const base = chain(translate(kid.x, yOff, kid.z), rotY(kid.face));
   const part = (x, y, z, w, h, d, c) =>
     draw(CUBE, chain(base, translate(x, y, z), scale(w, h, d)), rgb(c));
@@ -699,14 +716,18 @@ function update(dt) {
       else kid.seated = null;
     } else {
       kid.moving = false;
-      if (scene) scenePrompt();
+      if (scene) { scenePrompt(); outdoorPrompt(); }
       return;
     }
   }
   if (destination) {
-    dx = destination.x - kid.x;
-    dz = destination.z - kid.z;
-    if (Math.hypot(dx,dz) < .12) { destination = null; dx = dz = 0; }
+    // Clicks on another floor of the hall walk over the stairs (house-levels.js); a
+    // waypoint is only a stop on the way, the destination stays until it is reached.
+    const L = typeof houseLevels !== 'undefined' && scene === '大厅' && !inRoom() ? houseLevels : null;
+    const goal = L ? L.waypoint(kid, destination) || destination : destination;
+    dx = goal.x - kid.x;
+    dz = goal.z - kid.z;
+    if (Math.hypot(dx,dz) < .12 && goal === destination) { destination = null; dx = dz = 0; }
   }
   kid.moving = !!(dx || dz);
   if (kid.moving) {
@@ -730,7 +751,7 @@ function update(dt) {
     if (oldX === kid.x && oldZ === kid.z) destination = null;
     if (!scene && kid.x>WALL) galleryStep(dz / Math.hypot(dx, dz));
   }
-  if (scene) return scenePrompt();
+  if (scene) { scenePrompt(); outdoorPrompt(); return; }
   // The closest machine in front of the kid lights up.
   const dist = m => Math.hypot(kid.x - m.x, kid.z - m.z - 1.4);
   const closest = machines.reduce((a, b) => dist(b) < dist(a) ? b : a);
@@ -856,7 +877,7 @@ function loop(now) {
     // One camera rig for both views (camera-rig.js). It works in world space and
     // hands back area-local matrices, so projection keeps its old meaning.
     cameraRig.setEyeHeight?.(kid.seated?.eyeY);
-    let cam = cameraRig.frame({ firstPerson, x: kid.x, z: kid.z, face: kid.face,
+    let cam = cameraRig.frame({ firstPerson, x: kid.x, y: inRoom() ? 0 : kidLocalY(), z: kid.z, face: kid.face,
       area: inRoom() ? null : currentArea(), aspect: w / h, dt });
     // Cut-away and spring arm (house.js): may pull the eye in and hide walls.
     if (typeof houseCutaway !== 'undefined') cam = houseCutaway.apply(cam, dt);
@@ -890,7 +911,7 @@ function loop(now) {
     }
     if (typeof houseNet !== 'undefined' && houseNet.tick) {
       houseNet.tick(dt, {
-        room: currentRoomName(), x: kid.x, z: kid.z, yaw: kid.face, moving: kid.moving,
+        room: currentRoomName(), x: kid.x, z: kid.z, lv: kid.level === 1 ? 1 : 0, yaw: kid.face, moving: kid.moving,
         seatId: kid.seated?.id || null, vp: projection, vw: canvas.clientWidth, vh: canvas.clientHeight,
       });
     }

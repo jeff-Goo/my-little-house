@@ -66,9 +66,9 @@ const areas = (() => {
   return env.__a;
 })();
 
-await test('areaOffset / toWorld / toLocal: hall is origin, all 8 areas round-trip', () => {
+await test('areaOffset / toWorld / toLocal: hall is origin, all 10 areas round-trip (day6: + 影院, 网络房 annexes)', () => {
   const { core } = loadCore();
-  assert.equal(areas.length, 8);
+  assert.equal(areas.length, 10);
   assert.deepEqual({ ...core.areaOffset(null) }, { x: 0, z: 0 });
   assert.deepEqual({ ...core.areaOffset(undefined) }, { x: 0, z: 0 });
   assert.deepEqual({ ...core.areaOffset(areas[0]) }, { x: 0, z: 0 });

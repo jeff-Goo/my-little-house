@@ -20,10 +20,11 @@ const companion = (() => {
   const NOTE_WINDOW = 0.9, PET_TIME = 1.8;
   const ROOMS = ['大厅', '游戏室', '照片厅', '音乐室', '日记室', '编程室', '回忆馆', '花园'];
   // 与 house.js 的 wings 表一致；运行时优先读真实的 wings。
+  // 两层中庭：音乐室 / 日记室 / 回忆馆 / 编程室 在二楼回廊（lv 1），团子留在一楼地面。
   const WING_TABLE = {
-    音乐室: { side: -1, row: -17 }, 日记室: { side: 1, row: -17 },
-    游戏室: { side: -1, row: 0 }, 编程室: { side: 1, row: 0 },
-    照片厅: { side: 1, row: 12 }, 回忆馆: { side: -1, row: 12 },
+    音乐室: { side: -1, row: -17, lv: 1 }, 日记室: { side: 1, row: -17, lv: 1 },
+    游戏室: { side: -1, row: 0, lv: 0 }, 照片厅: { side: 1, row: 12, lv: 0 },
+    回忆馆: { side: -1, row: 12, lv: 1 }, 编程室: { side: 1, row: 12, lv: 1 },
   };
 
   const C = Object.freeze({
@@ -90,7 +91,8 @@ const companion = (() => {
   }
   function wingInfo(room) {
     const a = areaOf(room);
-    return a && fin(a.side) && fin(a.row) ? { side: a.side, row: a.row } : WING_TABLE[room] || null;
+    if (a && fin(a.side) && fin(a.row)) return { side: a.side, row: a.row, lv: fin(a.y) && a.y > 0 ? 1 : 0 };
+    return WING_TABLE[room] || null;
   }
 
   // ---------------------------------------------------------------- 可站立判断
@@ -102,11 +104,16 @@ const companion = (() => {
     if (room === '照片厅') return x >= W + 0.55 && x <= W + 15.5 && z >= -4.2 && z <= 5.4;
     return Math.abs(x) <= 11.45 && z >= -4 && z <= 5.45 && !(Math.abs(x) < 2.1 && z < -1.6);
   }
+  const levels = () => { try { return typeof houseLevels !== 'undefined' ? houseLevels : null; } catch { return null; } };
   function standable(room, x, z) {
     if (!fin(x) || !fin(z) || !ROOMS.includes(room)) return false;
     if (room === '大厅') {
       if (z > HALL_SOUTH_SAFE) return false;                       // 楼梯预留区：严格禁入
       if (POTS.some(r => Math.abs(z - r) < 1.15 && Math.abs(Math.abs(x) - 5.6) < 1.15)) return false;
+      // 团子不上楼梯、不上回廊：只在一楼平地上走（楼梯脚下与扶手都算禁区）。
+      const L = levels();
+      if (L && (!L.walkable(x, z, 0) || L.onStair(x, z) || Math.abs(L.floorY(x, z, 0)) > 1e-6)) return false;
+      if (!L && Math.abs(x) > 2.2 && Math.abs(x) < 4.8 && z > -19.3 && z < -8.7) return false;
     }
     if (room === '音乐室' && Math.abs(x) < 2.35 && z < -1.4) return false;   // 钢琴与琴凳四周再留一点
     const area = areaOf(room);
@@ -146,6 +153,8 @@ const companion = (() => {
     const hallDoor = name => {
       if (name === '花园') return { x: 0, z: -22.4, dx: 0, dz: 1 };
       const w = wingInfo(name);
+      // 从二楼下来的：团子在同侧楼梯脚下等。
+      if (w && w.lv === 1) return { x: w.side * 3.6, z: -8.3, dx: 0, dz: 1 };
       return w ? { x: w.side * 6.4, z: w.row, dx: -w.side, dz: 0 } : null;
     };
     const k = theKid();
@@ -453,6 +462,7 @@ const companion = (() => {
   function tryPet() {
     const k = theKid();
     if (!k || !canInteract()) return false;
+    if (S.room === '大厅' && (k.level === 1 || Math.abs((k.y || 0) - S.y) > 1.8)) return false;
     if (Math.hypot(S.x - k.x, S.z - k.z) > PET_REACH) return false;
     return pet();
   }
@@ -486,7 +496,9 @@ const companion = (() => {
 
   function nearKid() {
     const k = theKid();
-    return !!(k && canInteract() && Math.hypot(S.x - k.x, S.z - k.z) <= PET_REACH);
+    if (!k || !canInteract()) return false;
+    if (S.room === '大厅' && (k.level === 1 || Math.abs((k.y || 0) - S.y) > 1.8)) return false;
+    return Math.hypot(S.x - k.x, S.z - k.z) <= PET_REACH;
   }
 
   // ---------------------------------------------------------------- 绘制

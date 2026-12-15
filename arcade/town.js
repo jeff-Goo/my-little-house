@@ -1,17 +1,20 @@
 'use strict';
 // B4 「山脚下的绘本小镇」: the storybook town at the foot of the house's hill.
-// Everything south of the hall (z > 21.4), below or beside the oculus sightline:
-// warm stone steps off the south plinth, a softly curving cobble lane, six pastel
+// Everything south of the hall (z > 21.2), below or beside the door's sightline:
+// a walkable stone-step ramp off the automatic glass door (y 0 .. -1.2, z 21.2 ..
+// 23.9), a softly curving cobble lane, six pastel
 // cottages and the striped-awning 「团子面包店」, streetlamps that wake at dusk,
 // a blossom tree, a hilltop bell tower and, framed by the 南门厅 oculus on x = 0,
-// a red-capped windmill whose sails turn slowly (still under reduced motion).
+// a red-capped windmill whose sails turn slowly (still under reduced motion), seen
+// from the hall through the glass door and the half-round fanlight above it.
 // Seven cottage windows carry the seven room jewels and light up once their
 // room has been visited (hallCourt.visited()). A lantern finial with a golden
 // weather vane crowns the 光之庭 skylight, and Tuanzi's paw prints run down the
 // steps and over the bakery roof for the orbit camera.
 // Static geometry goes through createStaticBatch / drawBatch (room.js): a shared
 // palette keeps the whole town to a few dozen draws (window.__perf.groups.town).
-// None of it collides; all of it is outside the house. No storage, network or timers.
+// blocks(x, z) gives the walkable town its footprints (cottages, bakery, lamps,
+// trees, windmill, fences, bench, mailbox, mounds). No storage, network or timers.
 // Bare VM (no gl / createStaticBatch): every entry point is a harmless no-op.
 const houseTown = (() => {
   // ------------------------------------------------------------ palette (shared)
@@ -30,7 +33,10 @@ const houseTown = (() => {
 
   // ------------------------------------------------------------ layout (world metres)
   const GROUND_Y = -1.2;                      // the plinth's foot
-  const OCULUS = Object.freeze({ x: 0, y: 2.75, z: 21, r: 1.55 });
+  // The south entrance (entry-door.js): a 4 m x 3.1 m glass door and its fanlight.
+  const ENTRY = Object.freeze({ x: 0, z: 21, half: 2, height: 3.1, fanY: 3.25, fanR: 1.6 });
+  const OCULUS = Object.freeze({ x: 0, y: ENTRY.fanY, z: 21, r: ENTRY.fanR });   // kept name: the fanlight
+  const RAMP = Object.freeze({ z0: 21.2, z1: 23.9, half: 2, steps: 9 });
   const WINDMILL = Object.freeze({ x: 0, z: 52, hubY: 8.6, hubZ: 50.55, sail: 4.6 });
   const BELL = Object.freeze({ x: -24, z: 62 });
   // Lane centre line: leaves the steps straight, swings east round the tree, back to x 0.
@@ -86,14 +92,20 @@ const houseTown = (() => {
     add('grass', 0, G - .15, 46, 76, .3, 50);
     for (const [x, z, w, h, d] of [[-20, 60, 22, 2.2, 14], [18, 62, 26, 1.6, 12], [0, 58, 18, 1.2, 12], [-26, 46, 10, .9, 14]])
       add('grass', x, G + h / 2 - .05, z, w, h, d);
-    // Front steps: five warm stone treads from the plinth top (-.25) down to the lawn.
-    for (let i = 0; i < 5; i++) {
-      const top = -.25 - (i + 1) * .19, z = 21.68 + i * .46;
-      if (top > G) add('stone', 0, (top + G) / 2, z, 3.4 - i * .05, top - G, i === 0 ? .52 : .48);
-      add('trim', 0, top + .005, z - .2, 3.3 - i * .05, .012, .05);   // a pale nosing
+    // Front steps: nine shallow warm stone treads from the door sill (0) down to the
+    // lawn (-1.2). Each tread top sits on the walkable ramp line at its middle.
+    const run = (RAMP.z1 - RAMP.z0) / RAMP.steps;
+    for (let i = 0; i < RAMP.steps; i++) {
+      const top = G * (i + .5) / RAMP.steps, z = RAMP.z0 + (i + .5) * run;
+      add('stone', 0, (top + G - .02) / 2, z, RAMP.half * 2, top - G + .02, run + .002);
+      add('trim', 0, top + .005, z - run / 2 + .03, RAMP.half * 2 - .1, .012, .05);   // a pale nosing
     }
-    // Low stone cheeks beside the steps.
-    for (const s of [-1, 1]) add('stone', s * 1.92, -.55, 22.6, .32, 1.3, 2.4);
+    // Low stone cheeks beside the steps, stepping down with them.
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
+      const z = RAMP.z0 + (i + .5) * (RAMP.z1 - RAMP.z0) / 3, top = G * (i * 3 + 1.5) / RAMP.steps + .42;
+      add('stone', s * 2.17, (top + G) / 2, z, .34, top - G, (RAMP.z1 - RAMP.z0) / 3 + .002);
+      add('trim', s * 2.17, top + .03, z, .4, .06, (RAMP.z1 - RAMP.z0) / 3 - .04);
+    }
     // Cobble lane: rows of stones along the curve, with verge strips each side.
     for (let z = LANE.z0; z < LANE.z1; z += .5) {
       const x0 = laneX(z), slope = (laneX(z + .25) - laneX(z - .25)) / .5, ry = Math.atan(slope);
@@ -240,9 +252,9 @@ const houseTown = (() => {
     }
 
     // Orbit secret: Tuanzi's paw prints down the steps, along the lane edge and over the bakery roof.
-    for (let i = 0; i < 5; i++) {
-      const top = -.25 - (i + 1) * .19;
-      add(PAW, (i % 2 ? .35 : .05) + .4, top + .006, 21.62 + i * .46, .14, .012, .12);
+    for (let i = 1; i < RAMP.steps; i += 2) {
+      const top = G * (i + .5) / RAMP.steps;
+      add(PAW, (i % 4 === 1 ? .35 : .05) + .4, top + .02, RAMP.z0 + (i + .5) * (RAMP.z1 - RAMP.z0) / RAMP.steps, .14, .012, .12);
     }
     for (let i = 0; i < 8; i++) add(PAW, laneX(24.4 + i * .6) + 1.1 + (i % 2) * .22, G + .093, 24.4 + i * .6, .13, .012, .11);
     {
@@ -276,7 +288,9 @@ const houseTown = (() => {
   }
 
   // The lantern finial: a timber cornice round the 光之庭 skylight, a gold ball and a vane.
-  const VANE = Object.freeze({ x: 0, z: -1, y: 9.8 });
+  // 小屋 2.0 lifts the lantern 3 m into a cupola above the 10.9 roof (LIFT).
+  const LIFT = typeof houseLevels !== 'undefined' ? houseLevels.LIFT : 3.0;
+  const VANE = Object.freeze({ x: 0, z: -1, y: 9.8 + LIFT });
   function vaneItems() {
     const it = [], { x, z, y } = VANE, OAK = '#8a5a34';
     for (let k = 0; k < 8; k++) {
@@ -395,15 +409,45 @@ const houseTown = (() => {
     return POOL = mesh(faces);
   }
 
-  // Does the oculus frame (x, y, z) for an eye at (ex, ey, ez)? Ray to the target
-  // crossing the oculus plane inside its circle.
+  // Does the south entrance frame (x, y, z) for an eye at (ex, ey, ez)? The ray to
+  // the target crosses the wall plane inside the glass door or the half-round fanlight.
   function throughOculus(target, eye = { x: 0, y: 1.7, z: 12 }) {
     const z = target.hubZ ?? target.z, yTarget = target.hubY ?? target.y;
     const dz = z - eye.z;
-    if (!(dz > 0) || eye.z >= OCULUS.z) return false;
-    const t = (OCULUS.z - eye.z) / dz;
+    if (!(dz > 0) || eye.z >= ENTRY.z) return false;
+    const t = (ENTRY.z - eye.z) / dz;
     const x = eye.x + (target.x - eye.x) * t, y = eye.y + (yTarget - eye.y) * t;
-    return Math.hypot(x - OCULUS.x, y - OCULUS.y) < OCULUS.r;
+    const door = Math.abs(x - ENTRY.x) < ENTRY.half - .06 && y > 0 && y < ENTRY.height;
+    const fan = y >= ENTRY.fanY && Math.hypot(x - ENTRY.x, y - ENTRY.fanY) < ENTRY.fanR - .04;
+    return door || fan;
+  }
+
+  // ------------------------------------------------------------ walkable town
+  // Footprints where the kid (half width .45) cannot stand, on the lawn (y -1.2).
+  const KID = .45;
+  const FOOT = (() => {
+    const rects = [], discs = [], segs = [];
+    for (const c of COTTAGES) rects.push([c.x, c.z, c.w / 2 + .1, c.d / 2 + .1]);
+    rects.push([BAKERY.x, BAKERY.z, BAKERY.w / 2 + .1, BAKERY.d / 2 + .1]);
+    rects.push([BAKERY.x - BAKERY.w / 2 - .52, BAKERY.z + 1.85, .3, .3]);          // barrel and crates
+    rects.push([5.3, 33.6, .35, .9]);                                                 // park bench
+    rects.push([-26, 46, 5.2, 7.2]);                                                  // west mound
+    for (const l of LAMPS) discs.push([l.x, l.z, .2]);
+    discs.push([TREE.x, TREE.z, .25], [-2.6, 27.2, .22], [WINDMILL.x, WINDMILL.z, 2.98]);
+    for (const [x, z] of [[-18, 26], [-20, 39], [19.5, 34], [20, 25], [-6, 46.5], [7, 47.5], [-13, 47], [13, 50]]) discs.push([x, z, .16]);
+    for (const f of [[-3.2, 24.5, -3.2, 31], [-3.4, 39.5, -3.0, 45.5], [5.4, 32, 5.6, 35], [4.6, 40.5, 3.6, 45.5],
+      [-6.5, 24, -3.2, 24.5], [3.2, 24.5, 6, 24]]) segs.push(f);
+    return Object.freeze({ rects, discs, segs });
+  })();
+  function blocks(x, z) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return true;
+    for (const [cx, cz, hx, hz] of FOOT.rects) if (Math.abs(x - cx) < hx + KID && Math.abs(z - cz) < hz + KID) return true;
+    for (const [cx, cz, r] of FOOT.discs) if (Math.hypot(x - cx, z - cz) < r + KID) return true;
+    for (const [x0, z0, x1, z1] of FOOT.segs) {
+      const dx = x1 - x0, dz = z1 - z0, t = Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz)));
+      if (Math.hypot(x - x0 - t * dx, z - z0 - t * dz) < .06 + KID) return true;
+    }
+    return false;
   }
   // Exterior envelope. The separate finial sits above the hall lantern.
   function bounds() {
@@ -425,8 +469,8 @@ const houseTown = (() => {
   }
 
   return Object.freeze({
-    draw, lampLevel, lampOn, sailAngle, throughOculus, bounds, windowLook, vaneAngle,
-    PALETTE: P, OCULUS, WINDMILL, BELL, BAKERY, COTTAGES, LAMPS, WINDOWS, TREE, VANE, GROUND_Y,
+    draw, lampLevel, lampOn, sailAngle, throughOculus, throughEntry: throughOculus, blocks, bounds, windowLook, vaneAngle,
+    PALETTE: P, OCULUS, ENTRY, RAMP, WINDMILL, BELL, BAKERY, COTTAGES, LAMPS, WINDOWS, TREE, VANE, GROUND_Y,
     laneX, items: () => ({ town: townItems(), sails: sailItems(), vane: vaneItems(), arrow: arrowItems() }),
     debug: () => ({ built: !!townBatch, batches: [townBatch, sailBatch, vaneBatch, arrowBatch].map(b => b ? b.ranges.length : 0), last: lastState && { ...lastState } }),
   });

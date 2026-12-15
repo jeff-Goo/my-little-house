@@ -602,24 +602,37 @@ requestAnimationFrame(loop);
   const browserLock=()=>typeof canvas.requestPointerLock==='function' && typeof document.exitPointerLock==='function';
   const lockable=()=>nativeLock() || browserLock();
   const hasMouse=()=>!window.matchMedia || window.matchMedia('(any-pointer: fine)').matches;
-  let locked=false, mode='', lockId=0, lockScene='', browserExitAt=0, selfExit=false, watching=false;
+  const IDLE_MS=20000;
+  let locked=false, mode='', lockId=0, browserExitAt=0, selfExit=false, watching=false, lastMove=0;
 
-  function show() { if(dot) dot.hidden=!locked; }
-  function lockedStateOff() { locked=false; mode=''; lockScene=''; show(); }
+  // The green aim dot fades after 20 s without mouse movement and wakes at once on the next move.
+  function wake() { lastMove=performance.now(); if(dot) dot.classList.remove('idle'); }
+  function show() { if(dot) { dot.hidden=!locked; if(!locked) dot.classList.remove('idle'); } }
+  function lockedStateOff() { locked=false; mode=''; show(); }
 
-  // Anything that needs the real cursor (menu, desk, cinema, web room, viewer, mp panels,
-  // fullscreen, a focused text field, a hidden tab, or crossing into another room) ends mouse-look.
-  function blocked() {
-    if(!cameraInput() || document.hidden || !!document.fullscreenElement) return true;
-    if(locked && scene!==lockScene) return true;
+  // Only what really needs the cursor ends mouse-look: the menu, the desk, a game, the photo
+  // viewer, a cinema / web-room overlay or docked screen, the multiplayer panels, a focused
+  // text field, fullscreen and a hidden tab. Walking through a door, travel() and the gallery's
+  // page turns (switching) keep an existing lock; they only pause looking and clicking.
+  const cursorNeeded=()=>menuOpen || shown>=0 || playing || desk.open ||
+    (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen());
+  function mpBlocking() {
     const panel=document.getElementById('mpPanel'), knock=document.getElementById('mpKnock');
-    if(panel && !panel.hidden || knock && !knock.hidden) return true;
+    return !!(panel && !panel.hidden || knock && !knock.hidden);
+  }
+  function editable() {
     const a=document.activeElement;
     return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a && a.isContentEditable);
   }
+  function blocked() {
+    return cursorNeeded() || mpBlocking() || editable() || !!document.fullscreenElement || document.hidden;
+  }
+  // Looking and center clicks wait while a room is switching; the lock itself stays.
+  const lookPaused=()=>switching || !cameraInput();
   function watch() {
     if(!locked) { watching=false; return; }
     if(blocked()) { watching=false; unlock(); return; }
+    if(dot && !dot.classList.contains('idle') && performance.now()-lastMove>=IDLE_MS) dot.classList.add('idle');
     requestAnimationFrame(watch);
   }
   function startWatch() { if(!watching) { watching=true; requestAnimationFrame(watch); } }
@@ -628,10 +641,10 @@ requestAnimationFrame(loop);
     if(locked || blocked() || !hasMouse()) return false;
     if(nativeLock()) {
       const id=++lockId;
-      locked=true; mode='native'; lockScene=scene;
+      locked=true; mode='native';
       resetPointers();
       try { window.houseDesktop.postMessage({action:'lockPointer',id}); } catch { lockedStateOff(); return false; }
-      show(); startWatch();
+      wake(); show(); startWatch();
       return true;
     } else if(browserLock()) {
       try {
@@ -658,8 +671,8 @@ requestAnimationFrame(loop);
   document.addEventListener('pointerlockchange',()=>{
     if(document.pointerLockElement===canvas) {
       if(blocked()) { selfExit=true; try { document.exitPointerLock(); } catch {} return; }
-      locked=true; mode='browser'; lockScene=scene;
-      resetPointers(); show(); startWatch();
+      locked=true; mode='browser';
+      resetPointers(); wake(); show(); startWatch();
     } else {
       // The browser itself let go (its own Esc handling): swallow that Esc for a moment.
       if(mode==='browser' && !selfExit) browserExitAt=Date.now();
@@ -671,9 +684,11 @@ requestAnimationFrame(loop);
   document.addEventListener('fullscreenchange',()=>{ if(document.fullscreenElement) unlock(); });
 
   function look(dx,dy) {
-    if(!locked || !cameraInput()) return;
+    if(!locked) return;
     dx=Number(dx); dy=Number(dy);
     if(!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    if(dx || dy) wake();
+    if(lookPaused()) return;
     dx=clamp(dx,-MAX_STEP_PX,MAX_STEP_PX); dy=clamp(dy,-MAX_STEP_PX,MAX_STEP_PX);
     // Mouse right = turn right, mouse up = look up (same sense as a drag).
     if(firstPerson) kid.face-=dx*LOOK_PER_PX;
@@ -685,8 +700,9 @@ requestAnimationFrame(loop);
   });
 
   function centerClick() {
-    if(!locked || !cameraInput() || !projection) return;
+    if(!locked || lookPaused() || !projection) return;
     clickWorld({clientX:canvas.clientWidth/2,clientY:canvas.clientHeight/2});
+    // A click that opened a dialog, overlay or docked screen frees the cursor at once.
     if(blocked()) unlock();
   }
 

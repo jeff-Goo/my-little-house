@@ -213,12 +213,15 @@
     const t = Date.now();
     const clamp = (v, max) => Math.max(-max, Math.min(max, Number.isFinite(v) ? v : 0));
     const next = {
-      room, x: clamp(state.x, 160), z: clamp(state.z, 40), yaw: Number.isFinite(state.yaw) ? state.yaw : 0,
+      room, x: clamp(state.x, 160), z: Math.max(-60, Math.min(80, Number.isFinite(state.z) ? state.z : 0)),
+      yaw: Number.isFinite(state.yaw) ? state.yaw : 0,
       moving: !!state.moving, seatId: SEATS.includes(state.seatId) ? state.seatId : null,
       sub: subFor(room),
+      // The hall floor: 2F balcony / bridges = 1, everything else = 0.
+      lv: (state.lv ?? (typeof kid !== 'undefined' ? kid.level : 0)) === 1 ? 1 : 0,
     };
     const changed = !lastPresence || lastPresence.room !== next.room || lastPresence.sub !== next.sub
-      || lastPresence.moving !== next.moving || lastPresence.seatId !== next.seatId;
+      || lastPresence.moving !== next.moving || lastPresence.seatId !== next.seatId || lastPresence.lv !== next.lv;
     const wait = next.moving || changed ? 100 : 500;
     if (t - lastSentAt < wait) return;
     if (send({ type: 'presence', seq: seq++, ...next })) {

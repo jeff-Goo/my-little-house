@@ -1,15 +1,16 @@
 'use strict';
-// Dedicated interiors share room-local coordinates. Hall portals are wall-mounted
-// scene switchers, independent of the seven physical wing doors.
+// Dedicated interiors keep room-local coordinates (cinema.js and webroom.js never
+// change). 小屋 2.0: both are real 1F wings behind real swinging doors in the hall
+// walls. 影院 sits west of row 12 (origin (-19, 12), its door at local x = +12,
+// through the 暗光廊道, cinema-foyer.js); 网络房 sits east of row 0 (origin (19, 0),
+// its door at local x = -12, a woven mat and a DIGITAL ATELIER transom inside).
+// The old floating wall portals are gone: nearbyPortal / hitPortal answer null.
 const mediaRooms = (() => {
   const areas = Object.freeze({
-    影院: Object.freeze({name:'影院', id:'cinema', x:0, z:0}),
-    网络房: Object.freeze({name:'网络房', id:'webroom', x:0, z:0}),
+    影院: Object.freeze({name:'影院', id:'cinema', x:-19, y:0, z:12, side:-1, row:12, door:12}),
+    网络房: Object.freeze({name:'网络房', id:'webroom', x:19, y:0, z:0, side:1, row:0, door:-12}),
   });
-  const portals = Object.freeze([
-    Object.freeze({name:'影院', side:-1, z:15.12, color:'#864b43'}),
-    Object.freeze({name:'网络房', side:1, z:15.12, color:'#326364'}),
-  ]);
+  const DOOR_HALF = 1.84;
   const shell = Object.freeze([
     ['floor', 0,-.1,0,24,.2,12],
     ['north', 0,2.5,-5.3,24,5,.3],
@@ -20,14 +21,46 @@ const mediaRooms = (() => {
   ].map(Object.freeze));
   const engine = name => name==='影院' && typeof houseCinema!=='undefined' ? houseCinema
     : name==='网络房' && typeof houseWebRoom!=='undefined' ? houseWebRoom : null;
+  // The hall-side wall of each room, split round its door (the hall's door frame
+  // fills the gap): 影院 east, 网络房 west.
+  const doorSide = name => name==='影院' ? 'east' : name==='网络房' ? 'west' : null;
+  function shellFor(name) {
+    const side=doorSide(name);
+    if(!side) return shell;
+    const x=side==='east' ? 12 : -12, half=(6-DOOR_HALF)/2, mid=DOOR_HALF+half;
+    return Object.freeze(shell.flatMap(entry=>entry[0]!==side ? [entry]
+      : [Object.freeze([side,x,2.5,-mid,.25,5,2*half]), Object.freeze([side,x,2.5,mid,.25,5,2*half])]));
+  }
+  const nameOfId = id => id==='cinema' ? '影院' : id==='webroom' ? '网络房' : null;
+  // Walls the rooms add round their doors (cinema-foyer.js), for colliders.js.
+  function extraWalls(name) {
+    if(name!=='影院' || typeof cinemaFoyer==='undefined') return [];
+    return [...cinemaFoyer.WALLS.slice(0,4).map(d=>['east',...d]),['ceil',...cinemaFoyer.WALLS[4]],['ceil',...cinemaFoyer.CEILING]];
+  }
 
-  const group = (name,draw) => typeof inGroup==='function' ? inGroup(name,draw) : draw();
+  // The room's own dressing of its door wall would hang across the doorway
+  // (cinema.js east posters and sconces, webroom.js west bookshelves). Drawn in
+  // its place: the cinema foyer, and the web room's threshold. Once per drawRoom.
+  let swapped=new Set();
+  const swaps={
+    'cinema-east':()=>{ if(typeof cinemaFoyer!=='undefined') cinemaFoyer.draw(); },
+    'webroom-west':()=>drawThreshold(),
+  };
+  const group = (name,draw) => {
+    if(swaps[name]) {
+      if(swapped.has(name)) return;
+      swapped.add(name);
+      return typeof inGroup==='function' ? inGroup(name,swaps[name]) : swaps[name]();
+    }
+    return typeof inGroup==='function' ? inGroup(name,draw) : draw();
+  };
 
   function drawShell(id, palette) {
+    swapped=new Set();
     if(typeof box!=='function') return;
-    for(const [side,...dims] of shell) {
+    for(const [side,...dims] of shellFor(nameOfId(id))) {
       if(side==='ceil') continue;
-      group(id+'-'+side,()=>box(...dims,palette[side] || palette.wall));
+      (typeof inGroup==='function' ? inGroup : (_g,fn)=>fn())(id+'-'+side,()=>box(...dims,palette[side] || palette.wall));
     }
   }
 
@@ -62,6 +95,11 @@ const mediaRooms = (() => {
   }
 
   function walkable(name,x,z) {
+    // East of the seats the cinema is its entrance corridor (cinema-foyer.js).
+    if(name==='影院' && typeof cinemaFoyer!=='undefined') {
+      const foyer=cinemaFoyer.walkable(x,z);
+      if(foyer!==null) return foyer;
+    }
     return Math.abs(x)<=11.45 && z>=-4.65 && z<=5.4 &&
       !engine(name)?.obstacles.some(([cx,,cz,w,,d])=>
         Math.abs(x-cx)<w/2+.38 && Math.abs(z-cz)<d/2+.38);
@@ -80,84 +118,58 @@ const mediaRooms = (() => {
     return closest;
   }
 
-  const portalGroup = p => 'hall-'+(p.side<0?'west':'east');
-  const portalDims = p => [p.side*6.73,2.23,p.z,.12,2.55,1.56];
   const part = (x,y,z,w,h,d,color,glow=0) => ({x,y,z,w,h,d,color,glow});
-  // One portal = a stepped walnut-and-brass marquee doorway on the hall wall
-  // (front face never past |x| = 6.55, so the walk lane stays clear).
-  function portalParts(p) {
-    const s=p.side, z=p.z, X=v=>s*v, brass='#d7ad72', bright='#e5bf7d', bulb='#ffe3a3', wood='#4e2f22';
-    const parts=[
-      part(...portalDims(p),p.color),
-      part(X(6.78),2.36,z,.08,2.9,1.98,wood),                     // outer architrave
-      part(X(6.75),3.72,z,.1,.12,2.1,wood),                       // crown step 1
-      part(X(6.72),3.84,z,.12,.1,1.86,brass,.4),                  // crown step 2
-      part(X(6.69),4.03,z,.1,.3,.86,p.color),                     // marquee crest
-      part(X(6.66),4.2,z,.08,.05,.96,bright,.65),
-      part(X(6.66),3.86,z,.08,.04,.96,bright,.65),
-      part(X(6.646),3.62,z,.07,.07,1.56,bright,.65),               // lintel bead
-      part(X(6.644),1.02,z,.07,.07,1.42,bright,.65),
-      part(X(6.7),.06,z,.16,.12,1.98,wood),                       // plinth blocks
-      part(X(6.52),.012,z,.24,.024,1.5,bulb,1),                 // glowing threshold strip
-    ];
-    for(const k of [-2,-1,0,1,2]) parts.push(part(X(6.63),4.03,z+k*.15,.04,.07,.07,bulb,1));
-    for(const dz of [-.7,.7]) parts.push(part(X(6.646),2.23,z+dz,.07,2.39,.06,brass,.4),
-      part(X(6.68),2.3,z+dz*1.21,.06,2.6,.06,brass,.4));          // stepped fillet
-    for(const dz of [-1.22,1.22]) parts.push(                     // twin brass sconces
-      part(X(6.74),2.66,z+dz,.1,.34,.16,brass,.4),
-      part(X(6.66),2.6,z+dz,.12,.05,.05,brass,.4),
-      part(X(6.6),2.74,z+dz,.1,.16,.1,bulb,1),
-      part(X(6.6),2.85,z+dz,.13,.04,.13,bright,.65));
-    return parts;
+  // 网络房 threshold, room-local: the west wall either side of the door in walnut
+  // panels with short floating shelves and globe sconces, a woven entrance mat on
+  // the floor and a glowing DIGITAL ATELIER transom over the door, inside.
+  function thresholdParts() {
+    const X=-11.86, walnut='#5a3a2a', walnutHi='#7a5238', brass='#d7ad72', warm='#ffe3b0', teal='#2f6f73';
+    const books=['#c34339','#4094ac','#e0b45a','#7d5aa6','#f0e2c8'];
+    const p=[];
+    for(const f of [-1,1]) {
+      const zc=f*(DOOR_HALF+(6-DOOR_HALF)/2), dz=6-DOOR_HALF;
+      p.push(part(X+.02,1.0,zc,.06,.05,dz-.1,walnutHi), part(X+.03,.5,zc,.04,.9,dz-.1,walnut));
+      for(const y of [1.8,2.6]) {
+        p.push(part(X+.17,y,f*3.6,.3,.05,2.2,walnutHi), part(X+.33,y+.005,f*3.6,.02,.06,2.2,brass,.45));
+        for(let k=0;k<11;k++) p.push(part(X+.17,y+.14+(k%3)*.03,f*3.6-1+k*.19,.2,.24+(k%3)*.06,.1,books[(k+Math.round(y*3))%5]));
+      }
+      p.push(part(X+.04,2.9,f*2.25,.05,.3,.16,brass,.3), part(X+.2,2.92,f*2.25,.2,.2,.2,warm,1));
+      p.push(part(X+.02,2.5,f*(DOOR_HALF+.08),.06,5,.12,walnutHi));
+    }
+    // Woven mat, teal and walnut, just inside the door.
+    p.push(part(-10.9,.012,0,1.6,.016,2.6,'#86634d'), part(-10.9,.022,0,1.44,.012,2.44,teal));
+    for(let k=0;k<6;k++) p.push(part(-10.9,.03,-1.05+k*.42,1.3,.006,.06,'#e0b45a',.2));
+    // Transom glow over the door (lettering on top).
+    p.push(part(X+.04,4.45,0,.06,.62,2.9,walnut), part(X+.08,4.45,0,.02,.5,2.7,'#1f3436'));
+    return p;
   }
-  const subtitle={影院:'PRIVATE CINEMA',网络房:'DIGITAL ATELIER'};
-  function paintPlaque(p) {
-    return paint(256,128,(c,w,h)=>{
-      const g=c.createLinearGradient(0,0,0,h);
-      g.addColorStop(0,'#2b1a14'); g.addColorStop(.5,p.color); g.addColorStop(1,'#1f130e');
-      c.fillStyle=g; c.fillRect(0,0,w,h);
-      c.strokeStyle='#e5bf7d'; c.lineWidth=6; c.strokeRect(4,4,w-8,h-8);
-      c.strokeStyle='#8a6232'; c.lineWidth=2; c.strokeRect(13,13,w-26,h-26);
-      c.fillStyle='#f6d58e';
-      for(const [x,y] of [[13,13],[w-13,13],[13,h-13],[w-13,h-13]]) c.fillRect(x-4,y-4,8,8);
+  let thresholdScenery, transomTex;
+  function drawThreshold() {
+    if(typeof box!=='function') return;
+    thresholdScenery ||= sceneryCache();
+    thresholdScenery('threshold',thresholdParts,{layer:'upper'});
+    if(typeof paint!=='function' || typeof draw!=='function' || typeof QUAD==='undefined') return;
+    transomTex ||= paint(512,96,(c,w,h)=>{
+      c.fillStyle='#1f3436'; c.fillRect(0,0,w,h);
       c.textAlign='center'; c.textBaseline='middle';
-      c.shadowColor='rgba(255,214,140,.75)'; c.shadowBlur=10;
-      c.fillStyle='#fff4dc'; c.font='bold 50px "PingFang SC","Trebuchet MS",sans-serif';
-      c.fillText(p.name,w/2-14,52,w-80);
-      c.shadowBlur=0; c.fillStyle='#f0c987'; c.font='bold 15px "Trebuchet MS",sans-serif';
-      c.fillText(subtitle[p.name] || '',w/2,96,w-40);
-      c.font='bold 26px "Trebuchet MS",sans-serif'; c.fillText('↵',w-46,52);
+      c.shadowColor='rgba(120,240,230,.85)'; c.shadowBlur=14;
+      c.fillStyle='#bff6ff'; c.font='bold 44px "Trebuchet MS",sans-serif';
+      c.fillText('DIGITAL ATELIER',w/2,h/2+2,w-30);
     });
-  }
-  let signs, portalScenery;
-  function drawPortals() {
-    signs ||= new Map();
-    portalScenery ||= sceneryCache();
-    for(const p of portals) group(portalGroup(p),()=>{
-      portalScenery(p.name,()=>portalParts(p),{layer:'upper'});
-      if(typeof paint!=='function' || typeof draw!=='function') return;
-      if(!signs.has(p.name)) signs.set(p.name,paintPlaque(p));
-      draw(QUAD,chain(translate(p.side*6.596,2.37,p.z),rotY(-p.side*Math.PI/2),scale(1.3,.65,1)),
-        null,signs.get(p.name),1);
-    });
+    draw(QUAD,chain(translate(-11.75,4.45,0),rotY(Math.PI/2),scale(2.6,.48,1)),null,transomTex,1);
   }
 
-  function hitPortal(ray) {
-    return hitTargets(ray,portals.map(p=>{
-      const dims=portalDims(p);
-      dims[0]=p.side*6.65;
-      dims[3]=.14;
-      return {id:p.name,group:portalGroup(p),dims};
-    }));
-  }
-
-  const nearbyPortal = (x,z) => portals.find(p=>Math.abs(x-p.side*6.65)<1.9 && Math.abs(z-p.z)<.92);
+  // The floating wall portals are gone (real doors in house.js): kept as no-ops so
+  // older callers (home.js scenePrompt / useScene) find nothing to walk into.
+  const drawPortals = () => {};
+  const hitPortal = () => null;
+  const nearbyPortal = () => null;
   const overlayOpen = () => !!(engine('影院')?.isOpen() || engine('网络房')?.isOpen());
   const leave = name => {
     if (name === '影院') engine('影院')?.close();
     if (name === '网络房') engine('网络房')?.close();
   };
 
-  return Object.freeze({areas,shell,engine,group,drawShell,staticScenery,sceneryCache,walkable,hitTargets,drawPortals,
-    hitPortal,nearbyPortal,overlayOpen,leave});
+  return Object.freeze({areas,shell,shellFor,extraWalls,doorSide,DOOR_HALF,engine,group,drawShell,staticScenery,sceneryCache,
+    walkable,hitTargets,drawPortals,drawThreshold,hitPortal,nearbyPortal,overlayOpen,leave});
 })();

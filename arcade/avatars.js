@@ -28,7 +28,7 @@
     const fresh = !peer;
     if (fresh) {
       peer = { peerId: data.peerId, name: '', shirt: '#e52521', role: 'guest', room: '', sub: -1,
-        x: 0, z: 0, yaw: 0, moving: false, seatId: null, walk: 0,
+        x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, walk: 0,
         from: { x: 0, z: 0, yaw: 0 }, receivedAt: 0,
         chat: '', chatUntil: 0, emote: '', emoteUntil: 0, el: null,
         mic: false, speaking: false, sharing: false };
@@ -44,6 +44,7 @@
       peer.x = peer.from.x = num(data.x, 0);
       peer.z = peer.from.z = num(data.z, 0);
       peer.yaw = peer.from.yaw = num(data.yaw, 0);
+      peer.lv = cleanLv(data.lv);
       peer.moving = !!data.moving;
     } else if (data.room !== undefined || data.x !== undefined) {
       applyPresence(data);
@@ -54,6 +55,18 @@
   function cleanSub(v) {
     return Number.isInteger(v) && v >= -1 && v <= 19 ? v : -1;
   }
+  // Which floor of the hall a peer stands on (0: ground floor / town, 1: upper gallery).
+  const cleanLv = v => (v === 1 ? 1 : 0);
+
+  // Ground height under a peer: only the two-storey hall has stairs, a gallery and an outdoor ramp.
+  function groundY(peer, x, z) {
+    if (peer.room !== '大厅') return 0;
+    const L = root.houseLevels || (typeof houseLevels !== 'undefined' ? houseLevels : null);
+    if (!L || !L.floorY) return 0;
+    const y = L.floorY(x, z, peer.lv === 1 ? 1 : 0);
+    return Number.isFinite(y) ? y : 0;
+  }
+
   // Album rooms reuse the same coordinates, so only peers in the same album are visible.
   const sameSpace = (peer, roomName, sub) => !!peer.room && peer.room === roomName
     && (roomName !== '照片厅' || (peer.sub ?? -1) === sub);
@@ -101,10 +114,12 @@
     const room = typeof msg.room === 'string' ? msg.room : peer.room;
     const x = num(msg.x, peer.x), z = num(msg.z, peer.z), yaw = num(msg.yaw, peer.yaw);
     const sub = msg.sub !== undefined ? cleanSub(msg.sub) : (room !== peer.room ? -1 : peer.sub);
-    // Do not glide across rooms, albums or long jumps (doors, teleports).
-    const snap = room !== peer.room || sub !== peer.sub || Math.hypot(x - current.x, z - current.z) > 4;
+    const lv = msg.lv !== undefined ? cleanLv(msg.lv) : (room !== peer.room ? 0 : peer.lv);
+    // Do not glide across rooms, albums, floors or long jumps (doors, teleports).
+    const snap = room !== peer.room || sub !== peer.sub || lv !== peer.lv
+      || Math.hypot(x - current.x, z - current.z) > 4;
     peer.from = snap ? { x, z, yaw } : current;
-    Object.assign(peer, { room, sub, x, z, yaw, receivedAt: t });
+    Object.assign(peer, { room, sub, lv, x, z, yaw, receivedAt: t });
     if (msg.moving !== undefined) peer.moving = !!msg.moving;
     if (msg.seatId !== undefined) peer.seatId = msg.seatId || null;
   }
@@ -154,7 +169,9 @@
     const z = seat ? seat.z : at.z;
     const face = seat ? num(seat.face, at.yaw) : at.yaw;
     const walking = !seat && peer.moving;
-    const yOff = seat ? seat.y - 0.56 : (walking ? Math.abs(Math.sin(peer.walk)) * 0.06 : 0);
+    // Cinema seats carry their own height; everyone else stands on the hall floor / stairs / ramp.
+    const ground = seat ? 0 : groundY(peer, x, z);
+    const yOff = seat ? seat.y - 0.56 : ground + (walking ? Math.abs(Math.sin(peer.walk)) * 0.06 : 0);
     const base = chain(translate(x, yOff, z), rotY(face));
     const part = (px, py, pz, w, h, d, c) =>
       draw(CUBE, chain(base, translate(px, py, pz), scale(w, h, d)), rgb(c));
@@ -245,7 +262,7 @@
       if (vp && vp.length === 16 && vw > 0 && vh > 0 && sameSpace(peer, currentRoomName, sub)) {
         const seat = seatOf(peer);
         const at = seat || pose(peer, t);
-        const x = at.x, y = seat ? seat.y + 1.48 : 1.95, z = at.z;
+        const x = at.x, y = seat ? seat.y + 1.48 : groundY(peer, at.x, at.z) + 1.95, z = at.z;
         const w = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
         if (w > 0.01) {
           const nx = (vp[0] * x + vp[4] * y + vp[8] * z + vp[12]) / w;
@@ -273,8 +290,21 @@
     }
   }
 
+  // Current (interpolated) local positions of peers in one room, for doors and the entry sensor.
+  function peersIn(roomName) {
+    const t = now(), out = [];
+    for (const peer of peers.values()) {
+      if (!roomName || peer.room !== roomName) continue;
+      const at = pose(peer, t);
+      out.push({ peerId: peer.peerId, x: at.x, z: at.z, lv: peer.lv === 1 ? 1 : 0 });
+    }
+    return out;
+  }
+  const hallPeers = () => peersIn('大厅');
+
   root.houseAvatars = Object.freeze({
     syncPeers, upsertPeer, removePeer, applyPresence, applySeats,
     showChat, showEmote, clear, draw: drawPeers, syncOverlay, setPeerRtc, peerRoom, peerShirt,
+    peersIn, hallPeers,
   });
 })();
