@@ -607,7 +607,10 @@ requestAnimationFrame(loop);
 
   // The green aim dot fades after 20 s without mouse movement and wakes at once on the next move.
   function wake() { lastMove=performance.now(); if(dot) dot.classList.remove('idle'); }
-  function show() { if(dot) { dot.hidden=!locked; if(!locked) dot.classList.remove('idle'); } }
+  function show() {
+    if(document.body) document.body.classList.toggle('mouse-locked', locked);
+    if(dot) { dot.hidden=!locked; if(!locked) dot.classList.remove('idle'); }
+  }
   function lockedStateOff() { locked=false; mode=''; show(); }
 
   // Only what really needs the cursor ends mouse-look: the menu, the desk, a game, the photo

@@ -30,8 +30,12 @@ test('1. Mouse-look stays locked across room transitions & switching; #lookDot i
   assert.match(home, /20000/, '20-second idle fade timeout present');
   assert.match(home, /classList\.add\(\s*'idle'/, 'adds .idle class on #lookDot after idle');
   assert.match(home, /classList\.remove\(\s*'idle'/, 'removes .idle class on #lookDot when waking');
+  assert.match(home, /classList\.toggle\(\s*'mouse-locked'\s*,\s*locked\s*\)/, 'toggles body.mouse-locked with pointer lock');
   assert.match(html, /#lookDot\s*\{[^}]*width:\s*5px[^}]*height:\s*5px[^}]*#10b981/, '5px emerald green #lookDot');
   assert.match(html, /#lookDot\.idle\s*\{[^}]*opacity:\s*0/, '#lookDot.idle fades out smoothly');
+  for (const sel of ['#viewHint', '#prompt', '#savesButton', '#lobbyButton', '#homeButton', '#photoButtons', '#mpTrigger', '#mpChatBar', '#mpCinemaBanner', '.media-dock']) {
+    assert.ok(html.includes(`body.mouse-locked ${sel}`), `hides ${sel} in pure immersive mouse-locked mode`);
+  }
 });
 
 test('2. houseLevels: 1F, twin staircases, 2F balcony ring, outdoor step ramp, and B1/M7/m14 routing fixes', () => {
