@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的小屋 · 3D 深度照片转换器</title>
+<style>
+  :root {
+    --bg: #16121a;
+    --panel: #221c28;
+    --panel2: #2b2333;
+    --edge: rgba(255, 214, 153, 0.22);
+    --gold: #f6c465;
+    --gold2: #e59d43;
+    --green: #10b981;
+    --text: #fff5e6;
+    --muted: #c8b6a6;
+    --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; min-height: 100%; background: radial-gradient(circle at 20% 0%, #2a2034 0%, var(--bg) 55%);
+    color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 26px 20px 60px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 20px; }
+  h1 { margin: 0; font-size: 24px; letter-spacing: 0.5px; display: flex; align-items: center; gap: 10px; }
+  .badge { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13.5px; margin: 6px 0 0; }
+
+  .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--edge); border-radius: 18px;
+    padding: 18px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
+  }
+  .card h2 { margin: 0 0 12px; font-size: 16px; color: var(--gold); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tab {
+    flex: 1; min-width: 160px; padding: 10px 12px; border-radius: 12px; cursor: pointer;
+    border: 1px solid var(--edge); background: var(--panel2); color: var(--muted);
+    font: inherit; font-size: 13.5px; font-weight: 600; text-align: center; transition: .15s;
+  }
+  .tab.active { background: linear-gradient(135deg, #4b3126, #3a2330); color: var(--text); border-color: var(--gold); }
+
+  .drop {
+    border: 2px dashed rgba(246, 196, 101, 0.42); border-radius: 16px; padding: 28px 18px;
+    text-align: center; background: rgba(255, 245, 230, 0.02); transition: .18s; cursor: pointer;
+  }
+  .drop.over { border-color: var(--green); background: rgba(16, 185, 129, 0.08); transform: scale(1.005); }
+  .drop-icon { font-size: 36px; margin-bottom: 6px; }
+  .drop-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+  .drop-sub { font-size: 13px; color: var(--muted); line-height: 1.55; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 14px; }
+
+  button.btn {
+    border: 1px solid var(--edge); background: var(--panel2); color: var(--text);
+    padding: 9px 15px; border-radius: 11px; font: inherit; font-size: 13.5px; font-weight: 600;
+    cursor: pointer; transition: .15s; display: inline-flex; align-items: center; gap: 6px;
+  }
+  button.btn:hover:not(:disabled) { filter: brightness(1.12); border-color: var(--gold); }
+  button.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  button.btn.primary { background: linear-gradient(135deg, var(--gold), var(--gold2)); color: #2b1708; border-color: transparent; }
+  button.btn.green { background: linear-gradient(135deg, #10b981, #059669); color: #052e16; border-color: transparent; }
+
+  .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  @media (max-width: 560px) { .opts { grid-template-columns: 1fr; } }
+  .opt {
+    background: var(--panel2); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 12px;
+    padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .opt label { color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; align-items: center; }
+  .opt select, .opt input[type="range"] {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--edge);
+    border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px;
+  }
+  .opt input[type="range"] { padding: 0; border: 0; background: transparent; accent-color: var(--gold); }
+  .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+  .check-row input { accent-color: var(--green); width: 16px; height: 16px; }
+
+  .status-bar {
+    margin-top: 14px; padding: 11px 14px; border-radius: 12px; background: var(--panel2);
+    border: 1px solid rgba(255, 255, 255, 0.07); font-size: 13px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .status-top { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+  .progress-track { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
+  .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--gold), var(--green)); transition: width .2s; }
+
+  /* 3D Parallax Shadow-Box Preview */
+  .stage-wrap {
+    position: relative; width: 100%; aspect-ratio: 4 / 3; background: #120d15;
+    border-radius: 14px; border: 6px solid #593524; box-shadow: inset 0 0 0 2px #d3a655, 0 12px 30px rgba(0,0,0,.45);
+    overflow: hidden; cursor: grab;
+  }
+  .stage-wrap canvas { width: 100%; height: 100%; display: block; }
+  .stage-empty {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; text-align: center; padding: 20px; color: var(--muted); font-size: 13.5px; gap: 8px;
+  }
+  .preview-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+  .preview-tools input[type="range"] { width: 130px; accent-color: var(--gold); }
+
+  /* Queue / results list */
+  .list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 20px 0 10px; }
+  .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .item {
+    background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden;
+    display: flex; flex-direction: column; transition: .15s; cursor: pointer;
+  }
+  .item.selected { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(246, 196, 101, 0.35); }
+  .item-thumb { position: relative; aspect-ratio: 4 / 3; background: #100c14; overflow: hidden; }
+  .item-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pill {
+    position: absolute; top: 8px; left: 8px; font-size: 11px; font-weight: 700; padding: 3px 8px;
+    border-radius: 999px; background: rgba(20, 14, 24, 0.85); border: 1px solid rgba(255, 255, 255, 0.16);
+  }
+  .pill.ok { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.5); }
+  .pill.run { color: var(--gold); border-color: rgba(246, 196, 101, 0.5); }
+  .pill.err { color: var(--danger); border-color: rgba(248, 113, 113, 0.5); }
+  .item-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .item-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item-meta { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; }
+  .item-actions { display: flex; gap: 6px; margin-top: 2px; }
+  .item-actions button { flex: 1; padding: 6px 8px; font-size: 12px; justify-content: center; }
+
+  .tip-box {
+    margin-top: 16px; padding: 12px 14px; border-radius: 12px;
+    background: rgba(246, 196, 101, 0.08); border: 1px solid rgba(246, 196, 101, 0.28);
+    font-size: 12.5px; color: #fce7bd; line-height: 1.65;
+  }
+  .tip-box b { color: var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>🖼️ 我的小屋 · 3D 深度照片转换器 <span class="badge">纯本机隐私 · 照片不上云</span></h1>
+      <p class="sub">把普通手机/相机照片一键转为「我的小屋」3D 视差相框专用图（<code>*_3d_tb.jpg</code> / <code>*_3d_lr.jpg</code> 或 <code>.rgbd.png</code>），转化完直接拖进小屋照片厅即可！</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button id="demoBtn" class="btn" type="button">✨ 载入演示图看效果</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- Left: Dropzone & Settings -->
+    <div class="card">
+      <h2>
+        <span>1. 拖入照片或整个相册文件夹</span>
+        <span id="backendTag" style="font-size:12px;color:var(--muted);font-weight:500"></span>
+      </h2>
+
+      <div class="tabs" role="tablist">
+        <button id="tabAi" class="tab active" type="button">🤖 AI 自动生成 3D 深度（推荐）</button>
+        <button id="tabRgba" class="tab" type="button">🎨 现成 RGBA 深度图转拼合（0 下载）</button>
+      </div>
+
+      <div id="dropZone" class="drop">
+        <div class="drop-icon">📂</div>
+        <div class="drop-title" id="dropTitle">直接把照片或「2025过年」等文件夹拖到这里</div>
+        <div class="drop-sub" id="dropSub">支持 JPG / PNG / WebP（Safari 也支持 iPhone HEIC）· 自动递归读取子文件夹 · 全程在你的浏览器本机运算</div>
+        <div class="btn-row">
+          <button id="pickFiles" class="btn primary" type="button">🖼 选择多张照片</button>
+          <button id="pickFolder" class="btn" type="button">📁 选择整个文件夹</button>
+        </div>
+        <input id="fileInput" type="file" accept="image/*,.heic,.heif" multiple hidden>
+        <input id="folderInput" type="file" webkitdirectory multiple hidden>
+      </div>
+
+      <div class="opts">
+        <div class="opt">
+          <label>导出格式</label>
+          <select id="outFormat">
+            <option value="packed" selected>小屋推荐：拼合 RGBD JPG（体积小、联机快）</option>
+            <option value="rgba">RGBA PNG（RGB原图 + Alpha深度）</option>
+          </select>
+        </div>
+        <div class="opt">
+          <label>最大边长（像素）</label>
+          <select id="maxEdge">
+            <option value="2048" selected>2048 px（高清推荐）</option>
+            <option value="1600">1600 px（均衡省空间）</option>
+            <option value="1280">1280 px（轻量极速）</option>
+          </select>
+        </div>
+        <div class="opt" id="mirrorOpt">
+          <label>AI 模型下载源（首次约 25 MB，之后离线缓存）</label>
+          <select id="mirrorSelect">
+            <option value="mirror" selected>🇨🇳 国内高速镜像（hf-mirror.com，推荐）</option>
+            <option value="official">🌐 HuggingFace 官方源</option>
+          </select>
+        </div>
+        <div class="opt">
+          <label><span>深度边缘柔化</span><span id="blurVal">中（推荐）</span></label>
+          <input id="blurRange" type="range" min="0" max="4" step="1" value="2">
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <div class="status-top">
+          <span id="statusText">就绪：拖入照片后点「开始批量转换」即可。</span>
+          <span id="statusCount" style="color:var(--gold);font-weight:700">0 / 0</span>
+        </div>
+        <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">
+          <button id="startBtn" class="btn primary" type="button" disabled>▶ 开始批量转换</button>
+          <button id="saveDirBtn" class="btn green" type="button" disabled title="Chrome / Edge 支持一键写入本地文件夹，免解压">💾 一键存到指定文件夹</button>
+          <button id="zipBtn" class="btn" type="button" disabled>📦 打包下载 ZIP</button>
+          <button id="clearBtn" class="btn" type="button" disabled>清空列表</button>
+        </div>
+      </div>
+
+      <div class="tip-box">
+        <b>💡 贴心提醒：</b>
+        1）如果你在访达里看到文件夹旁边有 <b>☁️↓ 小云朵图标</b>，说明照片还在 iCloud 里，建议右键文件夹先点「<b>立即下载</b>」，拖进来转换会快很多；<br>
+        2）首次使用 AI 模式会自动在浏览器缓存一次 <b>Depth Anything V2 Small</b> 模型（约 25 MB），之后断网也能秒转；<br>
+        3）如果双击直接打开页面遇到浏览器限制，双击同目录的 <b><code>打开3D照片转换器.command</code></b> 会自动以本地网页打开并开启满速 WebGPU！
+      </div>
+    </div>
+
+    <!-- Right: Live 3D Shadow-Box Preview -->
+    <div class="card">
+      <h2>
+        <span>2. 实时 3D 视差相框预览</span>
+        <span id="previewLabel" style="font-size:12px;color:var(--muted);font-weight:500">晃动鼠标看立体效果</span>
+      </h2>
+      <div id="stageWrap" class="stage-wrap">
+        <canvas id="glCanvas" width="800" height="600"></canvas>
+        <div id="stageEmpty" class="stage-empty">
+          <div style="font-size:34px">✨</div>
+          <div>转换完成后点击任意照片卡片<br>或点右上角「载入演示图」<br>在这里<b>晃动鼠标</b>直接预览小屋同款 POM 暗盒立体效果！</div>
+        </div>
+      </div>
+      <div class="preview-tools">
+        <label class="check-row"><input id="showDepthToggle" type="checkbox"> 对比查看灰度深度图（近白远黑）</label>
+        <label style="display:flex;align-items:center;gap:6px">
+          立体强度 <input id="depthSlider" type="range" min="0" max="0.12" step="0.005" value="0.065">
+          <span id="depthVal">0.065</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="list-head">
+    <h2 style="margin:0;font-size:16px;color:var(--gold)">3. 照片队列与转换结果</h2>
+    <span style="font-size:12.5px;color:var(--muted)">点击卡片可在右上角实时晃动预览 3D 纵深</span>
+  </div>
+  <div id="itemList" class="list"></div>
+</div>
+
+<script type="module">
+// ------------------------------------------------------------------ state & DOM
+const $ = id => document.getElementById(id);
+const state = {
+  mode: 'ai',          // 'ai' | 'rgba'
+  items: [],           // { id, file, relPath, name, status, error, outBlob, outName, depth, packedCanvas, previewUrl, w, h }
+  selectedId: null,
+  busy: false,
+  pipe: null,
+  pipeKey: '',
+  nextId: 1,
+};
+
+const hasWebGpu = typeof navigator !== 'undefined' && !!navigator.gpu;
+$('backendTag').textContent = hasWebGpu ? '⚡ 支持 WebGPU 硬件加速' : '🖥 WASM 本地引擎';
+if (!('showDirectoryPicker' in window)) $('saveDirBtn').style.display = 'none';
+
+const BLUR_LABELS = ['关闭', '轻', '中（推荐）', '柔和', '很柔'];
+$('blurRange').oninput = () => { $('blurVal').textContent = BLUR_LABELS[+$('blurRange').value]; };
+$('depthSlider').oninput = () => { $('depthVal').textContent = (+$('depthSlider').value).toFixed(3); renderPreview(); };
+$('showDepthToggle').onchange = () => renderPreview();
+
+function setMode(m) {
+  state.mode = m;
+  $('tabAi').classList.toggle('active', m === 'ai');
+  $('tabRgba').classList.toggle('active', m === 'rgba');
+  $('mirrorOpt').style.display = m === 'ai' ? '' : 'none';
+  $('dropTitle').textContent = m === 'ai'
+    ? '直接把普通照片或「2025过年」等文件夹拖到这里'
+    : '拖入已带 Alpha 深度的 .rgbd.png 文件（纯离线秒转）';
+  $('dropSub').textContent = m === 'ai'
+    ? '支持 JPG / PNG / WebP（Safari 也支持 iPhone HEIC）· 自动递归读取子文件夹 · 全程本机隐私运算'
+    : '用 WebGL 1 无预乘解包 Alpha 通道，保留 alpha=0 远景原色，毫秒级转为小屋专用拼合 JPG';
+}
+$('tabAi').onclick = () => setMode('ai');
+$('tabRgba').onclick = () => setMode('rgba');
+
+function setStatus(text, pct) {
+  $('statusText').textContent = text;
+  if (typeof pct === 'number') $('progressFill').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  const done = state.items.filter(x => x.status === 'done').length;
+  $('statusCount').textContent = `${done} / ${state.items.length}`;
+  $('startBtn').disabled = state.busy || !state.items.some(x => x.status === 'pending' || x.status === 'error');
+  $('saveDirBtn').disabled = state.busy || done === 0;
+  $('zipBtn').disabled = state.busy || done === 0;
+  $('clearBtn').disabled = state.busy || state.items.length === 0;
+}
+
+// ------------------------------------------------------------------ file ingestion (supports drag folders!)
+const IMG_RE = /\.(jpe?g|png|webp|bmp|hei[cf])$/i;
+async function readEntry(entry, prefix = '') {
+  if (entry.isFile) {
+    return new Promise(res => entry.file(f => res(IMG_RE.test(f.name) ? [{ file: f, relPath: prefix + f.name }] : []), () => res([])));
+  }
+  if (entry.isDirectory) {
+    const reader = entry.createReader();
+    const out = [];
+    for (;;) {
+      const batch = await new Promise(res => reader.readEntries(res, () => res([])));
+      if (!batch.length) break;
+      for (const child of batch) out.push(...await readEntry(child, prefix + entry.name + '/'));
+    }
+    return out;
+  }
+  return [];
+}
+
+function addFiles(entries) {
+  let added = 0;
+  for (const { file, relPath } of entries) {
+    if (!IMG_RE.test(file.name) || file.name.startsWith('.')) continue;
+    const id = state.nextId++;
+    const previewUrl = URL.createObjectURL(file);
+    state.items.push({ id, file, relPath: relPath || file.webkitRelativePath || file.name, name: file.name,
+      status: 'pending', error: '', outBlob: null, outName: '', depth: null, packedCanvas: null, previewUrl, w: 0, h: 0 });
+    added++;
+  }
+  if (added) {
+    renderList();
+    setStatus(`已加入 ${added} 张照片（共 ${state.items.length} 张），点击「开始批量转换」即可。`, 0);
+  } else {
+    setStatus('未检测到图片文件（支持 JPG / PNG / WebP / HEIC）。');
+  }
+}
+
+$('pickFiles').onclick = e => { e.stopPropagation(); $('fileInput').click(); };
+$('pickFolder').onclick = e => { e.stopPropagation(); $('folderInput').click(); };
+$('dropZone').onclick = () => $('fileInput').click();
+$('fileInput').onchange = e => { addFiles([...e.target.files].map(f => ({ file: f, relPath: f.name }))); e.target.value = ''; };
+$('folderInput').onchange = e => { addFiles([...e.target.files].map(f => ({ file: f, relPath: f.webkitRelativePath || f.name }))); e.target.value = ''; };
+
+$('dropZone').ondragover = e => { e.preventDefault(); $('dropZone').classList.add('over'); };
+$('dropZone').ondragleave = () => $('dropZone').classList.remove('over');
+$('dropZone').ondrop = async e => {
+  e.preventDefault();
+  $('dropZone').classList.remove('over');
+  const items = [...(e.dataTransfer?.items || [])];
+  const entries = [];
+  if (items.length && items[0].webkitGetAsEntry) {
+    for (const it of items) {
+      const en = it.webkitGetAsEntry();
+      if (en) entries.push(...await readEntry(en));
+    }
+  } else {
+    for (const f of e.dataTransfer?.files || []) entries.push({ file: f, relPath: f.name });
+  }
+  addFiles(entries);
+};
+
+$('clearBtn').onclick = () => {
+  for (const it of state.items) if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
+  state.items = [];
+  state.selectedId = null;
+  clearPreviewTexture();
+  renderList();
+  setStatus('列表已清空，拖入照片或文件夹即可开始。', 0);
+};
+
+// ------------------------------------------------------------------ image & depth math (matches arcade/photo-depth.js)
+function packedSize(w, h, layout, maxLong = 2048) {
+  const k = Math.min(1, maxLong / (layout === 'tb' ? Math.max(w, 2 * h) : Math.max(2 * w, h)));
+  let hw = Math.max(1, Math.round(w * k)), hh = Math.max(1, Math.round(h * k));
+  if (layout === 'tb' && hh >= 32) { hh = Math.floor(hh / 16) * 16; hw = Math.min(maxLong, Math.max(1, Math.round(w * hh / h))); }
+  if (layout === 'lr' && hw >= 32) { hw = Math.floor(hw / 16) * 16; hh = Math.min(maxLong, Math.max(1, Math.round(h * hw / w))); }
+  return { w: hw, h: hh, pw: layout === 'tb' ? hw : hw * 2, ph: layout === 'tb' ? hh * 2 : hh, layout };
+}
+
+function blurPlane(src, w, h, passes) {
+  let cur = src;
+  for (let p = 0; p < passes; p++) {
+    const out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const y0 = y > 0 ? y - 1 : 0, y2 = y < h - 1 ? y + 1 : h - 1;
+      const r0 = y0 * w, r1 = y * w, r2 = y2 * w;
+      for (let x = 0; x < w; x++) {
+        const x0 = x > 0 ? x - 1 : 0, x2 = x < w - 1 ? x + 1 : w - 1;
+        out[r1 + x] = (cur[r0 + x0] + 2 * cur[r0 + x] + cur[r0 + x2]
+          + 2 * cur[r1 + x0] + 4 * cur[r1 + x] + 2 * cur[r1 + x2]
+          + cur[r2 + x0] + 2 * cur[r2 + x] + cur[r2 + x2] + 8) >> 4;
+      }
+    }
+    cur = out;
+  }
+  return cur;
+}
+
+// Reuse a 1x1 WebGL helper context for straight un-premultiplied RGBA decoding
+let helperGl = null;
+function readStraightRgba(bmp, tw, th) {
+  if (!helperGl) {
+    const c = document.createElement('canvas'); c.width = 1; c.height = 1;
+    const g = c.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: false, depth: false });
+    if (!g) return null;
+    const p = g.createProgram();
+    const sh = [
+      [g.VERTEX_SHADER, 'attribute vec2 a;varying vec2 v;void main(){v=a*.5+.5;gl_Position=vec4(a,0.,1.);}'],
+      [g.FRAGMENT_SHADER, 'precision mediump float;uniform sampler2D t;varying vec2 v;void main(){gl_FragColor=texture2D(t,v);}'],
+    ].map(([type, src]) => { const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s); g.attachShader(p, s); return s; });
+    g.linkProgram(p);
+    sh.forEach(s => g.deleteShader(s));
+    const buf = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, buf);
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+    helperGl = { g, p, buf, a: g.getAttribLocation(p, 'a'), t: g.getUniformLocation(p, 't') };
+  }
+  const { g, p, buf, a, t } = helperGl;
+  const temps = [];
+  const fb = g.createFramebuffer();
+  try {
+    const mk = (w, h, src) => {
+      const tx = g.createTexture(); temps.push(tx); g.bindTexture(g.TEXTURE_2D, tx);
+      if (src) {
+        g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false);
+        g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        g.pixelStorei(g.UNPACK_COLORSPACE_CONVERSION_WEBGL, g.NONE);
+        g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, src);
+      } else g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, w, h, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+      return tx;
+    };
+    let cur = mk(bmp.width, bmp.height, bmp), cw = bmp.width, ch = bmp.height;
+    g.useProgram(p); g.bindBuffer(g.ARRAY_BUFFER, buf); g.enableVertexAttribArray(a);
+    g.vertexAttribPointer(a, 2, g.FLOAT, false, 8, 0); g.activeTexture(g.TEXTURE0); g.uniform1i(t, 0);
+    g.disable(g.BLEND); g.bindFramebuffer(g.FRAMEBUFFER, fb);
+    for (let s = 0; s < 6; s++) {
+      const nw = cw > tw * 2 ? Math.ceil(cw / 2) : tw, nh = ch > th * 2 ? Math.ceil(ch / 2) : th;
+      const dst = mk(nw, nh, null);
+      g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, dst, 0);
+      g.bindTexture(g.TEXTURE_2D, cur); g.viewport(0, 0, nw, nh); g.drawArrays(g.TRIANGLES, 0, 3);
+      cur = dst; cw = nw; ch = nh;
+      if (cw === tw && ch === th) break;
+    }
+    const out = new Uint8Array(tw * th * 4);
+    g.readPixels(0, 0, tw, th, g.RGBA, g.UNSIGNED_BYTE, out);
+    return out;
+  } finally {
+    g.bindFramebuffer(g.FRAMEBUFFER, null);
+    g.deleteFramebuffer(fb);
+    temps.forEach(tx => g.deleteTexture(tx));
+  }
+}
+
+function makePackedCanvas(rgbCanvas, depthGray, w, h, layout) {
+  const pw = layout === 'tb' ? w : w * 2, ph = layout === 'tb' ? h * 2 : h;
+  const c = document.createElement('canvas'); c.width = pw; c.height = ph;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(rgbCanvas, 0, 0, w, h);
+  const dImg = ctx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const v = depthGray[i];
+    dImg.data[i * 4] = v; dImg.data[i * 4 + 1] = v; dImg.data[i * 4 + 2] = v; dImg.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(dImg, layout === 'lr' ? w : 0, layout === 'tb' ? h : 0);
+  return c;
+}
+
+function makeRgbaBlob(rgbCanvas, depthGray, w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(rgbCanvas, 0, 0, w, h);
+  const img = ctx.getImageData(0, 0, w, h);
+  for (let i = 0; i < w * h; i++) img.data[i * 4 + 3] = depthGray[i];
+  ctx.putImageData(img, 0, 0);
+  return new Promise(ok => c.toBlob(ok, 'image/png'));
+}
+
+function cleanStem(filename) {
+  let stem = filename.replace(/\.[^.]+$/, '');
+  for (const tail of ['.rgbd', '_rgbd', '_depth', '_3d_tb', '_3d_lr', '_3d']) {
+    if (stem.toLowerCase().endsWith(tail)) stem = stem.slice(0, -tail.length);
+  }
+  return stem || 'photo';
+}
+
+// ------------------------------------------------------------------ AI Depth Anything V2 loader (browser-local!)
+async function ensureAiPipeline() {
+  const mirror = $('mirrorSelect').value;
+  const key = `${mirror}-${hasWebGpu ? 'webgpu' : 'wasm'}`;
+  if (state.pipe && state.pipeKey === key) return state.pipe;
+  setStatus('正在首次加载 AI 深度模型（Depth Anything V2 Small，约 25 MB，之后离线秒开）…', 4);
+  const mod = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1');
+  const { pipeline, env } = mod;
+  env.allowLocalModels = false;
+  env.useBrowserCache = true;
+  if (mirror === 'mirror') env.remoteHost = 'https://hf-mirror.com/';
+  else env.remoteHost = 'https://huggingface.co/';
+  if (location.protocol === 'file:') {
+    env.backends.onnx.wasm.numThreads = 1;
+    env.backends.onnx.wasm.proxy = false;
+  }
+  const onProgress = p => {
+    if (p && p.status === 'progress' && Number.isFinite(p.progress)) {
+      setStatus(`正在缓存 AI 模型文件 ${p.file || ''} (${Math.round(p.progress)}%)…`, Math.max(5, Math.min(95, p.progress)));
+    }
+  };
+  const modelId = 'onnx-community/depth-anything-v2-small';
+  try {
+    state.pipe = await pipeline('depth-estimation', modelId, {
+      device: hasWebGpu ? 'webgpu' : 'wasm', dtype: hasWebGpu ? 'fp16' : 'q8', progress_callback: onProgress,
+    });
+  } catch (err) {
+    console.warn('WebGPU init fallback to WASM:', err);
+    setStatus('切换至兼容模式（WASM）加载 AI 模型…', 15);
+    state.pipe = await pipeline('depth-estimation', modelId, {
+      device: 'wasm', dtype: 'q8', progress_callback: onProgress,
+    });
+  }
+  state.pipeKey = key;
+  return state.pipe;
+}
+
+// ------------------------------------------------------------------ convert one item
+async function convertOne(item) {
+  const maxEdge = +$('maxEdge').value;
+  const outFmt = $('outFormat').value;
+  const blurPasses = +$('blurRange').value;
+  const stem = cleanStem(item.name);
+
+  if (state.mode === 'rgba') {
+    const bmp = await createImageBitmap(item.file, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    try {
+      const layout = bmp.width >= bmp.height ? 'tb' : 'lr';
+      const sz = packedSize(bmp.width, bmp.height, layout, maxEdge);
+      const rgba = readStraightRgba(bmp, sz.w, sz.h);
+      if (!rgba) throw new Error('WebGL 不可用，无法无预乘解包 RGBA');
+      const alpha = new Uint8Array(sz.w * sz.h);
+      let lo = 255, hi = 0;
+      for (let i = 0; i < sz.w * sz.h; i++) { const a = rgba[i * 4 + 3]; alpha[i] = a; if (a < lo) lo = a; if (a > hi) hi = a; }
+      if (hi - lo < 4) throw new Error('Alpha 通道没有深度变化（请确认是 RGBA 深度图，或切回 AI 模式）');
+      const smooth = blurPlane(alpha, sz.w, sz.h, blurPasses);
+      const rgbC = document.createElement('canvas'); rgbC.width = sz.w; rgbC.height = sz.h;
+      const rCtx = rgbC.getContext('2d'); const rImg = rCtx.createImageData(sz.w, sz.h);
+      for (let i = 0; i < sz.w * sz.h; i++) {
+        rImg.data[i * 4] = rgba[i * 4]; rImg.data[i * 4 + 1] = rgba[i * 4 + 1];
+        rImg.data[i * 4 + 2] = rgba[i * 4 + 2]; rImg.data[i * 4 + 3] = 255;
+      }
+      rCtx.putImageData(rImg, 0, 0);
+      const packed = makePackedCanvas(rgbC, smooth, sz.w, sz.h, layout);
+      item.packedCanvas = packed;
+      item.depth = layout;
+      item.w = sz.w; item.h = sz.h;
+      if (outFmt === 'rgba') {
+        item.outBlob = await makeRgbaBlob(rgbC, smooth, sz.w, sz.h);
+        item.outName = `${stem}.rgbd.png`;
+      } else {
+        item.outBlob = await new Promise(ok => packed.toBlob(ok, 'image/jpeg', 0.92));
+        item.outName = `${stem}_3d_${layout}.jpg`;
+      }
+    } finally { bmp.close(); }
+    return;
+  }
+
+  // AI Mode
+  const pipe = await ensureAiPipeline();
+  const bmp = await createImageBitmap(item.file);
+  try {
+    const layout = bmp.width >= bmp.height ? 'tb' : 'lr';
+    const sz = packedSize(bmp.width, bmp.height, layout, maxEdge);
+    const rgbC = document.createElement('canvas'); rgbC.width = sz.w; rgbC.height = sz.h;
+    const rCtx = rgbC.getContext('2d');
+    rCtx.imageSmoothingEnabled = true;
+    rCtx.imageSmoothingQuality = 'high';
+    rCtx.drawImage(bmp, 0, 0, sz.w, sz.h);
+
+    // Feed a <=1024px canvas dataURL to Depth Anything V2 Small for blazing fast inference
+    const infScale = Math.min(1, 1024 / Math.max(sz.w, sz.h));
+    const infC = document.createElement('canvas');
+    infC.width = Math.max(16, Math.round(sz.w * infScale));
+    infC.height = Math.max(16, Math.round(sz.h * infScale));
+    infC.getContext('2d').drawImage(rgbC, 0, 0, infC.width, infC.height);
+
+    const res = await pipe(infC.toDataURL('image/jpeg', 0.92));
+    // RawImage from transformers.js: res.depth is a single-channel/RGBA RawImage (white=near, black=far)
+    const dRaw = res.depth;
+    const dSrc = document.createElement('canvas'); dSrc.width = dRaw.width; dSrc.height = dRaw.height;
+    const dCtx = dSrc.getContext('2d');
+    const dImg = dCtx.createImageData(dRaw.width, dRaw.height);
+    const ch = dRaw.channels || Math.round(dRaw.data.length / (dRaw.width * dRaw.height));
+    for (let i = 0; i < dRaw.width * dRaw.height; i++) {
+      const v = dRaw.data[i * ch];
+      dImg.data[i * 4] = v; dImg.data[i * 4 + 1] = v; dImg.data[i * 4 + 2] = v; dImg.data[i * 4 + 3] = 255;
+    }
+    dCtx.putImageData(dImg, 0, 0);
+
+    // Upscale smoothly to target photo half size + optional blur
+    const dFull = document.createElement('canvas'); dFull.width = sz.w; dFull.height = sz.h;
+    const dfCtx = dFull.getContext('2d');
+    dfCtx.imageSmoothingEnabled = true;
+    dfCtx.imageSmoothingQuality = 'high';
+    dfCtx.drawImage(dSrc, 0, 0, sz.w, sz.h);
+    const dfData = dfCtx.getImageData(0, 0, sz.w, sz.h).data;
+    const plane = new Uint8Array(sz.w * sz.h);
+    for (let i = 0; i < sz.w * sz.h; i++) plane[i] = dfData[i * 4];
+    const smooth = blurPlane(plane, sz.w, sz.h, blurPasses);
+
+    const packed = makePackedCanvas(rgbC, smooth, sz.w, sz.h, layout);
+    item.packedCanvas = packed;
+    item.depth = layout;
+    item.w = sz.w; item.h = sz.h;
+    if (outFmt === 'rgba') {
+      item.outBlob = await makeRgbaBlob(rgbC, smooth, sz.w, sz.h);
+      item.outName = `${stem}.rgbd.png`;
+    } else {
+      item.outBlob = await new Promise(ok => packed.toBlob(ok, 'image/jpeg', 0.92));
+      item.outName = `${stem}_3d_${layout}.jpg`;
+    }
+  } finally { bmp.close(); }
+}
+
+$('startBtn').onclick = async () => {
+  if (state.busy) return;
+  state.busy = true;
+  const todo = state.items.filter(x => x.status === 'pending' || x.status === 'error');
+  setStatus(`准备转换 ${todo.length} 张照片…`, 2);
+  let doneNow = 0;
+  for (const item of todo) {
+    item.status = 'running';
+    item.error = '';
+    renderList();
+    setStatus(`正在处理 (${doneNow + 1}/${todo.length})：${item.name}`, (doneNow / todo.length) * 100);
+    try {
+      await convertOne(item);
+      item.status = 'done';
+      if (!state.selectedId) selectItem(item.id);
+    } catch (err) {
+      console.error(err);
+      item.status = 'error';
+      item.error = String(err?.message || err).slice(0, 80);
+    }
+    doneNow++;
+    renderList();
+    setStatus(`已完成 ${doneNow}/${todo.length}…`, (doneNow / todo.length) * 100);
+  }
+  state.busy = false;
+  const okCount = state.items.filter(x => x.status === 'done').length;
+  const errCount = state.items.filter(x => x.status === 'error').length;
+  setStatus(errCount ? `处理结束：成功 ${okCount} 张，失败 ${errCount} 张（可切换模型源重试）。`
+    : `🎉 全部 ${okCount} 张转换完成！点右侧画框晃动鼠标预览，点「一键存到指定文件夹」或「打包下载 ZIP」即可拖进小屋照片厅！`, 100);
+};
+
+// ------------------------------------------------------------------ list UI & single download
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function selectItem(id) {
+  state.selectedId = id;
+  renderList();
+  const it = state.items.find(x => x.id === id);
+  if (it && it.packedCanvas) {
+    uploadPreviewCanvas(it.packedCanvas, it.depth);
+    $('stageEmpty').style.display = 'none';
+    $('previewLabel').textContent = `${it.outName} (${it.w}×${it.h}) · 晃动鼠标看纵深`;
+  }
+}
+
+function renderList() {
+  const list = $('itemList');
+  list.replaceChildren();
+  for (const it of state.items) {
+    const el = document.createElement('div');
+    el.className = 'item' + (it.id === state.selectedId ? ' selected' : '');
+    el.onclick = () => { if (it.packedCanvas) selectItem(it.id); };
+    const pillClass = it.status === 'done' ? 'ok' : it.status === 'running' ? 'run' : it.status === 'error' ? 'err' : '';
+    const pillText = it.status === 'done' ? '✓ 已生成 3D' : it.status === 'running' ? '⏳ 生成中…' : it.status === 'error' ? '✕ 失败' : '待转换';
+    const sizeText = it.outBlob ? `${(it.outBlob.size / 1024).toFixed(0)} KB` : `${(it.file.size / 1024).toFixed(0)} KB`;
+    el.innerHTML = `
+      <div class="item-thumb">
+        <img src="${it.previewUrl}" alt="">
+        <span class="pill ${pillClass}">${pillText}</span>
+      </div>
+      <div class="item-body">
+        <div class="item-name" title="${it.relPath}">${it.outName || it.name}</div>
+        <div class="item-meta"><span>${it.error || (it.depth ? (it.depth === 'tb' ? '上下拼合' : '左右拼合') : '原始照片')}</span><span>${sizeText}</span></div>
+        <div class="item-actions"></div>
+      </div>`;
+    const acts = el.querySelector('.item-actions');
+    if (it.status === 'done' && it.outBlob) {
+      const pv = document.createElement('button'); pv.className = 'btn'; pv.type = 'button'; pv.textContent = '👀 预览';
+      pv.onclick = e => { e.stopPropagation(); selectItem(it.id); };
+      const dl = document.createElement('button'); dl.className = 'btn primary'; dl.type = 'button'; dl.textContent = '⬇ 保存';
+      dl.onclick = e => { e.stopPropagation(); downloadBlob(it.outBlob, it.outName); };
+      acts.append(pv, dl);
+    }
+    list.append(el);
+  }
+}
+
+// ------------------------------------------------------------------ Save directly to folder (Chrome/Edge)
+$('saveDirBtn').onclick = async () => {
+  const ready = state.items.filter(x => x.status === 'done' && x.outBlob);
+  if (!ready.length || !window.showDirectoryPicker) return;
+  try {
+    const rootDir = await window.showDirectoryPicker({ mode: 'readwrite' });
+    let saved = 0;
+    for (const it of ready) {
+      // Preserve subfolder structure if user dragged a whole folder!
+      const parts = it.relPath.split('/').slice(0, -1).filter(Boolean);
+      let dir = rootDir;
+      for (const seg of parts) dir = await dir.getDirectoryHandle(seg, { create: true });
+      const fh = await dir.getFileHandle(it.outName, { create: true });
+      const w = await fh.createWritable();
+      await w.write(it.outBlob);
+      await w.close();
+      saved++;
+    }
+    setStatus(`✅ 已直接保存 ${saved} 张 3D 照片到「${rootDir.name}」文件夹（保留子目录结构），现在可直接拖进小屋照片厅！`, 100);
+  } catch (err) {
+    if (err?.name !== 'AbortError') setStatus(`保存取消或失败：${err.message}`);
+  }
+};
+
+// ------------------------------------------------------------------ Zero-dep ZIP builder (Store mode, instant!)
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+async function buildZip(files) {
+  const enc = new TextEncoder();
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const { path, blob } of files) {
+    const name = enc.encode(path);
+    const data = new Uint8Array(await blob.arrayBuffer());
+    const crc = crc32(data);
+    const lh = new ArrayBuffer(30);
+    const lv = new DataView(lh);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true);
+    lv.setUint32(14, crc, true); lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true);
+    lv.setUint16(26, name.length, true);
+    locals.push(new Uint8Array(lh), name, data);
+
+    const ch = new ArrayBuffer(46);
+    const cv = new DataView(ch);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true);
+    cv.setUint32(16, crc, true); cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true);
+    cv.setUint16(28, name.length, true); cv.setUint32(42, offset, true);
+    centrals.push(new Uint8Array(ch), name);
+    offset += 30 + name.length + data.length;
+  }
+  const cSize = centrals.reduce((s, a) => s + a.length, 0);
+  const eocd = new ArrayBuffer(22);
+  const ev = new DataView(eocd);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cSize, true); ev.setUint32(16, offset, true);
+  return new Blob([...locals, ...centrals, new Uint8Array(eocd)], { type: 'application/zip' });
+}
+
+$('zipBtn').onclick = async () => {
+  const ready = state.items.filter(x => x.status === 'done' && x.outBlob);
+  if (!ready.length) return;
+  setStatus('正在打包 ZIP…');
+  const used = new Set();
+  const entries = ready.map(it => {
+    const dir = it.relPath.split('/').slice(0, -1).filter(Boolean).join('/');
+    let p = (dir ? dir + '/' : '') + it.outName;
+    for (let k = 2; used.has(p); k++) p = (dir ? dir + '/' : '') + it.outName.replace(/(\.[^.]+)$/, `_${k}$1`);
+    used.add(p);
+    return { path: p, blob: it.outBlob };
+  });
+  const zip = await buildZip(entries);
+  downloadBlob(zip, `我的小屋-3D照片-${entries.length}张.zip`);
+  setStatus(`📦 已打包下载 ${entries.length} 张 3D 照片（ZIP），解压后拖进小屋照片厅即可！`);
+};
+
+// ------------------------------------------------------------------ Live WebGL 1 POM Shadow-Box Preview (same shader as arcade/photo-depth.js!)
+const glCanvas = $('glCanvas');
+const gl = glCanvas.getContext('webgl');
+let pvProg = null, pvTex = null, pvTexW = 1, pvTexH = 1, pvDepth = 'tb';
+let camX = 0, camY = 0;
+
+if (gl) {
+  const VS = `attribute vec2 aPos; varying vec2 vUv; void main(){ vUv = vec2(aPos.x*.5+.5, .5-aPos.y*.5); gl_Position = vec4(aPos,0.,1.); }`;
+  const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D uTex; uniform vec3 uCamLocal; uniform vec2 uFrameSize;
+uniform float uDepthMode, uDepthScale, uShowDepth; uniform vec2 uTexel;
+varying vec2 vUv;
+vec2 rgbUv(vec2 p){ vec2 i=min(uTexel,vec2(.24)); return uDepthMode>1.5 ? vec2(clamp(p.x*.5,i.x,.5-i.x),clamp(p.y,i.y,1.-i.y)) : vec2(clamp(p.x,i.x,1.-i.x),clamp(p.y*.5,i.y,.5-i.y)); }
+vec2 depthUv(vec2 p){ vec2 i=min(uTexel,vec2(.24)); return uDepthMode>1.5 ? vec2(clamp(.5+p.x*.5,.5+i.x,1.-i.x),clamp(p.y,i.y,1.-i.y)) : vec2(clamp(p.x,i.x,1.-i.x),clamp(.5+p.y*.5,.5+i.y,1.-i.y)); }
+float recess(vec2 p){ return 1.0 - texture2D(uTex, depthUv(clamp(p,0.,1.))).r; }
+void main(){
+  if (uShowDepth > .5) { float d = texture2D(uTex, depthUv(vUv)).r; gl_FragColor = vec4(vec3(d), 1.); return; }
+  if (uDepthScale <= .0001) { gl_FragColor = vec4(texture2D(uTex, rgbUv(vUv)).rgb, 1.); return; }
+  vec3 fragLocal = vec3((vUv.x-.5)*uFrameSize.x, (.5-vUv.y)*uFrameSize.y, 0.);
+  vec3 toCam = uCamLocal - fragLocal; vec3 V = toCam / max(length(toCam), 1e-4);
+  float ndotv = max(V.z, .05), fade = smoothstep(.15, .52, ndotv);
+  float maxD = uDepthScale * uFrameSize.x * fade;
+  vec2 span = vec2(-V.x/ndotv/uFrameSize.x, V.y/ndotv/uFrameSize.y) * maxD;
+  float prevT = 0., hitT = 1.; bool hit = false;
+  for (int i=0;i<16;i++){ if(!hit){ float t=float(i+1)/16.; if(recess(vUv+span*t)<=t){hit=true;hitT=t;} else prevT=t; } }
+  float lo=prevT, hi=hitT;
+  for (int j=0;j<5;j++){ float m=.5*(lo+hi); if(recess(vUv+span*m)<=m) hi=m; else lo=m; }
+  vec2 p = vUv + span * hi;
+  vec3 col;
+  if (p.x<0.||p.x>1.||p.y<0.||p.y>1.) col = vec3(.10,.08,.09) * mix(1., .45, hi*fade);
+  else {
+    col = texture2D(uTex, rgbUv(p)).rgb;
+    vec2 edgeM = min(vUv, 1.-vUv) * uFrameSize;
+    float edge = smoothstep(0., .08, min(edgeM.x, edgeM.y));
+    float ao = mix(.72, 1., edge) * mix(1., .86, smoothstep(.25, 1., hi*fade));
+    col *= mix(1., ao, fade);
+  }
+  gl_FragColor = vec4(col, 1.);
+}`;
+  pvProg = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
+    const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); gl.attachShader(pvProg, sh); gl.deleteShader(sh);
+  }
+  gl.linkProgram(pvProg);
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(pvProg, 'aPos'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+}
+
+function clearPreviewTexture() {
+  if (gl && pvTex) { gl.deleteTexture(pvTex); pvTex = null; }
+  $('stageEmpty').style.display = 'flex';
+  if (gl) { gl.clearColor(0.07, 0.05, 0.08, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+}
+
+function uploadPreviewCanvas(canvas, depth) {
+  if (!gl) return;
+  if (pvTex) gl.deleteTexture(pvTex);
+  pvTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, pvTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  pvTexW = canvas.width; pvTexH = canvas.height; pvDepth = depth;
+  const dispW = depth === 'lr' ? pvTexW / 2 : pvTexW, dispH = depth === 'tb' ? pvTexH / 2 : pvTexH;
+  $('stageWrap').style.aspectRatio = `${dispW} / ${dispH}`;
+  renderPreview();
+}
+
+function renderPreview() {
+  if (!gl || !pvProg || !pvTex) return;
+  const r = glCanvas.getBoundingClientRect();
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.max(2, Math.round(r.width * dpr)), h = Math.max(2, Math.round(r.height * dpr));
+  if (glCanvas.width !== w || glCanvas.height !== h) { glCanvas.width = w; glCanvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(pvProg);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, pvTex);
+  gl.uniform1i(gl.getUniformLocation(pvProg, 'uTex'), 0);
+  const asp = w / h;
+  gl.uniform3f(gl.getUniformLocation(pvProg, 'uCamLocal'), camX * 1.4, camY * 0.9, 2.2);
+  gl.uniform2f(gl.getUniformLocation(pvProg, 'uFrameSize'), 2.0 * asp, 2.0);
+  gl.uniform1f(gl.getUniformLocation(pvProg, 'uDepthMode'), pvDepth === 'lr' ? 2 : 1);
+  gl.uniform1f(gl.getUniformLocation(pvProg, 'uDepthScale'), +$('depthSlider').value);
+  gl.uniform1f(gl.getUniformLocation(pvProg, 'uShowDepth'), $('showDepthToggle').checked ? 1 : 0);
+  gl.uniform2f(gl.getUniformLocation(pvProg, 'uTexel'), 1 / pvTexW, 1 / pvTexH);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+}
+
+$('stageWrap').onpointermove = e => {
+  const r = $('stageWrap').getBoundingClientRect();
+  camX = ((e.clientX - r.left) / r.width - 0.5) * 2;
+  camY = (0.5 - (e.clientY - r.top) / r.height) * 2;
+  renderPreview();
+};
+$('stageWrap').onpointerleave = () => { camX = 0; camY = 0; renderPreview(); };
+addEventListener('resize', renderPreview);
+
+// Built-in procedural demo photo so the user can test 3D preview with 0 downloads!
+$('demoBtn').onclick = () => {
+  const W = 960, H = 608;
+  const paint = (depthPass) => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    const col = (hex, d) => depthPass ? `rgb(${Math.round(d*255)},${Math.round(d*255)},${Math.round(d*255)})` : hex;
+    const sky = x.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, col('#141436', .04)); sky.addColorStop(1, col('#433060', .12));
+    x.fillStyle = sky; x.fillRect(0, 0, W, H);
+    x.fillStyle = col('#ffd478', .08); x.beginPath(); x.arc(W*.62, H*.36, 56, 0, 7); x.fill();
+    x.fillStyle = col('#2b2550', .22); x.beginPath(); x.moveTo(0, H*.72); x.lineTo(W*.28, H*.28); x.lineTo(W*.54, H*.62); x.lineTo(W*.78, H*.30); x.lineTo(W, H*.68); x.lineTo(W, H); x.lineTo(0, H); x.fill();
+    x.fillStyle = col('#1e4238', .50); x.beginPath(); x.moveTo(0, H*.78); x.quadraticCurveTo(W*.35, H*.55, W*.72, H*.72); x.lineTo(W, H*.62); x.lineTo(W, H); x.lineTo(0, H); x.fill();
+    // Foreground cottage + orange cat
+    x.fillStyle = col('#7e4933', .86); x.fillRect(W*.18, H*.56, W*.24, H*.28);
+    x.fillStyle = col('#b84439', .88); x.beginPath(); x.moveTo(W*.15, H*.57); x.lineTo(W*.30, H*.42); x.lineTo(W*.45, H*.57); x.fill();
+    x.fillStyle = col('#ffe394', .86); x.fillRect(W*.22, H*.63, 38, 38); x.fillRect(W*.34, H*.63, 38, 38);
+    x.fillStyle = col('#f08d3a', .95); x.beginPath(); x.ellipse(W*.76, H*.78, 34, 46, 0, 0, 7); x.fill();
+    x.beginPath(); x.arc(W*.76, H*.68, 24, 0, 7); x.fill();
+    return c;
+  };
+  const rgbC = paint(false), dC = paint(true);
+  const dData = dC.getContext('2d').getImageData(0, 0, W, H).data;
+  const plane = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) plane[i] = dData[i * 4];
+  const smooth = blurPlane(plane, W, H, 3);
+  const packed = makePackedCanvas(rgbC, smooth, W, H, 'tb');
+  uploadPreviewCanvas(packed, 'tb');
+  $('stageEmpty').style.display = 'none';
+  $('previewLabel').textContent = '✨ 演示 3D 样片 · 在画框上晃动鼠标体验视差！';
+};
+</script>
+</body>
+</html>
