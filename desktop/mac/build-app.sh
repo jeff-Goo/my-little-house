@@ -103,9 +103,9 @@ cat > "$stage_app/Contents/Info.plist" << 'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.0</string>
+  <string>3.3.3</string>
   <key>CFBundleVersion</key>
-  <string>200</string>
+  <string>333</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
