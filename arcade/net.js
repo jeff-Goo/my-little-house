@@ -36,14 +36,25 @@
   let filmManualStopSrc = '';    // host pressed ⏹ on this film: no auto restart until a new film or a click
   let filmAutoFailSrc = '';      // auto start failed for this film: do not retry every tick
   let filmSharePending = false;
+  // Mac app Shared TV: the host's native wall screen (any web page) streamed live with its sound.
+  let roomGen = 0;               // incremented on every teardown to invalidate pending async starts
+  let tvShare = null;            // { title, handle } while the Shared TV is live
+  let tvPending = false;
+  let tvManualStop = false;      // host pressed stop on this open TV: no auto restart until it reopens
+  let tvScreenOpen = false;      // last seen "a native TV page is open" (to reset tvManualStop)
+  let tvFailAt = 0;              // last auto-start failure: retry gently, not every tick
+  const TV_RETRY_MS = 5000;
   const AUTO_SYNC_KINDS = ['youtube', 'bilibili', 'douyin', 'vimeo'];
   const SYNC_TIP = '✅ 影院里的 YouTube / B站 / 抖音 / Vimeo 会自动同步到朋友银幕，不需要投屏';
   const NATIVE_TAB_TIP = '在线网站（YouTube/B站/抖音）会自动同步；本地影片请先在影院打开文件再点直播；如需投其他网页标签页，请用 Chrome 打开小屋';
   const SHARE_LABELS = {
     stop: '⏹ 停止直播', film: '🎬 直播本片给朋友', synced: '✅ 影院已自动同步', tab: '🖥️ 投浏览器标签页',
+    tvstop: '🔴 停止共享电视', tv: '📺 共享电视给朋友',
   };
   const SHARE_HINTS = {
     stop: '停止给朋友的直播',
+    tvstop: '朋友正在实时看你的电视（挑片、B站/YouTube/抖音播放、弹幕和声音）。点此停止共享电视',
+    tv: '把你电视上的实时画面和声音共享给朋友，一起挑片、一起看（只共享电视，不会投你的桌面）',
     film: '只把影院里这部本地影片的画面和声音直播给朋友（不会投你的桌面）',
     synced: '在线视频会自动同步给朋友，不需要投屏',
     tab: '投 Netflix / 爱奇艺等其他网页：在弹窗里只选那个标签页并勾选音频',
@@ -53,6 +64,7 @@
   const avatars = () => root.houseAvatars;
   const sync = () => root.houseCinemaSync;
   const rtc = () => root.houseRtc;
+  const tvBridge = () => root.houseTvBridge;
   const coop = () => root.houseCoop;
   const cinemaApi = () => (typeof houseCinema !== 'undefined' ? houseCinema : root.houseCinema);
   const webRoomApi = () => (typeof houseWebRoom !== 'undefined' ? houseWebRoom : root.houseWebRoom);
@@ -148,6 +160,7 @@
     if (!isOnline() || !sync() || t - lastCinemaTick < 240) return;
     lastCinemaTick = t;
     sync().tick();
+    tickTvShare();
     tickFilmShare();
     renderVoice();   // the share button follows the film / site on the wall right away
   }
@@ -243,7 +256,8 @@
   }
 
   function sendWebRoomState(url, title) {
-    if (!isHost()) return false;
+    // Shared TV already shows guests the live page: a URL would open a second TV with double sound.
+    if (!isHost() || tvShare) return false;
     const p = protocol();
     const cleanUrl = p && p.sanitizeMediaUrl ? p.sanitizeMediaUrl(String(url || '')) : '';
     return send({ type: 'webroom_state', url: cleanUrl, title: clean(title, 120) });
@@ -330,7 +344,7 @@
     }
     if (state && wasSharing && !state.sharing && sync() && sync().broadcastLiveStop) sync().broadcastLiveStop();
     wasSharing = !!(state && state.sharing);
-    if (!wasSharing) filmShare = null;
+    if (!wasSharing) { filmShare = null; tvShare = null; }
     renderVoice();
     render();
   }
@@ -362,11 +376,129 @@
     return !!(cinema.isSiteOnWall() || (cinema.isOpen && cinema.isOpen()));
   }
 
-  // stop | synced | film | tab | hidden: what the host's chat-bar share button means right now.
+  // ------------------------------------------------------------ Shared TV (Mac app host)
+
+  const tvSupported = () => {
+    const b = tvBridge();
+    try { return !!(b && b.supported && b.supported()); } catch { return false; }
+  };
+
+  // The host's open native TV page (cinema wall or network room), even a homepage with no video yet.
+  function tvScreen() {
+    const cinema = cinemaApi();
+    if (cinema && cinema.hasNativeStream && cinema.hasNativeStream()) {
+      return { title: cinema.currentStreamTitle ? cinema.currentStreamTitle() : '' };
+    }
+    const web = webRoomApi();
+    if (web && web.hasNativeScreen && web.hasNativeScreen()) {
+      return { title: web.currentStreamTitle ? web.currentStreamTitle() : '' };
+    }
+    return null;
+  }
+
+  const tvAvailable = () => isHost() && tvSupported() && !!tvScreen();
+
+  function tvTitle(screen) {
+    const raw = String((screen && screen.title) || '').replace(/^\(\d+\)\s*/, '')
+      .replace(/(?:\s+-\s+YouTube|_哔哩哔哩_bilibili|\s*[-–—]\s*抖音|\s+on\s+Vimeo)$/i, '');
+    return clean(raw, 120) || '房主的电视';
+  }
+
+  async function startTvShare(auto) {
+    const r = rtc(), b = tvBridge();
+    if (!r || !b || typeof r.startExternalStream !== 'function' || tvPending || tvShare || !isHost()) return false;
+    const screen = tvScreen();
+    if (!screen) {
+      if (!auto) toast('先在影院或网络房打开一个网页电视（B站 / YouTube / 抖音都行）');
+      return false;
+    }
+    if (rtcState && rtcState.sharing) r.stopScreenShare();   // a local film stream gives way to the TV
+    tvPending = true;
+    const gen = roomGen;
+    const owner = {};
+    let handle = null;
+    try {
+      handle = await b.start({ onEnd: () => { if (tvShare && tvShare.owner === owner && rtc()) rtc().stopScreenShare(); } });
+    } catch { handle = null; } finally { tvPending = false; }
+    if (!handle) {
+      tvFailAt = Date.now();
+      if (!auto) toast('⚠️ 共享电视没有启动成功，请稍后再试');
+      renderVoice();
+      return false;
+    }
+    // The TV closed, the room ended/reconnected or a stop was pressed while connecting.
+    if (gen !== roomGen || !isHost() || !tvScreen() || (rtcState && rtcState.sharing) || (auto && tvManualStop)) {
+      handle.stop();
+      return false;
+    }
+    if (!r.startExternalStream(handle.stream, 'tv', () => handle.stop())) {
+      handle.stop();
+      tvFailAt = Date.now();
+      if (!auto) toast('⚠️ 共享电视没有启动成功，请稍后再试');
+      renderVoice();
+      return false;
+    }
+    const title = tvTitle(tvScreen() || screen);
+    tvShare = { title, handle, owner };
+    tvManualStop = false;
+    tvFailAt = 0;
+    if (sync() && sync().broadcastLive) sync().broadcastLive(title);
+    toast(auto
+      ? `📺 已把你的电视实时共享给朋友：《${title}》（点「🔴 停止共享电视」可关闭）`
+      : `📺 正在共享电视给朋友：《${title}》`);
+    renderVoice();
+    return true;
+  }
+
+  function stopTvShare(manual) {
+    if (manual) tvManualStop = true;
+    const r = rtc();
+    const live = tvShare;
+    tvShare = null;
+    // Clear any cached URL-sync state so stopping Shared TV never resurrects an old iframe URL on guests.
+    if (sync() && sync().broadcastStop) sync().broadcastStop();
+    if (r && rtcState && rtcState.sharing && rtcState.shareKind === 'tv') r.stopScreenShare();
+    else if (live && live.handle) live.handle.stop();
+    renderVoice();
+  }
+
+  // Host side, every ~250 ms: auto-start when a friend is here and a TV page is open,
+  // follow the page title, and stop the moment the TV screen closes.
+  function tickTvShare() {
+    if (!isHost() || !tvSupported()) return;
+    const screen = tvScreen();
+    const open = !!screen;
+    if (open !== tvScreenOpen) {
+      tvScreenOpen = open;
+      tvManualStop = false;      // closing and reopening the TV starts a fresh session
+      tvFailAt = 0;
+    }
+    if (tvShare) {
+      if (!open) {
+        stopTvShare(false);
+        toast('电视已关闭，共享电视已停止');
+        return;
+      }
+      const title = tvTitle(screen);
+      if (title !== tvShare.title) {
+        tvShare.title = title;
+        if (sync() && sync().updateLiveTitle) sync().updateLiveTitle(title);
+      }
+      return;
+    }
+    const s = rtcState;
+    if (!open || tvManualStop || tvPending || !peers.size || !s || !s.supported) return;
+    if (s.sharing && s.shareKind !== 'film') return;
+    if (tvFailAt && Date.now() - tvFailAt < TV_RETRY_MS) return;
+    startTvShare(true);
+  }
+
+  // tvstop | stop | tv | synced | film | tab | hidden: what the host's chat-bar share button means right now.
   function shareMode() {
     const s = rtcState;
     if (!isHost() || !s || !s.supported) return 'hidden';
-    if (s.sharing) return 'stop';
+    if (s.sharing) return s.shareKind === 'tv' ? 'tvstop' : 'stop';
+    if (tvAvailable()) return 'tv';
     if (onlineSiteSynced()) return 'synced';
     if (localFilm()) return 'film';
     if (!isNativeApp() && s.shareSupported) return 'tab';
@@ -438,11 +570,23 @@
     if (!r || !isHost()) return;
     if (rtcState && rtcState.sharing) {
       // Remember a manual stop so the auto stream does not jump straight back on.
+      if (rtcState.shareKind === 'tv') {
+        stopTvShare(true);
+        toast('已停止共享电视（点「📺 共享电视给朋友」可随时再开）');
+        return;
+      }
       if (filmShare) filmManualStopSrc = filmShare.src;
       r.stopScreenShare();
       return;
     }
     if (!peers.size) toast('房间里还没有朋友，先把邀请链接发出去吧');
+    // Mac app with a TV page open: share the live TV itself (picking, playback, danmaku and sound).
+    if (forceScreen !== true && tvAvailable()) {
+      tvManualStop = false;
+      tvFailAt = 0;
+      await startTvShare(false);
+      return;
+    }
     // A local film always streams just the movie (canvas / element capture). Never falls through
     // to getDisplayMedia, which would capture the desktop or the game window itself.
     const video = forceScreen === true ? null : localFilm();
@@ -530,6 +674,12 @@
     filmShare = null;
     filmManualStopSrc = filmAutoFailSrc = '';
     filmSharePending = false;
+    roomGen++;
+    if ((tvPending || tvShare) && tvBridge() && tvBridge().stop) tvBridge().stop();
+    tvShare = null;
+    tvPending = false;
+    tvManualStop = tvScreenOpen = false;
+    tvFailAt = 0;
     liveDismissed = false;
     pttKey = false;
     if (avatars()) avatars().clear();
@@ -980,7 +1130,10 @@
     const native = isNativeApp();
     const input = el('input', { type: 'text', maxLength: 120, value: shareTitle, placeholder: '例如：千与千寻', autocomplete: 'off',
       oninput: () => { shareTitle = input.value; } });
-    const explain = native
+    const tv = tvSupported();
+    const explain = native && tv
+      ? '🍎 Mac 小屋：在影院或网络房打开网页电视，朋友一进门就自动「📺 共享电视」——你挑片、播 B站/YouTube/抖音（含弹幕和声音），朋友实时看到同一台电视。本地影片一播放就自动直播。'
+      : native
       ? '🍎 Mac 小屋：YouTube/B站/抖音/Vimeo 放到影院自动同步；本地影片一播放就自动直播；投其他网页请用 Chrome 打开小屋。'
       : '📺 YouTube/B站/抖音/Vimeo 放到影院自动同步；本地影片一播放就自动直播；只有 Netflix/爱奇艺等才需要「🖥️ 投浏览器标签页」（只选那个标签页并勾选音频）。';
     const tabButton = !native && rtcState.shareSupported
@@ -988,8 +1141,11 @@
     return el('div', { className: 'mp-voice-settings' }, [
       el('label', { text: '📡 直播到影院/网络房时显示的片名' }, [input]),
       el('p', { className: 'mp-muted', text: explain }),
-      rtcState.sharing ? button('⏹ 停止直播', () => toggleShare(false)) : tabButton,
+      rtcState.sharing
+        ? button(rtcState.shareKind === 'tv' ? SHARE_LABELS.tvstop : '⏹ 停止直播', () => toggleShare(false))
+        : (native && tv ? button(SHARE_LABELS.tv, () => toggleShare(false)) : tabButton),
       lastState && lastState.room === WEB_ROOM && button('🌐 把当前网络房页面分享给朋友', () => {
+        if (tvShare) { toast('📺 共享电视进行中，朋友已经在实时看你的网络房屏幕'); return; }
         const web = webRoomApi();
         if (web && web.shareCurrentPage && web.shareCurrentPage()) toast('已分享当前网络房页面给朋友');
         else toast('请先在网络房里打开一个页面');
@@ -1037,7 +1193,7 @@
 
   function voiceKey() {
     if (!rtcState) return '';
-    return [rtcState.supported, rtcState.hasTurn, rtcState.relayOnly, rtcState.shareSupported, rtcState.sharing,
+    return [rtcState.supported, rtcState.hasTurn, rtcState.relayOnly, rtcState.shareSupported, rtcState.sharing, rtcState.shareKind,
       ...rtcState.remotePeers.map(p => `${p.peerId}:${p.mic}:${p.muted}`)].join('|');
   }
 
@@ -1057,7 +1213,7 @@
       if (v.share.textContent !== label) v.share.textContent = label;
       if (v.share.title !== SHARE_HINTS[mode]) v.share.title = SHARE_HINTS[mode];
     }
-    v.share.classList.toggle('mp-live', mode === 'stop');
+    v.share.classList.toggle('mp-live', mode === 'stop' || mode === 'tvstop');
     v.share.classList.toggle('mp-synced', mode === 'synced');
     v.share.setAttribute('data-mode', mode);
     if (s) {

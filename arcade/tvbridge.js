@@ -1,0 +1,339 @@
+/* Shared TV bridge (Mac app host only): turns the native wall screen into one MediaStream.
+   The Mac app snapshots its own wall WKWebView (JPEG) and taps the page's <video> audio (PCM),
+   and pushes both over a token-protected loopback WebSocket. This file paints the frames on a
+   canvas and plays the PCM into a MediaStream destination for WebRTC. It is NEVER routed to the
+   host's speakers, so the host hears no echo.
+   Classic script, bare-VM safe: nothing touches the DOM, WebSocket or AudioContext until start(). */
+(() => {
+  'use strict';
+  const root = typeof window !== 'undefined' ? window : globalThis;
+
+  const MAX_W = 1280, MAX_H = 720, FPS = 24;
+  const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
+  const JITTER_MAX_S = 0.15;          // the audio ring never holds more than this
+  const OPEN_TIMEOUT_MS = 4000;
+  const BACKDROP = '#0b0910';
+
+  let session = null;                 // the one active Shared TV session
+  let gestureArmed = false;
+
+  const desktop = () => root.houseDesktop;
+
+  function supported() {
+    const d = desktop();
+    return !!(d && d.native && d.tvShare && typeof d.tvToken === 'string' && d.tvToken
+      && typeof d.postMessage === 'function');
+  }
+
+  const active = () => !!session;
+
+  function post(action) {
+    const d = desktop();
+    if (!d || typeof d.postMessage !== 'function') return;
+    try { d.postMessage({ action }); } catch { /* the native side is gone */ }
+  }
+
+  // Fit inside 1280x720, keep the aspect ratio, even numbers (video encoders need them).
+  function fit(width, height) {
+    let w = Number(width) || 0, h = Number(height) || 0;
+    if (!(w > 0 && h > 0)) { w = MAX_W; h = MAX_H; }
+    const scale = Math.min(1, MAX_W / w, MAX_H / h);
+    const even = n => Math.max(2, Math.floor((n * scale) / 2) * 2);
+    return { w: even(w), h: even(h) };
+  }
+
+  function paintBackdrop(s) {
+    const g = s.g;
+    g.fillStyle = BACKDROP;
+    g.fillRect(0, 0, s.canvas.width, s.canvas.height);
+    g.fillStyle = 'rgba(255, 230, 190, 0.75)';
+    g.font = '32px "PingFang SC", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('📺 正在连接房主的电视…', s.canvas.width / 2, s.canvas.height / 2);
+  }
+
+  // ------------------------------------------------------------ video (type 0x01)
+
+  function drawBitmap(s, image, width, height) {
+    if (session !== s) return;
+    const size = fit(width, height);
+    // Resize only when the aspect changes: resizing clears the canvas and costs a reallocation.
+    if (Math.abs(size.w / size.h - s.canvas.width / s.canvas.height) > 0.01
+        || size.w > s.canvas.width || size.h > s.canvas.height) {
+      s.canvas.width = size.w;
+      s.canvas.height = size.h;
+    }
+    try { s.g.drawImage(image, 0, 0, s.canvas.width, s.canvas.height); } catch { /* a broken frame */ }
+  }
+
+  function decodeWithImage(blob) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode')); };
+      img.src = url;
+    });
+  }
+
+  // Latest frame wins: while one JPEG decodes, only the newest waiting frame is kept.
+  function pumpFrames(s) {
+    if (session !== s || s.decoding || !s.pendingBlob) return;
+    const blob = s.pendingBlob;
+    s.pendingBlob = null;
+    s.decoding = true;
+    const done = () => {
+      s.decoding = false;
+      pumpFrames(s);
+    };
+    if (typeof root.createImageBitmap === 'function') {
+      root.createImageBitmap(blob).then(bitmap => {
+        drawBitmap(s, bitmap, bitmap.width, bitmap.height);
+        if (bitmap.close) bitmap.close();
+        done();
+      }, done);
+    } else {
+      decodeWithImage(blob).then(img => {
+        drawBitmap(s, img, img.naturalWidth, img.naturalHeight);
+        done();
+      }, done);
+    }
+  }
+
+  function onFrame(s, bytes) {
+    if (bytes.byteLength < 4) return;
+    s.pendingBlob = new Blob([bytes], { type: 'image/jpeg' });
+    pumpFrames(s);
+  }
+
+  // ------------------------------------------------------------ audio (type 0x02)
+
+  function newRing(capacity) {
+    return { l: new Float32Array(capacity), r: new Float32Array(capacity), read: 0, size: 0, primed: false };
+  }
+
+  function ringPush(ring, l, r) {
+    const cap = ring.l.length;
+    const write = (ring.read + ring.size) % cap;
+    ring.l[write] = l;
+    ring.r[write] = r;
+    if (ring.size < cap) ring.size++;
+    else ring.read = (ring.read + 1) % cap;   // full: drop the oldest sample (bounded latency)
+  }
+
+  // Int16LE interleaved stereo -> Float32 L/R, linearly resampled to the bridge context rate.
+  function onAudio(s, view) {
+    if (!s.ring || view.byteLength < 5) return;
+    const sampleRate = view.getUint32(1, true);
+    if (!(sampleRate >= 8000 && sampleRate <= 96000)) return;
+    const frames = Math.floor((view.byteLength - 5) / 4);
+    if (!frames) return;
+    const step = sampleRate / s.ac.sampleRate;    // input samples per output sample
+    const rs = s.resample;
+    if (rs.rate !== sampleRate) { rs.rate = sampleRate; rs.pos = 0; }
+    const sample = (i, ch) => {
+      if (i < 0) return ch ? rs.lastR : rs.lastL;
+      return view.getInt16(5 + i * 4 + ch * 2, true) / 32768;
+    };
+    // rs.pos is the read position relative to this packet; -1 is the previous packet's last sample.
+    let pos = rs.pos;
+    while (pos < frames - 1) {
+      const i = Math.floor(pos), f = pos - i;
+      const l0 = sample(i, 0), r0 = sample(i, 1);
+      const l1 = sample(i + 1, 0), r1 = sample(i + 1, 1);
+      ringPush(s.ring, l0 + (l1 - l0) * f, r0 + (r1 - r0) * f);
+      pos += step;
+    }
+    rs.lastL = sample(frames - 1, 0);
+    rs.lastR = sample(frames - 1, 1);
+    rs.pos = pos - frames;
+    if (!s.ring.primed && s.ring.size >= s.prime) s.ring.primed = true;
+  }
+
+  function pullAudio(s, event) {
+    const out = event.outputBuffer;
+    const left = out.getChannelData(0);
+    const right = out.numberOfChannels > 1 ? out.getChannelData(1) : left;
+    const ring = s.ring;
+    const n = left.length;
+    if (!ring || !ring.primed) { left.fill(0); if (right !== left) right.fill(0); return; }
+    const cap = ring.l.length;
+    let k = 0;
+    for (; k < n && ring.size > 0; k++) {
+      left[k] = ring.l[ring.read];
+      right[k] = ring.r[ring.read];
+      ring.read = (ring.read + 1) % cap;
+      ring.size--;
+    }
+    if (k < n) {
+      // Underrun: pad with silence and wait for a fresh cushion before playing again.
+      left.fill(0, k);
+      if (right !== left) right.fill(0, k);
+      ring.primed = false;
+    }
+  }
+
+  function wakeAudio() {
+    const s = session;
+    if (s && s.ac && s.ac.state !== 'running' && s.ac.resume) s.ac.resume().catch(() => {});
+  }
+
+  // Auto start has no user gesture: the next click or key press wakes a suspended context.
+  function armGesture() {
+    if (gestureArmed || typeof document === 'undefined' || !document.addEventListener) return;
+    gestureArmed = true;
+    for (const type of ['pointerdown', 'keydown', 'touchend']) document.addEventListener(type, wakeAudio, true);
+  }
+
+  function setupAudio(s) {
+    const AC = root.AudioContext || root.webkitAudioContext;
+    if (typeof AC !== 'function') return [];
+    let ac = null;
+    try {
+      ac = new AC();
+      if (typeof ac.createScriptProcessor !== 'function' || typeof ac.createMediaStreamDestination !== 'function') {
+        if (ac.close) ac.close().catch(() => {});
+        return [];
+      }
+      const node = ac.createScriptProcessor(2048, 0, 2);
+      const dest = ac.createMediaStreamDestination();
+      node.onaudioprocess = event => pullAudio(s, event);
+      node.connect(dest);                      // never ac.destination: the host must not hear an echo
+      s.ac = ac;
+      s.node = node;
+      s.dest = dest;
+      s.ring = newRing(Math.ceil(ac.sampleRate * JITTER_MAX_S));
+      s.prime = Math.min(s.ring.l.length - 1, 2048);
+      s.resample = { rate: 0, pos: 0, lastL: 0, lastR: 0 };
+      if (ac.state !== 'running' && ac.resume) ac.resume().catch(() => {});
+      armGesture();
+      return dest.stream.getAudioTracks();
+    } catch {
+      if (ac && ac.close) ac.close().catch(() => {});
+      return [];
+    }
+  }
+
+  // ------------------------------------------------------------ socket
+
+  function onMessage(s, event) {
+    if (session !== s || !(event.data instanceof ArrayBuffer)) return;
+    const data = event.data;
+    if (data.byteLength < 2 || data.byteLength > MAX_MESSAGE_BYTES) return;
+    const view = new DataView(data);
+    const type = view.getUint8(0);
+    if (type === 0x01) onFrame(s, new Uint8Array(data, 1));
+    else if (type === 0x02) onAudio(s, view);
+  }
+
+  function teardown(s, notifyNative) {
+    if (!s || s.closed) return;
+    s.closed = true;
+    if (session === s) session = null;
+    if (notifyNative) post('stopTvShare');
+    if (s.abort) s.abort();
+    if (s.ws) {
+      s.ws.onopen = s.ws.onmessage = s.ws.onclose = s.ws.onerror = null;
+      try { s.ws.close(1000); } catch {}
+      s.ws = null;
+    }
+    for (const t of s.tracks) { try { t.stop(); } catch {} }
+    s.tracks = [];
+    if (s.node) {
+      s.node.onaudioprocess = null;
+      try { s.node.disconnect(); } catch {}
+    }
+    if (s.ac && s.ac.close) s.ac.close().catch(() => {});
+    s.ring = null;
+    s.node = s.dest = s.ac = null;
+    s.pendingBlob = null;
+    if (s.canvas) { s.canvas.width = 2; s.canvas.height = 2; }
+    if (root.removeEventListener) root.removeEventListener('house:tv-native-stopped', s.onNativeStop);
+  }
+
+  // The session ended on its own (socket closed, native screen closed): tell the owner once.
+  function ended(s) {
+    if (s.closed) return;
+    const cb = s.onEnd;
+    teardown(s, true);
+    if (typeof cb === 'function') { try { cb(); } catch {} }
+  }
+
+  function stop() {
+    const s = session;
+    if (!s) { post('stopTvShare'); return false; }
+    teardown(s, true);
+    return true;
+  }
+
+  function start(options) {
+    if (!supported()) return Promise.reject(new Error('unsupported'));
+    if (typeof WebSocket !== 'function' || typeof document === 'undefined' || !document.createElement) {
+      return Promise.reject(new Error('unsupported'));
+    }
+    if (session) teardown(session, true);
+    const s = {
+      ws: null, canvas: null, g: null, tracks: [], closed: false, decoding: false, pendingBlob: null,
+      ac: null, node: null, dest: null, ring: null, prime: 0, resample: null,
+      onEnd: options && typeof options.onEnd === 'function' ? options.onEnd : null,
+      onNativeStop: null, abort: null,
+    };
+    try {
+      s.canvas = document.createElement('canvas');
+      s.canvas.width = MAX_W;
+      s.canvas.height = MAX_H;
+      s.g = s.canvas.getContext('2d', { alpha: false }) || s.canvas.getContext('2d');
+    } catch { s.g = null; }
+    if (!s.g || typeof s.canvas.captureStream !== 'function') return Promise.reject(new Error('canvas'));
+    paintBackdrop(s);
+    let canvasStream;
+    try { canvasStream = s.canvas.captureStream(FPS); } catch { return Promise.reject(new Error('canvas')); }
+    const videoTracks = canvasStream.getVideoTracks();
+    if (!videoTracks.length) return Promise.reject(new Error('canvas'));
+    session = s;
+    s.tracks.push(...videoTracks);
+    const audioTracks = setupAudio(s);
+    s.tracks.push(...audioTracks);
+    s.onNativeStop = () => ended(s);
+    if (root.addEventListener) root.addEventListener('house:tv-native-stopped', s.onNativeStop);
+
+    post('startTvShare');
+    const port = typeof location !== 'undefined' ? String(location.port || '') : '';
+    const url = `ws://127.0.0.1:${port}/tv-stream?token=${encodeURIComponent(desktop().tvToken)}`;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = () => {
+        if (settled) { ended(s); return; }
+        settled = true;
+        teardown(s, true);
+        reject(new Error('socket'));
+      };
+      let ws;
+      try { ws = new WebSocket(url); } catch { fail(); return; }
+      ws.binaryType = 'arraybuffer';
+      s.ws = ws;
+      const timer = setTimeout(() => { if (!settled) fail(); }, OPEN_TIMEOUT_MS);
+      // stop() before the socket opened: settle the promise instead of leaving it hanging.
+      s.abort = () => {
+        s.abort = null;
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error('stopped'));
+      };
+      ws.onopen = () => {
+        clearTimeout(timer);
+        if (settled || s.closed) return;
+        settled = true;
+        const stream = typeof MediaStream === 'function' ? new MediaStream([...videoTracks, ...audioTracks]) : canvasStream;
+        resolve({ stream, stop: () => { if (!s.closed) teardown(s, true); } });
+      };
+      ws.onmessage = event => onMessage(s, event);
+      ws.onerror = () => { clearTimeout(timer); fail(); };
+      ws.onclose = () => { clearTimeout(timer); fail(); };
+    });
+  }
+
+  root.houseTvBridge = Object.freeze({ supported, active, start, stop });
+})();

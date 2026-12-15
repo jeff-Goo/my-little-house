@@ -307,7 +307,7 @@ const houseWebRoom = (() => {
 
   let ui, observer, bridge, history=[], cursor=-1, current='', focusBefore, bookmarks;
   let wallDocked=false, wallParked=false, keepAudio=true, wallFill=false, wallOpenSent=false, nativeOpened=false, lastWallRect=null, lastQuad=null;
-  let liveStream=null, liveStage=null, liveVideo=null, lastLiveQuad='';
+  let liveStream=null, liveStage=null, liveVideo=null, lastLiveQuad='', nativeTitle='';
   const LIVE_BASE_W = 1120, LIVE_BASE_H = 560;
   let lastVP=null, lastVW=0, lastVH=0;
   const DOCK_EYE = { x: 0, y: 1.95, z: 0.10 };
@@ -588,8 +588,8 @@ const houseWebRoom = (() => {
     const immediateQuad = projectWallQuad(lastVP, lastVW, lastVH, bleed);
     lastQuad = immediateQuad;
     if (ui?.wallBar) ui.wallBar.hidden = true;
-    // Automatically go full-bleed inside the 3D wall screen when a video is playing during 3D roaming!
-    if (bridge) bridge.postMessage({ action: 'park', keepAudio, fillVideo: true, quad: immediateQuad });
+    // 墙幕满屏 OFF keeps the whole page on the 3D wall; ON shows only the video.
+    if (bridge) bridge.postMessage({ action: 'park', keepAudio, fillVideo: wallFill, quad: immediateQuad });
     if (typeof clearKeys === 'function') clearKeys();
   }
 
@@ -753,7 +753,15 @@ const houseWebRoom = (() => {
     ui.forward.disabled=!state.canGoForward;
     if(ui.wallBack) ui.wallBack.disabled=!state.canGoBack;
     if(ui.wallForward) ui.wallForward.disabled=!state.canGoForward;
+    if(typeof state.title==='string' && state.title) nativeTitle=state.title.replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,200);
     ui.status.textContent=state.error || (state.loading?'加载中…':state.title || '');
+  }
+  // Mac app: the native screen shows a real page (docked wall, parked wall or the modal browser).
+  const hasNativeScreen=()=>!!bridge && nativeOpened && (wallDocked || wallParked || !!ui?.dialog.open);
+  function currentStreamTitle() {
+    if(!hasNativeScreen()) return '';
+    if(nativeTitle) return nativeTitle;
+    try { return current ? new URL(current).hostname : ''; } catch { return ''; }
   }
   function refreshBookmarks() {
     ui.bookmarks.replaceChildren();
@@ -783,6 +791,7 @@ const houseWebRoom = (() => {
     wallParked=false;
     wallOpenSent=false;
     nativeOpened=false;
+    nativeTitle='';
     lastWallRect=null;
     lastQuad=null;
     if(ui?.wallBar) ui.wallBar.hidden=true;
@@ -911,6 +920,6 @@ const houseWebRoom = (() => {
     else document.getElementById('webRoomClose').focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,prompt,use,open,close,isOpen,isWallDocked,dockCamera,syncWallViewport,parkWall,handleEscape,normalizeURL,embedURL,nativeState,shareCurrentPage,openRemoteUrl,openLiveStream,closeLiveStream,isLiveStreaming,isLiveMuted,unmuteLive});
+  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,prompt,use,open,close,isOpen,isWallDocked,dockCamera,syncWallViewport,parkWall,handleEscape,normalizeURL,embedURL,nativeState,hasNativeScreen,currentStreamTitle,shareCurrentPage,openRemoteUrl,openLiveStream,closeLiveStream,isLiveStreaming,isLiveMuted,unmuteLive});
 })();
 if(typeof window!=='undefined') window.houseWebRoom=houseWebRoom;

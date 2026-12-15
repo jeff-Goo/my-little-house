@@ -1,10 +1,33 @@
 import AppKit
+import CryptoKit
 import Foundation
+import ImageIO
 import Network
 import QuartzCore
+import Security
+import UniformTypeIdentifiers
 import WebKit
 
 private let loopback = "127.0.0.1"
+
+/// 32 random bytes as 64 lowercase hex characters, fresh on every launch.
+private func makeTvToken() -> String {
+    var bytes = [UInt8](repeating: 0, count: 32)
+    if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+        var rng = SystemRandomNumberGenerator()   // also a CSPRNG on Apple platforms
+        for i in bytes.indices { bytes[i] = UInt8.random(in: .min ... .max, using: &rng) }
+    }
+    return bytes.map { String(format: "%02x", $0) }.joined()
+}
+
+/// CGImage -> JPEG (quality 0.72). Runs on the background encode queue only.
+private func encodeJpeg(_ image: CGImage) -> Data? {
+    let out = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
+    guard CGImageDestinationFinalize(dest) else { return nil }
+    return out as Data
+}
 
 /// WKWebView subclass that passes clicks/drags through to the 3D house canvas while parked on the 3D wall.
 private final class WallWebView: WKWebView {
@@ -14,11 +37,22 @@ private final class WallWebView: WKWebView {
     }
 }
 
-/// Serves only the bundled web tree. It runs on its own serial queue.
-private final class ArcadeServer {
+/// Serves only the bundled web tree, plus one token-protected Shared TV WebSocket.
+/// Every piece of mutable state is confined to its own serial queue.
+private final class ArcadeServer: @unchecked Sendable {
     private let listener: NWListener
     private let root: URL
+    private let tvToken: String
     private let queue = DispatchQueue(label: "house.static-server")
+    private var nextConnectionID = 0
+    private var idleTimeouts: [Int: DispatchWorkItem] = [:]
+    /// The one live Shared TV socket (a new one replaces the old one).
+    private var tvClient: NWConnection?
+    private var tvFrameInFlight = false
+    private var tvAudioInFlight = 0
+    private static let tvAudioBacklog = 8
+    private static let wsMaxClientPayload = 65_536
+    private static let wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
     private static let mime: [String: String] = [
         "html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
         "css": "text/css; charset=utf-8", "json": "application/json",
@@ -28,8 +62,9 @@ private final class ArcadeServer {
         "ogg": "audio/ogg", "wav": "audio/wav", "mp4": "video/mp4", "webm": "video/webm"
     ]
 
-    init(root: URL, port: NWEndpoint.Port = .any) throws {
+    init(root: URL, port: NWEndpoint.Port = .any, tvToken: String) throws {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
+        self.tvToken = tvToken
         let params = NWParameters.tcp
         params.requiredInterfaceType = .loopback
         params.requiredLocalEndpoint = .hostPort(host: .ipv4(IPv4Address(loopback)!), port: port)
@@ -47,16 +82,28 @@ private final class ArcadeServer {
         }
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { connection.cancel(); return }
+            let id = self.nextConnectionID
+            self.nextConnectionID &+= 1
+            let timeout = DispatchWorkItem { [weak self, weak connection] in
+                self?.idleTimeouts[id] = nil
+                connection?.cancel()
+            }
+            self.idleTimeouts[id] = timeout
             connection.start(queue: self.queue)
-            self.queue.asyncAfter(deadline: .now() + 10) { [weak connection] in connection?.cancel() }
-            self.receive(connection, Data())
+            self.queue.asyncAfter(deadline: .now() + 10, execute: timeout)
+            self.receive(connection, id, Data())
         }
         listener.start(queue: queue)
     }
 
-    func stop() { listener.cancel() }
+    func stop() {
+        queue.async { [self] in
+            if let client = tvClient { dropTvClient(client) }
+        }
+        listener.cancel()
+    }
 
-    private func receive(_ connection: NWConnection, _ prefix: Data) {
+    private func receive(_ connection: NWConnection, _ id: Int, _ prefix: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] chunk, _, done, error in
             guard let self, error == nil else { connection.cancel(); return }
             var buffer = prefix
@@ -65,33 +112,41 @@ private final class ArcadeServer {
                 self.reply(connection, "431 Request Header Fields Too Large")
             } else if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
                 let header = String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
-                self.handle(connection, header)
+                self.handle(connection, id, header, rest: Data(buffer[end.upperBound...]))
             } else if done {
                 connection.cancel()
             } else {
-                self.receive(connection, buffer)
+                self.receive(connection, id, buffer)
             }
         }
     }
 
-    private func handle(_ connection: NWConnection, _ header: String) {
+    private func handle(_ connection: NWConnection, _ id: Int, _ header: String, rest: Data) {
         let lines = header.components(separatedBy: "\r\n")
         let request = lines[0].split(separator: " ")
         guard request.count == 3, request[2] == "HTTP/1.1" || request[2] == "HTTP/1.0" else {
             reply(connection, "400 Bad Request"); return
         }
-        let hosts = lines.dropFirst().compactMap { line -> String? in
+        let fields = lines.dropFirst().compactMap { line -> (name: String, value: String)? in
             let field = line.split(separator: ":", maxSplits: 1)
-            guard field.count == 2, field[0].lowercased() == "host" else { return nil }
-            return field[1].trimmingCharacters(in: .whitespaces)
+            guard field.count == 2 else { return nil }
+            return (field[0].trimmingCharacters(in: .whitespaces).lowercased(),
+                    field[1].trimmingCharacters(in: .whitespaces))
         }
-        guard let port = listener.port, hosts == ["\(loopback):\(port.rawValue)"] else {
+        let values = { (name: String) in fields.filter { $0.name == name }.map(\.value) }
+        guard let port = listener.port, values("host") == ["\(loopback):\(port.rawValue)"] else {
             reply(connection, "403 Forbidden"); return
         }
         guard request[0] == "GET" || request[0] == "HEAD" else {
             reply(connection, "405 Method Not Allowed", fields: "Allow: GET, HEAD\r\n"); return
         }
-        let target = request[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0]
+        let parts = request[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let target = parts[0]
+        if target == "/tv-stream" {
+            upgradeTv(connection, id, request: request, query: parts.count > 1 ? parts[1] : "",
+                      values: values, port: port.rawValue, rest: rest)
+            return
+        }
         guard let path = target.removingPercentEncoding, path.hasPrefix("/arcade/"),
               !path.contains("\\"), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             reply(connection, "404 Not Found"); return
@@ -128,6 +183,215 @@ private final class ArcadeServer {
             if error != nil { connection.cancel(); return }
             self?.queue.asyncAfter(deadline: .now() + 1.0) { connection.cancel() }
         })
+    }
+
+    // MARK: Shared TV WebSocket (RFC 6455, server side, loopback only)
+
+    /// Compares every byte of the secret no matter where the first mismatch is.
+    private static func constantTimeEqual(_ given: String, _ secret: String) -> Bool {
+        let a = Array(given.utf8), b = Array(secret.utf8)
+        var diff: UInt8 = a.count == b.count ? 0 : 1
+        for i in b.indices { diff |= (i < a.count ? a[i] : 0) ^ b[i] }
+        return diff == 0
+    }
+
+    private func upgradeTv(_ connection: NWConnection, _ id: Int, request: [Substring], query: Substring,
+                           values: (String) -> [String], port: UInt16, rest: Data) {
+        guard request[0] == "GET", request[2] == "HTTP/1.1" else {
+            reply(connection, "400 Bad Request"); return
+        }
+        guard values("origin") == ["http://\(loopback):\(port)"] else {
+            reply(connection, "403 Forbidden"); return
+        }
+        let tokens = query.split(separator: "&").filter { $0.hasPrefix("token=") }
+            .map { String($0.dropFirst("token=".count)).removingPercentEncoding }
+        guard tokens.count == 1, let given = tokens[0], Self.constantTimeEqual(given, tvToken) else {
+            reply(connection, "403 Forbidden"); return
+        }
+        let upgrade = values("upgrade")
+        let connectionTokens = values("connection").flatMap { $0.split(separator: ",") }
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        let keys = values("sec-websocket-key")
+        guard upgrade.count == 1, upgrade[0].lowercased() == "websocket", connectionTokens.contains("upgrade"),
+              keys.count == 1, let rawKey = Data(base64Encoded: keys[0]), rawKey.count == 16 else {
+            reply(connection, "400 Bad Request"); return
+        }
+        guard values("sec-websocket-version") == ["13"] else {
+            reply(connection, "426 Upgrade Required", fields: "Sec-WebSocket-Version: 13\r\n"); return
+        }
+        let accept = Data(Insecure.SHA1.hash(data: Data((keys[0] + Self.wsGUID).utf8))).base64EncodedString()
+        // A long-lived socket: the 10-second HTTP idle timeout no longer applies.
+        idleTimeouts.removeValue(forKey: id)?.cancel()
+        if let old = tvClient { closeWs(old, code: 1001) }
+        tvClient = connection
+        tvFrameInFlight = false
+        tvAudioInFlight = 0
+        let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+            "Sec-WebSocket-Accept: \(accept)\r\n\r\n"
+        connection.send(content: Data(response.utf8), completion: .contentProcessed { [weak self] error in
+            if error != nil { self?.dropTvClient(connection) }
+        })
+        readWs(connection, rest, ended: false)
+    }
+
+    private enum ClientFrame {
+        case incomplete
+        case invalid(UInt16)
+        case frame(opcode: UInt8, payload: Data, length: Int)
+    }
+
+    /// Parses one client frame from the front of `buffer` (whose indices start at 0).
+    private static func parseClientFrame(_ buffer: Data) -> ClientFrame {
+        guard buffer.count >= 2 else { return .incomplete }
+        let b0 = buffer[0], b1 = buffer[1]
+        // RFC 6455: RSV1-3 must be 0 when no extensions are negotiated.
+        guard b0 & 0x70 == 0 else { return .invalid(1002) }
+        let opcode = b0 & 0x0F
+        guard [0x0, 0x1, 0x2, 0x8, 0x9, 0xA].contains(opcode) else { return .invalid(1002) }
+        guard b1 & 0x80 != 0 else { return .invalid(1002) }          // clients must mask
+        var length = UInt64(b1 & 0x7F)
+        var offset = 2
+        if length == 126 {
+            guard buffer.count >= 4 else { return .incomplete }
+            length = UInt64(buffer[2]) << 8 | UInt64(buffer[3])
+            guard length >= 126 else { return .invalid(1002) }       // non-minimal length encoding
+            offset = 4
+        } else if length == 127 {
+            guard buffer.count >= 10 else { return .incomplete }
+            guard buffer[2] & 0x80 == 0 else { return .invalid(1002) }
+            length = (2..<10).reduce(UInt64(0)) { $0 << 8 | UInt64(buffer[$1]) }
+            guard length > 65_535 else { return .invalid(1002) }     // non-minimal length encoding
+            offset = 10
+        }
+        if opcode & 0x08 != 0 && (length > 125 || b0 & 0x80 == 0) { return .invalid(1002) }
+        if opcode == 0x8 && length == 1 { return .invalid(1002) }    // Close payload cannot be 1 byte
+        guard length <= UInt64(wsMaxClientPayload) else { return .invalid(1009) }
+        let total = offset + 4 + Int(length)
+        guard buffer.count >= total else { return .incomplete }
+        let mask = [buffer[offset], buffer[offset + 1], buffer[offset + 2], buffer[offset + 3]]
+        var payload = Data(buffer[(offset + 4)..<total])
+        for i in payload.indices { payload[i] ^= mask[i & 3] }
+        return .frame(opcode: opcode, payload: payload, length: total)
+    }
+
+    /// Reads client frames forever: Close -> Close + cancel, Ping -> Pong, anything else is ignored.
+    private func readWs(_ connection: NWConnection, _ pending: Data, ended: Bool) {
+        guard tvClient === connection else { return }
+        var buffer = pending
+        while true {
+            switch Self.parseClientFrame(buffer) {
+            case .incomplete:
+                if ended { dropTvClient(connection); return }
+                let unread = buffer
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] chunk, _, done, error in
+                    guard let self else { connection.cancel(); return }
+                    if error != nil { self.dropTvClient(connection); return }
+                    var next = unread
+                    if let chunk { next.append(chunk) }
+                    self.readWs(connection, next, ended: done)
+                }
+                return
+            case .invalid(let code):
+                closeWs(connection, code: code)
+                return
+            case .frame(let opcode, let payload, let length):
+                buffer = Data(buffer.dropFirst(length))
+                switch opcode {
+                case 0x8:
+                    // Echo the peer's status code (if any) and finish the closing handshake.
+                    closeWs(connection, payload: payload.count >= 2 ? Data(payload.prefix(2)) : Data())
+                    return
+                case 0x9:
+                    connection.send(content: Self.wsFrame(opcode: 0xA, [payload]),
+                                    completion: .contentProcessed { [weak self] error in
+                        if error != nil { self?.dropTvClient(connection) }
+                    })
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// An unmasked server frame; handles every RFC 6455 payload length form.
+    private static func wsFrame(opcode: UInt8, _ parts: [Data]) -> Data {
+        let length = parts.reduce(0) { $0 + $1.count }
+        var frame = Data(capacity: length + 10)
+        frame.append(0x80 | opcode)
+        if length < 126 {
+            frame.append(UInt8(length))
+        } else if length <= 65_535 {
+            frame.append(126)
+            frame.append(UInt8(length >> 8))
+            frame.append(UInt8(length & 0xFF))
+        } else {
+            frame.append(127)
+            let wide = UInt64(length)
+            for shift in stride(from: 56, through: 0, by: -8) { frame.append(UInt8((wide >> UInt64(shift)) & 0xFF)) }
+        }
+        for part in parts { frame.append(part) }
+        return frame
+    }
+
+    private func closeWs(_ connection: NWConnection, code: UInt16) {
+        closeWs(connection, payload: Data([UInt8(code >> 8), UInt8(code & 0xFF)]))
+    }
+
+    private func closeWs(_ connection: NWConnection, payload: Data) {
+        forgetTvClient(connection)
+        connection.send(content: Self.wsFrame(opcode: 0x8, [payload]), completion: .contentProcessed { _ in
+            connection.cancel()
+        })
+    }
+
+    private func forgetTvClient(_ connection: NWConnection) {
+        guard tvClient === connection else { return }
+        tvClient = nil
+        tvFrameInFlight = false
+        tvAudioInFlight = 0
+    }
+
+    private func dropTvClient(_ connection: NWConnection) {
+        forgetTvClient(connection)
+        connection.cancel()
+    }
+
+    /// Closes the Shared TV socket (the native side stopped sharing).
+    func closeTvClient() {
+        queue.async { [self] in
+            if let client = tvClient { closeWs(client, code: 1000) }
+        }
+    }
+
+    /// Thread-safe. One JPEG as [0x01] + jpeg. Latest frame wins: while the previous video
+    /// frame is still being sent, this one is dropped (the next tick brings a fresher one).
+    func sendTvFrame(_ jpeg: Data) {
+        queue.async { [self] in
+            guard let client = tvClient, !tvFrameInFlight, !jpeg.isEmpty else { return }
+            tvFrameInFlight = true
+            client.send(content: Self.wsFrame(opcode: 0x2, [Data([0x01]), jpeg]),
+                        completion: .contentProcessed { [weak self] error in
+                guard let self, self.tvClient === client else { return }
+                self.tvFrameInFlight = false
+                if error != nil { self.dropTvClient(client) }
+            })
+        }
+    }
+
+    /// Thread-safe. PCM as [0x02] + uint32LE(sampleRate) + interleaved Int16LE stereo.
+    func sendTvAudio(_ pcm: Data, sampleRate: UInt32) {
+        queue.async { [self] in
+            guard let client = tvClient, !pcm.isEmpty, tvAudioInFlight < Self.tvAudioBacklog else { return }
+            tvAudioInFlight += 1
+            let header = Data([0x02, UInt8(sampleRate & 0xFF), UInt8((sampleRate >> 8) & 0xFF),
+                               UInt8((sampleRate >> 16) & 0xFF), UInt8(sampleRate >> 24)])
+            client.send(content: Self.wsFrame(opcode: 0x2, [header, pcm]),
+                        completion: .contentProcessed { [weak self] error in
+                guard let self, self.tvClient === client else { return }
+                self.tvAudioInFlight = max(0, self.tvAudioInFlight - 1)
+                if error != nil { self.dropTvClient(client) }
+            })
+        }
     }
 }
 
@@ -210,6 +474,148 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     """
     private let portKey = "house-desktop-loopback-port"
 
+    // MARK: Shared TV state
+    /// Per-launch secret for the loopback /tv-stream socket; only the local house page sees it.
+    private let tvToken = makeTvToken()
+    private var tvSharing = false
+    private var tvTimer: Timer?
+    private var tvGeneration = 0
+    private var tvSnapshotID = 0
+    private var tvSnapshotInFlight = false
+    private var tvSnapshotStartedAt = Date.distantPast
+    private var tvEncodeBusy = false
+    private let tvEncodeQueue = DispatchQueue(label: "house.tv-encode", qos: .userInitiated)
+    private static let tvAudioHandler = "houseTvAudio"
+    private static let tvWorldName = "houseTvTap"
+    /// The audio tap lives in its own JS world: page scripts can neither see nor post to it.
+    private static let tvWorld = WKContentWorld.world(name: tvWorldName)
+    /// Dormant until window.__houseTvTap(true). Reuses ONE document-level AudioContext, taps only
+    /// readable MSE/same-origin media on known MSE hosts (never risks silencing cross-origin media),
+    /// and sends 3 trailing silent frames when audio pauses so the receiver ring flushes cleanly.
+    private static let tvAudioTap = """
+    (() => {
+      'use strict';
+      if (window.__houseTvTap) return;
+      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.houseTvAudio;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!handler || typeof AC !== 'function') return;
+    \(videoPicker)
+      const host = String(location.hostname || '').toLowerCase();
+      const isMseHost = /(^|\\.)(youtube\\.com|bilibili\\.com|douyin\\.com|vimeo\\.com)$/.test(host);
+      // One shared document AudioContext + WeakMap<video, MediaElementAudioSourceNode>.
+      // source -> ctx.destination stays connected permanently so the host always hears full stereo sound.
+      const taps = window.__houseTvTaps || (window.__houseTvTaps = new WeakMap());
+      let sharedCtx = null, active = false, branch = null, timer = 0, busy = false;
+      const readable = v => {
+        const src = String(v.currentSrc || '');
+        if (src.startsWith('blob:')) return isMseHost || v.crossOrigin === 'anonymous';
+        return src.startsWith(location.origin + '/');
+      };
+      const running = ctx => ctx.state === 'running' ? Promise.resolve(true) : Promise.race([
+        Promise.resolve().then(() => ctx.resume()).then(() => ctx.state === 'running', () => false),
+        new Promise(done => setTimeout(() => done(false), 1000)),
+      ]);
+      const getSharedCtx = async () => {
+        if (sharedCtx && sharedCtx.state !== 'closed') return (await running(sharedCtx)) ? sharedCtx : null;
+        let ctx;
+        try { ctx = new AC(); } catch (_) { return null; }
+        // Never bind a video to a suspended AudioContext: that would silence the host.
+        if (!(await running(ctx))) { ctx.close().catch(() => {}); return null; }
+        sharedCtx = ctx;
+        return ctx;
+      };
+      const tapFor = async v => {
+        if (!readable(v)) return null;
+        const cached = taps.get(v);
+        if (cached) return (await running(cached.ctx)) ? cached : null;
+        const ctx = await getSharedCtx();
+        if (!ctx || !readable(v) || taps.has(v)) return taps.get(v) || null;
+        let source;
+        try { source = ctx.createMediaElementSource(v); } catch (_) { return null; }
+        source.connect(ctx.destination);
+        const tap = { ctx, source };
+        taps.set(v, tap);
+        return tap;
+      };
+      const toBase64 = bytes => {
+        let s = '';
+        for (let i = 0; i < bytes.length; i += 0x2000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x2000));
+        return btoa(s);
+      };
+      const openBranch = (v, tap) => {
+        const { ctx, source } = tap;
+        const node = ctx.createScriptProcessor(2048, 2, 2);
+        const mute = ctx.createGain();
+        mute.gain.value = 0;
+        let silenceTail = 0;
+        node.onaudioprocess = event => {
+          if (!active) return;
+          const input = event.inputBuffer;
+          const left = input.getChannelData(0);
+          const right = input.numberOfChannels > 1 ? input.getChannelData(1) : left;
+          const n = left.length;
+          let loud = false;
+          for (let i = 0; i < n; i++) {
+            if (Math.abs(left[i]) > 1e-4 || Math.abs(right[i]) > 1e-4) { loud = true; break; }
+          }
+          if (loud) silenceTail = 3;
+          else if (silenceTail > 0) silenceTail--;
+          else return;
+          const pcm = new DataView(new ArrayBuffer(n * 4));
+          for (let i = 0; i < n; i++) {
+            pcm.setInt16(i * 4, Math.max(-1, Math.min(1, left[i])) * 32767, true);
+            pcm.setInt16(i * 4 + 2, Math.max(-1, Math.min(1, right[i])) * 32767, true);
+          }
+          try { handler.postMessage({ sr: ctx.sampleRate, pcm: toBase64(new Uint8Array(pcm.buffer)) }); } catch (_) {}
+        };
+        source.connect(node);
+        node.connect(mute);
+        mute.connect(ctx.destination);
+        branch = { v, tap, node, mute };
+      };
+      // Removes only the capture branch; source -> speakers is never touched.
+      const closeBranch = () => {
+        const b = branch;
+        branch = null;
+        if (!b) return;
+        b.node.onaudioprocess = null;
+        try { b.tap.source.disconnect(b.node); } catch (_) {}
+        try { b.node.disconnect(); } catch (_) {}
+        try { b.mute.disconnect(); } catch (_) {}
+      };
+      const check = async () => {
+        if (!active || busy) return;
+        const v = pick();
+        if (branch && branch.v === v && readable(v) && branch.tap.ctx.state === 'running') return;
+        closeBranch();
+        if (!v || !readable(v)) return;
+        busy = true;
+        try {
+          const tap = await tapFor(v);
+          if (tap && active && !branch && pick() === v && readable(v)) openBranch(v, tap);
+        } catch (_) {
+        } finally { busy = false; }
+      };
+      const onPlay = () => { check(); };
+      Object.defineProperty(window, '__houseTvTap', { value: on => {
+        if (on) {
+          if (!active) {
+            active = true;
+            document.addEventListener('play', onPlay, true);
+            timer = setInterval(check, 1000);
+          }
+          check();
+        } else {
+          active = false;
+          clearInterval(timer);
+          timer = 0;
+          document.removeEventListener('play', onPlay, true);
+          closeBranch();
+        }
+      } });
+    })();
+    """
+
     init(root: URL) { self.root = root }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -220,7 +626,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
 
     private func startServer(port: NWEndpoint.Port) {
         do {
-            let server = try ArcadeServer(root: root, port: port)
+            let server = try ArcadeServer(root: root, port: port, tvToken: tvToken)
             self.server = server
             server.start { [weak self, weak server] result in
                 DispatchQueue.main.async {
@@ -259,7 +665,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let cutoutEnabled = WKWebView.instancesRespond(to: Selector(("_setDrawsBackground:")))
         let bridge = """
         Object.defineProperty(window, 'houseDesktop', {
-          value: Object.freeze({native: true, cutout: \(cutoutEnabled ? "true" : "false"), postMessage(value) {
+          value: Object.freeze({native: true, cutout: \(cutoutEnabled ? "true" : "false"),
+            tvShare: true, tvToken: '\(tvToken)', postMessage(value) {
             window.webkit.messageHandlers.houseBrowser.postMessage(value);
           }}), enumerable: true
         });
@@ -314,6 +721,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         config.userContentController.addUserScript(WKUserScript(
             source: Self.mediaReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController.add(self, name: Self.mediaHandler)
+        config.userContentController.addUserScript(WKUserScript(
+            source: Self.tvAudioTap, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.tvWorld))
+        config.userContentController.add(self, contentWorld: Self.tvWorld, name: Self.tvAudioHandler)
         let web = WallWebView(frame: NSRect(origin: .zero, size: wallBaseSize), configuration: config)
         web.wantsLayer = true
         web.navigationDelegate = self
@@ -340,6 +750,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     }
 
     private func closeScreen() {
+        // The TV is the screen: no screen, no Shared TV (tell the house page so it ends the share).
+        if tvSharing { stopTvShare(notifyHouse: true) }
         parked = false
         fillVideoActive = false
         parkToken &+= 1
@@ -349,6 +761,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         observations.removeAll()
         // The controller retains its handler (self): drop it so nothing outlives the screen.
         screen.configuration.userContentController.removeScriptMessageHandler(forName: Self.mediaHandler)
+        screen.configuration.userContentController.removeScriptMessageHandler(
+            forName: Self.tvAudioHandler, contentWorld: Self.tvWorld)
         screen.configuration.userContentController.removeAllUserScripts()
         if #available(macOS 12.0, *) { screen.pauseAllMediaPlayback(completionHandler: nil) }
         screen.stopLoading()
@@ -774,11 +1188,105 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         }
     }
 
+    // MARK: Shared TV
+
+    private func startTvShare() {
+        guard server != nil else { return }
+        tvGeneration &+= 1
+        tvSharing = true
+        tvSnapshotInFlight = false
+        tvEncodeBusy = false
+        tvTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tvTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        tvTimer = timer
+        setTvTap(true)
+        tvTick()
+    }
+
+    private func stopTvShare(notifyHouse: Bool) {
+        let wasSharing = tvSharing
+        tvSharing = false
+        tvGeneration &+= 1
+        tvSnapshotID &+= 1
+        tvTimer?.invalidate()
+        tvTimer = nil
+        tvSnapshotInFlight = false
+        tvEncodeBusy = false
+        setTvTap(false)
+        guard wasSharing else { return }
+        server?.closeTvClient()
+        if notifyHouse {
+            house?.evaluateJavaScript("window.dispatchEvent(new Event('house:tv-native-stopped'));", completionHandler: nil)
+        }
+    }
+
+    /// One paced frame: per-snapshot IDs prevent expired callbacks from clearing newer guards,
+    /// and generation validation happens before sending encoded JPEGs to prevent cross-session leaks.
+    private func tvTick() {
+        guard tvSharing, let web = screen else { return }   // no screen yet: just skip this tick
+        if tvSnapshotInFlight {
+            // A snapshot that never calls back must not freeze the stream.
+            guard Date().timeIntervalSince(tvSnapshotStartedAt) > 2 else { return }
+            tvSnapshotInFlight = false
+        }
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = NSNumber(value: max(320, Int((1280.0 / max(1.0, window?.backingScaleFactor ?? 2.0)).rounded())))
+        config.afterScreenUpdates = false
+        let generation = tvGeneration
+        tvSnapshotID &+= 1
+        let snapID = tvSnapshotID
+        tvSnapshotInFlight = true
+        tvSnapshotStartedAt = Date()
+        web.takeSnapshot(with: config) { [weak self] image, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.tvGeneration == generation else { return }
+                if self.tvSnapshotID == snapID { self.tvSnapshotInFlight = false }
+                guard self.tvSharing, !self.tvEncodeBusy, let image, let server = self.server else { return }
+                var rect = NSRect(origin: .zero, size: image.size)
+                guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return }
+                self.tvEncodeBusy = true
+                self.tvEncodeQueue.async { [weak self] in
+                    let jpeg = encodeJpeg(cgImage)
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.tvGeneration == generation else { return }
+                        self.tvEncodeBusy = false
+                        if self.tvSharing, let jpeg { server.sendTvFrame(jpeg) }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Wakes or sleeps the dormant audio tap inside the wall page (its own JS world).
+    private func setTvTap(_ on: Bool) {
+        guard let screen else { return }
+        screen.callAsyncJavaScript("window.__houseTvTap?.(on);", arguments: ["on": on],
+                                   in: nil, in: Self.tvWorld, completionHandler: nil)
+    }
+
+    private func receiveTvAudio(_ message: WKScriptMessage) {
+        guard tvSharing, let web = screen, message.webView === web, message.frameInfo.isMainFrame,
+              message.world.name == Self.tvWorldName,
+              let frameURL = website(message.frameInfo.request.url), frameURL.host == web.url?.host,
+              let body = message.body as? [String: Any], body.count == 2,
+              let rate = Self.number(body["sr"]), rate >= 8000, rate <= 96000, rate == rate.rounded(),
+              let text = body["pcm"] as? String, !text.isEmpty, text.utf8.count <= 65_536,
+              let pcm = Data(base64Encoded: text), pcm.count >= 4, pcm.count % 4 == 0,
+              let server else { return }
+        server.sendTvAudio(pcm, sampleRate: UInt32(rate))
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == Self.mediaHandler { receiveMedia(message); return }
+        if message.name == Self.tvAudioHandler { receiveTvAudio(message); return }
         guard message.name == "houseBrowser", message.webView === house, message.frameInfo.isMainFrame,
               let frameURL = message.frameInfo.request.url, isHouseURL(frameURL),
               let data = message.body as? [String: Any], let action = data["action"] as? String else { return }
+        if action == "startTvShare" { startTvShare(); return }
+        if action == "stopTvShare" { stopTvShare(notifyHouse: false); return }
         if action == "close" { closeScreen(); return }
         if action == "park" {
             if let bw = data["baseWidth"] as? Double, let bh = data["baseHeight"] as? Double,
@@ -788,7 +1296,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
                 wallBaseSize = NSSize(width: 1120, height: 560)
             }
             let keepAudio = (data["keepAudio"] as? Bool) ?? false
-            let fillVideo = (data["fillVideo"] as? Bool) ?? true
+            let fillVideo = (data["fillVideo"] as? Bool) ?? false
             parkScreen(keepAudio: keepAudio, fillVideo: fillVideo, quad: data["quad"] as? [String: Double])
             return
         }
@@ -941,6 +1449,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         sendState(webView)
         if let web = screen, webView === web, fillVideoActive { applyWallFill(web, active: true) }
+        // A new document gets a fresh, dormant tap: wake it while the Shared TV is live.
+        if let web = screen, webView === web, tvSharing { setTvTap(true) }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         showError(error, in: webView)

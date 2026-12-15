@@ -142,10 +142,15 @@
 
   function publishSite(url, title, media, opened) {
     if (!isHost()) return;
+    // While Shared TV is streaming live, never cache URL-sync state (prevents leaking an old URL on stop).
+    const r = root.houseRtc;
+    const tvLive = !!(hostLive && r && r.state && r.state().shareKind === 'tv');
+    if (tvLive) { hostSite = null; return; }
     const site = parseSite(url);
     if (!site) {
-      // Unsupported page (e.g. a site home): stop advertising the old media, once.
-      if (!hostLive && (opened || hostSite)) broadcastStop();
+      // Unsupported page (e.g. a site home): clear stale site state, and stop advertising if not live.
+      if (hostLive) { hostSite = null; return; }
+      if (opened || hostSite) broadcastStop();
       return;
     }
     const clean = protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120);
@@ -184,6 +189,17 @@
     hostLive = { title: clean || '房主的屏幕' };
     hostSite = null;
     send(livePayload());
+  }
+
+  // Same live stream, new title (the host clicked into another video on the Shared TV).
+  function updateLiveTitle(title) {
+    if (!hostLive || !isHost()) return false;
+    const clean = protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120);
+    const next = clean || hostLive.title;
+    if (next === hostLive.title) return false;
+    hostLive.title = next;
+    send(livePayload());
+    return true;
   }
 
   function broadcastLiveStop() {
@@ -539,7 +555,8 @@
 
   root.houseCinemaSync = Object.freeze({
     reset, recordPong, serverNow, onSync, tick, broadcastSite, updateSiteMedia, broadcastStop, broadcastLive, broadcastLiveStop,
-    parseSite,
+    updateLiveTitle, parseSite,
+    isHostLive: () => !!(isHost() && hostLive),
     hostSiteKind: () => (isHost() && hostSite && !hostLive ? hostSite.kind : ''),
     isLive: () => !!(remote && remote.mode === 'live'),
     liveTitle: () => (remote && remote.mode === 'live' ? remote.title : ''),

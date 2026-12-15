@@ -30,6 +30,7 @@
   const remote = new Map();        // peerId -> { mic, speaking, sharing, muted, volume, localSpeaking, speakUntil }
   let micStream = null, micTrack = null, micOpen = false, ptt = false, micPending = null, pttTimer = 0;
   let screenStream = null, sharing = false, sharePending = null;
+  let external = null;             // { kind, onStop } while a ready-made stream (Shared TV) is shared
   let speaking = false, speakUntil = 0;
   let audioCtx = null, localMeter = null, meterTimer = 0;
   let lastSentState = '';
@@ -79,7 +80,7 @@
       shareSupported: !!(media() && typeof media().getDisplayMedia === 'function'),
       mic: !!(micTrack && micTrack.enabled),
       micOpen, ptt, speaking, sharing, relayOnly: relayOnly && hasTurn, hasTurn,
-      shareKind: sharing ? (film ? 'film' : 'screen') : '',
+      shareKind: sharing ? (film ? 'film' : (external ? external.kind : 'screen')) : '',
       remotePeers: [...remote].map(([peerId, r]) => ({
         peerId, mic: !!r.mic, speaking: !!(r.speaking || r.localSpeaking), sharing: !!r.sharing,
         muted: !!r.muted, volume: r.volume, connected: conns.has(peerId),
@@ -1017,14 +1018,30 @@
     return sharePending;
   }
 
+  // A stream someone else built (the Mac app's Shared TV). Only the host may share; the stream's
+  // tracks become ours to stop, and onStop runs exactly once when the share ends for any reason.
+  function startExternalStream(stream, kind = 'tv', onStop) {
+    if (!opts || opts.role !== 'host' || !hasPc() || sharing || sharePending || film) return false;
+    if (!stream || typeof stream.getVideoTracks !== 'function') return false;
+    const label = typeof kind === 'string' && /^[a-z]{1,16}$/.test(kind) ? kind : 'tv';
+    external = { kind: label, onStop: typeof onStop === 'function' ? onStop : null };
+    if (activateHostStream(stream, true)) return true;
+    external = null;
+    changed();
+    return false;
+  }
+
   function stopScreenShare() {
     if (!screenStream && !sharing) return false;
     for (const entry of conns.values()) removeScreenTracks(entry);
     if (screenStream && screenOwnsTracks) screenStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
     teardownFilm();
+    const ext = external;
+    external = null;
     screenStream = null;
     screenOwnsTracks = true;
     sharing = false;
+    if (ext && ext.onStop) { try { ext.onStop(); } catch {} }
     publishState();
     changed();
     return true;
@@ -1077,7 +1094,7 @@
     configure, syncPeers, onPeerJoined, onPeerLeft,
     onOffer, onAnswer, onIce, onPeerRtcState,
     toggleMic, setMic, setPushToTalk, setPeerMuted, setPeerVolume,
-    setRelayOnly, startScreenShare, startVideoElementShare, stopScreenShare,
+    setRelayOnly, startScreenShare, startVideoElementShare, startExternalStream, stopScreenShare,
     state: snapshot, reset,
   });
 })();

@@ -794,6 +794,9 @@ const houseCinema = (() => {
   const isSiteEmbedMuted = () => !!(streamMode && !streamBridge && siteEmbedMuted && ui?.embedFrame && !ui.embedFrame.hidden);
   const isSiteOnWall = () => !!(streamMode && !!streamURL && (wallParked || wallDocked));
   const currentSiteKind = () => (streamMode ? (streamBridge ? 'native' : siteEmbedKind) : '');
+  // Mac app: a real web page is on the native TV screen (docked or parked), even a homepage.
+  const hasNativeStream = () => !!(streamMode && !!streamBridge && (wallDocked || wallParked));
+  const currentStreamTitle = () => (streamMode ? String(streamTitle || '') : '');
   function renderBrowserEmbed(url, title, startSeconds = 0, opts = {}) {
     if (!ui?.wallEmbed) return;
     const embed = streamEmbedURL(url, startSeconds, opts);
@@ -961,7 +964,7 @@ const houseCinema = (() => {
       if (!ui.wallStage.hidden) ui.wallStage.hidden = true;
       if (parkAfterOpen && wallDocked && streamOpenSent && streamNativeOpened) {
         parkAfterOpen = false;
-        parkWall();
+        parkWall(AUTO_REMOTE_PARK);
       }
       if (wallDocked) {
         const q = projectWallQuad(vp, vw, vh, 0);
@@ -1380,8 +1383,12 @@ const houseCinema = (() => {
     if(videoURL) URL.revokeObjectURL(videoURL);
     videoURL=undefined;
   }
-  function parkWall() {
+  // Passed only by the guest-side auto-park of a host's site; buttons pass DOM events instead.
+  const AUTO_REMOTE_PARK = Object.freeze({ autoRemote: true });
+  function parkWall(reason) {
     if (!wallDocked) return;
+    // 满屏 OFF keeps the whole page on the 3D TV; only an auto-parked remote site fills with video.
+    const fillVideo = (reason === AUTO_REMOTE_PARK && streamFromRemote) ? true : streamFill;
     if (!hasActiveMedia() || (streamMode && !streamBridge && !streamEmbedURL(streamURL))) { closeScreen(); return; }
     wallDocked = false;
     wallParked = true;
@@ -1395,7 +1402,7 @@ const houseCinema = (() => {
       const immediateQuad = streamQuadFrom(projectWallQuad(lastVP, lastVW, lastVH, streamBridge.cutout ? WALL_CUTOUT_BLEED : 0), lastVH);
       lastStreamQuad = immediateQuad;
       streamBridge.postMessage({
-        action: 'park', keepAudio: true, fillVideo: true,
+        action: 'park', keepAudio: true, fillVideo,
         baseWidth: WALL_BASE_W, baseHeight: WALL_BASE_H, quad: immediateQuad,
       });
     } else {
@@ -1799,6 +1806,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;
