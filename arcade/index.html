@@ -74,6 +74,7 @@
   /* Listening is warm cream; removing is quiet, so it is never the loudest button. */
   #photoButtons #pickMusic, #photoButtons #musicButton { background: #fbf1de; color: #4a2c17; box-shadow: inset 0 0 0 2px #c9925c; }
   #photoButtons #removeDoor, #photoButtons #clearPhotos { background: #000b; color: #f3ddc0; box-shadow: inset 0 0 0 1px #f3ddc066; }
+  #photoButtons #demo3d { background: #2b2340; color: #ffe7a6; box-shadow: inset 0 0 0 1px #d6b25e99; }
   #photoButtons button:hover { filter: brightness(1.08); }
   #photoButtons button:active { filter: brightness(.9); }
   #photoButtons button:focus-visible { outline: 3px solid #ff8a3d; outline-offset: 2px; }
@@ -224,6 +225,7 @@
   <button id="removeDoor">Remove this door</button>
   <button id="pickMusic" hidden>♪ 选音乐</button>
   <button id="musicButton" hidden>♪ Music: on</button>
+  <button id="demo3d" hidden title="挂一张可以看出纵深的 3D 样片">✨ 3D 样片</button>
 </div>
 <input id="musicInput" type="file" accept="audio/*,.flac,.mp3,.m4a,.aac,.wav" hidden>
 <button id="lobbyButton" hidden>⌂ 进入中央大厅</button>
@@ -387,6 +389,7 @@
 <script src="house-levels.js"></script>
 <script src="colliders.js"></script>
 <script src="room.js"></script>
+<script src="photo-depth.js"></script>
 <script src="heic.js"></script>
 <script src="view.js"></script>
 <script src="gallery.js"></script>

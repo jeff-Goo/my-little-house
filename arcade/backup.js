@@ -12,7 +12,7 @@ function packHouse() {
     format: 'house-1', worlds: readSaves(), firstPerson, musicOn,
     best: localStorage.getItem('gc-best'),
     albums: albums.map(a => ({ ...a, music: part(a.music),
-      photos: a.photos.map(p => ({ ...p, blob: part(p.blob), thumb: part(p.thumb) })) }))
+      photos: a.photos.map(p => ({ ...p, depth: p.video ? undefined : backupDepth(p.depth), blob: part(p.blob), thumb: part(p.thumb) })) }))
   })]);
   if (header.size > 99999999) throw Error('Index too large');
   return new Blob([String(header.size).padStart(8, '0'), header, ...media]);
@@ -46,6 +46,8 @@ async function unpackHouse(file) {
         (p.taken == null || (Number.isFinite(p.taken) && Math.abs(p.taken) <= 8640000000000000)));
       p.blob = part(p.blob, p.video ? /^video\/mp4$/ : /^image\/jpeg$/);
       p.thumb = part(p.thumb, /^image\/jpeg$/);
+      // 3D depth photos: keep 'tb' | 'lr', drop anything else (old backups simply have none).
+      if (backupDepth(p.depth) && !p.video) p.depth = backupDepth(p.depth); else delete p.depth;
       const bitmap = await createImageBitmap(p.thumb);
       bitmap.close();
     }
@@ -53,6 +55,9 @@ async function unpackHouse(file) {
   check(offset === file.size);
   return data;
 }
+
+// The only depth layouts a 3D photo may have (photo-depth.js); undefined is left out of the JSON.
+function backupDepth(d) { return d === 'tb' || d === 'lr' ? d : undefined; }
 
 // ---------------------------------------------------------------- restoring again
 // 恢复小屋 can be done again and again (Chrome → Safari and back). It only adds:
@@ -104,7 +109,7 @@ async function sameBlob(x, y) {
 }
 
 const albumWords = a => stable({ story: a.story || '', typed: a.typed || {}, wall: a.wall || {} });
-const photoWords = p => stable({ name: p.name, caption: p.caption || '', taken: p.taken ?? null, video: !!p.video });
+const photoWords = p => stable({ name: p.name, caption: p.caption || '', taken: p.taken ?? null, video: !!p.video, depth: p.video ? null : (backupDepth(p.depth) || null) });
 
 // Exactly the same door: words, stars, music, and every photo's bytes.
 async function sameAlbum(a, b) {

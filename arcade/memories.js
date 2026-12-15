@@ -5,6 +5,10 @@ const memoryWall = (() => {
   const positions = [-8.6, -4.3, 0, 4.3, 8.6];
   let source, entries = [], slots = [], pageIndex = 0;
   const pages = () => Math.max(1, Math.ceil(entries.length / positions.length));
+  // 3D depth photos (photo-depth.js): colour + depth in one texture, a bigger cap keeps both sharp.
+  const depthOfPhoto = photo => (photo && !photo.video && typeof housePhotoDepth !== 'undefined'
+    ? housePhotoDepth.validDepth(photo.depth) : null);
+  const depthSize = max => Math.max(max, Math.min(typeof maxWallTexture === 'number' ? maxWallTexture : max, 2048));
   const placeholder = paint(256,192,c=>{
     c.fillStyle='#ded1b5';
     c.fillRect(0,0,256,192);
@@ -36,7 +40,9 @@ const memoryWall = (() => {
         continue;
       }
       try {
-        const picture=await wallPhotoTexture(slot.entry.photo,max);
+        const depth=depthOfPhoto(photo);
+        const picture=await wallPhotoTexture(slot.entry.photo,depth ? depthSize(max) : max);
+        if(depth) picture.depth=depth;
         if(slots===page) slot.picture=picture;
         else gl.deleteTexture(picture.tex);
       } catch { slot.failed=true; }
@@ -74,7 +80,9 @@ const memoryWall = (() => {
     slot.loading=true;
     try {
       const visibleCount=page.filter(s=>s.entry).length;
-      const picture=await wallPhotoTexture(photo,wallPhotoSize(visibleCount));
+      const depth=depthOfPhoto(photo), size=wallPhotoSize(visibleCount);
+      const picture=await wallPhotoTexture(photo,depth ? depthSize(size) : size);
+      if(depth) picture.depth=depth;
       if(slots!==page) { gl.deleteTexture(picture.tex); return; }
       if(slot.picture) gl.deleteTexture(slot.picture.tex);
       slot.picture=picture;
@@ -105,13 +113,24 @@ const memoryWall = (() => {
         const y=2.92;
         box(x,y,-4.88,3.88,3.06,.22,'#542f24');
         box(x,y,-4.75,3.72,2.9,.06,'#d2a363');
-        box(x,y,-4.7,3.62,2.8,.05,'#fff2d6',.55);
-        sign(picture ? picture.tex : placeholder,x,y,-4.65,w,h);
+        if(picture && picture.depth) {
+          // A 3D photo: a dark shadow-box liner and a brass lip; its face joins the depth batch.
+          box(x,y,-4.7,3.62,2.8,.05,'#2a1c1a',.2);
+          for(const [dx,dy,lw,lh] of [[0,h/2+.025,w+.1,.05],[0,-h/2-.025,w+.1,.05],[-w/2-.025,0,.05,h],[w/2+.025,0,.05,h]]) {
+            box(x+dx,y+dy,-4.63,lw,lh,.04,'#c9a24a',.35);
+          }
+          if(!(typeof queueDepthFrame==='function' && queueDepthFrame(picture.tex,picture.w,picture.h,picture.depth,x,y,-4.65,w,h,1))) sign(picture.tex,x,y,-4.65,w,h);
+        } else {
+          box(x,y,-4.7,3.62,2.8,.05,'#fff2d6',.55);
+          sign(picture ? picture.tex : placeholder,x,y,-4.65,w,h);
+        }
         box(x,4.67,-4.72,.1,.12,.58,'#996336');
         box(x,4.61,-4.43,1.54,.13,.2,'#dba451');
         box(x,4.53,-4.43,1.4,.05,.17,'#ffe5ac',1);
       });
     });
+    // All 3D frames of the wall in one program switch (a no-op without any).
+    if(typeof flushDepthFrames==='function') flushDepthFrames();
     // The existing desk collision area now holds an open guest book.
     box(0,.95,-2.8,3.52,.17,1.4,'#653e2c');
     for(const side of [-1,1]) {

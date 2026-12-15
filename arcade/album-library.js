@@ -203,12 +203,10 @@ const albumLibrary = (() => {
         element('span', '加载中…', frame).className = 'albumLibrary-missing';
         window.housePhotoSync?.request?.(e.photo.id, 'thumb');
       } else if (e.photo.thumb instanceof Blob) {
-        const url = URL.createObjectURL(e.photo.thumb);
-        urls.push(url);
         const img = element('img', '', frame);
         img.alt = '';
         img.decoding = 'async';
-        img.src = url;
+        showThumb(img, e.photo.thumb, e.photo);
       } else {
         element('span', '无缩略图', frame).className = 'albumLibrary-missing';
       }
@@ -255,6 +253,22 @@ const albumLibrary = (() => {
     render();
   }
 
+  // A 3D depth photo (photo-depth.js) shows only its colour half, never the grey depth strip.
+  function showThumb(img, blob, photo) {
+    const depth = photo && !photo.video && typeof housePhotoDepth !== 'undefined'
+      ? housePhotoDepth.validDepth(photo.depth) : null;
+    const put = b => { const url = URL.createObjectURL(b); urls.push(url); img.src = url; };
+    if (!depth) { put(blob); return; }
+    housePhotoDepth.rgbBlob(blob, depth, 0.85).then(rgb => { if (rgb && img.isConnected !== false) put(rgb); })
+      .catch(() => {});
+  }
+
+  function depthPhoto(photoId) {
+    if (typeof albums === 'undefined' || !Array.isArray(albums)) return null;
+    for (const a of albums) for (const p of a.photos || []) if (p && p.id === photoId) return p;
+    return null;
+  }
+
   function refreshThumb(photoId, blob) {
     if (!photoId || !(blob instanceof Blob)) return;
     const desk = document.getElementById('desk');
@@ -263,12 +277,10 @@ const albumLibrary = (() => {
     for (const frame of frames) {
       const missing = frame.querySelector('.albumLibrary-missing');
       if (!missing) continue;
-      const url = URL.createObjectURL(blob);
-      urls.push(url);
       const img = document.createElement('img');
       img.alt = '';
       img.decoding = 'async';
-      img.src = url;
+      showThumb(img, blob, depthPhoto(photoId));
       missing.replaceWith(img);
     }
   }

@@ -46,6 +46,9 @@ function nudgeHostView(albumIdx, photoIdx) {
   try { api.notifyHostView(albumIdx, photoIdx); } catch { /* guests just are not nudged */ }
 }
 
+// 3D depth photos (photo-depth.js): 'tb' | 'lr' on photo.depth, or null for every ordinary photo.
+const depthOf = d => (typeof housePhotoDepth !== 'undefined' ? housePhotoDepth.validDepth(d) : null);
+
 const inRoom = () => place >= 0;
 const galleryEnd = () =>
   Math.max(WALL + 16, items.length ? items[items.length - 1].x + 4 : 0);
@@ -166,6 +169,18 @@ async function wallPhotoTexture(photo, max) {
 
 // ---------------------------------------------------------------- arranging
 
+// A door cover: a 3D photo shows its clean colour half, never the grey depth strip.
+async function coverFrom(blob, depth) {
+  const d = depthOf(depth);
+  if (!d) return textureFrom(blob);
+  const rgb = housePhotoDepth.cropRgbCanvas(await shrink(blob, 1024), d);
+  const tex = paint(rgb.width, rgb.height, c => c.drawImage(rgb, 0, 0));
+  return { tex, w: rgb.width, h: rgb.height };
+}
+
+// 3D photos hold two halves in one texture: give them up to 2048 px so each half stays sharp.
+const depthWallSize = max => Math.max(max, Math.min(maxWallTexture, 2048));
+
 // Decide what stands along the wall, and load its pictures.
 async function arrange(newPlace, newPage) {
   const startGen = remoteGen;
@@ -179,10 +194,10 @@ async function arrange(newPlace, newPage) {
       // The host's cover may still be on its way: a blank card until applyPhotoBlob().
       d.coverId = coverPhoto.id;
       if (cover) {
-        try { d.cover = await textureFrom(cover); keep(d.cover.tex); } catch { d.cover = null; }
+        try { d.cover = await coverFrom(cover, coverPhoto.depth); keep(d.cover.tex); } catch { d.cover = null; }
       } else requestRemote(coverPhoto, 'thumb');
     } else if (cover) {
-      d.cover = await textureFrom(cover);
+      d.cover = await coverFrom(cover, coverPhoto && coverPhoto.depth);
       keep(d.cover.tex);
     }
     list.push(d);
@@ -217,20 +232,23 @@ async function arrange(newPlace, newPage) {
       const max = wallPhotoSize(photos.length);
       for (const [k, p] of photos.entries()) {
         let picture = null;
+        const depth = p.video ? null : depthOf(p.depth);
+        const size = depth ? depthWallSize(max) : max;
         if (p._remote) {
           // Never fail on a host photo that has not arrived: hang a blank card and ask for it.
           if (p.thumb || p.blob) {
-            try { picture = await wallPhotoTexture(p, max); keep(picture.tex); } catch { picture = null; }
+            try { picture = await wallPhotoTexture(p, size); keep(picture.tex); } catch { picture = null; }
           }
           if (!picture) {
             picture = { tex: blankCard, w: 320, h: 240, placeholder: true };
             requestRemote(p, 'thumb');
           }
         } else {
-          picture = await wallPhotoTexture(p, max);
+          picture = await wallPhotoTexture(p, size);
           keep(picture.tex);
         }
-        list.push({ type: 'photo', x: next(), i: first + k, video: p.video, pid: p.id, ...picture });
+        const extra = depth ? { depth } : {};
+        list.push({ type: 'photo', x: next(), i: first + k, video: p.video, pid: p.id, ...extra, ...picture });
       }
       if (a.photos.length > first + PER_PAGE) {
         await door(next(), newPlace, newPage + 1, 'Later ➜', `part ${newPage + 2}`, color);
@@ -282,7 +300,7 @@ async function upgradeItem(it, photo) {
     if (it.type === 'door') {
       const blob = photo.thumb || (!photo.video && photo.blob);
       if (!blob || it.cover) return;
-      const next = await textureFrom(blob);
+      const next = await coverFrom(blob, photo.depth);
       if (gen !== remoteGen || !items.includes(it) || it.cover) { gl.deleteTexture(next.tex); return; }
       it.cover = next;
       textures.push(next.tex);
@@ -290,7 +308,8 @@ async function upgradeItem(it, photo) {
       const wantHd = !photo.video && !!photo.blob;
       if (!photo.thumb && !wantHd) return;
       const count = items.filter(x => x.type === 'photo').length;
-      const next = await wallPhotoTexture(photo, wallPhotoSize(count));
+      const size = wallPhotoSize(count);
+      const next = await wallPhotoTexture(photo, it.depth ? depthWallSize(size) : size);
       if (gen !== remoteGen || !items.includes(it)) { gl.deleteTexture(next.tex); return; }
       const oldTex = !it.placeholder ? it.tex : null;
       Object.assign(it, { tex: next.tex, w: next.w, h: next.h, placeholder: false, hdLoaded: wantHd });
@@ -494,8 +513,13 @@ async function applyPhotoBlob(photoId, tier, blob) {
   if (viewed && viewed.photo === photo) {
     const src = photo.blob || photo.thumb;
     if (src) {
-      releasePhoto();
-      bigImage.src = URL.createObjectURL(src);
+      if (depthOf(photo.depth)) {
+        // Keep the existing cropped thumb visible while the HD crop runs (no blank flash).
+        setBigImage(src, photo.depth);
+      } else {
+        releasePhoto();
+        setBigImage(src, null);
+      }
       bigImage.hidden = false;
     }
     showLine();
@@ -534,8 +558,23 @@ function showRemoteImage(item) {
   clip.hidden = true;
   bigImage.hidden = false;
   const src = item.blob || item.thumb;
-  if (src) bigImage.src = URL.createObjectURL(src);
+  if (src) setBigImage(src, item.video ? null : item.depth);
   if (!item.blob) requestRemote(item, 'hd', true);
+}
+
+// The big viewer's picture. A 3D photo shows only its colour half (cropped off the main
+// thread's way, then swapped in); a newer picture or a close cancels a late crop
+// (bigToken is declared next to releasePhoto(), which bumps it).
+function setBigImage(blob, depth) {
+  const d = depthOf(depth);
+  if (!d) { bigImage.src = URL.createObjectURL(blob); return; }
+  const token = ++bigToken;
+  housePhotoDepth.rgbBlob(blob, d).then(rgb => {
+    if (token !== bigToken || !rgb) return;
+    const prev = bigImage.getAttribute('src');
+    bigImage.src = URL.createObjectURL(rgb);
+    if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+  }).catch(error => console.warn(error));
 }
 
 const fade = document.getElementById('fade');
@@ -584,9 +623,12 @@ function sign(tex, x, y, z, w, h) {
 }
 
 // Fit a picture inside a box of the given size without stretching it.
+// A 3D photo's texture holds colour + depth: it is fitted by its colour half only.
 function fit(p, maxW, maxH) {
-  const w = Math.min(maxW, maxH * p.w / p.h);
-  return [w, w * p.h / p.w];
+  const s = p.depth && !p.placeholder && typeof housePhotoDepth !== 'undefined'
+    ? housePhotoDepth.displaySize(p.w, p.h, p.depth) : p;
+  const w = Math.min(maxW, maxH * s.w / s.h);
+  return [w, w * s.h / s.w];
 }
 
 // A hung photo's outer frame: centre height and size. Drawing and picking share it.
@@ -612,9 +654,28 @@ function drawDoor(d) {
   floorStrip(x - 1, x + 1, GZ + 0.2, GZ + 1.3, active ? '#fff27a' : d.color, -0.08);
 }
 
+// A 3D photo hangs in a deeper walnut shadow box with a brass lip around the glass; its
+// face is drawn by photo-depth.js in one batch at the end of drawGallery().
+function drawDepthPicture(p, frame, w, h) {
+  const active = p === focus, y = frame.y, lip = 0.05, lz = GZ + 0.245;
+  box(p.x, y, GZ + 0.12, frame.width, frame.height, 0.2, active ? '#fff27a' : '#3e2416', active ? 1 : 0);
+  box(p.x, y + h / 2 + lip / 2, lz, w + lip * 2, lip, 0.05, '#c9a24a', 0.35);
+  box(p.x, y - h / 2 - lip / 2, lz, w + lip * 2, lip, 0.05, '#c9a24a', 0.35);
+  box(p.x - w / 2 - lip / 2, y, lz, lip, h, 0.05, '#b8913e', 0.35);
+  box(p.x + w / 2 + lip / 2, y, lz, lip, h, 0.05, '#b8913e', 0.35);
+  if (!queueDepthFrame(p.tex, p.w, p.h, p.depth, p.x, y, GZ + 0.23, w, h, 1)) sign(p.tex, p.x, y, GZ + 0.23, w, h);
+}
+
 function drawPicture(p) {
   const active = p === focus, frame = photoFrame(p), y = frame.y;
   const [w, h] = fit(p, 3, 2.3);
+  if (p.depth && !p.placeholder && typeof queueDepthFrame === 'function') {
+    drawDepthPicture(p, frame, w, h);
+    box(p.x, y + h / 2 + 0.55, GZ + 0.35, 0.7, 0.12, 0.5, '#c9a227');
+    box(p.x, y + h / 2 + 0.48, GZ + 0.45, 0.5, 0.05, 0.25, '#fff6c0', 1);
+    floorStrip(p.x - 1.2, p.x + 1.2, GZ + 0.3, GZ + 1.7, active ? '#f6dca4' : '#d9ad76', -0.085);
+    return;
+  }
   box(p.x, y, GZ + 0.08, frame.width, frame.height, 0.12, active ? '#fff27a' : '#6b4423', active ? 1 : 0);
   box(p.x, y, GZ + 0.13, w + 0.16, h + 0.16, 0.08, '#fbf6ea', 0.6);
   sign(p.tex, p.x, y, GZ + 0.18, w, h);
@@ -657,6 +718,8 @@ function drawGallery() {
     else if (it.type === 'story') tagged('gallery-north', () => drawStand(it));
     else drawStand(it);
   }
+  // Every 3D photo face of this room in one program switch (nothing to do without one).
+  if (typeof flushDepthFrames === 'function') flushDepthFrames();
 
   // Plants at both ends.
   for (const x of [WALL + 0.9, end - 0.8]) {
@@ -688,6 +751,8 @@ function galleryPrompt() {
   buttons.hidden = !inside || remoteMode;  // the host's albums are read-only
   // In the hallway you add doors; inside a room you can remove that one.
   for (const b of buttons.children) b.hidden = (b.id === 'removeDoor') !== inRoom();
+  // ✨ 3D 样片: in the hallway it makes a demo door, inside an album it adds one frame.
+  if (demoButton) demoButton.hidden = remoteMode || typeof housePhotoDepth === 'undefined';
   const album = inRoom() ? albums[place] : null;
   musicButton.hidden = !album?.music;
   pickMusicButton.hidden = !album || remoteMode;
@@ -718,7 +783,8 @@ function galleryPrompt() {
     if (words.length > 40) words = words.slice(0, 39) + '…';
     const star = onWall(a, a.photos[focus.i]) ? '★ on the wall' : 'F ★';
     const action = `ENTER to ${verb} ${focus.i + 1} of ${a.photos.length}, C to write words, ${star}`;
-    return words ? `“${words}”  ·  ${action}` : action;
+    const deep = focus.depth ? '✨ 3D · 左右走动看纵深  ·  ' : '';
+    return words ? `${deep}“${words}”  ·  ${action}` : deep + action;
   }
   if (focus.to === null) return 'Press ENTER to add a photo folder';
   return focus.to < 0 ? 'Walk up to go back to the hallway' : `Walk up to enter: ${focus.title}`;
@@ -734,7 +800,8 @@ function remotePrompt() {
     const a = albums[place], p = a && a.photos[focus.i];
     let words = p ? captionOf(a, p) : '';
     if (words.length > 40) words = words.slice(0, 39) + '…';
-    const action = '按 Enter 查看大图 · Esc 回相册走廊（房主相册只读）';
+    const dTag = p && depthOf(p.depth) ? '✨ 3D · 左右走动看纵深  ·  ' : '';
+    const action = dTag + '按 Enter 查看大图 · Esc 回相册走廊（房主相册只读）';
     return words ? `“${words}”  ·  ${action}` : action;
   }
   return focus.to < 0 ? 'Walk up to go back to the hallway' : `Walk up to enter: ${focus.title}`;
@@ -780,6 +847,7 @@ const clip = document.getElementById('clip');
 const caption = document.getElementById('caption');
 const words = document.getElementById('words');
 const buttons = document.getElementById('photoButtons');
+const demoButton = document.getElementById('demo3d');
 
 let sliding = false, slideTimer = 0;
 
@@ -805,18 +873,19 @@ function show(i) {
     updateMusic();
     return;
   }
-  const url = URL.createObjectURL(item.blob);
   bigImage.hidden = !!item.video;
   clip.hidden = !item.video;
   storyText.hidden = true;
   clip.loop = !sliding;                  // in a slideshow a video plays once, then goes on
   if (item.video) {
+    const url = URL.createObjectURL(item.blob);
     clip.src = url;
     clip.play().catch(() => {             // the play button is there if this fails
       if (sliding && clip.getAttribute('src')===url) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
     });
   } else {
-    bigImage.src = url;
+    if (depthOf(item.depth)) setBigImage(item.blob, item.depth);
+    else bigImage.src = URL.createObjectURL(item.blob);
     if (sliding) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
   }
   showLine();
@@ -900,10 +969,12 @@ async function writeCaption(i) {
 }
 
 function releasePhoto() {
+  bigToken++;                            // a 3D crop still on its way is dropped
   const url=bigImage.getAttribute('src');
   if (url) URL.revokeObjectURL(url);
   bigImage.removeAttribute('src');
 }
+let bigToken = 0;
 
 function stopClip() {
   if (!clip.getAttribute('src')) return;
@@ -1106,8 +1177,34 @@ async function poster(blob) {
   }
 }
 
+// A 3D depth photo (photo-depth.js), recognised by its NAME only:
+//   *.rgbd.png / *_rgbd.png / *_depth.png   RGBA, alpha = depth  -> packed here
+//   *_3d_tb.jpg / *_3d_lr.jpg / *_3d.jpg     already packed colour + depth halves
+// Returns null for every ordinary photo (and for an "RGBA" file whose alpha holds no depth),
+// which then takes the unchanged path below.
+async function prepareDepth(file) {
+  const kind = typeof housePhotoDepth !== 'undefined' ? housePhotoDepth.detectName(file.name) : null;
+  if (!kind) return null;
+  let full, depth;
+  if (kind === 'rgba') {
+    try { ({ canvas: full, depth } = await housePhotoDepth.unpackRgbaToRgbd(file, 2048)); }
+    catch (error) { console.warn(file.name, 'no depth inside, hung as a plain photo', error); return null; }
+  } else {
+    const bmp = await createImageBitmap(file);
+    try {
+      depth = kind === 'auto' ? housePhotoDepth.guessLayout(bmp.width, bmp.height) : kind;
+      full = housePhotoDepth.shrinkPacked(bmp, depth, 2048).canvas;
+    } finally { if (bmp && bmp.close) bmp.close(); }
+  }
+  const blob = await jpeg(full, 0.92);
+  const thumb = await jpeg(housePhotoDepth.shrinkPacked(full, depth, 1024).canvas, 0.92);
+  return { name: file.name, video: false, blob, thumb, depth };
+}
+
 // Turn one file into something that can hang on a wall.
 async function prepare(file) {
+  const deep = await prepareDepth(file);
+  if (deep) return deep;
   const isVideo = VIDEOS.test(file.name);
   let source, blob;
   if (isVideo) {
@@ -1406,6 +1503,46 @@ async function takeDown() {
   say('All pictures taken down. Your files are untouched.', 5000);
 }
 
+// ✨ 3D 样片: one painted storybook 3D photo, so the parallax frame can be tried at once.
+// Inside an album it is added to that album; in the hallway it goes behind a 3D 空间相框 door.
+const DEMO_ALBUM = '3D 空间相框';
+async function addDemo3d() {
+  if (switching || remoteMode || typeof housePhotoDepth === 'undefined') return;
+  const inside = inRoom();
+  const album = inside ? albums[place] : albums.find(a => a.name === DEMO_ALBUM);
+  if (!album && albums.length >= MAX_ALBUMS) { say(`All ${MAX_ALBUMS} doors are taken. Remove one first.`, 6000); return; }
+  switching = true;
+  let target = -1, index = -1;
+  try {
+    say('正在绘制 3D 样片…');
+    const demo = await housePhotoDepth.makeDemoPhoto();
+    const used = new Set((album ? album.photos : []).map(p => p.name));
+    let name = '3D 样片.jpg';
+    for (let k = 2; used.has(name); k++) name = `3D 样片 ${k}.jpg`;
+    const photo = { name, taken: Date.now(), caption: '小屋、橘猫和远山 · 一张会动的立体画', video: false,
+      blob: demo.blob, thumb: demo.thumb, depth: demo.depth };
+    const next = album ? albums.map(a => a === album ? { ...a, photos: [...a.photos, photo] } : a)
+      : [...albums, { name: DEMO_ALBUM, story: '', music: null, typed: {}, wall: {}, photos: [photo] }]
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    await commitAlbums(next);
+    if (remoteMode) return;
+    target = inside ? place : albums.findIndex(a => a.name === DEMO_ALBUM);
+    index = target >= 0 ? (albums[target]?.photos?.findIndex(p => p === photo) ?? -1) : -1;
+  } catch (error) {
+    console.warn(error);
+    say('3D 样片未能生成或保存。', 6000);
+    return;
+  } finally { switching = false; }
+  if (target < 0 || remoteMode) return;
+  await go(target, Math.max(0, Math.floor(index / PER_PAGE)));
+  const it = items.find(x => x.type === 'photo' && x.i === index);
+  if (it) {
+    Object.assign(kid, { x: it.x, z: GZ + 2.6, face: Math.PI, moving: false });
+    if (typeof cameraRig !== 'undefined') { cameraRig.setYaw(0); cameraRig.resetHistory(); }
+  }
+  say('✨ 3D 样片挂好了：左右走动或转动视角，看看画里的纵深！', 8000);
+}
+
 function picker(folder) {
   const input = document.createElement('input');
   input.type = 'file';
@@ -1427,8 +1564,9 @@ const folderInput = picker(true), filesInput = picker(false);
 
 for (const [id, action] of [['pickFolder', () => folderInput.click()],
   ['pickFiles', () => filesInput.click()], ['clearPhotos', takeDown], ['removeDoor', removeDoor],
-  ['musicButton', toggleMusic], ['pickMusic', pickAlbumMusic]]) {
+  ['musicButton', toggleMusic], ['pickMusic', pickAlbumMusic], ['demo3d', addDemo3d]]) {
   const button = document.getElementById(id);
+  if (!button) continue;
   // Drop focus, so that SPACE or ENTER does not press the button again.
   button.addEventListener('click', () => { button.blur(); clearKeys(); action(); });
 }

@@ -5,7 +5,7 @@
 
    Wire protocol (JSON control messages <= 64 KiB, then binary chunks):
      host -> guest  { t:'manifest', gen, mode:'all'|'memory', albums:[{ name, story, photos:[{ id, name,
-                      taken, video, caption, star, w, h }] }] }
+                      taken, video, caption, star, w, h, depth? }] }] }   depth: 'tb' | 'lr' (3D photos only)
                     { t:'blob', gen, req, size, mime:'image/jpeg' } + chunks
                     { t:'err', gen, req, reason }   { t:'view', gen, albumIdx, photoIdx, albumName }
                     { t:'revoke', gen }
@@ -90,6 +90,10 @@
   }
 
   const isBlob = v => typeof Blob === 'function' && v instanceof Blob;
+  // 3D depth photos carry 'tb' | 'lr'; anything else (missing, junk, hostile) is no depth at all.
+  const validDepth = v => (v === 'tb' || v === 'lr' ? v : undefined);
+  // A packed colour + depth image needs more pixels per tier; the byte caps stay the same.
+  const DEPTH_TIERS = Object.freeze({ thumb: Object.freeze({ max: 1024, quality: 0.9 }), hd: Object.freeze({ max: 1600, quality: 0.9 }) });
   const later = fn => setTimeout(fn, 0);
 
   // Wait until the channel buffer falls under the low-water mark (returns false if stalled/closed).
@@ -203,11 +207,14 @@
         const size = (dims && dims.get(photo)) || { w: 0, h: 0 };
         idIndex.set(id, { album, photo, ai, pi });
         listed.add(id);
-        photos.push({
+        const entry = {
           id, name: cleanName(photo.name), taken: Number.isFinite(photo.taken) ? photo.taken : null,
           video: !!photo.video, caption: cleanLine(captionText(album, photo), 200), star,
           w: size.w, h: size.h,
-        });
+        };
+        const depth = photo.video ? undefined : validDepth(photo.depth);
+        if (depth) entry.depth = depth;
+        photos.push(entry);
       }
       if (mode === 'memory' && !photos.length) continue;
       out.push({ name: cleanLine(album.name, 120) || '相册', story: mode === 'all' ? cleanStory(album.story, 2000) : '', photos });
@@ -309,14 +316,20 @@
       || typeof document === 'undefined' || !document.createElement) return null;
     const bmp = await createImageBitmap(source);
     try {
-      let max = spec.max, quality = spec.quality;
+      const deep = !photo.video && validDepth(photo.depth) ? DEPTH_TIERS[tier] : null;
+      let max = deep ? deep.max : spec.max, quality = deep ? deep.quality : spec.quality;
       for (let attempt = 0; attempt < 5; attempt++) {
-        const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
-        const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
-        const c = document.createElement('canvas');
-        c.width = w;
-        c.height = h;
-        c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+        let c;
+        if (deep && typeof housePhotoDepth !== 'undefined' && typeof housePhotoDepth.shrinkPacked === 'function') {
+          c = housePhotoDepth.shrinkPacked(bmp, photo.depth, max).canvas;
+        } else {
+          const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+          const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+          c = document.createElement('canvas');
+          c.width = w;
+          c.height = h;
+          c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+        }
         const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', quality));
         c.width = c.height = 0;
         if (blob && blob.size > 0 && blob.size <= spec.cap) {
@@ -660,6 +673,8 @@
           h: Number.isInteger(p.h) && p.h > 0 && p.h <= 20000 ? p.h : 0,
           thumb: thumbs.get(p.id) || null, blob: hds.get(p.id) || null, _remote: true,
         };
+        const depth = p.video === true ? undefined : validDepth(p.depth);
+        if (depth) photo.depth = depth;
         ids.set(p.id, photo);
         album.photos.push(photo);
       }

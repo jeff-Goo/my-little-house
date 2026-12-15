@@ -379,6 +379,84 @@ function drawLight() {
   }
 }
 
+// ---------------------------------------------------------------- 3D depth photos (day 7)
+// Photos with a depth half (photo-depth.js) are queued while a room draws and flushed in
+// one program switch at its end. The eye is kept per frame in the current area's
+// coordinates; drawOrigin turns it into the coordinates of whatever is being drawn now.
+let depthEye = null, depthAreaOrigin = null, depthFocus = null;
+function setDepthCamera(cam, area) {
+  depthEye = cam && cam.eyeLocal ? cam.eyeLocal : null;
+  depthAreaOrigin = area ? { x: area.x || 0, y: area.y || 0, z: area.z || 0 } : null;
+  // In third-person the camera sits 8.6 m behind the kid; measure LOD from the closer
+  // of the camera eye and the kid's eyes so walking up to a frame always shows 3D depth.
+  depthFocus = typeof kid !== 'undefined' && kid
+    ? { x: kid.x, y: (typeof inRoom === 'function' && inRoom() ? 0 : (typeof scene !== 'undefined' ? kidLocalY() : 0)) + 1.7, z: kid.z }
+    : depthEye;
+  if (typeof housePhotoDepth !== 'undefined' && housePhotoDepth.beginBatch) housePhotoDepth.beginBatch();
+}
+// The camera eye in the coordinates being drawn right now (read-only copy), or null.
+function currentEyeLocal() {
+  if (!depthEye) return null;
+  const o = depthAreaOrigin;
+  const dx = o ? drawOrigin.x - o.x : 0, dy = o ? drawOrigin.y - o.y : 0, dz = o ? drawOrigin.z - o.z : 0;
+  return { x: depthEye.x - dx, y: depthEye.y - dy, z: depthEye.z - dz };
+}
+function currentFocusLocal() {
+  if (!depthFocus) return null;
+  const o = depthAreaOrigin;
+  const dx = o ? drawOrigin.x - o.x : 0, dy = o ? drawOrigin.y - o.y : 0, dz = o ? drawOrigin.z - o.z : 0;
+  return { x: depthFocus.x - dx, y: depthFocus.y - dy, z: depthFocus.z - dz };
+}
+function currentViewProj() {
+  if (!projection) return null;
+  const o = depthAreaOrigin;
+  const dx = o ? drawOrigin.x - o.x : 0, dy = o ? drawOrigin.y - o.y : 0, dz = o ? drawOrigin.z - o.z : 0;
+  return dx || dy || dz ? mul(projection, translate(dx, dy, dz)) : projection;
+}
+// The colour half of a packed photo for the plain program: a quad whose uvs stop short of the seam.
+const depthQuads = {};
+function depthQuad(depth) {
+  if (depthQuads[depth]) return depthQuads[depth];
+  const [u0, v0, u1, v1] = depth === 'lr' ? [0.002, 0, 0.498, 1] : [0, 0.002, 1, 0.498];
+  const c = [[-A,-A,0], [A,-A,0], [A,A,0], [-A,A,0]], uv = [[u0, v1], [u1, v1], [u1, v0], [u0, v0]];
+  const data = [];
+  for (const i of [0, 1, 2, 0, 2, 3]) data.push(...c[i], 0, 0, 1, ...uv[i]);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  glCache.mesh = null;
+  return (depthQuads[depth] = { buf, count: 6 });
+}
+function drawDepthPlain(f) {
+  draw(depthQuad(f.depth), mul(translate(f.x, f.y, f.z), scale(f.w, f.h, 1)), null, f.tex, f.glow, f.group ? { group: f.group } : undefined);
+}
+// Returns false only when the caller should draw the picture the old way (structure logs).
+function queueDepthFrame(tex, texW, texH, depth, x, y, z, w, h, glow = 1) {
+  if (typeof housePhotoDepth === 'undefined' || !housePhotoDepth.validDepth(depth) || structureLog) return false;
+  const group = activeGroup;
+  if (group && cutawayState && cutawayState.hiddenGroups.has(group)) return true;   // cut away with its wall
+  const f = { tex, texW, texH, depth, x, y, z, w, h, glow, group };
+  // Silhouettes and offscreen passes: the plain program, colour half only.
+  const eye = silhouetteColor || lightsMuted ? null : currentEyeLocal(), viewProj = eye && currentViewProj();
+  if (!eye || !viewProj) { drawDepthPlain(f); return true; }
+  const foc = currentFocusLocal();
+  const focusDist = foc ? Math.hypot(foc.x - x, foc.y - y, foc.z - z) : undefined;
+  if (!housePhotoDepth.queueFrame({ ...f, eye, focusDist, viewProj })) drawDepthPlain(f);
+  return true;
+}
+// One program switch for every queued frame, then the main program back.
+function flushDepthFrames() {
+  if (typeof housePhotoDepth === 'undefined' || !housePhotoDepth.pending()) return 0;
+  let result = null;
+  try {
+    result = housePhotoDepth.flushBatch(gl, QUAD, { reduced: reducedMotion(), onDraw: g => perfCount(2, g) });
+  } finally {
+    resetGlCache();
+  }
+  for (const f of result.skipped) drawDepthPlain(f);
+  return result.drawn;
+}
+
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 const box = (x, y, z, w, h, d, c, glow, opts) =>
   draw(CUBE, mul(translate(x, y, z), scale(w, h, d)), rgb(c), null, glow, opts);
@@ -888,6 +966,7 @@ function loop(now) {
       cam = houseCinema.dockCamera(cam, w / h, dt) || cam;
     }
     projection = cam.viewProj;
+    setDepthCamera(cam, inRoom() || typeof currentArea !== 'function' ? null : currentArea());
     perfPhase('scene', () => drawSky(cam));
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
