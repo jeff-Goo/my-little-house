@@ -27,7 +27,7 @@
     let peer = peers.get(data.peerId);
     const fresh = !peer;
     if (fresh) {
-      peer = { peerId: data.peerId, name: '', shirt: '#e52521', role: 'guest', room: '',
+      peer = { peerId: data.peerId, name: '', shirt: '#e52521', role: 'guest', room: '', sub: -1,
         x: 0, z: 0, yaw: 0, moving: false, seatId: null, walk: 0,
         from: { x: 0, z: 0, yaw: 0 }, receivedAt: 0,
         chat: '', chatUntil: 0, emote: '', emoteUntil: 0, el: null,
@@ -40,6 +40,7 @@
     if (data.seatId !== undefined) peer.seatId = data.seatId || null;
     if (fresh) {
       if (typeof data.room === 'string') peer.room = data.room;
+      peer.sub = cleanSub(data.sub);
       peer.x = peer.from.x = num(data.x, 0);
       peer.z = peer.from.z = num(data.z, 0);
       peer.yaw = peer.from.yaw = num(data.yaw, 0);
@@ -48,6 +49,14 @@
       applyPresence(data);
     }
   }
+
+  // Which album a peer stands in inside 照片厅 (-1: the hallway or any other room).
+  function cleanSub(v) {
+    return Number.isInteger(v) && v >= -1 && v <= 19 ? v : -1;
+  }
+  // Album rooms reuse the same coordinates, so only peers in the same album are visible.
+  const sameSpace = (peer, roomName, sub) => !!peer.room && peer.room === roomName
+    && (roomName !== '照片厅' || (peer.sub ?? -1) === sub);
 
   function removeElement(peer) {
     if (peer.el) peer.el.box.remove();
@@ -91,10 +100,11 @@
     const current = pose(peer, t);
     const room = typeof msg.room === 'string' ? msg.room : peer.room;
     const x = num(msg.x, peer.x), z = num(msg.z, peer.z), yaw = num(msg.yaw, peer.yaw);
-    // Do not glide across rooms or long jumps (doors, teleports).
-    const snap = room !== peer.room || Math.hypot(x - current.x, z - current.z) > 4;
+    const sub = msg.sub !== undefined ? cleanSub(msg.sub) : (room !== peer.room ? -1 : peer.sub);
+    // Do not glide across rooms, albums or long jumps (doors, teleports).
+    const snap = room !== peer.room || sub !== peer.sub || Math.hypot(x - current.x, z - current.z) > 4;
     peer.from = snap ? { x, z, yaw } : current;
-    Object.assign(peer, { room, x, z, yaw, receivedAt: t });
+    Object.assign(peer, { room, sub, x, z, yaw, receivedAt: t });
     if (msg.moving !== undefined) peer.moving = !!msg.moving;
     if (msg.seatId !== undefined) peer.seatId = msg.seatId || null;
   }
@@ -184,11 +194,12 @@
   }
 
   // Named drawPeers so it does not shadow the renderer's global draw().
-  function drawPeers(dt, currentRoomName) {
+  function drawPeers(dt, currentRoomName, currentSub = -1) {
     if (!canRender()) return;
     const t = now();
+    const sub = cleanSub(currentSub);
     for (const peer of peers.values()) {
-      if (!peer.room || peer.room !== currentRoomName) continue;
+      if (!sameSpace(peer, currentRoomName, sub)) continue;
       if (peer.moving) peer.walk += num(dt, 0) * 10;
       drawAvatar(peer, pose(peer, t), seatOf(peer));
     }
@@ -222,15 +233,16 @@
     el.hidden = !text;
   };
 
-  function syncOverlay(vp, vw, vh, currentRoomName) {
+  function syncOverlay(vp, vw, vh, currentRoomName, currentSub = -1) {
     const overlay = overlayRoot();
     if (!overlay) return;
     const t = now();
+    const sub = cleanSub(currentSub);
     const view = typeof canvas !== 'undefined' && canvas && canvas.getBoundingClientRect
       ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
     for (const peer of peers.values()) {
       let screen = null;
-      if (vp && vp.length === 16 && vw > 0 && vh > 0 && peer.room && peer.room === currentRoomName) {
+      if (vp && vp.length === 16 && vw > 0 && vh > 0 && sameSpace(peer, currentRoomName, sub)) {
         const seat = seatOf(peer);
         const at = seat || pose(peer, t);
         const x = at.x, y = seat ? seat.y + 1.48 : 1.95, z = at.z;

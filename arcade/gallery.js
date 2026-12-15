@@ -29,6 +29,23 @@ let shown = -1;                          // the photo (or story) seen large
 let switching = false, notice = '';
 let hallYaw = 0;                         // third-person orbit, kept while inside an album
 
+// Guest mode: the host's albums, read-only, sent peer to peer by photo-sync.js. The guest's
+// own albums wait untouched in localStash (references only, no copies) until leaveRemote().
+let remoteMode = false, localStash = null, remoteGen = 0;
+let memoryView = null;                   // { ai, pi }: a 回忆馆 photo opened without entering 照片厅
+const photoSyncApi = () => (typeof window !== 'undefined' ? window.housePhotoSync : null);
+function requestRemote(photo, tier, urgent) {
+  const api = photoSyncApi();
+  if (!photo || !photo._remote || !api || typeof api.request !== 'function') return;
+  try { api.request(photo.id, tier, !!urgent); } catch { /* the picture just stays blank */ }
+}
+// Host only: tell guests which album or photo is being looked at (photo-sync throttles it).
+function nudgeHostView(albumIdx, photoIdx) {
+  const api = photoSyncApi();
+  if (remoteMode || !api || typeof api.notifyHostView !== 'function') return;
+  try { api.notifyHostView(albumIdx, photoIdx); } catch { /* guests just are not nudged */ }
+}
+
 const inRoom = () => place >= 0;
 const galleryEnd = () =>
   Math.max(WALL + 16, items.length ? items[items.length - 1].x + 4 : 0);
@@ -45,6 +62,7 @@ function captionOf(album, photo) {
 // It needs the same name AND the same taken time: another photo that happens to
 // have the same file name is not starred by mistake.
 function onWall(album, photo) {
+  if (photo && photo._remote && photo.star === true) return true;   // the host's own ★
   const wall = album.wall || {};
   return Object.hasOwn(wall, photo.name) && wall[photo.name] === (photo.taken ?? null);
 }
@@ -58,7 +76,7 @@ function wallPhotos() {
 }
 
 async function toggleWall(i) {
-  if (switching) return;
+  if (switching || remoteMode) return;
   stopSlides();
   const album = albums[place], photo = album.photos[i];
   const wall = { ...album.wall };
@@ -150,13 +168,20 @@ async function wallPhotoTexture(photo, max) {
 
 // Decide what stands along the wall, and load its pictures.
 async function arrange(newPlace, newPage) {
+  const startGen = remoteGen;
   const list = [], made = [];
   const keep = tex => (made.push(tex), tex);
-  const door = async (x, to, toPage, title, note, color, cover) => {
+  const door = async (x, to, toPage, title, note, color, cover, coverPhoto) => {
     const d = { type: 'door', x, to, page: toPage, title, color };
     d.sign = keep(paint(512, 160, (c, w, h) =>
       label(c, w, h, [[title, 62, 62], [note, 32, 122]], color)));
-    if (cover) {
+    if (coverPhoto && coverPhoto._remote) {
+      // The host's cover may still be on its way: a blank card until applyPhotoBlob().
+      d.coverId = coverPhoto.id;
+      if (cover) {
+        try { d.cover = await textureFrom(cover); keep(d.cover.tex); } catch { d.cover = null; }
+      } else requestRemote(coverPhoto, 'thumb');
+    } else if (cover) {
       d.cover = await textureFrom(cover);
       keep(d.cover.tex);
     }
@@ -167,12 +192,12 @@ async function arrange(newPlace, newPage) {
   try {
     let title = '✿  PHOTO GALLERY  ✿';
     if (newPlace < 0) {
-      list.push({ type: 'easel', x: EASEL.x });
+      if (!remoteMode) list.push({ type: 'easel', x: EASEL.x });   // guests cannot add folders
       for (const [i, a] of albums.entries()) {
         await door(FIRST + i * GAP, i, 0, a.name, plural(a.photos.length),
-          COLORS[i % COLORS.length][0], a.photos[0].thumb);
+          COLORS[i % COLORS.length][0], a.photos[0]?.thumb, a.photos[0]);
       }
-      if (!albums.length) {
+      if (!albums.length && !remoteMode) {
         for (let i = 0; i < 3; i++) {
           await door(FIRST + i * GAP, null, 0, 'Your story', 'one folder = one door', COLORS[i][0]);
         }
@@ -191,9 +216,21 @@ async function arrange(newPlace, newPage) {
       const photos = a.photos.slice(first, first + PER_PAGE);
       const max = wallPhotoSize(photos.length);
       for (const [k, p] of photos.entries()) {
-        const picture = await wallPhotoTexture(p, max);
-        keep(picture.tex);
-        list.push({ type: 'photo', x: next(), i: first + k, video: p.video, ...picture });
+        let picture = null;
+        if (p._remote) {
+          // Never fail on a host photo that has not arrived: hang a blank card and ask for it.
+          if (p.thumb || p.blob) {
+            try { picture = await wallPhotoTexture(p, max); keep(picture.tex); } catch { picture = null; }
+          }
+          if (!picture) {
+            picture = { tex: blankCard, w: 320, h: 240, placeholder: true };
+            requestRemote(p, 'thumb');
+          }
+        } else {
+          picture = await wallPhotoTexture(p, max);
+          keep(picture.tex);
+        }
+        list.push({ type: 'photo', x: next(), i: first + k, video: p.video, pid: p.id, ...picture });
       }
       if (a.photos.length > first + PER_PAGE) {
         await door(next(), newPlace, newPage + 1, 'Later ➜', `part ${newPage + 2}`, color);
@@ -206,11 +243,299 @@ async function arrange(newPlace, newPage) {
     throw error;
   }
 
+  if (startGen !== remoteGen) {
+    // Session or permissions changed while decoding textures: discard stale results immediately.
+    made.forEach(t => gl.deleteTexture(t));
+    return;
+  }
+
   textures.forEach(t => gl.deleteTexture(t));
+  const enteredAlbum = newPlace >= 0 && newPlace !== place;
   items = list; textures = made; roomSign = head;
   place = newPlace; page = newPage; focus = null;
   hallYaw = 0;                           // a jump or a loaded world has no angle to give back
   updateMusic();
+  if (remoteMode) fillArrivedPictures();
+  else if (enteredAlbum) nudgeHostView(newPlace, -1);
+}
+
+// ---------------------------------------------------------------- guest: the host's albums
+
+function dropTexture(tex) {
+  const at = textures.indexOf(tex);
+  if (at >= 0) textures.splice(at, 1);
+  gl.deleteTexture(tex);
+}
+
+// Clear the wall at once (an album swap must never leave stale frames or indices behind).
+function dropScene() {
+  textures.forEach(t => gl.deleteTexture(t));
+  textures = []; items = []; roomSign = null; focus = null;
+}
+
+// Replace a blank card, missing door cover, or thumb->HD texture in place: yaw and focus kept.
+async function upgradeItem(it, photo) {
+  if (it.loading) return;
+  const gen = remoteGen;
+  it.loading = true;
+  try {
+    if (it.type === 'door') {
+      const blob = photo.thumb || (!photo.video && photo.blob);
+      if (!blob || it.cover) return;
+      const next = await textureFrom(blob);
+      if (gen !== remoteGen || !items.includes(it) || it.cover) { gl.deleteTexture(next.tex); return; }
+      it.cover = next;
+      textures.push(next.tex);
+    } else if (it.placeholder || (!it.hdLoaded && !photo.video && photo.blob)) {
+      const wantHd = !photo.video && !!photo.blob;
+      if (!photo.thumb && !wantHd) return;
+      const count = items.filter(x => x.type === 'photo').length;
+      const next = await wallPhotoTexture(photo, wallPhotoSize(count));
+      if (gen !== remoteGen || !items.includes(it)) { gl.deleteTexture(next.tex); return; }
+      const oldTex = !it.placeholder ? it.tex : null;
+      Object.assign(it, { tex: next.tex, w: next.w, h: next.h, placeholder: false, hdLoaded: wantHd });
+      textures.push(next.tex);
+      if (oldTex) dropTexture(oldTex);
+    }
+  } catch { /* a broken picture keeps its blank card */ }
+  finally { it.loading = false; }
+}
+
+function remotePhotoById(id) {
+  for (const [ai, album] of albums.entries()) {
+    const pi = album.photos.findIndex(p => p.id === id);
+    if (pi >= 0) return { album, photo: album.photos[pi], ai, pi };
+  }
+  return null;
+}
+
+// Pictures that arrived while arrange() was still busy.
+function fillArrivedPictures() {
+  for (const it of items) {
+    const id = it.type === 'door' ? (!it.cover && it.coverId) : ((it.placeholder || !it.hdLoaded) && it.pid);
+    const found = id ? remotePhotoById(id) : null;
+    if (found && (found.photo.thumb || found.photo.blob)) upgradeItem(it, found.photo);
+  }
+}
+
+// The photo the viewer shows right now, if any.
+function viewedPhoto() {
+  if (memoryView) {
+    const album = albums[memoryView.ai], photo = album && album.photos[memoryView.pi];
+    return photo ? { album, photo } : null;
+  }
+  const album = albums[place], photo = album && shown >= 0 ? album.photos[shown] : null;
+  return photo ? { album, photo } : null;
+}
+
+// Re-arrange the gallery once nothing else is switching. A newer swap cancels an older one.
+function rebuildRemote(wasInside) {
+  const gen = remoteGen;
+  const run = async () => {
+    if (gen !== remoteGen) return;
+    if (switching) { setTimeout(run, 120); return; }
+    // Only walk the kid to a hallway door if they are still in the gallery (not sent to 大厅 meanwhile).
+    const inGallery = typeof currentRoomName !== 'function' || currentRoomName() === '照片厅';
+    try {
+      if ((wasInside || inRoom()) && inGallery) await go(-1, 0);
+      else {
+        switching = true;
+        try { await arrange(-1, 0); } finally { switching = false; }
+      }
+    } catch (error) { console.warn(error); }
+    if (typeof memoryWall !== 'undefined' && memoryWall.invalidate) memoryWall.invalidate();
+  };
+  run();
+}
+
+function refreshRemotePage() {
+  const gen = remoteGen;
+  const keptYaw = hallYaw;
+  const run = async () => {
+    if (gen !== remoteGen) return;
+    if (switching) { setTimeout(run, 120); return; }
+    switching = true;
+    try {
+      await arrange(place, page);
+      if (gen === remoteGen && place >= 0) hallYaw = keptYaw;
+    } catch (error) { console.warn(error); } finally { switching = false; }
+    if (typeof memoryWall !== 'undefined' && memoryWall.invalidate) memoryWall.invalidate();
+  };
+  run();
+}
+
+function closeViewer() {
+  if (!viewer.hidden) hide();
+  else stopSlides();
+}
+
+// Close BOTH the photo lightbox and any open timeline dialog so revoked content never lingers.
+function closePhotoOverlays() {
+  closeViewer();
+  const d = typeof document !== 'undefined' ? document.getElementById('desk') : null;
+  if (d && d.open && d.dataset.mode === 'timeline') {
+    try { d.close(); } catch {}
+  }
+}
+
+// Called at Guest welcome BEFORE WebRTC connects: freezes & stashes local albums for the whole
+// session so local IndexedDB / saved position / backups can never be touched while visiting.
+function enterGuestIsolation() {
+  const wasInside = inRoom();
+  closePhotoOverlays();
+  if (!remoteMode) localStash = { albums, place, page };
+  remoteMode = true;
+  remoteGen++;
+  memoryView = null;
+  albums = [];
+  if (place >= 0) { place = -1; page = 0; }
+  dropScene();
+  if (typeof memoryWall !== 'undefined' && memoryWall.invalidate) memoryWall.invalidate();
+  updateMusic();
+  rebuildRemote(wasInside);
+  return true;
+}
+
+// Clear remote photos (revocation or DataChannel drop) while STAYING in Guest isolation!
+function clearRemote() {
+  if (!remoteMode) return false;
+  const wasInside = inRoom();
+  closePhotoOverlays();
+  memoryView = null;
+  remoteGen++;
+  albums = [];
+  place = -1; page = 0;
+  dropScene();
+  if (typeof memoryWall !== 'undefined' && memoryWall.invalidate) memoryWall.invalidate();
+  updateMusic();
+  rebuildRemote(wasInside);
+  return true;
+}
+
+function enterRemote(remoteAlbums) {
+  if (!Array.isArray(remoteAlbums)) return false;
+  const wasInside = inRoom();
+  closePhotoOverlays();
+  if (!remoteMode) localStash = { albums, place, page };
+  remoteMode = true;
+  remoteGen++;
+  memoryView = null;
+  albums = remoteAlbums;
+  if (place >= 0) { place = -1; page = 0; }
+  dropScene();
+  if (typeof memoryWall !== 'undefined' && memoryWall.invalidate) memoryWall.invalidate();
+  updateMusic();
+  rebuildRemote(wasInside);
+  return true;
+}
+
+function updateRemote(remoteAlbums) {
+  if (!remoteMode || !Array.isArray(remoteAlbums)) return false;
+  // Close timeline on manifest replacement so revoked albums/photos never remain indexed.
+  const d = typeof document !== 'undefined' ? document.getElementById('desk') : null;
+  if (d && d.open && d.dataset.mode === 'timeline') { try { d.close(); } catch {} }
+  const viewed = !viewer.hidden && storyText.hidden ? viewedPhoto() : null;
+  if (!viewer.hidden && !viewed) hide();
+  remoteGen++;
+  albums = remoteAlbums;
+  if (viewed) {
+    const found = remotePhotoById(viewed.photo.id);
+    if (memoryView && found && onWall(found.album, found.photo)) {
+      memoryView = { ai: found.ai, pi: found.pi };
+      shown = found.pi;
+      showLine(); showWords(); viewerActions.refresh();
+    } else if (!memoryView && found && found.ai === place) {
+      shown = found.pi;
+      showLine(); showWords(); viewerActions.refresh();
+    } else hide();
+  }
+  if (typeof memoryWall !== 'undefined' && memoryWall.invalidate) memoryWall.invalidate();
+  if (place >= albums.length) {
+    place = -1; page = 0;
+    dropScene();
+    updateMusic();
+    rebuildRemote(true);
+    return true;
+  }
+  if (place >= 0) page = Math.min(page, Math.max(0, Math.ceil(albums[place].photos.length / PER_PAGE) - 1));
+  refreshRemotePage();
+  return true;
+}
+
+// Complete Guest teardown ONLY: restores the user's own untouched local albums.
+function leaveRemote() {
+  if (!remoteMode) return false;
+  const wasInside = inRoom();
+  closePhotoOverlays();
+  memoryView = null;
+  dropScene();
+  albums = localStash ? localStash.albums : [];
+  place = -1; page = 0;
+  remoteMode = false;
+  localStash = null;
+  remoteGen++;
+  if (typeof memoryWall !== 'undefined' && memoryWall.invalidate) memoryWall.invalidate();
+  updateMusic();
+  rebuildRemote(wasInside);
+  return true;
+}
+
+// A photo arrived from the host: show it everywhere it is waiting, without re-arranging.
+async function applyPhotoBlob(photoId, tier, blob) {
+  if (!remoteMode || typeof photoId !== 'string' || !(blob instanceof Blob)) return false;
+  const found = remotePhotoById(photoId);
+  if (!found) return false;
+  const photo = found.photo;
+  if (tier === 'hd') photo.blob = blob;
+  else if (tier === 'thumb') photo.thumb = blob;
+  else return false;
+  // The big viewer first: swap the image source cleanly.
+  const viewed = !viewer.hidden && storyText.hidden ? viewedPhoto() : null;
+  if (viewed && viewed.photo === photo) {
+    const src = photo.blob || photo.thumb;
+    if (src) {
+      releasePhoto();
+      bigImage.src = URL.createObjectURL(src);
+      bigImage.hidden = false;
+    }
+    showLine();
+  }
+  if (typeof memoryWall !== 'undefined' && memoryWall.updatePhoto) memoryWall.updatePhoto(photoId);
+  if (typeof albumLibrary !== 'undefined' && albumLibrary.refreshThumb) albumLibrary.refreshThumb(photoId, blob);
+  const waiting = items.filter(it => (it.type === 'door' && it.coverId === photoId && !it.cover)
+    || (it.type === 'photo' && it.pid === photoId && (it.placeholder || (tier === 'hd' && !it.hdLoaded))));
+  await Promise.all(waiting.map(it => upgradeItem(it, photo)));
+  return true;
+}
+
+// 回忆馆 for a guest who may see the memory wall but not walk into 照片厅.
+function showMemoryPhoto(albumIdx, photoIdx) {
+  if (!remoteMode || switching) return false;
+  const album = albums[albumIdx], item = album && album.photos[photoIdx];
+  if (!item || !onWall(album, item)) return false;
+  clearTimeout(slideTimer);
+  sliding = false;
+  stopClip();
+  releasePhoto();
+  memoryView = { ai: albumIdx, pi: photoIdx };
+  shown = photoIdx;
+  storyText.hidden = true;
+  showRemoteImage(item);
+  showLine();
+  showWords();
+  viewer.hidden = false;
+  viewerActions.refresh();
+  clearKeys();
+  return true;
+}
+
+// A host photo in the big viewer: the best copy we have now, the HD copy asked for first.
+function showRemoteImage(item) {
+  clip.hidden = true;
+  bigImage.hidden = false;
+  const src = item.blob || item.thumb;
+  if (src) bigImage.src = URL.createObjectURL(src);
+  if (!item.blob) requestRemote(item, 'hd', true);
 }
 
 const fade = document.getElementById('fade');
@@ -360,12 +685,12 @@ function galleryStep(dz) {
 // the screen, or null in the game room.
 function galleryPrompt() {
   const inside = kid.x > WALL;
-  buttons.hidden = !inside;
+  buttons.hidden = !inside || remoteMode;  // the host's albums are read-only
   // In the hallway you add doors; inside a room you can remove that one.
   for (const b of buttons.children) b.hidden = (b.id === 'removeDoor') !== inRoom();
   const album = inRoom() ? albums[place] : null;
   musicButton.hidden = !album?.music;
-  pickMusicButton.hidden = !album;
+  pickMusicButton.hidden = !album || remoteMode;
   focus = null;
   if (inside) {
     for (const it of items) {
@@ -378,6 +703,7 @@ function galleryPrompt() {
   }
   if (!inside) return null;
   if (notice) return notice;
+  if (remoteMode) return remotePrompt();
   if (!focus) {
     if (inRoom()) return 'Walk up to a picture. P for a slideshow, ESC for the hallway.';
     return albums.length ? 'Walk up into a door to open its story.'
@@ -398,8 +724,25 @@ function galleryPrompt() {
   return focus.to < 0 ? 'Walk up to go back to the hallway' : `Walk up to enter: ${focus.title}`;
 }
 
+function remotePrompt() {
+  if (!focus) {
+    if (inRoom()) return '房主的相册（只读）· 走到照片前按 Enter · P 放映 · Esc 回相册走廊';
+    return albums.length ? '走进一扇门，看看房主的相册（只读）' : '正在接收房主的相册…（只读）';
+  }
+  if (focus.type === 'story') return '按 Enter 阅读相册故事（房主相册只读）';
+  if (focus.type === 'photo') {
+    const a = albums[place], p = a && a.photos[focus.i];
+    let words = p ? captionOf(a, p) : '';
+    if (words.length > 40) words = words.slice(0, 39) + '…';
+    const action = '按 Enter 查看大图 · Esc 回相册走廊（房主相册只读）';
+    return words ? `“${words}”  ·  ${action}` : action;
+  }
+  return focus.to < 0 ? 'Walk up to go back to the hallway' : `Walk up to enter: ${focus.title}`;
+}
+
 function galleryEnter() {
   if (!focus || switching) return;
+  if (remoteMode && (focus.type === 'easel' || focus.to === null)) return;
   if (focus.type === 'easel' || focus.to === null) folderInput.click();
   else if (focus.type === 'door') go(focus.to, focus.page);
   else if (focus.type === 'story') readStory();
@@ -442,11 +785,26 @@ let sliding = false, slideTimer = 0;
 
 function show(i) {
   clearTimeout(slideTimer);
+  memoryView = null;
   const list = albums[place].photos;
   shown = (i + list.length) % list.length;
   const item = list[shown];
   stopClip();
   releasePhoto();
+  if (item._remote) {
+    // A host photo: never play or decode a missing blob; videos show their poster only.
+    storyText.hidden = true;
+    clip.loop = !sliding;
+    showRemoteImage(item);
+    if (sliding) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
+    showLine();
+    showWords();
+    viewer.hidden = false;
+    viewerActions.refresh();
+    clearKeys();
+    updateMusic();
+    return;
+  }
   const url = URL.createObjectURL(item.blob);
   bigImage.hidden = !!item.video;
   clip.hidden = !item.video;
@@ -467,10 +825,29 @@ function show(i) {
   viewerActions.refresh();
   clearKeys();
   updateMusic();
+  nudgeHostView(place, shown);
+}
+
+// The line under a host photo seen by a guest: read-only keys only.
+function remoteLine() {
+  const viewed = viewedPhoto();
+  if (!viewed) return;
+  const { album, photo } = viewed;
+  const loading = !photo.blob && !photo.thumb ? '加载中…  ·  ' : '';
+  const video = photo.video ? '🎬 视频仅在房主本机播放（房主可在影院用共享电视一起看）  ·  ' : '';
+  const star = photo.star ? '★  ' : '';
+  if (memoryView) {
+    caption.textContent = `${star}${album.name} · ${photo.name}   —   ${loading}${video}房主的精选回忆 · Esc 关闭`;
+    return;
+  }
+  const list = album.photos;
+  const help = sliding ? 'Slideshow  —  any key to stop' : '← → 浏览 · P 放映 · Esc 关闭（房主相册只读）';
+  caption.textContent = `${star}${shown + 1} / ${list.length}  ·  ${photo.name}   —   ${loading}${video}${help}`;
 }
 
 // The line under a big photo: where we are, the ★, and the keys.
 function showLine() {
+  if (remoteMode) { remoteLine(); return; }
   const album = albums[place], list = album.photos, item = list[shown];
   const star = onWall(album, item) ? '★ on the 回忆馆 wall (F to take down)' : 'F ★ for the 回忆馆 wall';
   let help = item.video ? `SPACE to pause, ← → to browse, P slideshow, C words, ${star}, Esc to close`
@@ -480,7 +857,8 @@ function showLine() {
 }
 
 function showWords() {
-  const text = shown >= 0 && storyText.hidden ? captionOf(albums[place], albums[place].photos[shown]) : '';
+  const viewed = shown >= 0 && storyText.hidden ? viewedPhoto() : null;
+  const text = viewed ? captionOf(viewed.album, viewed.photo) : '';
   words.textContent = text;
   words.hidden = !text;
 }
@@ -506,7 +884,7 @@ function stopSlides() {
 // Type your own words for a photo. They are kept in this browser, and adding
 // the folder again does not lose them. Empty words mean no caption at all.
 async function writeCaption(i) {
-  if (switching) return;
+  if (switching || remoteMode) return;
   stopSlides();
   const album = albums[place], photo = album.photos[i];
   const text = prompt(`Words for ${photo.name}:`, captionOf(album, photo));
@@ -558,6 +936,7 @@ function hide() {
   words.textContent = caption.textContent = storyText.textContent = '';
   words.hidden = storyText.hidden = clip.hidden = bigImage.hidden = true;
   shown = -1;
+  memoryView = null;
   viewer.hidden = true;
   viewerActions.refresh();
   updateMusic();
@@ -576,6 +955,10 @@ function viewerKey(e) {
   }
   if(e.target?.closest?.('.viewer-actions button') && ['Enter','Space'].includes(e.code)) return;
   e.preventDefault();
+  if (memoryView) {                      // a single 回忆馆 photo: nothing to browse or edit
+    if (['Escape', 'Enter', 'Space'].includes(e.code) && !e.repeat) hide();
+    return;
+  }
   if (sliding) {                         // any key stops the slideshow
     stopSlides();
     if (e.code === 'Escape') hide();
@@ -651,7 +1034,7 @@ function toggleMusic() {
 
 let musicTarget = null;
 function pickAlbumMusic() {
-  if (!inRoom() || switching) return;
+  if (!inRoom() || switching || remoteMode) return;
   musicTarget = albums[place];
   musicInput.value = '';
   musicInput.click();
@@ -661,7 +1044,7 @@ musicInput.addEventListener('change', async () => {
   const file = musicInput.files[0], album = musicTarget;
   musicInput.value = '';
   musicTarget = null;
-  if (!file || !album || !albums.includes(album) || switching) return;
+  if (!file || !album || !albums.includes(album) || switching || remoteMode) return;
   switching = true;
   try {
     const track = await readMusic(file);
@@ -801,14 +1184,23 @@ async function store(mode, work) {
 const doorKeys = new Map();
 let galleryLoaded = false;
 async function commitAlbums(next) {
+  if (remoteMode) throw new Error('guest_read_only');   // a guest never writes the host's albums
   if (!galleryLoaded) throw Error('Gallery unavailable');
+  const opGen = remoteGen;
+  const snapshot = albums.slice();
   const remaining = new Set(next.map(a => a.name));
   await store('readwrite', s => {
-    for (const old of albums) if (!remaining.has(old.name)) s.delete(doorKeys.get(old.name));
-    for (const a of next) if (!albums.includes(a)) s.put(a, doorKeys.get(a.name) ?? a.name);
+    if (remoteMode || opGen !== remoteGen) throw new Error('guest_read_only');
+    for (const old of snapshot) if (!remaining.has(old.name)) s.delete(doorKeys.get(old.name));
+    for (const a of next) if (!snapshot.includes(a)) s.put(a, doorKeys.get(a.name) ?? a.name);
   });
   for (const a of next) if (!doorKeys.has(a.name)) doorKeys.set(a.name, a.name);
+  if (remoteMode || opGen !== remoteGen) {
+    if (localStash) localStash.albums = next;
+    return;
+  }
   albums = next;
+  photoSyncApi()?.onHostAlbumsChanged?.();   // guests get a fresh manifest
 }
 
 let noticeTimer = 0;
@@ -992,7 +1384,7 @@ async function choose(fileList, picked) {
 }
 
 async function removeDoor() {
-  if (switching || !inRoom()) return;
+  if (switching || !inRoom() || remoteMode) return;
   const { name } = albums[place];
   if (!confirm(`Remove the door “${name}”? Your own files are not touched.`)) return;
   switching = true;
@@ -1004,7 +1396,7 @@ async function removeDoor() {
 }
 
 async function takeDown() {
-  if (switching || !albums.length) return;
+  if (switching || !albums.length || remoteMode) return;
   if (!confirm('Remove every door? Your own files are not touched.')) return;
   switching = true;
   try { await commitAlbums([]); }
@@ -1023,6 +1415,7 @@ function picker(folder) {
   input.hidden = true;
   input.id = folder ? 'folderInput' : 'filesInput';
   input.addEventListener('change', async () => {
+    if (remoteMode) { input.value = ''; return; }   // guests cannot add folders
     await choose(input.files, !folder);
     input.value = '';                    // so the same folder can be chosen again
   });
@@ -1048,7 +1441,23 @@ const galleryReady = store('readonly', s => {
     return a;
   }); } };
 }).then(list => {
-  albums = list.sort((a,b) => a.name.localeCompare(b.name, undefined, { numeric:true }));
+  const sorted = list.sort((a,b) => a.name.localeCompare(b.name, undefined, { numeric:true }));
   galleryLoaded = true;
+  if (remoteMode) {
+    // Guest joined before IndexedDB finished opening: keep local albums safely in the stash!
+    if (localStash) localStash.albums = sorted;
+    else localStash = { albums: sorted, place: -1, page: 0 };
+    return;
+  }
+  albums = sorted;
   return arrange(-1, 0);
 }).catch(() => say('Gallery unavailable. Reload before editing.', 10000));
+
+if (typeof window !== 'undefined') {
+  window.houseGalleryRemote = () => remoteMode;
+  window.houseGallerySync = Object.freeze({
+    enterGuestIsolation, clearRemote, enterRemote, updateRemote, applyPhotoBlob, leaveRemote, showMemoryPhoto,
+    inMemoryView: () => !!memoryView,
+    memoryPhoto: () => (memoryView ? (albums[memoryView.ai]?.photos?.[memoryView.pi] || null) : null),
+  });
+}

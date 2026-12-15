@@ -154,8 +154,9 @@ test('net-protocol: sanitization, validation, clock offset, and playback project
   });
   assert.equal(pr.ok, true);
   assert.equal(Array.from(pr.msg.room).length, 24);
-  assert.equal(pr.msg.x, 40);
+  assert.equal(pr.msg.x, 160);   // widened for the 20-door photo gallery hallway
   assert.equal(pr.msg.z, -40);
+  assert.equal(pr.msg.sub, -1);
   assert.equal(proto.validateClientMessage({ v: 2, type: 'ping', t0: 1 }).ok, false);
   assert.equal(proto.validateClientMessage({ v: 1, type: 'claim_seat', seatId: 'seat-99' }).ok, false);
 

@@ -17,12 +17,17 @@
     const p = root.houseNetProtocol;
     return (p && p.RTC_LIMITS) || LIMITS;
   };
+  // Every room guest (6) may need a photo channel, even when nobody talks.
+  const maxPeers = () => Math.max(6, limits().maxVoicePeers);
+  const DATA_LABEL = 'house-photos';
+  const DATA_LOW_WATER = 64 * 1024;
   const hasPc = () => typeof root.RTCPeerConnection === 'function';
   const media = () => (root.navigator && root.navigator.mediaDevices) || null;
   const now = () => Date.now();
   const bytes = s => (typeof TextEncoder === 'function' ? new TextEncoder().encode(s).length : String(s).length * 3);
 
-  let opts = null;                 // { peerId, role, send, onStateChange, onRemoteStream, onRemoteStreamEnd }
+  let opts = null;                 // { peerId, role, send, onStateChange, onRemoteStream, onRemoteStreamEnd, onData* }
+  const dataWanted = new Set();    // host side: peers that should get a 'house-photos' DataChannel
   let sessionGen = 0;
   let iceServers = [], relayOnlyDefault = false, relayOnly = false, hasTurn = false;
   const conns = new Map();         // peerId -> connection entry
@@ -260,7 +265,96 @@
       if (entry.audio.remove) entry.audio.remove();
     }
     if (entry.screen) endRemoteScreen(peerId, entry);
+    if (entry.dcRetryTimer) clearTimeout(entry.dcRetryTimer);
+    entry.dcRetryTimer = 0;
+    dropData(peerId, entry);
     try { entry.pc.close(); } catch {}
+  }
+
+  // ------------------------------------------------------------ photo DataChannel
+
+  function callData(name, ...args) {
+    if (opts && typeof opts[name] === 'function') {
+      try { opts[name](...args); } catch { /* photo sync errors stay there */ }
+    }
+  }
+
+  function attachData(peerId, entry, dc) {
+    entry.dc = dc;
+    try { dc.binaryType = 'arraybuffer'; } catch {}
+    try { dc.bufferedAmountLowThreshold = DATA_LOW_WATER; } catch {}
+    const mine = () => conns.get(peerId) === entry && entry.dc === dc;
+    dc.onopen = () => {
+      if (!mine()) return;
+      entry.dcRetries = 0;
+      if (entry.dcRetryTimer) { clearTimeout(entry.dcRetryTimer); entry.dcRetryTimer = 0; }
+      callData('onDataOpen', peerId, dc);
+    };
+    dc.onmessage = event => { if (mine()) callData('onDataMessage', peerId, event && event.data); };
+    dc.onclose = () => {
+      if (!mine()) return;
+      entry.dc = null;
+      callData('onDataClose', peerId);
+      // Bounded automatic recovery if the DataChannel drops unexpectedly while still authorized.
+      if (opts && opts.role === 'host' && dataWanted.has(peerId) && (entry.dcRetries || 0) < 3 && typeof setTimeout === 'function') {
+        const delay = 1000 * Math.pow(2, entry.dcRetries || 0);
+        entry.dcRetries = (entry.dcRetries || 0) + 1;
+        entry.dcRetryTimer = setTimeout(() => {
+          entry.dcRetryTimer = 0;
+          if (conns.get(peerId) === entry && !entry.dc && dataWanted.has(peerId)) openData(peerId, entry);
+        }, delay);
+      }
+    };
+    dc.onerror = () => {};
+    if (dc.readyState === 'open') dc.onopen();
+  }
+
+  function openData(peerId, entry) {
+    if (!entry || entry.dc || !opts || opts.role !== 'host' || typeof entry.pc.createDataChannel !== 'function') return;
+    try { attachData(peerId, entry, entry.pc.createDataChannel(DATA_LABEL, { ordered: true })); } catch {}
+  }
+
+  // Closes the photo channel only: voice, screen share and the peer connection stay as they are.
+  function dropData(peerId, entry) {
+    if (entry && entry.dcRetryTimer) { clearTimeout(entry.dcRetryTimer); entry.dcRetryTimer = 0; }
+    const dc = entry && entry.dc;
+    if (!dc) return;
+    entry.dc = null;
+    dc.onopen = dc.onmessage = dc.onclose = null;
+    try { dc.close(); } catch {}
+    callData('onDataClose', peerId);
+  }
+
+  function setDataPeer(peerId, enabled) {
+    if (typeof peerId !== 'string' || !peerId) return false;
+    if (!enabled) {
+      dataWanted.delete(peerId);
+      dropData(peerId, conns.get(peerId));
+      return true;
+    }
+    if (!opts || peerId === opts.peerId) return false;
+    dataWanted.add(peerId);
+    const entry = ensureConn(peerId);
+    if (entry && opts.role === 'host') openData(peerId, entry);
+    return !!entry;
+  }
+
+  function dataChannel(peerId) {
+    const entry = conns.get(peerId);
+    return entry && entry.dc && entry.dc.readyState === 'open' ? entry.dc : null;
+  }
+
+  // Largest single message the SCTP transport accepts (0 when unknown).
+  function dataMaxMessageSize(peerId) {
+    const entry = conns.get(peerId);
+    const size = entry && entry.pc && entry.pc.sctp ? Number(entry.pc.sctp.maxMessageSize) : 0;
+    return Number.isFinite(size) && size > 0 ? size : 0;
+  }
+
+  function sendData(peerId, payload) {
+    const dc = dataChannel(peerId);
+    if (!dc) return false;
+    try { dc.send(payload); return true; } catch { return false; }
   }
 
   function endRemoteScreen(peerId, entry) {
@@ -301,7 +395,7 @@
   function ensureConn(peerId) {
     if (!opts || !hasPc() || typeof peerId !== 'string' || !peerId || peerId === opts.peerId) return null;
     if (conns.has(peerId)) return conns.get(peerId);
-    if (conns.size >= limits().maxVoicePeers) return null;
+    if (conns.size >= maxPeers()) return null;
     let pc;
     try { pc = new root.RTCPeerConnection(rtcConfiguration()); } catch { return null; }
     const buffered = prePeerIce.get(peerId) || [];
@@ -310,7 +404,7 @@
       pc, makingOffer: false, ignoreOffer: false, isSettingRemoteAnswerPending: false,
       pendingIce: buffered.slice(0, 64), iceOut: [], iceTimer: 0,
       audioSender: null, screenSenders: [], audio: null, meter: null, screen: null, streams: new Map(),
-      scaleDown: 1, statPrev: null, badTicks: 0, healthySince: 0,
+      scaleDown: 1, statPrev: null, badTicks: 0, healthySince: 0, dc: null, dcRetries: 0, dcRetryTimer: 0,
     };
     conns.set(peerId, entry);
     remoteOf(peerId);
@@ -336,6 +430,18 @@
       if (!entry.iceTimer) entry.iceTimer = setTimeout(() => flushIce(peerId), 60);
     };
     pc.ontrack = event => onTrack(peerId, entry, event);
+    pc.ondatachannel = event => {
+      const dc = event && event.channel;
+      if (!dc) return;
+      // Only the known host opens channels, and only the photo channel is accepted.
+      if (!opts || opts.role === 'host' || (opts.hostPeerId && peerId !== opts.hostPeerId)
+          || dc.label !== DATA_LABEL || conns.get(peerId) !== entry) {
+        try { dc.close(); } catch {}
+        return;
+      }
+      if (entry.dc) dropData(peerId, entry);
+      attachData(peerId, entry, dc);
+    };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed' && pc.restartIce) {
         try { pc.restartIce(); } catch {}
@@ -345,11 +451,21 @@
 
     if (micTrack) addMicTrack(entry);
     if (sharing && screenStream) addScreenTracks(entry);
+    if (opts.role === 'host' && dataWanted.has(peerId)) openData(peerId, entry);
     changed();
     return entry;
   }
 
+  function countMediaPeers(kind) {
+    let n = 0;
+    for (const e of conns.values()) {
+      if (kind === 'mic' ? e.audioSender : e.screenSenders.length) n++;
+    }
+    return n;
+  }
+
   function addMicTrack(entry) {
+    if (!entry.audioSender && countMediaPeers('mic') >= limits().maxVoicePeers) return;
     try {
       if (entry.audioSender) entry.audioSender.replaceTrack(micTrack).catch(() => {});
       else entry.audioSender = entry.pc.addTrack(micTrack, micStream);
@@ -422,6 +538,7 @@
 
   function addScreenTracks(entry) {
     if (!screenStream || entry.screenSenders.length) return;
+    if (countMediaPeers('screen') >= limits().maxVoicePeers) return;
     entry.scaleDown = 1;
     entry.statPrev = null;
     entry.badTicks = 0;
@@ -755,13 +872,14 @@
   }
 
   function onPeerLeft(peerId) {
+    dataWanted.delete(peerId);
     closeEntry(peerId);
     prePeerIce.delete(peerId);
     remote.delete(peerId);
     // Reclaim freed voice/share slot for any previously skipped peer.
     if (micTrack || sharing) {
       for (const id of remote.keys()) {
-        if (conns.size >= limits().maxVoicePeers) break;
+        if (conns.size >= maxPeers()) break;
         if (!conns.has(id)) {
           const entry = ensureConn(id);
           if (entry && sharing && screenStream) addScreenTracks(entry);
@@ -1342,9 +1460,11 @@
     const o = options && typeof options === 'object' ? options : {};
     opts = {
       peerId: typeof o.peerId === 'string' ? o.peerId : '',
+      hostPeerId: typeof o.hostPeerId === 'string' ? o.hostPeerId : '',
       role: o.role === 'host' ? 'host' : 'guest',
       send: o.send, onStateChange: o.onStateChange,
       onRemoteStream: o.onRemoteStream, onRemoteStreamEnd: o.onRemoteStreamEnd,
+      onDataOpen: o.onDataOpen, onDataMessage: o.onDataMessage, onDataClose: o.onDataClose,
     };
     changed();
     return hasPc();
@@ -1359,6 +1479,7 @@
     qualityBusy = false;
     if (micStream || micTrack) releaseMic();
     micOpen = ptt = false;
+    dataWanted.clear();
     for (const id of [...conns.keys()]) closeEntry(id);
     prePeerIce.clear();
     remote.clear();
@@ -1382,6 +1503,7 @@
     toggleMic, setMic, setPushToTalk, setPeerMuted, setPeerVolume,
     setRelayOnly, startScreenShare, startVideoElementShare, startExternalStream, stopScreenShare,
     setVideoQuality, debugStats,
+    setDataPeer, sendData, dataChannel, dataMaxMessageSize,
     state: snapshot, reset,
   });
 })();

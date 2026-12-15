@@ -97,9 +97,11 @@ const albumLibrary = (() => {
     sheet('回忆时间轴');
     const desk = document.getElementById('desk');
     if (!desk) return;
+    desk.dataset.mode = 'timeline';
     if (!closeHooked) {
       desk.addEventListener('close', () => {
         if(desk.open) return;
+        delete desk.dataset.mode;
         revokeAll();
         // Clear search terms and the temporary photo index when dismissed.
         desk.querySelector('.albumLibrary')?.remove();
@@ -178,7 +180,13 @@ const albumLibrary = (() => {
     sortSel.addEventListener('change', () => update('sort', sortSel.value));
 
     function card(e) {
-      const btn = button('', element('li', '', grid), () => travel('照片厅', e.ai, e.pi));
+      const btn = button('', element('li', '', grid), () => {
+        // A guest with 回忆馆 but not 照片厅 opens the starred photo without entering the gallery.
+        if (e.photo._remote && window.houseNet?.isGuest?.() && !window.houseNet?.canEnterRoom?.('照片厅')) {
+          desk.close();
+          window.houseGallerySync?.showMemoryPhoto?.(e.ai, e.pi);
+        } else travel('照片厅', e.ai, e.pi);
+      });
       btn.className = 'albumLibrary-photo';
       btn.dataset.albumIndex = String(e.ai);
       btn.dataset.photoIndex = String(e.pi);
@@ -189,7 +197,12 @@ const albumLibrary = (() => {
 
       const frame = element('span', '', btn);
       frame.className = 'albumLibrary-frame';
-      if (e.photo.thumb instanceof Blob) {
+      if (e.photo && e.photo.id) frame.dataset.photoId = e.photo.id;
+      if (!(e.photo.thumb instanceof Blob) && e.photo._remote) {
+        // The host's thumbnail is still on its way (peer to peer).
+        element('span', '加载中…', frame).className = 'albumLibrary-missing';
+        window.housePhotoSync?.request?.(e.photo.id, 'thumb');
+      } else if (e.photo.thumb instanceof Blob) {
         const url = URL.createObjectURL(e.photo.thumb);
         urls.push(url);
         const img = element('img', '', frame);
@@ -242,7 +255,25 @@ const albumLibrary = (() => {
     render();
   }
 
-  return { open };
+  function refreshThumb(photoId, blob) {
+    if (!photoId || !(blob instanceof Blob)) return;
+    const desk = document.getElementById('desk');
+    if (!desk || !desk.open || desk.dataset.mode !== 'timeline') return;
+    const frames = desk.querySelectorAll(`.albumLibrary-frame[data-photo-id="${CSS.escape(photoId)}"]`);
+    for (const frame of frames) {
+      const missing = frame.querySelector('.albumLibrary-missing');
+      if (!missing) continue;
+      const url = URL.createObjectURL(blob);
+      urls.push(url);
+      const img = document.createElement('img');
+      img.alt = '';
+      img.decoding = 'async';
+      img.src = url;
+      missing.replaceWith(img);
+    }
+  }
+
+  return { open, refreshThumb };
 })();
 
 function timeline(today = false, offset = 0) {

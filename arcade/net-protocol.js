@@ -3,7 +3,10 @@
 
   const VERSION = 1;
   const PUBLIC_ROOMS = Object.freeze(['大厅', '影院']);
-  const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房', '音乐室']);
+  const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房', '音乐室', '照片厅', '回忆馆']);
+  // Private rooms that no host setting, admit list or live toggle can ever open to guests.
+  const NEVER_SHARED = Object.freeze(['日记室', '编程室']);
+  const MAX_SUB = 19;   // gallery album index (20 albums): presence 'sub' inside 照片厅
   const RTC_LIMITS = Object.freeze({
     maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 4,
   });
@@ -94,8 +97,8 @@
   }
 
   function allowedRooms(value) {
-    return OPTIONAL_ROOMS.filter(room => PUBLIC_ROOMS.includes(room)
-      || (Array.isArray(value) && value.includes(room)));
+    return OPTIONAL_ROOMS.filter(room => !NEVER_SHARED.includes(room) && (PUBLIC_ROOMS.includes(room)
+      || (Array.isArray(value) && value.includes(room))));
   }
 
   function validateClientMessage(raw) {
@@ -141,14 +144,20 @@
         if (typeof raw.locked !== 'boolean') return invalid;
         msg.locked = raw.locked;
         break;
+      case 'update_rooms':
+        msg.allowedRooms = allowedRooms(raw.allowedRooms);
+        break;
       case 'presence':
         if (!Number.isInteger(raw.seq) || raw.seq < 0 || typeof raw.room !== 'string'
           || !finite(raw.x) || !finite(raw.z) || !finite(raw.yaw) || typeof raw.moving !== 'boolean'
-          || (raw.seatId !== null && !CINEMA_SEATS.includes(raw.seatId))) return invalid;
+          || (raw.seatId !== null && !CINEMA_SEATS.includes(raw.seatId))
+          || (raw.sub !== undefined && !Number.isInteger(raw.sub))) return invalid;
         Object.assign(msg, {
           seq: raw.seq, room: sanitizeText(raw.room, 24),
-          x: Math.max(-40, Math.min(40, raw.x)), z: Math.max(-40, Math.min(40, raw.z)),
+          // x is wide enough for a 20-door photo gallery hallway.
+          x: Math.max(-160, Math.min(160, raw.x)), z: Math.max(-40, Math.min(40, raw.z)),
           yaw: raw.yaw, moving: raw.moving, seatId: raw.seatId,
+          sub: raw.sub === undefined ? -1 : Math.max(-1, Math.min(MAX_SUB, raw.sub)),
         });
         break;
       case 'claim_seat':
@@ -249,7 +258,7 @@
   }
 
   globalThis.houseNetProtocol = Object.freeze({
-    VERSION, PUBLIC_ROOMS, OPTIONAL_ROOMS, CINEMA_SEATS, EMOTES, LIMITS, RTC_LIMITS,
+    VERSION, PUBLIC_ROOMS, OPTIONAL_ROOMS, NEVER_SHARED, MAX_SUB, CINEMA_SEATS, EMOTES, LIMITS, RTC_LIMITS,
     sanitizeText, sanitizeShirt, sanitizeMediaUrl, validateClientMessage,
     computeClockOffset, projectPlaybackPos,
   });

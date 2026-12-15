@@ -797,7 +797,7 @@ function drawCharacters() {
   if (tuanzi) companion.draw();
   if (showKid) drawKid();
   if (typeof houseAvatars !== 'undefined' && houseAvatars.draw) {
-    houseAvatars.draw(lastFrameDt, currentRoomName());
+    houseAvatars.draw(lastFrameDt, currentRoomName(), typeof houseNet !== 'undefined' && houseNet.currentSub ? houseNet.currentSub() : -1);
   }
 }
 

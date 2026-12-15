@@ -130,9 +130,9 @@ function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
     ws, allowedRooms,
     presenceBucket: { tokens: 3, last: performance.now() },
     pianoBucket: { tokens: 40, last: performance.now() },
-    chatTimes: [], emoteTimes: [], seatTimes: [], petTimes: [],
+    chatTimes: [], emoteTimes: [], seatTimes: [], petTimes: [], roomsTimes: [], lastSeq: 0,
     info: {
-      peerId, name, shirt, role, room: PUBLIC_ROOMS[0], x: 0, z: 0, yaw: 0, moving: false, seatId: null,
+      peerId, name, shirt, role, room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, yaw: 0, moving: false, seatId: null,
       mic: false, speaking: false, sharing: false,
     },
   };
@@ -157,8 +157,22 @@ function takeToken(bucket, now, ratePerSec, burst) {
 function visiblePeerInfo(targetPeer, viewerPeer) {
   const info = targetPeer.info;
   if (viewerPeer.info.role === 'host' || viewerPeer.allowedRooms.includes(info.room)) return info;
-  // Redact host's location when host is inside a room not open to this guest.
-  return { ...info, room: '', x: 0, z: 0, moving: false, seatId: null };
+  // Redact host's location and orientation when inside a room not open to this guest.
+  return { ...info, room: '', sub: -1, x: 0, z: 0, yaw: 0, moving: false, seatId: null };
+}
+
+// One peer's current position, as each other peer is allowed to see it.
+function broadcastPresence(room, target) {
+  const { peerId } = target.info;
+  const serverTime = Date.now();
+  for (const other of room.peers.values()) {
+    if (other === target) continue;
+    const visible = visiblePeerInfo(target, other);
+    send(other.ws, 'peer_presence', {
+      peerId, seq: target.lastSeq, room: visible.room, sub: visible.sub, x: visible.x, z: visible.z,
+      yaw: visible.yaw, moving: visible.moving, seatId: visible.seatId, serverTime,
+    });
+  }
 }
 
 export function createRelayServer({
@@ -280,7 +294,12 @@ export function createRelayServer({
       webroom: peer.allowedRooms.includes('网络房') ? room.webroom : null,
       serverTime: Date.now(),
     });
-    broadcast(room, 'peer_joined', { peer: peer.info }, ws);
+    // Only the host learns which rooms this guest may enter (it gates P2P photo sharing).
+    for (const other of room.peers.values()) {
+      if (other.ws === ws) continue;
+      send(other.ws, 'peer_joined', other === room.host
+        ? { peer: peer.info, allowedRooms: peer.allowedRooms } : { peer: peer.info });
+    }
   }
 
   function clearSeat(room, peer) {
@@ -407,16 +426,57 @@ export function createRelayServer({
         if (!isHost && !peer.allowedRooms.includes(msg.room)) break;
         if (!takeToken(peer.presenceBucket, performance.now(), LIMITS.presenceHz, 3)) break;
         const { room: roomName, x, z, yaw, moving, seq } = msg;
-        const { seatId } = peer.info;
-        Object.assign(peer.info, { room: roomName, x, z, yaw, moving });
-        const serverTime = Date.now();
+        // 'sub' (the open album) only means something inside the photo gallery.
+        const sub = roomName === '照片厅' ? msg.sub : -1;
+        Object.assign(peer.info, { room: roomName, sub, x, z, yaw, moving });
+        peer.lastSeq = seq;
+        broadcastPresence(room, peer);
+        break;
+      }
+      case 'update_rooms': {
+        // Host-only live toggle of optional rooms (validated list, never 日记室 / 编程室).
+        if (!isHost) break;
+        const prevRoom = room.allowedRooms;
+        const next = msg.allowedRooms;
+        const isPureRevoke = next.every(r => prevRoom.includes(r));
+        const peerRoomsMap = () => {
+          const m = {};
+          for (const o of room.peers.values()) if (o !== room.host) m[o.info.peerId] = o.allowedRooms;
+          return m;
+        };
+        // Never rate-limit pure privacy revocations; if an addition hits the cap, snap host UI back.
+        if (!isPureRevoke && !takeRateSlot(peer.roomsTimes, performance.now(), 6, 5000)) {
+          send(ws, 'rooms_updated', { allowedRooms: prevRoom, peerRooms: peerRoomsMap() });
+          break;
+        }
+        const added = next.filter(r => !prevRoom.includes(r));
+        const removed = prevRoom.filter(r => !next.includes(r));
+        room.allowedRooms = next;
+        peer.allowedRooms = next;
+        const moved = [];
         for (const other of room.peers.values()) {
-          if (other.ws === ws) continue;
-          const visible = visiblePeerInfo(peer, other);
-          send(other.ws, 'peer_presence', {
-            peerId, seq, room: visible.room, x: visible.x, z: visible.z,
-            yaw: visible.yaw, moving: visible.moving, seatId: visible.seatId, serverTime,
-          });
+          if (other === room.host) continue;
+          // Preserve per-guest admission restrictions: only apply added/removed deltas, never broaden
+          // an unrelated room that this guest was explicitly denied at admission.
+          const updated = next.filter(r => PUBLIC_ROOMS.includes(r)
+            || (!removed.includes(r) && (other.allowedRooms.includes(r) || added.includes(r))));
+          other.allowedRooms = updated;
+          if (!updated.includes(other.info.room)) {
+            Object.assign(other.info, { room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, moving: false });
+            moved.push(other);
+          }
+        }
+        // Send each peer its own authoritative effective list; send host the room list + per-peer map.
+        send(ws, 'rooms_updated', { allowedRooms: next, peerRooms: peerRoomsMap() });
+        for (const other of room.peers.values()) {
+          if (other === room.host) continue;
+          send(other.ws, 'rooms_updated', { allowedRooms: other.allowedRooms });
+        }
+        for (const other of moved) broadcastPresence(room, other);
+        // Guests see (or stop seeing) the host in rooms that just opened or closed.
+        broadcastPresence(room, room.host);
+        if (next.includes('网络房') && room.webroom.url) {
+          broadcastRoomAllowed(room, '网络房', 'webroom_sync', { webroom: room.webroom }, ws);
         }
         break;
       }

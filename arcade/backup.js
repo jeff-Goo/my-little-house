@@ -262,6 +262,10 @@ async function restoreHouse(file) {
       return;
     }
   }
+  if (typeof window !== 'undefined' && window.houseGalleryRemote?.()) {
+    menuNote.textContent = '正在朋友家做客：房主的相册只读，不能备份或恢复。离开房间后再试。';
+    return;
+  }
   if(!writeSaves(worlds)) {
     const failure=menuNote.textContent;
     showMenu();
@@ -307,11 +311,20 @@ async function restoreHouse(file) {
 
 async function backupAction(file) {
   if (switching) return;
+  if (typeof window !== 'undefined' && window.houseGalleryRemote?.()) {
+    // Guest mode shows the host's albums: never export them, never restore over them.
+    menuNote.textContent = '正在朋友家做客：房主的相册只读，不能备份或恢复。离开房间后再试。';
+    return;
+  }
   switching = true;
   menu.inert = true;
   menuNote.textContent = '正在准备…';
   try {
     await galleryReady;
+    if (typeof window !== 'undefined' && window.houseGalleryRemote?.()) {
+      menuNote.textContent = '正在朋友家做客：房主的相册只读，不能备份或恢复。离开房间后再试。';
+      return;
+    }
     if (!galleryLoaded) throw Error('Gallery unavailable');
     menuNote.textContent = '';
     if (file) await restoreHouse(file);

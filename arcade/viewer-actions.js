@@ -26,6 +26,8 @@ const viewerActions = (() => {
   const album = () => (typeof albums !== 'undefined' && albums && albums[place]) || null;
   const photos = () => (album() && album().photos) || [];
   const current = () => (shown >= 0 ? photos()[shown] || null : null);
+  // A guest looking at the host's albums: no ★ and no words, ever.
+  const readOnly = () => typeof window !== 'undefined' && !!(window.houseGalleryRemote && window.houseGalleryRemote());
   const fileName = (item) => {
     const raw = item ? item.name || item.file || item.title || '' : '';
     return String(raw).split(/[\\/]/).pop();
@@ -51,8 +53,8 @@ const viewerActions = (() => {
     next: () => go(1),
     play: () => { if (shown >= 0) { if (sliding) stopSlides(); else startSlides(shown); } },
     // Explicit single activation only; ignore the second click of a double-click.
-    star: (event) => { if (event.detail < 2 && current()) toggleWall(shown); },
-    note: () => { if (current()) writeCaption(shown); },
+    star: (event) => { if (!readOnly() && event.detail < 2 && current()) toggleWall(shown); },
+    note: () => { if (!readOnly() && current()) writeCaption(shown); },
     close: () => hide()
   };
 
@@ -137,10 +139,16 @@ const viewerActions = (() => {
     if (big) big.draggable = false;
 
     const story = storyOpen();
-    const list = photos();
-    const item = story ? null : current();
-    const many = list.length > 1;
-    ['prev', 'next', 'play', 'star', 'note'].forEach((key) => { buttons[key].hidden = story || !item; });
+    const memOnly = typeof window !== 'undefined' && !!window.houseGallerySync?.inMemoryView?.();
+    const list = memOnly ? [] : photos();
+    const item = story ? null : (memOnly ? window.houseGallerySync.memoryPhoto() : current());
+    const many = !memOnly && list.length > 1;
+    ['prev', 'next', 'play', 'star', 'note'].forEach((key) => { buttons[key].hidden = story || !item || (memOnly && key !== 'close'); });
+    const locked = readOnly();
+    for (const key of ['star', 'note']) {
+      buttons[key].disabled = locked;
+      if (locked) buttons[key].hidden = true;
+    }
 
     buttons.prev.disabled = !many;
     buttons.next.disabled = !many;
@@ -149,14 +157,14 @@ const viewerActions = (() => {
     buttons.play.setAttribute('aria-label', sliding ? '停止放映' : '开始放映');
     buttons.play.setAttribute('aria-pressed', String(!!sliding));
 
-    const hung = item ? !!onWall(album(), item) : false;
+    const hung = item && !memOnly ? !!onWall(album(), item) : false;
     buttons.star.textContent = hung ? '★ 取下' : '☆ 挂上墙';
     buttons.star.setAttribute('aria-label', hung ? '从墙上取下' : '挂上墙');
     buttons.star.setAttribute('aria-pressed', String(hung));
 
     const name = fileName(item);
     count.hidden = story || !item;
-    count.textContent = item ? `${shown + 1}/${list.length}${name ? ' · ' + name : ''}` : '';
+    count.textContent = item ? (memOnly ? (name || '回忆照片') : `${shown + 1}/${list.length}${name ? ' · ' + name : ''}`) : '';
     count.title = name;
   }
 

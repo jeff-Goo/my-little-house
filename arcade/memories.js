@@ -29,6 +29,12 @@ const memoryWall = (() => {
     for(const slot of page) {
       if(slots!==page) return;
       if(!slot.entry) continue;
+      const photo=slot.entry.photo;
+      if(photo._remote && !photo.thumb && !photo.blob) {
+        // A host photo on its way: keep the ☆ card, applyPhotoBlob() calls invalidate().
+        window.housePhotoSync?.request?.(photo.id,'thumb');
+        continue;
+      }
       try {
         const picture=await wallPhotoTexture(slot.entry.photo,max);
         if(slots===page) slot.picture=picture;
@@ -44,6 +50,37 @@ const memoryWall = (() => {
     entries=wallPhotos();
     pageIndex=Math.min(pageIndex,pages()-1);
     fillPage();
+  }
+
+  // Albums swapped (guest mode) or left: always release GPU textures even when outside 回忆馆.
+  function invalidate() {
+    for(const slot of slots) {
+      if(slot.picture) gl.deleteTexture(slot.picture.tex);
+    }
+    slots=[];
+    entries=[];
+    source=null;
+    if(scene==='回忆馆') refresh();
+  }
+
+  // Targeted single-slot texture upgrade when one remote thumbnail/HD blob arrives (no full wall flash).
+  async function updatePhoto(photoId) {
+    if(!photoId || scene!=='回忆馆') return;
+    const page=slots;
+    const slot=page.find(s=>s.entry && s.entry.photo && s.entry.photo.id===photoId);
+    if(!slot || slot.loading) return;
+    const photo=slot.entry.photo;
+    if(!photo.thumb && !photo.blob) return;
+    slot.loading=true;
+    try {
+      const visibleCount=page.filter(s=>s.entry).length;
+      const picture=await wallPhotoTexture(photo,wallPhotoSize(visibleCount));
+      if(slots!==page) { gl.deleteTexture(picture.tex); return; }
+      if(slot.picture) gl.deleteTexture(slot.picture.tex);
+      slot.picture=picture;
+      slot.failed=false;
+    } catch { slot.failed=true; }
+    finally { slot.loading=false; }
   }
 
   function turn(step) {
@@ -86,8 +123,11 @@ const memoryWall = (() => {
 
   function hint() {
     refresh();
+    const remote=!!window.houseGalleryRemote?.();
+    if(remote && !entries.length) return '回忆馆 · 房主还没有精选回忆 · Enter 时间轴';
     if(!entries.length) return '回忆馆 · 在照片厅打开照片按 F 标星 · Enter 时间轴';
     const pageText=pages()>1 ? ' · [ ] 翻页 '+(pageIndex+1)+' / '+pages() : '';
+    if(remote) return '回忆馆 · 点击相框查看房主的精选回忆 · Enter 时间轴'+pageText;
     return '回忆馆 · 点击相框查看 · Enter 时间轴'+pageText+
       (slots.some(s=>s.failed)?' · 部分缩略图未能加载':'');
   }
@@ -99,8 +139,11 @@ const memoryWall = (() => {
     if(!slot) return false;
     if(slot.entry) {
       const {album,index}=slot.entry;
-      travel('照片厅',albums.indexOf(album),index);
-    } else sheet('在照片厅打开照片，按 F 加入回忆馆');
+      // A guest with 回忆馆 but without 照片厅 opens the photo right here.
+      if(window.houseNet?.isGuest?.() && !window.houseNet?.canEnterRoom?.('照片厅')) {
+        window.houseGallerySync?.showMemoryPhoto?.(albums.indexOf(album),index);
+      } else travel('照片厅',albums.indexOf(album),index);
+    } else sheet(window.houseGalleryRemote?.() ? '房主还没有在这里挂照片' : '在照片厅打开照片，按 F 加入回忆馆');
     return true;
   }
 
@@ -112,7 +155,7 @@ const memoryWall = (() => {
       desk.close();
     });
   }
-  return {drawWall,hint,turn,click,controls};
+  return {drawWall,hint,turn,click,controls,invalidate,updatePhoto};
 })();
 
 addEventListener('keydown',e=>{

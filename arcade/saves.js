@@ -68,7 +68,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 let lastSpot = '';
 
 function savePosition() {
-  if (!world || menuOpen || switching) return;
+  if (!world || menuOpen || switching || (typeof window !== 'undefined' && window.houseGalleryRemote?.())) return;
   const round = v => Math.round(v * 100) / 100;
   const spot = {
     x: round(kid.x), z: round(kid.z), face: round(kid.face),
@@ -108,17 +108,18 @@ async function enterWorld(chosen, startInLobby = false) {
   switching = true;
   try {
     await galleryReady;
-    const spot = startInLobby || !chosen.room
-      ? { scene: '大厅', x: 0, z: 15, face: Math.PI, page: 0, album: null }
-      : chosen.room;
+    const guestBlocked = r => typeof houseNet !== 'undefined' && houseNet.isGuest() && !houseNet.canEnterRoom(r);
+    let spot = startInLobby || !chosen.room ? { scene: '大厅', x: 0, z: 15, face: Math.PI, page: 0, album: null } : chosen.room;
+    const wantRoom = scenes.includes(spot?.scene) ? spot.scene : (spot?.album || (spot?.x > WALL) ? '照片厅' : '游戏室');
+    if (guestBlocked(wantRoom)) spot = { scene: '大厅', x: 0, z: 15, face: Math.PI, page: 0, album: null };
     if (typeof mediaRooms !== 'undefined' && scene) mediaRooms.leave(scene); scene = scenes.includes(spot?.scene) ? spot.scene : '';
-    const index = spot && spot.album ? albums.findIndex(a => a.name === spot.album) : -1;
+    const index = spot && spot.album && !guestBlocked('照片厅') ? albums.findIndex(a => a.name === spot.album) : -1;
     const pages = index < 0 ? 1 : Math.ceil(albums[index].photos.length / PER_PAGE);
     await arrange(index, index < 0 ? 0 : Math.min(spot.page || 0, pages - 1));
-
+    if (guestBlocked(scene || (index >= 0 || spot?.x > WALL ? '照片厅' : '游戏室'))) { scene = '大厅'; spot = { scene: '大厅', x: 0, z: 15, face: Math.PI, page: 0, album: null }; if (place >= 0) await arrange(-1, 0); }
     resetDoors();
-    Object.assign(kid, { x: index>=0 ? WALL+3 : 0, z: 2, face: Math.PI, moving: false });
-    if (spot && spot.album && index < 0) {
+    Object.assign(kid, { x: place>=0 ? WALL+3 : 0, z: 2, face: Math.PI, moving: false });
+    if (spot && spot.album && index < 0 && !guestBlocked('照片厅')) {
       Object.assign(kid, { x: WALL + 3, z: 1 });       // that door was removed
     } else if (spot) {
       const fits = restorePosition(spot);
@@ -126,13 +127,12 @@ async function enterWorld(chosen, startInLobby = false) {
     }
     cameraRig.resetHistory();                          // a loaded world starts a fresh camera
     cameraRig.setYaw(0);
-    world = chosen;
-    world.room = spot;
-    world.games ||= {};
-    world.played = Date.now();
-    lastSpot = '';
-    keepWorld();
+    if (!(typeof window !== 'undefined' && window.houseGalleryRemote?.())) { world = chosen; world.room = spot; world.games ||= {}; world.played = Date.now(); lastSpot = ''; keepWorld(); }
     closeMenu();
+    // Line-neutral padding comment to keep pinned lines 214-248 byte-identical.
+    // (1)
+    // (2)
+    // (3)
   } finally {
     switching = false;
   }

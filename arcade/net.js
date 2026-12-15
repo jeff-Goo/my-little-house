@@ -9,7 +9,9 @@
   const EMOTES = { wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄' };
   const SEATS = ['seat-0', 'seat-1', 'seat-2', 'seat-3', 'seat-4', 'seat-5'];
   const BASE_ROOMS = ['大厅', '影院'];
-  const EXTRA_ROOMS = ['花园', '网络房', '音乐室'];
+  const EXTRA_ROOMS = ['花园', '网络房', '音乐室', '照片厅', '回忆馆'];
+  const PHOTO_ROOMS = ['照片厅', '回忆馆'];   // opt-in per room session, photos travel P2P only
+  const GALLERY_ROOM = '照片厅';
   const MUSIC_ROOM = '音乐室', CINEMA_ROOM = '影院';
   const DENY_REASONS = {
     host_denied: '房主没有同意这次敲门', locked: '房间已上锁', room_locked: '房间已上锁',
@@ -66,6 +68,13 @@
   const rtc = () => root.houseRtc;
   const tvBridge = () => root.houseTvBridge;
   const coop = () => root.houseCoop;
+  const photoSync = () => root.housePhotoSync;
+  // Notify the P2P photo sync without letting its errors break the room.
+  function photoCall(name, ...args) {
+    const p = photoSync();
+    if (!p || typeof p[name] !== 'function') return undefined;
+    try { return p[name](...args); } catch { return undefined; }
+  }
   const cinemaApi = () => (typeof houseCinema !== 'undefined' ? houseCinema : root.houseCinema);
   const webRoomApi = () => (typeof houseWebRoom !== 'undefined' ? houseWebRoom : root.houseWebRoom);
   const WEB_ROOM = '网络房';
@@ -79,6 +88,26 @@
   const isHost = () => isOnline() && role === 'host';
   const isGuest = () => isOnline() && role === 'guest';
   const canEnterRoom = roomName => !isGuest() || allowedRooms.includes(roomName);
+  // The open album inside 照片厅 (gallery.js 'place'), -1 everywhere else.
+  function subFor(room) {
+    const at = typeof place === 'number' ? place : -1;
+    return room === GALLERY_ROOM && Number.isInteger(at) && at >= 0 && at <= 19 ? at : -1;
+  }
+  const currentSub = () => subFor(typeof currentRoomName === 'function' ? String(currentRoomName() ?? '')
+    : (lastState ? String(lastState.room ?? '') : ''));
+  const peerAllowedRooms = id => {
+    const peer = peers.get(id);
+    return peer && Array.isArray(peer.allowedRooms) ? peer.allowedRooms.slice() : [];
+  };
+  const allowedRoomList = () => allowedRooms.slice();
+  const hostPeerId = () => {
+    if (isHost()) return peerId;
+    for (const [id, peer] of peers) if (peer.role === 'host') return id;
+    return null;
+  };
+  const peerSummary = () => [...peers].map(([id, peer]) => ({
+    peerId: id, role: peer.role, allowedRooms: (peer.allowedRooms || []).slice(),
+  }));
   function notifyRoomLocked() {
     const t = Date.now();
     if (t - lastLockToast < 1500) return;
@@ -174,12 +203,13 @@
     }
     warnedRoom = '';
     const t = Date.now();
-    const clamp = v => Math.max(-40, Math.min(40, Number.isFinite(v) ? v : 0));
+    const clamp = (v, max) => Math.max(-max, Math.min(max, Number.isFinite(v) ? v : 0));
     const next = {
-      room, x: clamp(state.x), z: clamp(state.z), yaw: Number.isFinite(state.yaw) ? state.yaw : 0,
+      room, x: clamp(state.x, 160), z: clamp(state.z, 40), yaw: Number.isFinite(state.yaw) ? state.yaw : 0,
       moving: !!state.moving, seatId: SEATS.includes(state.seatId) ? state.seatId : null,
+      sub: subFor(room),
     };
-    const changed = !lastPresence || lastPresence.room !== next.room
+    const changed = !lastPresence || lastPresence.room !== next.room || lastPresence.sub !== next.sub
       || lastPresence.moving !== next.moving || lastPresence.seatId !== next.seatId;
     const wait = next.moving || changed ? 100 : 500;
     if (t - lastSentAt < wait) return;
@@ -197,7 +227,7 @@
     tickCinema();
     tickLive(state.room);
     tickPet(state.room);
-    if (avatars()) avatars().syncOverlay(state.vp, state.vw, state.vh, state.room);
+    if (avatars()) avatars().syncOverlay(state.vp, state.vw, state.vh, state.room, subFor(String(state.room ?? '')));
   }
 
   // ------------------------------------------------------------ live screen share (guest side)
@@ -329,10 +359,15 @@
   function startRtc(rtcConfig) {
     const r = rtc();
     if (!r) return;
+    const hostPeer = [...peers.values()].find(p => p.role === 'host');
     r.configure(rtcConfig || null, {
-      peerId, role, send,
+      peerId, hostPeerId: hostPeer ? hostPeer.peerId : '', role, send,
       onStateChange: onRtcState,
       onRemoteStream, onRemoteStreamEnd,
+      // 'house-photos' DataChannel: photos go peer to peer, never through the relay.
+      onDataOpen: (id, channel) => photoCall('onDataOpen', id, channel),
+      onDataMessage: (id, data) => photoCall('onDataMessage', id, data),
+      onDataClose: id => photoCall('onDataClose', id),
     });
     r.syncPeers([...peers.keys()]);
   }
@@ -646,6 +681,7 @@
     const wasOnline = isOnline();
     const sock = ws;
     ws = null;
+    photoCall('onSessionEnd');          // before rtc().reset(): cancel transfers, leave the host's albums
     if (sock) {
       try { sock.close(1000); } catch { /* already closed */ }
     }
@@ -658,6 +694,8 @@
     locked = false;
     seats = {};
     allowedRooms = BASE_ROOMS.slice();
+    // Photo rooms are opt-in for every new room: never carried over to the next one.
+    hostAllowed = hostAllowed.filter(room => !PHOTO_ROOMS.includes(room));
     peers.clear();
     knocks.clear();
     lastPresence = null;
@@ -744,10 +782,19 @@
     emit('house:net-welcome');
   }
 
-  function addPeer(peer) {
+  function cleanRooms(list) {
+    const p = protocol();
+    const known = (p && p.OPTIONAL_ROOMS) || BASE_ROOMS.concat(EXTRA_ROOMS);
+    const never = (p && p.NEVER_SHARED) || ['日记室', '编程室'];
+    const raw = Array.isArray(list) ? list : [];
+    return known.filter(room => !never.includes(room) && (BASE_ROOMS.includes(room) || raw.includes(room)));
+  }
+
+  function addPeer(peer, rooms) {
     if (!peer || typeof peer.peerId !== 'string' || peer.peerId === peerId) return;
     peers.set(peer.peerId, {
       name: clean(peer.name, 24) || '朋友', role: peer.role === 'host' ? 'host' : 'guest',
+      allowedRooms: rooms === undefined ? [] : cleanRooms(rooms),
     });
     if (avatars()) avatars().upsertPeer(peer);
   }
@@ -763,11 +810,13 @@
       role = 'host';
       ({ roomId, inviteCode, peerId } = msg);
       expiresAt = msg.expiresAt;
-      allowedRooms = Array.isArray(msg.allowedRooms) ? msg.allowedRooms : BASE_ROOMS.slice();
+      allowedRooms = Array.isArray(msg.allowedRooms) ? cleanRooms(msg.allowedRooms) : BASE_ROOMS.slice();
+      hostAllowed = allowedRooms.slice();
       startOnline();
       startRtc(msg.rtcConfig);
       applySeats(msg.seats);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: true });
+      photoCall('onHostSessionStart', allowedRooms.slice());
       openPanel(true);
     },
     knocking() {
@@ -779,7 +828,7 @@
       peerId = msg.peerId;
       roomId = msg.roomId;
       hostName = clean(msg.hostName, 24);
-      allowedRooms = Array.isArray(msg.allowedRooms) ? msg.allowedRooms : BASE_ROOMS.slice();
+      allowedRooms = Array.isArray(msg.allowedRooms) ? cleanRooms(msg.allowedRooms) : BASE_ROOMS.slice();
       peers.clear();
       if (avatars()) avatars().clear();
       if (sync()) sync().reset();
@@ -789,6 +838,7 @@
       applySeats(msg.seats);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: false });
       if (msg.webroom && msg.webroom.url) sharedWebRoom = msg.webroom;
+      photoCall('onGuestSessionStart', hostPeerId(), allowedRooms.slice());
       closeKnockDialog();
       toast('欢迎进门！');
     },
@@ -809,8 +859,11 @@
       render();
     },
     peer_joined(msg) {
-      addPeer(msg.peer);
+      addPeer(msg.peer, isHost() ? msg.allowedRooms : undefined);
       if (msg.peer && rtc() && typeof msg.peer.peerId === 'string') rtc().onPeerJoined(msg.peer.peerId);
+      if (isHost() && msg.peer && peers.has(msg.peer.peerId)) {
+        photoCall('onPeerJoined', msg.peer.peerId, peerAllowedRooms(msg.peer.peerId));
+      }
       if (msg.peer) toast(`${clean(msg.peer.name, 24) || '朋友'} 进来了`);
       lastPresence = null;            // show ourselves to the newcomer quickly
       if (avatars()) avatars().applySeats(seats);
@@ -820,6 +873,7 @@
       if (!peers.has(msg.peerId)) return;
       toast(`${nameOf(msg.peerId)} 离开了`);
       peers.delete(msg.peerId);
+      photoCall('onPeerLeft', msg.peerId);
       if (rtc()) rtc().onPeerLeft(msg.peerId);
       onRemoteStreamEnd(msg.peerId);
       if (avatars()) avatars().removePeer(msg.peerId);
@@ -877,6 +931,23 @@
       if (msg.peerId === peerId || !peers.has(msg.peerId) || !coop()) return;
       coop().onPetCat({ peerId: msg.peerId, name: clean(msg.name, 24), room: clean(msg.room, 24) });
     },
+    rooms_updated(msg) {
+      if (!isOnline() || !Array.isArray(msg.allowedRooms)) return;
+      allowedRooms = cleanRooms(msg.allowedRooms);
+      if (isHost()) {
+        hostAllowed = allowedRooms.slice();
+        const perPeer = msg.peerRooms && typeof msg.peerRooms === 'object' ? msg.peerRooms : null;
+        for (const [id, peer] of peers) {
+          if (peer.role !== 'guest') continue;
+          if (perPeer && Array.isArray(perPeer[id])) peer.allowedRooms = cleanRooms(perPeer[id]);
+          else peer.allowedRooms = peer.allowedRooms.filter(r => allowedRooms.includes(r));
+        }
+      }
+      photoCall('onPermissionsChanged', allowedRooms.slice(), { role, peers: peerSummary() });
+      if (isGuest()) leaveClosedRoom();
+      if (ui) ui.renderKey = '';
+      render();
+    },
     room_locked(msg) {
       locked = !!msg.locked;
       if (locked) knocks.clear();
@@ -901,6 +972,30 @@
       teardown('房主离开了，房间已关闭');
     },
   };
+
+  // Guest side: the host just closed the room we stand in (maybe inside an album or a photo).
+  function leaveClosedRoom(tries = 0) {
+    if (!isGuest()) return;
+    const here = typeof currentRoomName === 'function' ? currentRoomName()
+      : (lastState ? String(lastState.room ?? '') : '');
+    if (!here || allowedRooms.includes(here)) return;
+    if (!tries) {
+      toast('房主已关闭该区域，带你回到大厅');
+      try {
+        if (typeof shown === 'number' && shown >= 0 && typeof hide === 'function') hide();
+        const d = typeof document !== 'undefined' ? document.getElementById('desk') : null;
+        if (d && d.open && d.dataset.mode === 'timeline') d.close();
+      } catch { /* the viewer is not essential */ }
+    }
+    if (typeof travel !== 'function') return;
+    // Another room/album switch is running: try again when it is done.
+    if (typeof switching !== 'undefined' && switching) {
+      if (tries < 50) timers.push(setTimeout(() => leaveClosedRoom(tries + 1), 120));
+      else root.__mpRelocate = true;
+      return;
+    }
+    travel('大厅');
+  }
 
   function receive(msg) {
     if (Object.prototype.hasOwnProperty.call(receivers, msg.type)) receivers[msg.type](msg);
@@ -1103,6 +1198,30 @@
       knocks.delete(id);
       render();
     };
+    // Live toggle: the relay moves guests out of rooms that close and tells everyone.
+    const roomBoxes = EXTRA_ROOMS.map(room => el('input', {
+      type: 'checkbox', value: room, checked: allowedRooms.includes(room),
+      onchange: () => {
+        const next = BASE_ROOMS.concat(roomBoxes.filter(box => box.checked).map(box => box.value));
+        // Synchronously stop photo transfers before the WebSocket round-trip if any photo room was unchecked.
+        if (allowedRooms.some(r => !next.includes(r))) {
+          for (const peer of peers.values()) {
+            if (peer.role === 'guest') peer.allowedRooms = peer.allowedRooms.filter(r => next.includes(r));
+          }
+          photoCall('onLocalRevoke', next);
+        }
+        if (!send({ type: 'update_rooms', allowedRooms: next })) {
+          toast('没有连上服务器，稍后再试');
+          if (ui) ui.renderKey = '';
+          render();
+        }
+      },
+    }));
+    const roomToggles = el('fieldset', { className: 'mp-rooms' }, [
+      el('legend', { text: '开放区域（随时可开关）' }),
+      ...roomBoxes.map(box => el('label', { className: 'mp-check' }, [box, el('span', { text: box.value })])),
+      el('p', { className: 'mp-muted', text: '照片厅、回忆馆默认关闭；照片只通过点对点通道直接发给朋友，不经过服务器。日记室、编程室永不开放。' }),
+    ]);
     return [
       el('label', { text: '邀请链接' }, [link]),
       button('复制链接', () => {
@@ -1114,6 +1233,7 @@
       loopback && el('p', { className: 'mp-muted', text: '这个链接只能在本机打开。要邀请远方朋友，请用公网域名访问后再开房。' }),
       expiresAt > 0 && el('p', { className: 'mp-muted', text: `链接有效至 ${new Date(expiresAt).toLocaleTimeString()}` }),
       button(locked ? '🔒 已锁门（点此开门）' : '🔓 门开着（点此锁门）', () => send({ type: 'lock_room', locked: !locked })),
+      roomToggles,
       knocks.size > 0 && el('h3', { text: '敲门中' }),
       knocks.size > 0 && el('ul', {}, [...knocks].map(([id, knock]) => el('li', {}, [
         el('span', { text: knock.name }),
@@ -1428,6 +1548,7 @@
   root.houseNet = Object.freeze({
     isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, tick, init,
     sendPianoNote, sendPetCat, handleEscape,
+    currentSub, peerAllowedRooms, allowedRoomList, hostPeerId,
   });
 
   if (typeof document !== 'undefined') {
