@@ -1612,6 +1612,7 @@ const houseCinema = (() => {
     if(code==='Escape') {
       if(!document.fullscreenElement) {
         event.preventDefault();
+        event.stopPropagation?.();
         if (wallDocked) parkWall();
         else closeScreen();
       }

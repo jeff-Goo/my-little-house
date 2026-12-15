@@ -2,12 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>我的小屋 · 中央大厅</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #17142e;
     font-family: "Trebuchet MS", sans-serif; color: #fff; }
   html.wall-cutout, html.wall-cutout body { background: transparent !important; }
+  /* iPad Safari: no double-tap zoom, no rubber-band shift of the whole game. */
+  html, body { touch-action: manipulation; overscroll-behavior: none; }
+  /* iOS / iPadOS Safari zooms into any focused field under 16px: never let it. */
+  @media (pointer: coarse) { input, textarea, select { font-size: 16px !important; } }
+  /* Mouse-look aim point: only while the cursor is locked. */
+  #lookDot { position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px;
+    border-radius: 50%; background: rgba(255, 246, 230, .85); box-shadow: 0 0 0 1px rgba(20, 14, 10, .55);
+    pointer-events: none; z-index: 70; }
+  #lookDot[hidden] { display: none; }
   #room { width: 100%; height: 100%; display: block; position: relative; z-index: 0; background: transparent; }
   #prompt { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
     background: #000b; padding: 10px 22px; border-radius: 30px; font-size: 20px;
@@ -187,6 +196,7 @@
 </div>
 <div id="prompt"></div>
 <div id="viewHint"></div>
+<div id="lookDot" hidden></div>
 <div id="photoButtons" hidden>
   <button id="pickFolder">📁 Add folder</button>
   <button id="pickFiles">🖼 Add photos</button>

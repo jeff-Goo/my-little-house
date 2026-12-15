@@ -544,3 +544,195 @@ if(typeof window!=='undefined') window.addEventListener('house:net-welcome',()=>
   }
 });
 requestAnimationFrame(loop);
+
+// ---------------------------------------------------------------- iPad Safari: never stay zoomed
+// The viewport meta forbids user zoom, but Safari still honours its own gesture events, and
+// closing the onscreen keyboard can leave the page scrolled / half-cropped. Photo lightbox
+// (#viewer) keeps its own pinch.
+(()=>{
+  if(typeof window==='undefined' || typeof document==='undefined') return;
+  const FIELD=/^(INPUT|TEXTAREA|SELECT)$/;
+  const viewerEl=()=>document.getElementById('viewer');
+  const viewerOpen=()=>{ const v=viewerEl(); return !!(v && !v.hidden); };
+  const inViewer=t=>{
+    const v=viewerEl();
+    return !!(v && t && typeof t==='object' && 'nodeType' in t && v.contains(t));
+  };
+  for(const type of ['gesturestart','gesturechange','gestureend']) {
+    document.addEventListener(type,e=>{ if(!inViewer(e.target)) e.preventDefault(); },{passive:false});
+  }
+  const coarse=()=>!!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  let settleTimer=0, keyboardWasOpen=false;
+  function settle(fromKeyboard) {
+    if(!coarse() || viewerOpen()) return;
+    clearTimeout(settleTimer);
+    settleTimer=setTimeout(()=>{
+      if(viewerOpen()) return;
+      // Still typing (focus moved to the next field): let Safari keep the field in view.
+      const a=document.activeElement;
+      if(a && FIELD.test(a.tagName)) return;
+      const vv=window.visualViewport;
+      const drifted=window.scrollY!==0 || window.scrollX!==0 || (vv && ((vv.offsetTop||0)!==0 || (vv.scale||1)>1.02));
+      if(!fromKeyboard && !keyboardWasOpen && !drifted) return;
+      keyboardWasOpen=false;
+      window.scrollTo(0,0);
+      if(document.scrollingElement) document.scrollingElement.scrollTop=0;
+      document.body.scrollTop=0;
+      // One layout tick: the canvas and every overlay re-measure against the real viewport.
+      window.dispatchEvent(new Event('resize'));
+    },80);
+  }
+  window.addEventListener('focusin',e=>{ if(coarse() && e.target && FIELD.test(e.target.tagName||'')) keyboardWasOpen=true; });
+  window.addEventListener('focusout',e=>{ if(e.target && FIELD.test(e.target.tagName||'')) settle(true); });
+  if(window.visualViewport) window.visualViewport.addEventListener('resize',()=>settle(false));
+})();
+
+// ---------------------------------------------------------------- mouse-look (pointer lock)
+// Desktop mouse only; touch is untouched. Click empty floor / wall to lock the mouse, then
+// moving it turns and tilts the camera like a PC 3D game; the center dot aims, a click uses
+// what it aims at, Esc shows the cursor again. Browsers use the Pointer Lock API; the Mac app
+// (WKWebView) does it natively and streams deltas into window.housePointerMove.
+(()=>{
+  if(typeof window==='undefined' || typeof document==='undefined' || !canvas) return;
+  const LOOK_PER_PX=.0025, ESC_GRACE_MS=300, MAX_STEP_PX=400;
+  const LOOK_HINT='点击画面锁鼠标转视角 · Esc 显示鼠标 · V 切换第一人称';
+  const dot=document.getElementById('lookDot');
+  const nativeLock=()=>!!(window.houseDesktop && window.houseDesktop.native && window.houseDesktop.pointerLock
+    && typeof window.houseDesktop.postMessage==='function');
+  const browserLock=()=>typeof canvas.requestPointerLock==='function' && typeof document.exitPointerLock==='function';
+  const lockable=()=>nativeLock() || browserLock();
+  const hasMouse=()=>!window.matchMedia || window.matchMedia('(any-pointer: fine)').matches;
+  let locked=false, mode='', lockId=0, lockScene='', browserExitAt=0, selfExit=false, watching=false;
+
+  function show() { if(dot) dot.hidden=!locked; }
+  function lockedStateOff() { locked=false; mode=''; lockScene=''; show(); }
+
+  // Anything that needs the real cursor (menu, desk, cinema, web room, viewer, mp panels,
+  // fullscreen, a focused text field, a hidden tab, or crossing into another room) ends mouse-look.
+  function blocked() {
+    if(!cameraInput() || document.hidden || !!document.fullscreenElement) return true;
+    if(locked && scene!==lockScene) return true;
+    const panel=document.getElementById('mpPanel'), knock=document.getElementById('mpKnock');
+    if(panel && !panel.hidden || knock && !knock.hidden) return true;
+    const a=document.activeElement;
+    return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a && a.isContentEditable);
+  }
+  function watch() {
+    if(!locked) { watching=false; return; }
+    if(blocked()) { watching=false; unlock(); return; }
+    requestAnimationFrame(watch);
+  }
+  function startWatch() { if(!watching) { watching=true; requestAnimationFrame(watch); } }
+
+  function lock() {
+    if(locked || blocked() || !hasMouse()) return false;
+    if(nativeLock()) {
+      const id=++lockId;
+      locked=true; mode='native'; lockScene=scene;
+      resetPointers();
+      try { window.houseDesktop.postMessage({action:'lockPointer',id}); } catch { lockedStateOff(); return false; }
+      show(); startWatch();
+      return true;
+    } else if(browserLock()) {
+      try {
+        const p=canvas.requestPointerLock();
+        if(p && typeof p.catch==='function') p.catch(()=>{});
+        return true;
+      } catch { return false; }
+      // The lock lands in pointerlockchange.
+    }
+    return false;
+  }
+  function unlock() {
+    if(!locked) return;
+    const was=mode;
+    lockedStateOff();
+    if(was==='native') {
+      try { window.houseDesktop.postMessage({action:'unlockPointer'}); } catch {}
+    } else if(was==='browser' && document.pointerLockElement===canvas) {
+      selfExit=true;
+      try { document.exitPointerLock(); } catch { selfExit=false; }
+    }
+  }
+
+  document.addEventListener('pointerlockchange',()=>{
+    if(document.pointerLockElement===canvas) {
+      if(blocked()) { selfExit=true; try { document.exitPointerLock(); } catch {} return; }
+      locked=true; mode='browser'; lockScene=scene;
+      resetPointers(); show(); startWatch();
+    } else {
+      // The browser itself let go (its own Esc handling): swallow that Esc for a moment.
+      if(mode==='browser' && !selfExit) browserExitAt=Date.now();
+      selfExit=false;
+      if(mode==='browser') lockedStateOff();
+    }
+  });
+  document.addEventListener('pointerlockerror',()=>{ if(mode!=='native') lockedStateOff(); });
+  document.addEventListener('fullscreenchange',()=>{ if(document.fullscreenElement) unlock(); });
+
+  function look(dx,dy) {
+    if(!locked || !cameraInput()) return;
+    dx=Number(dx); dy=Number(dy);
+    if(!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    dx=clamp(dx,-MAX_STEP_PX,MAX_STEP_PX); dy=clamp(dy,-MAX_STEP_PX,MAX_STEP_PX);
+    // Mouse right = turn right, mouse up = look up (same sense as a drag).
+    if(firstPerson) kid.face-=dx*LOOK_PER_PX;
+    else cameraRig.turn(-dx*LOOK_PER_PX);
+    cameraRig.lookUp(-dy*LOOK_PER_PX,firstPerson);
+  }
+  document.addEventListener('mousemove',e=>{
+    if(mode==='browser' && document.pointerLockElement===canvas) look(e.movementX||0,e.movementY||0);
+  });
+
+  function centerClick() {
+    if(!locked || !cameraInput() || !projection) return;
+    clickWorld({clientX:canvas.clientWidth/2,clientY:canvas.clientHeight/2});
+    if(blocked()) unlock();
+  }
+
+  // Click while locked: use whatever the center dot aims at. Dialogs it opens free the cursor.
+  const baseDown=canvas.onpointerdown, baseUp=canvas.onpointerup;
+  canvas.onpointerdown=e=>{
+    if(locked && e.pointerType==='mouse') {
+      e.preventDefault();
+      if(e.button!==0) return;
+      centerClick();
+      return;
+    }
+    return baseDown.call(canvas,e);
+  };
+  // Click while free: a chair / door / screen / exhibit still answers directly;
+  // empty floor, wall or sky locks the mouse instead. Drags keep looking around as before.
+  canvas.onpointerup=e=>{
+    if(locked && e.pointerType==='mouse') return;
+    if(e.pointerType!=='mouse' || e.button!==0 || !lockable() || !hasMouse() || blocked()) return baseUp.call(canvas,e);
+    const p=pointers.get(e.pointerId);
+    const tap=!!p && p.tap && Math.max(p.max,Math.hypot(e.clientX-p.sx,e.clientY-p.sy))<=p.slop;
+    if(!tap || !cameraInput() || !projection) return baseUp.call(canvas,e);
+    const hit=pickScene(e);
+    if(hit && hit.type!=='floor') return baseUp.call(canvas,e);
+    if(!lock()) return baseUp.call(canvas,e);
+    liftPointer(e);
+    releaseCapture(e.pointerId);
+  };
+
+  addEventListener('blur',unlock);
+  addEventListener('pagehide',unlock);
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden) unlock(); });
+
+  window.housePointerMove=(dx,dy)=>{ if(mode==='native') look(dx,dy); };
+  window.housePointerClick=()=>{ if(mode==='native') centerClick(); };
+  window.housePointerUnlocked=id=>{ if(mode==='native' && (id==null || id===lockId)) lockedStateOff(); };
+  window.houseIsPointerLocked=()=>locked || Date.now()-browserExitAt<ESC_GRACE_MS;
+  window.houseUnlockPointer=()=>{ browserExitAt=0; unlock(); };
+
+  // One extra line in the view hint, only where a mouse can actually lock.
+  if(typeof describeView==='function' && typeof viewHint!=='undefined' && viewHint) {
+    const baseDescribe=describeView;
+    describeView=function() {
+      baseDescribe();
+      if(lockable() && hasMouse()) viewHint.textContent+='\n'+LOOK_HINT;
+    };
+    describeView();
+  }
+})();

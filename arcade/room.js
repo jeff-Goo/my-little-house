@@ -629,6 +629,24 @@ const clearKeys = () => {
 addEventListener('blur', clearKeys);
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('keydown', e => {
+  // Overlay handlers (cinema, webroom, multiplayer) that already consumed Esc must never
+  // fall through to room navigation.
+  if (e.defaultPrevented) return;
+  if (e.code === 'Escape') {
+    // Holding Esc must never chain from cursor unlock / dialog close into leaving the room.
+    if (e.repeat) { e.preventDefault(); return; }
+    // Mouse-look (home.js): the first Esc only frees the cursor, never also leaves the room.
+    if (typeof window !== 'undefined' && window.houseIsPointerLocked?.()) {
+      e.preventDefault();
+      window.houseUnlockPointer?.();
+      return;
+    }
+    // Multiplayer dialogs dismiss even when focus rests on document.body.
+    if (typeof houseNet !== 'undefined' && houseNet.handleEscape?.()) {
+      e.preventDefault();
+      return;
+    }
+  }
   if (document.getElementById('desk').open || switching || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;
   if (playing) { if (e.code === 'Escape') close(); return; }
   if (menuOpen) { if (e.code === 'Escape') closeMenu(); return; }

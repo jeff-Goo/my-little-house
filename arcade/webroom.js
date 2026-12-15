@@ -819,7 +819,7 @@ const houseWebRoom = (() => {
       dockBtn:get('DockBtn'),wallBar:wget('Bar'),wallUrl:wget('URL'),wallBack:wget('Back'),wallForward:wget('Forward'),
       wallAudio:wget('Audio'),wallFill:wget('Fill')};
     ui.dialog.addEventListener('cancel',e=>{ e.preventDefault(); close(); });
-    ui.dialog.addEventListener('keydown',e=>{ if(e.code==='Escape') { e.preventDefault(); close(); } });
+    ui.dialog.addEventListener('keydown',e=>{ if(e.code==='Escape') { e.preventDefault(); e.stopPropagation?.(); close(); } });
     get('Form').addEventListener('submit',e=>{ e.preventDefault(); navigate(ui.url.value); });
     get('Sites').addEventListener('click',e=>{
       const id=e.target.closest('button')?.dataset.site;

@@ -8,7 +8,12 @@
   'use strict';
   const root = typeof window !== 'undefined' ? window : globalThis;
 
-  const MAX_W = 1280, MAX_H = 720, FPS = 24;
+  // 'smooth' (default) 960x540 keeps every frame light enough for 24 fps on a home uplink;
+  // options.hd asks for 1280x720. The Mac app snapshots at the matching width.
+  const MAX_W = 960, MAX_H = 540, FPS = 24;
+  const HD_W = 1280, HD_H = 720;
+  // Detached canvases may be throttled by WebKit: keep the capture canvas in the DOM, invisible.
+  const OFFSCREEN_CSS = 'position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0.01;pointer-events:none;';
   const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
   const JITTER_MAX_S = 0.15;          // the audio ring never holds more than this
   const OPEN_TIMEOUT_MS = 4000;
@@ -27,17 +32,18 @@
 
   const active = () => !!session;
 
-  function post(action) {
+  function post(action, extra) {
     const d = desktop();
     if (!d || typeof d.postMessage !== 'function') return;
-    try { d.postMessage({ action }); } catch { /* the native side is gone */ }
+    try { d.postMessage(Object.assign({ action }, extra || {})); } catch { /* the native side is gone */ }
   }
 
-  // Fit inside 1280x720, keep the aspect ratio, even numbers (video encoders need them).
-  function fit(width, height) {
+  // Fit inside the session's box (960x540, or 1280x720 for HD), keep the aspect ratio,
+  // even numbers (video encoders need them).
+  function fit(width, height, maxW = MAX_W, maxH = MAX_H) {
     let w = Number(width) || 0, h = Number(height) || 0;
-    if (!(w > 0 && h > 0)) { w = MAX_W; h = MAX_H; }
-    const scale = Math.min(1, MAX_W / w, MAX_H / h);
+    if (!(w > 0 && h > 0)) { w = maxW; h = maxH; }
+    const scale = Math.min(1, maxW / w, maxH / h);
     const even = n => Math.max(2, Math.floor((n * scale) / 2) * 2);
     return { w: even(w), h: even(h) };
   }
@@ -57,14 +63,19 @@
 
   function drawBitmap(s, image, width, height) {
     if (session !== s) return;
-    const size = fit(width, height);
+    const size = fit(width, height, s.maxW, s.maxH);
     // Resize only when the aspect changes: resizing clears the canvas and costs a reallocation.
     if (Math.abs(size.w / size.h - s.canvas.width / s.canvas.height) > 0.01
         || size.w > s.canvas.width || size.h > s.canvas.height) {
       s.canvas.width = size.w;
       s.canvas.height = size.h;
     }
-    try { s.g.drawImage(image, 0, 0, s.canvas.width, s.canvas.height); } catch { /* a broken frame */ }
+    try { s.g.drawImage(image, 0, 0, s.canvas.width, s.canvas.height); } catch { /* a broken frame */ return; }
+    // Push every decoded frame into WebRTC immediately instead of waiting for WebKit's capture tick.
+    const track = s.videoTrack;
+    if (track && typeof track.requestFrame === 'function') {
+      try { track.requestFrame(); } catch {}
+    }
   }
 
   function decodeWithImage(blob) {
@@ -248,7 +259,11 @@
     s.ring = null;
     s.node = s.dest = s.ac = null;
     s.pendingBlob = null;
-    if (s.canvas) { s.canvas.width = 2; s.canvas.height = 2; }
+    if (s.canvas) {
+      s.canvas.width = 2; s.canvas.height = 2;
+      try { if (s.canvas.parentNode) s.canvas.parentNode.removeChild(s.canvas); } catch {}
+    }
+    s.videoTrack = null;
     if (root.removeEventListener) root.removeEventListener('house:tv-native-stopped', s.onNativeStop);
   }
 
@@ -273,16 +288,18 @@
       return Promise.reject(new Error('unsupported'));
     }
     if (session) teardown(session, true);
+    const hd = !!(options && options.hd);
     const s = {
-      ws: null, canvas: null, g: null, tracks: [], closed: false, decoding: false, pendingBlob: null,
+      ws: null, canvas: null, g: null, videoTrack: null, tracks: [], closed: false, decoding: false, pendingBlob: null,
+      maxW: hd ? HD_W : MAX_W, maxH: hd ? HD_H : MAX_H,
       ac: null, node: null, dest: null, ring: null, prime: 0, resample: null,
       onEnd: options && typeof options.onEnd === 'function' ? options.onEnd : null,
       onNativeStop: null, abort: null,
     };
     try {
       s.canvas = document.createElement('canvas');
-      s.canvas.width = MAX_W;
-      s.canvas.height = MAX_H;
+      s.canvas.width = s.maxW;
+      s.canvas.height = s.maxH;
       s.g = s.canvas.getContext('2d', { alpha: false }) || s.canvas.getContext('2d');
     } catch { s.g = null; }
     if (!s.g || typeof s.canvas.captureStream !== 'function') return Promise.reject(new Error('canvas'));
@@ -292,13 +309,21 @@
     const videoTracks = canvasStream.getVideoTracks();
     if (!videoTracks.length) return Promise.reject(new Error('canvas'));
     session = s;
+    s.videoTrack = videoTracks[0];
     s.tracks.push(...videoTracks);
+    if (document.body) {
+      try {
+        s.canvas.style.cssText = OFFSCREEN_CSS;
+        s.canvas.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(s.canvas);
+      } catch { /* still works detached, just maybe throttled */ }
+    }
     const audioTracks = setupAudio(s);
     s.tracks.push(...audioTracks);
     s.onNativeStop = () => ended(s);
     if (root.addEventListener) root.addEventListener('house:tv-native-stopped', s.onNativeStop);
 
-    post('startTvShare');
+    post('startTvShare', { width: s.maxW });
     const port = typeof location !== 'undefined' ? String(location.port || '') : '';
     const url = `ws://127.0.0.1:${port}/tv-stream?token=${encodeURIComponent(desktop().tvToken)}`;
     return new Promise((resolve, reject) => {
@@ -325,8 +350,16 @@
       ws.onopen = () => {
         clearTimeout(timer);
         if (settled || s.closed) return;
+        let stream;
+        try {
+          stream = typeof MediaStream === 'function' ? new MediaStream([...videoTracks, ...audioTracks]) : canvasStream;
+        } catch (err) {
+          settled = true;
+          teardown(s, true);
+          reject(err);
+          return;
+        }
         settled = true;
-        const stream = typeof MediaStream === 'function' ? new MediaStream([...videoTracks, ...audioTracks]) : canvasStream;
         resolve({ stream, stop: () => { if (!s.closed) teardown(s, true); } });
       };
       ws.onmessage = event => onMessage(s, event);
@@ -335,5 +368,20 @@
     });
   }
 
-  root.houseTvBridge = Object.freeze({ supported, active, start, stop });
+  // Switch the live session between 960x540 and 1280x720; the next start() uses options.hd.
+  function setQuality(hd) {
+    const s = session;
+    if (!s) return false;
+    const maxW = hd ? HD_W : MAX_W, maxH = hd ? HD_H : MAX_H;
+    if (s.maxW === maxW && s.maxH === maxH) return true;
+    s.maxW = maxW;
+    s.maxH = maxH;
+    // Shrinking needs an explicit resize (drawBitmap only grows or changes aspect).
+    const size = fit(s.canvas.width, s.canvas.height, maxW, maxH);
+    if (size.w < s.canvas.width || size.h < s.canvas.height) { s.canvas.width = size.w; s.canvas.height = size.h; }
+    post('tvQuality', { width: maxW });
+    return true;
+  }
+
+  root.houseTvBridge = Object.freeze({ supported, active, start, stop, setQuality });
 })();

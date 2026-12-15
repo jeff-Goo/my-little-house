@@ -36,6 +36,15 @@
   let lastSentState = '';
   let duck = { factor: 1, userVolume: null, lastSet: null, video: null, timer: 0, at: 0 };
 
+  // Screen / film / TV video presets. 'smooth' (default) keeps 24-30 fps on ordinary home uplinks;
+  // 'hd' trades headroom for sharpness. The encoder always keeps the frame rate and drops resolution.
+  const VIDEO_BITRATE = { smooth: 2_200_000, hd: 3_400_000 };
+  const QUALITY_KEY = 'house-video-quality';
+  let videoQuality = 'smooth';
+  try {
+    if (root.localStorage && root.localStorage.getItem(QUALITY_KEY) === 'hd') videoQuality = 'hd';
+  } catch { /* storage blocked: keep the default */ }
+
   // ------------------------------------------------------------ helpers
 
   function cleanIceServers(list) {
@@ -81,6 +90,7 @@
       mic: !!(micTrack && micTrack.enabled),
       micOpen, ptt, speaking, sharing, relayOnly: relayOnly && hasTurn, hasTurn,
       shareKind: sharing ? (film ? 'film' : (external ? external.kind : 'screen')) : '',
+      videoQuality,
       remotePeers: [...remote].map(([peerId, r]) => ({
         peerId, mic: !!r.mic, speaking: !!(r.speaking || r.localSpeaking), sharing: !!r.sharing,
         muted: !!r.muted, volume: r.volume, connected: conns.has(peerId),
@@ -300,6 +310,7 @@
       pc, makingOffer: false, ignoreOffer: false, isSettingRemoteAnswerPending: false,
       pendingIce: buffered.slice(0, 64), iceOut: [], iceTimer: 0,
       audioSender: null, screenSenders: [], audio: null, meter: null, screen: null, streams: new Map(),
+      scaleDown: 1, statPrev: null, badTicks: 0, healthySince: 0,
     };
     conns.set(peerId, entry);
     remoteOf(peerId);
@@ -345,32 +356,82 @@
     } catch {}
   }
 
-  function tuneScreenSender(sender) {
-    if (!sender || !sender.track || sender.track.kind !== 'video') return;
-    if (typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
-    try {
-      const params = sender.getParameters() || {};
-      if (!Array.isArray(params.encodings) || !params.encodings.length) params.encodings = [{}];
-      params.encodings[0].maxBitrate = 5_000_000;
-      params.encodings[0].maxFramerate = 30;
-      params.degradationPreference = 'maintain-resolution';
-      const p = sender.setParameters(params);
-      if (p && p.catch) p.catch(() => {});
-    } catch {}
+  // Motion first: under pressure the encoder lowers resolution, never the frame rate
+  // (a 'maintain-resolution' film on a busy uplink turns into a 3-5 fps slideshow).
+  // Serialized per sender so negotiation, user toggles and adaptive ticks never collide.
+  const senderParamQueue = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function tuneScreenSender(sender, scaleDown) {
+    if (!sender || !sender.track || sender.track.kind !== 'video') return Promise.resolve(false);
+    if (typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return Promise.resolve(false);
+    const prev = (senderParamQueue ? senderParamQueue.get(sender) : sender._paramQ) || Promise.resolve();
+    const task = prev.then(async () => {
+      if (!sender.track || sender.track.kind !== 'video') return false;
+      try {
+        const params = sender.getParameters();
+        // Never synthesize encodings=[{}]: browsers reject encoding-count changes with InvalidModificationError.
+        if (!params || !Array.isArray(params.encodings) || !params.encodings.length) return false;
+        const enc = params.encodings[0];
+        enc.maxBitrate = VIDEO_BITRATE[videoQuality] || VIDEO_BITRATE.smooth;
+        enc.maxFramerate = 30;
+        enc.scaleResolutionDownBy = scaleDown >= 1 ? scaleDown : 1;
+        params.degradationPreference = 'maintain-framerate';
+        await sender.setParameters(params);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    const settled = task.catch(() => false);
+    if (senderParamQueue) senderParamQueue.set(sender, settled);
+    else sender._paramQ = settled;
+    return settled;
   }
 
-  function retuneEntry(entry) {
-    if (!entry) return;
-    for (const sender of entry.screenSenders) tuneScreenSender(sender);
+  async function retuneEntry(entry, scaleOverride) {
+    if (!entry) return false;
+    const scale = scaleOverride >= 1 ? scaleOverride : (entry.scaleDown || 1);
+    const jobs = [];
+    for (const sender of entry.screenSenders) {
+      if (sender && sender.track && sender.track.kind === 'video') jobs.push(tuneScreenSender(sender, scale));
+    }
+    if (!jobs.length) return false;
+    const results = await Promise.all(jobs);
+    return results.some(Boolean);
+  }
+
+  // Hardware H.264 first (Apple silicon / most GPUs encode it for free), then every other
+  // codec in the browser's own order, so VP8 / VP9 stay a seamless fallback for any peer.
+  function preferH264(pc, sender) {
+    const Sender = root.RTCRtpSender, Receiver = root.RTCRtpReceiver;
+    if (!Sender || typeof Sender.getCapabilities !== 'function' || typeof pc.getTransceivers !== 'function') return;
+    try {
+      const transceiver = pc.getTransceivers().find(t => t.sender === sender);
+      if (!transceiver || typeof transceiver.setCodecPreferences !== 'function') return;
+      // setCodecPreferences validates against the receive capabilities in most engines.
+      const caps = (Receiver && typeof Receiver.getCapabilities === 'function' && Receiver.getCapabilities('video'))
+        || Sender.getCapabilities('video');
+      const codecs = caps && Array.isArray(caps.codecs) ? caps.codecs : [];
+      const isH264 = c => /^video\/h264$/i.test(c.mimeType || '');
+      const h264 = codecs.filter(isH264);
+      if (!h264.length) return;
+      // Within H.264, packetization-mode=1 first: the mode every hardware encoder speaks.
+      h264.sort((a, b) => (/packetization-mode=1/.test(b.sdpFmtpLine || '') ? 1 : 0) - (/packetization-mode=1/.test(a.sdpFmtpLine || '') ? 1 : 0));
+      transceiver.setCodecPreferences([...h264, ...codecs.filter(c => !isH264(c))]);
+    } catch { /* keep the browser's default order */ }
   }
 
   function addScreenTracks(entry) {
     if (!screenStream || entry.screenSenders.length) return;
+    entry.scaleDown = 1;
+    entry.statPrev = null;
+    entry.badTicks = 0;
+    entry.healthySince = 0;
     for (const track of screenStream.getTracks()) {
       try {
         const sender = entry.pc.addTrack(track, screenStream);
         entry.screenSenders.push(sender);
-        tuneScreenSender(sender);
+        if (track.kind === 'video') preferH264(entry.pc, sender);
+        tuneScreenSender(sender, entry.scaleDown);
       } catch {}
     }
   }
@@ -380,6 +441,162 @@
       try { entry.pc.removeTrack(sender); } catch {}
     }
     entry.screenSenders = [];
+    entry.scaleDown = 1;
+    entry.statPrev = null;
+    entry.badTicks = 0;
+    entry.healthySince = 0;
+  }
+
+  // ------------------------------------------------------------ adaptive share quality
+
+  const SCALE_STEPS = [1, 1.5, 2];
+  const QUALITY_TICK_MS = 2000, HEALTHY_RECOVER_MS = 10_000, BAD_FPS = 12, GOOD_FPS = 20, STATS_TIMEOUT_MS = 1500;
+  let qualityTimer = 0, qualityBusy = false, shareGen = 0;
+
+  function timedStats(sender) {
+    let timer = 0;
+    const p = Promise.resolve().then(() => sender.getStats());
+    if (typeof setTimeout !== 'function') return p;
+    return Promise.race([
+      p,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('stats-timeout')), STATS_TIMEOUT_MS); }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+  }
+
+  // One peer's outbound screen video, with fps / bitrate measured since the previous read.
+  // When commit=false (debugStats), reads against the baseline without mutating controller state.
+  async function readVideoStats(entry, commit = true, expectedGen = shareGen) {
+    const sender = entry.screenSenders.find(s => s && s.track && s.track.kind === 'video');
+    if (!sender || typeof sender.getStats !== 'function') return null;
+    let report;
+    try { report = await timedStats(sender); } catch { return null; }
+    // Drop stale reads if a share restarted or this sender was removed while awaiting getStats().
+    if (expectedGen !== shareGen || !entry.screenSenders.includes(sender)) return null;
+    let out = null;
+    if (report && typeof report.forEach === 'function') {
+      report.forEach(r => {
+        if (r && r.type === 'outbound-rtp' && (r.kind || r.mediaType) === 'video'
+            && (!out || (Number(r.bytesSent) || 0) > (Number(out.bytesSent) || 0))) out = r;
+      });
+    }
+    if (!out) return null;
+    const t = typeof out.timestamp === 'number' && out.timestamp > 0 ? out.timestamp : now();
+    const bytesSent = Number(out.bytesSent) || 0;
+    const frames = Number(out.framesEncoded != null ? out.framesEncoded : out.framesSent) || 0;
+    const prev = entry.statPrev;
+    let fps = typeof out.framesPerSecond === 'number' ? out.framesPerSecond : null;
+    let kbps = 0;
+    if (prev && t > prev.t) {
+      const dt = (t - prev.t) / 1000;
+      if (fps === null) fps = Math.max(0, (frames - prev.frames) / dt);
+      kbps = Math.max(0, ((bytesSent - prev.bytes) * 8) / 1000 / dt);
+    }
+    if (commit) entry.statPrev = { t, bytes: bytesSent, frames };
+    return {
+      fps: fps === null ? 0 : Math.round(fps * 10) / 10,
+      width: Number(out.frameWidth) || 0,
+      height: Number(out.frameHeight) || 0,
+      bitrateKbps: Math.round(kbps),
+      limitReason: typeof out.qualityLimitationReason === 'string' ? out.qualityLimitationReason : 'none',
+      measured: !!prev,
+    };
+  }
+
+  async function applyScale(entry, scale, expectedGen) {
+    if (entry.scaleDown === scale) return false;
+    const ok = await retuneEntry(entry, scale);
+    if (ok && expectedGen === shareGen && entry.screenSenders.length) {
+      entry.scaleDown = scale;
+      return true;
+    }
+    return false;
+  }
+
+  // A paused film or a still desktop legitimately sends few frames: only judge fps on moving sources.
+  const sourceMoving = () => (film ? !film.video.paused : !!external);
+
+  async function adapt(entry, s, expectedGen) {
+    if (!s.measured) return;   // the first read only seeds the deltas
+    const t = now();
+    const limited = s.limitReason === 'bandwidth' || s.limitReason === 'cpu';
+    const slow = sourceMoving() && s.fps < BAD_FPS;
+    const step = SCALE_STEPS.indexOf(entry.scaleDown);
+    if (limited || slow) {
+      entry.healthySince = 0;
+      // Two bad reads in a row (4 s): ignore the bandwidth estimator's normal start-up ramp.
+      entry.badTicks = (entry.badTicks || 0) + 1;
+      if (entry.badTicks >= 2 && step < SCALE_STEPS.length - 1) {
+        entry.badTicks = 0;
+        await applyScale(entry, SCALE_STEPS[Math.max(0, step) + 1], expectedGen);
+      }
+      return;
+    }
+    entry.badTicks = 0;
+    const healthy = s.limitReason === 'none' && (s.fps >= GOOD_FPS || !sourceMoving());
+    if (!healthy) { entry.healthySince = 0; return; }
+    if (!entry.healthySince) entry.healthySince = t;
+    if (step > 0 && t - entry.healthySince >= HEALTHY_RECOVER_MS) {
+      entry.healthySince = t;
+      await applyScale(entry, SCALE_STEPS[step - 1], expectedGen);
+    }
+  }
+
+  async function qualityTick() {
+    if (!sharing) { stopQualityMonitor(); return; }
+    if (qualityBusy) return;
+    qualityBusy = true;
+    const gen = sessionGen, sGen = shareGen;
+    try {
+      for (const [peerId, entry] of [...conns]) {
+        if (!entry.screenSenders.length) continue;
+        const s = await readVideoStats(entry, true, sGen);
+        if (gen !== sessionGen || sGen !== shareGen || !sharing) return;
+        if (s && conns.get(peerId) === entry) await adapt(entry, s, sGen);
+      }
+    } finally {
+      qualityBusy = false;
+    }
+  }
+
+  function startQualityMonitor() {
+    if (qualityTimer || typeof setInterval !== 'function') return;
+    qualityTimer = setInterval(() => { qualityTick().catch(() => {}); }, QUALITY_TICK_MS);
+  }
+
+  function stopQualityMonitor() {
+    if (qualityTimer) clearInterval(qualityTimer);
+    qualityTimer = 0;
+  }
+
+  // Diagnostics: live per-peer outbound share video, e.g. `await houseRtc.debugStats()`.
+  // Never mutates the adaptive controller's sampling baseline.
+  async function debugStats() {
+    const out = [], sGen = shareGen;
+    for (const [peerId, entry] of [...conns]) {
+      if (!entry.screenSenders.length) continue;
+      const s = await readVideoStats(entry, false, sGen);
+      if (!s) continue;
+      out.push({ peerId, fps: s.fps, width: s.width, height: s.height, bitrateKbps: s.bitrateKbps,
+        limitReason: s.limitReason, scaleDown: entry.scaleDown || 1 });
+    }
+    return out;
+  }
+
+  // Single authoritative quality setter: updates bitrate cap, active local film canvas,
+  // and active Mac Shared TV capture together so direct API calls and UI toggles never drift.
+  function setVideoQuality(mode) {
+    const next = mode === 'hd' ? 'hd' : 'smooth';
+    const switched = next !== videoQuality;
+    videoQuality = next;
+    if (switched) {
+      try { if (root.localStorage) root.localStorage.setItem(QUALITY_KEY, next); } catch {}
+    }
+    if (film && film.canvas) sizeFilmCanvas(film);
+    const b = root.houseTvBridge;
+    if (b && typeof b.setQuality === 'function') { try { b.setQuality(next === 'hd'); } catch {} }
+    for (const entry of conns.values()) retuneEntry(entry);
+    if (switched) changed();
+    return videoQuality;
   }
 
   function onTrack(peerId, entry, event) {
@@ -450,7 +667,10 @@
       await pc.setRemoteDescription({ type: 'offer', sdp });
       await drainIce(entry);
       await setLocal(pc, 'answer');
-      if (conns.get(from) === entry) await sendDescription(from, entry);
+      if (conns.get(from) === entry) {
+        await sendDescription(from, entry);
+        retuneEntry(entry);
+      }
     } catch { /* a broken offer just leaves this pair silent */ }
   }
 
@@ -711,6 +931,7 @@
     }
     if ('contentHint' in video) video.contentHint = 'motion';
     video.addEventListener && video.addEventListener('ended', () => { if (screenStream === stream) stopScreenShare(); });
+    shareGen++;
     screenStream = stream;
     screenOwnsTracks = ownsTracks;
     sharing = true;
@@ -718,6 +939,7 @@
       const entry = ensureConn(id);
       if (entry) addScreenTracks(entry);
     }
+    startQualityMonitor();
     publishState();
     changed();
     return true;
@@ -728,9 +950,14 @@
   // ------------------------------------------------------------ local film share (host only)
   // Only the <video> itself is captured, never the desktop or the game window (no hall of mirrors).
   // WKWebView has no HTMLMediaElement.captureStream, and 4K films must be downscaled, so the
-  // universal path draws decoded frames onto ONE reusable canvas capped at 1920x1080.
+  // universal path draws decoded frames onto ONE reusable canvas capped at 1280x720 / 24 fps:
+  // smooth motion on a home uplink beats a sharper 1080p slideshow.
 
-  const FILM_MAX_W = 1920, FILM_MAX_H = 1080, FILM_FPS = 30, FILM_BACKUP_MS = 33;
+  const FILM_BOX = { smooth: { w: 960, h: 540 }, hd: { w: 1280, h: 720 } };
+  const filmBox = () => FILM_BOX[videoQuality] || FILM_BOX.smooth;
+  const FILM_FPS = 24, FILM_BACKUP_MS = 42, FILM_RVFC_WATCHDOG_MS = 85;
+  // Detached canvases may be throttled by WebKit: keep the capture canvas in the DOM, invisible.
+  const OFFSCREEN_CSS = 'position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0.01;pointer-events:none;';
   // videoEl -> { ctx, source }. Its own AudioContext: reset() closes the voice-chat context, never this.
   // A media element can only ever get ONE MediaElementSource, so this cache makes start/stop repeatable.
   const filmAudio = typeof WeakMap === 'function' ? new WeakMap() : null;
@@ -742,11 +969,12 @@
     if (stream && typeof stream.getTracks === 'function') stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
   };
 
-  // Fit inside 1920x1080 keeping the aspect ratio; even numbers >= 2 (video encoders need even sizes).
+  // Fit inside the active preset box (960x540 smooth / 1280x720 HD) keeping aspect ratio; even sizes >= 2.
   function fitFilm(width, height) {
+    const box = filmBox();
     let w = Number(width) || 0, h = Number(height) || 0;
-    if (!(w > 0 && h > 0)) { w = 1280; h = 720; }
-    const scale = Math.min(1, FILM_MAX_W / w, FILM_MAX_H / h);
+    if (!(w > 0 && h > 0)) { w = box.w; h = box.h; }
+    const scale = Math.min(1, box.w / w, box.h / h);
     const even = n => Math.max(2, Math.floor((n * scale) / 2) * 2);
     return { w: even(w), h: even(h) };
   }
@@ -831,36 +1059,51 @@
     sizeFilmCanvas(f);
     try {
       f.g.drawImage(v, 0, 0, f.canvas.width, f.canvas.height);
+      // Push this exact frame into WebRTC now; WebKit otherwise may hold canvas captures back.
+      if (f.videoTrack && typeof f.videoTrack.requestFrame === 'function') {
+        try { f.videoTrack.requestFrame(); } catch {}
+      }
       return true;
     } catch (error) {
       return !(error && error.name === 'SecurityError');
     }
   }
 
-  // One loop only: when requestVideoFrameCallback exists, reset a 200ms watchdog timer on every
-  // frame so normal playback has ZERO duplicate draws, while throttled/hidden tabs still stream.
+  // One loop only: when requestVideoFrameCallback exists, arm an 85ms watchdog (> 2x a 24fps
+  // interval) so healthy playback never races the timer, while a WebKit that skips rVFC still
+  // streams smoothly. While paused and already drawn, suspend the watchdog completely until play/seek.
   function scheduleFilm(f) {
     if (film !== f || !f.canvas) return;
     const v = f.video;
+    if (f.timer) { clearTimeout(f.timer); f.timer = 0; }
+    if (v.paused && f.drawnPaused) return;
     const hasRvfc = typeof v.requestVideoFrameCallback === 'function';
     if (f.rvfc === null && hasRvfc) {
-      try { f.rvfc = v.requestVideoFrameCallback(() => { f.rvfc = null; f.drawnPaused = false; filmTick(f); }); } catch { f.rvfc = null; }
+      try {
+        f.rvfc = v.requestVideoFrameCallback((_now, meta) => {
+          f.rvfc = null;
+          if (film !== f) return;
+          const presented = meta && typeof meta.presentedFrames === 'number' ? meta.presentedFrames : null;
+          if (presented !== null && presented === f.lastPresented && v.paused && f.drawnPaused) return;
+          if (presented !== null) f.lastPresented = presented;
+          f.drawnAt = now();
+          if (!drawFilm(f)) { stopScreenShare(); return; }
+          f.drawnPaused = !!v.paused;
+          scheduleFilm(f);
+        });
+      } catch { f.rvfc = null; }
     }
-    if (f.timer) { clearTimeout(f.timer); f.timer = 0; }
     if (typeof setTimeout === 'function') {
-      f.timer = setTimeout(() => { f.timer = 0; filmTick(f); }, hasRvfc ? 200 : FILM_BACKUP_MS);
+      f.timer = setTimeout(() => { f.timer = 0; filmTick(f); }, hasRvfc ? FILM_RVFC_WATCHDOG_MS : FILM_BACKUP_MS);
     }
   }
 
   function filmTick(f) {
     if (film !== f) return;
     const v = f.video;
-    if (v.paused && f.drawnPaused) {
-      scheduleFilm(f);
-      return;
-    }
+    if (v.paused && f.drawnPaused) return;
     const t = now();
-    if (t - f.drawnAt >= 12) {          // rVFC and the backup timer may land together: draw once
+    if (t - f.drawnAt >= 12) {          // fallback tick when rVFC is absent or stalled
       f.drawnAt = t;
       if (!drawFilm(f)) { stopScreenShare(); return; }
       f.drawnPaused = !!v.paused;
@@ -868,10 +1111,9 @@
     scheduleFilm(f);
   }
 
-  function teardownFilm() {
-    const f = film;
+  function teardownFilmObj(f) {
     if (!f) return;
-    film = null;
+    if (film === f) film = null;
     if (f.rvfc !== null && typeof f.video.cancelVideoFrameCallback === 'function') {
       try { f.video.cancelVideoFrameCallback(f.rvfc); } catch {}
     }
@@ -888,18 +1130,40 @@
     }
     f.owned.forEach(t => { try { t.stop(); } catch {} });
     f.owned = [];
-    if (f.canvas) { f.canvas.width = 2; f.canvas.height = 2; }   // release the frame buffer, keep the element
-    f.canvas = f.g = f.dest = f.audio = null;
+    if (f.canvas) {
+      f.canvas.width = 2; f.canvas.height = 2;   // release the frame buffer, keep the element
+      detachOffscreen(f.canvas);
+    }
+    f.canvas = f.g = f.dest = f.audio = f.videoTrack = null;
+  }
+
+  function teardownFilm() {
+    teardownFilmObj(film);
+  }
+
+  function attachOffscreen(canvas) {
+    if (typeof document === 'undefined' || !document.body || !canvas || canvas.parentNode) return;
+    try {
+      canvas.style.cssText = OFFSCREEN_CSS;
+      canvas.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(canvas);
+    } catch { /* still works detached, just maybe throttled */ }
+  }
+
+  function detachOffscreen(canvas) {
+    try { if (canvas && canvas.parentNode) canvas.parentNode.removeChild(canvas); } catch {}
   }
 
   function newFilm(videoEl) {
-    return { video: videoEl, canvas: null, g: null, audio: null, dest: null, owned: [], rvfc: null, timer: 0, drawnAt: 0, drawnPaused: false, listeners: [] };
+    return { video: videoEl, canvas: null, g: null, videoTrack: null, audio: null, dest: null, owned: [], rvfc: null, timer: 0, drawnAt: 0, drawnPaused: false, lastPresented: -1, listeners: [] };
   }
 
   function activateFilm(f, stream) {
     film = f;
-    if (activateHostStream(stream, true)) return true;
-    teardownFilm();
+    try {
+      if (activateHostStream(stream, true)) return true;
+    } catch {}
+    teardownFilmObj(f);
     return false;
   }
 
@@ -947,6 +1211,7 @@
     }
     const videoTracks = canvasStream && typeof canvasStream.getVideoTracks === 'function' ? canvasStream.getVideoTracks() : [];
     if (!videoTracks.length) { stopTracks(canvasStream); return false; }
+    f.videoTrack = videoTracks[0];
     f.owned.push(...canvasStream.getTracks());
     const hasAudioApi = typeof (root.AudioContext || root.webkitAudioContext) === 'function';
     const audioTracks = await attachFilmAudio(f);
@@ -961,11 +1226,25 @@
       f.owned.forEach(t => { try { t.stop(); } catch {} });
       return false;
     }
-    const stream = typeof MediaStream === 'function' ? new MediaStream([...videoTracks, ...audioTracks]) : canvasStream;
-    // The host switched films or seeked while paused: follow size and redraw the new frame.
-    const resize = () => { if (film === f) { f.drawnPaused = false; sizeFilmCanvas(f); drawFilm(f); } };
-    const wake = () => { if (film === f) f.drawnPaused = false; };
-    for (const [type, fn] of [['loadedmetadata', resize], ['resize', resize], ['seeked', resize], ['play', wake]]) {
+    let stream;
+    try {
+      stream = typeof MediaStream === 'function' ? new MediaStream([...videoTracks, ...audioTracks]) : canvasStream;
+    } catch {
+      teardownFilmObj(f);
+      return false;
+    }
+    // The host switched films, resized, seeked while paused, or resumed playback.
+    const redraw = () => {
+      if (film !== f) return;
+      f.drawnPaused = false;
+      f.drawnAt = now();
+      sizeFilmCanvas(f);
+      if (!drawFilm(f)) { stopScreenShare(); return; }
+      f.drawnPaused = !!videoEl.paused;
+      scheduleFilm(f);
+    };
+    const wake = () => { if (film === f) { f.drawnPaused = false; scheduleFilm(f); } };
+    for (const [type, fn] of [['loadedmetadata', redraw], ['resize', redraw], ['seeked', redraw], ['play', wake]]) {
       if (videoEl.addEventListener) {
         videoEl.addEventListener(type, fn);
         f.listeners.push([type, fn]);
@@ -973,6 +1252,7 @@
     }
     f.drawnAt = now();
     f.drawnPaused = !!videoEl.paused;
+    attachOffscreen(f.canvas);            // teardownFilmObj() removes it again on every exit path
     if (!activateFilm(f, stream)) return false;
     scheduleFilm(f);
     return true;
@@ -980,8 +1260,9 @@
 
   async function startVideoElementShare(videoEl, shareOpts) {
     if (!opts || opts.role !== 'host' || !hasPc() || sharing || sharePending || !videoEl) return false;
+    const box = filmBox();
     const nativeCapture = typeof videoEl.captureStream === 'function' || typeof videoEl.mozCaptureStream === 'function';
-    if (nativeCapture && videoEl.videoWidth <= FILM_MAX_W && videoEl.videoHeight <= FILM_MAX_H) {
+    if (nativeCapture && videoEl.videoWidth <= box.w && videoEl.videoHeight <= box.h) {
       if (await startNativeFilm(videoEl)) return true;
     }
     return startCanvasFilm(videoEl, shareOpts);
@@ -1032,6 +1313,8 @@
   }
 
   function stopScreenShare() {
+    shareGen++;
+    stopQualityMonitor();
     if (!screenStream && !sharing) return false;
     for (const entry of conns.values()) removeScreenTracks(entry);
     if (screenStream && screenOwnsTracks) screenStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
@@ -1069,8 +1352,11 @@
 
   function reset() {
     sessionGen++;
+    shareGen++;
     const hadOpts = !!opts;
     stopScreenShare();
+    stopQualityMonitor();
+    qualityBusy = false;
     if (micStream || micTrack) releaseMic();
     micOpen = ptt = false;
     for (const id of [...conns.keys()]) closeEntry(id);
@@ -1095,6 +1381,7 @@
     onOffer, onAnswer, onIce, onPeerRtcState,
     toggleMic, setMic, setPushToTalk, setPeerMuted, setPeerVolume,
     setRelayOnly, startScreenShare, startVideoElementShare, startExternalStream, stopScreenShare,
+    setVideoQuality, debugStats,
     state: snapshot, reset,
   });
 })();

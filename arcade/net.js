@@ -418,7 +418,10 @@
     const owner = {};
     let handle = null;
     try {
-      handle = await b.start({ onEnd: () => { if (tvShare && tvShare.owner === owner && rtc()) rtc().stopScreenShare(); } });
+      handle = await b.start({
+        hd: videoQuality() === 'hd',
+        onEnd: () => { if (tvShare && tvShare.owner === owner && rtc()) rtc().stopScreenShare(); },
+      });
     } catch { handle = null; } finally { tvPending = false; }
     if (!handle) {
       tvFailAt = Date.now();
@@ -1125,6 +1128,33 @@
     ];
   }
 
+  const videoQuality = () => (rtcState && rtcState.videoQuality === 'hd' ? 'hd' : 'smooth');
+
+  // Smooth 540p (default, no stutter) or HD 720p: single authoritative update via houseRtc,
+  // which also propagates to any active Shared TV bridge and local film canvas.
+  function setVideoQuality(mode) {
+    const r = rtc();
+    if (!r || typeof r.setVideoQuality !== 'function') return;
+    const next = r.setVideoQuality(mode);
+    toast(next === 'hd' ? '✨ 已切换到高清 720p（网络好时更清楚）' : '⚡ 已切换到流畅 540p（默认防卡顿）');
+  }
+
+  function qualityToggle() {
+    const current = videoQuality();
+    const option = (mode, text) => {
+      const b = button(text, () => setVideoQuality(mode), current === mode ? 'mp-primary' : '');
+      b.setAttribute('aria-pressed', current === mode ? 'true' : 'false');
+      return b;
+    };
+    const row = el('div', { className: 'mp-quality', role: 'group', 'aria-label': '直播画质' }, [
+      el('span', { className: 'mp-muted', text: '画质：' }),
+      option('smooth', '⚡ 流畅 540p（默认防卡顿）'),
+      option('hd', '✨ 高清 720p'),
+    ]);
+    row.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:4px';
+    return row;
+  }
+
   function shareTitleField() {
     if (!rtcState || !rtcState.supported) return null;
     const native = isNativeApp();
@@ -1141,6 +1171,7 @@
     return el('div', { className: 'mp-voice-settings' }, [
       el('label', { text: '📡 直播到影院/网络房时显示的片名' }, [input]),
       el('p', { className: 'mp-muted', text: explain }),
+      qualityToggle(),
       rtcState.sharing
         ? button(rtcState.shareKind === 'tv' ? SHARE_LABELS.tvstop : '⏹ 停止直播', () => toggleShare(false))
         : (native && tv ? button(SHARE_LABELS.tv, () => toggleShare(false)) : tabButton),
@@ -1194,6 +1225,7 @@
   function voiceKey() {
     if (!rtcState) return '';
     return [rtcState.supported, rtcState.hasTurn, rtcState.relayOnly, rtcState.shareSupported, rtcState.sharing, rtcState.shareKind,
+      rtcState.videoQuality,
       ...rtcState.remotePeers.map(p => `${p.peerId}:${p.mic}:${p.muted}`)].join('|');
   }
 
@@ -1386,9 +1418,16 @@
     }
   }
 
+  function handleEscape() {
+    if (!ui) return false;
+    if (ui.knock) { cancelKnockDialog(); return true; }
+    if (ui.panel && !ui.panel.hidden) { openPanel(false); return true; }
+    return false;
+  }
+
   root.houseNet = Object.freeze({
     isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, tick, init,
-    sendPianoNote, sendPetCat,
+    sendPianoNote, sendPetCat, handleEscape,
   });
 
   if (typeof document !== 'undefined') {

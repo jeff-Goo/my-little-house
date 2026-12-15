@@ -20,11 +20,12 @@ private func makeTvToken() -> String {
     return bytes.map { String(format: "%02x", $0) }.joined()
 }
 
-/// CGImage -> JPEG (quality 0.72). Runs on the background encode queue only.
+/// CGImage -> JPEG (quality 0.58: light frames keep the Shared TV at a steady 24 fps).
+/// Runs on the background encode queue only.
 private func encodeJpeg(_ image: CGImage) -> Data? {
     let out = NSMutableData()
     guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-    CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
+    CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.58] as CFDictionary)
     guard CGImageDestinationFinalize(dest) else { return nil }
     return out as Data
 }
@@ -398,7 +399,7 @@ private final class ArcadeServer: @unchecked Sendable {
 /// Web content has no bridge. The script handler is installed exclusively on
 /// the local house view, and accepts only main-frame messages from its origin.
 @MainActor
-private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHandler,
+private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler,
                              WKNavigationDelegate, WKUIDelegate {
     private let root: URL
     private var server: ArcadeServer?
@@ -484,6 +485,18 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     private var tvSnapshotInFlight = false
     private var tvSnapshotStartedAt = Date.distantPast
     private var tvEncodeBusy = false
+    /// Snapshot width in pixels: 960 (smooth, default) or 1280 (HD), chosen by the house page.
+    private var tvTargetWidth: Double = 960
+    // Mouse-look pointer lock (WKWebView has no usable Pointer Lock API of its own).
+    private var pointerLocked = false
+    private var mouseDisassociated = false
+    private var cursorHidden = false
+    private var pointerLockId = 0
+    private var prevAcceptsMouseMoved = false
+    private var mouseMonitor: Any?
+    private var lockDeltaX: Double = 0
+    private var lockDeltaY: Double = 0
+    private var lockFlushTimer: Timer?
     private let tvEncodeQueue = DispatchQueue(label: "house.tv-encode", qos: .userInitiated)
     private static let tvAudioHandler = "houseTvAudio"
     private static let tvWorldName = "houseTvTap"
@@ -666,7 +679,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         let bridge = """
         Object.defineProperty(window, 'houseDesktop', {
           value: Object.freeze({native: true, cutout: \(cutoutEnabled ? "true" : "false"),
-            tvShare: true, tvToken: '\(tvToken)', postMessage(value) {
+            tvShare: true, pointerLock: true, tvToken: '\(tvToken)', postMessage(value) {
             window.webkit.messageHandlers.houseBrowser.postMessage(value);
           }}), enumerable: true
         });
@@ -698,12 +711,22 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         window.contentMinSize = NSSize(width: 720, height: 540)
         window.contentView = content
         window.center()
+        window.delegate = self
         self.window = window
         house = base
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == 53, event.window === self.window, self.screen != nil, !self.parked else { return event }
+            guard let self, event.keyCode == 53, event.window === self.window else { return event }
+            // Mouse-look first: Esc only shows the cursor again, it never also leaves the room.
+            if self.pointerLocked {
+                if !event.isARepeat { self.unlockPointer(notifyHouse: true) }
+                return nil
+            }
+            // Holding Esc must never chain from cursor unlock into closing screens or leaving the room.
+            if event.isARepeat { return nil }
+            guard self.screen != nil, !self.parked else { return event }
             // Esc from the child content cannot bubble into the house DOM.
-            self.house?.evaluateJavaScript("(window.houseCinema?.isOpen?.() ? window.houseCinema.handleEscape() : (window.houseWebRoom?.handleEscape ? window.houseWebRoom.handleEscape() : window.houseWebRoom?.close()))")
+            // Respect the same overlay priority as the browser: multiplayer dialogs before cinema/webroom.
+            self.house?.evaluateJavaScript("(window.houseNet?.handleEscape?.() || (window.houseCinema?.isOpen?.() ? (window.houseCinema.handleEscape(), true) : (window.houseWebRoom?.handleEscape ? (window.houseWebRoom.handleEscape(), true) : (window.houseWebRoom?.close?.(), true))))")
             return nil
         }
         base.load(URLRequest(url: url))
@@ -1188,10 +1211,121 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         }
     }
 
+    // MARK: Pointer lock (mouse-look)
+
+    /// Hides and freezes the cursor and streams raw mouse deltas into the house page.
+    /// Only while the house window is key and no docked screen needs the cursor.
+    private func lockPointer(id: Int) {
+        guard let window, window.isKeyWindow, NSApp.isActive, screen == nil || parked else {
+            house?.evaluateJavaScript("window.housePointerUnlocked?.(\(id));", completionHandler: nil)
+            return
+        }
+        if pointerLocked {
+            pointerLockId = id
+            return
+        }
+        // Only enter mouse-look if Core Graphics actually disassociates the cursor.
+        guard CGAssociateMouseAndMouseCursorPosition(0) == .success else {
+            house?.evaluateJavaScript("window.housePointerUnlocked?.(\(id));", completionHandler: nil)
+            return
+        }
+        mouseDisassociated = true
+        pointerLocked = true
+        pointerLockId = id
+        lockDeltaX = 0
+        lockDeltaY = 0
+        prevAcceptsMouseMoved = window.acceptsMouseMovedEvents
+        window.acceptsMouseMovedEvents = true
+        if !cursorHidden { cursorHidden = true; NSCursor.hide() }
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .leftMouseDown, .leftMouseUp]) { [weak self] event in
+            guard let self, self.pointerLocked, event.window === self.window else { return event }
+            // Retarget left clicks while locked to the center crosshair so a HUD bar under
+            // the frozen real cursor can never hijack or miss a 3D world click.
+            if event.type == .leftMouseDown {
+                self.house?.evaluateJavaScript("window.housePointerClick?.();", completionHandler: nil)
+                return nil
+            }
+            if event.type == .leftMouseUp { return nil }
+            let dx = Double(event.deltaX), dy = Double(event.deltaY)
+            if dx.isFinite { self.lockDeltaX += min(200, max(-200, dx)) }
+            if dy.isFinite { self.lockDeltaY += min(200, max(-200, dy)) }
+            return event
+        }
+        lockFlushTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.016, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flushPointerDeltas() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        lockFlushTimer = timer
+    }
+
+    /// ~60 fps: one batched JS call per frame instead of one per mouse event.
+    private func flushPointerDeltas() {
+        guard pointerLocked else { return }
+        guard window?.isKeyWindow == true, NSApp.isActive else { unlockPointer(notifyHouse: true); return }
+        let dx = lockDeltaX, dy = lockDeltaY
+        lockDeltaX = 0
+        lockDeltaY = 0
+        guard dx != 0 || dy != 0, dx.isFinite, dy.isFinite else { return }
+        let js = String(format: "window.housePointerMove?.(%.3f,%.3f);", dx, dy)
+        house?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// Always safe to call: every step is guarded and reassociation retries until CG succeeds.
+    private func unlockPointer(notifyHouse: Bool) {
+        let wasLocked = pointerLocked
+        let releasedId = pointerLockId
+        pointerLocked = false
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+        lockFlushTimer?.invalidate()
+        lockFlushTimer = nil
+        lockDeltaX = 0
+        lockDeltaY = 0
+        if wasLocked {
+            window?.acceptsMouseMovedEvents = prevAcceptsMouseMoved
+        }
+        if mouseDisassociated {
+            if CGAssociateMouseAndMouseCursorPosition(1) == .success {
+                mouseDisassociated = false
+            }
+        }
+        if cursorHidden { cursorHidden = false; NSCursor.unhide() }
+        if notifyHouse && wasLocked {
+            house?.evaluateJavaScript("window.housePointerUnlocked?.(\(releasedId));", completionHandler: nil)
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        unlockPointer(notifyHouse: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        unlockPointer(notifyHouse: false)
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        unlockPointer(notifyHouse: true)
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        unlockPointer(notifyHouse: true)
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        unlockPointer(notifyHouse: true)
+    }
+
     // MARK: Shared TV
 
-    private func startTvShare() {
+    private static func tvWidth(_ value: Any?) -> Double {
+        (number(value) ?? 960) >= 1280 ? 1280 : 960
+    }
+
+    private func startTvShare(width: Double) {
         guard server != nil else { return }
+        tvTargetWidth = width
         tvGeneration &+= 1
         tvSharing = true
         tvSnapshotInFlight = false
@@ -1233,7 +1367,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
             tvSnapshotInFlight = false
         }
         let config = WKSnapshotConfiguration()
-        config.snapshotWidth = NSNumber(value: max(320, Int((1280.0 / max(1.0, window?.backingScaleFactor ?? 2.0)).rounded())))
+        config.snapshotWidth = NSNumber(value: max(320, Int((tvTargetWidth / max(1.0, window?.backingScaleFactor ?? 2.0)).rounded())))
         config.afterScreenUpdates = false
         let generation = tvGeneration
         tvSnapshotID &+= 1
@@ -1285,8 +1419,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         guard message.name == "houseBrowser", message.webView === house, message.frameInfo.isMainFrame,
               let frameURL = message.frameInfo.request.url, isHouseURL(frameURL),
               let data = message.body as? [String: Any], let action = data["action"] as? String else { return }
-        if action == "startTvShare" { startTvShare(); return }
+        if action == "startTvShare" { startTvShare(width: Self.tvWidth(data["width"])); return }
         if action == "stopTvShare" { stopTvShare(notifyHouse: false); return }
+        if action == "tvQuality" { tvTargetWidth = Self.tvWidth(data["width"]); return }
+        if action == "lockPointer" { lockPointer(id: Int(Self.number(data["id"]) ?? 0)); return }
+        if action == "unlockPointer" { unlockPointer(notifyHouse: false); return }
+        // A docked screen needs the real cursor.
+        if action == "open" { unlockPointer(notifyHouse: true) }
         if action == "close" { closeScreen(); return }
         if action == "park" {
             if let bw = data["baseWidth"] as? Double, let bh = data["baseHeight"] as? Double,
@@ -1441,9 +1580,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if webView === house { unlockPointer(notifyHouse: false) }
         if webView === screen { browserError = nil; clearScreenMedia(); sendState(webView) }
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if webView === house { unlockPointer(notifyHouse: false) }
         if webView === screen { commandURL = nil; sendState(webView) }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1459,7 +1600,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
         showError(error, in: webView)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if webView === house { closeScreen(); house?.reload() }
+        if webView === house { unlockPointer(notifyHouse: false); closeScreen(); house?.reload() }
         if webView === screen {
             browserError = "页面进程已结束 · 请重新加载"
             sendState(webView)
@@ -1479,6 +1620,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHan
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) {
+        unlockPointer(notifyHouse: false)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         house?.configuration.userContentController.removeScriptMessageHandler(forName: "houseBrowser")
         closeScreen()
