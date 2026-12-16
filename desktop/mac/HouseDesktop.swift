@@ -1570,13 +1570,63 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     // Display native file selection for the local HTML inputs on supported hosts.
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        guard let window else { completionHandler(nil); return }
+        guard webView === house, let window else { completionHandler(nil); return }
+        unlockPointer(notifyHouse: true)
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.canChooseFiles = !parameters.allowsDirectories
         panel.beginSheetModal(for: window) { response in
             completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    // Native macOS sheets for alert() / confirm() / prompt() in the local house view.
+    // Without these WKUIDelegate methods, WKWebView silently returns false/null, breaking
+    // folder re-import confirmation, removeDoor/takeDown, captions, saves delete, and .house restore.
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard webView === house, let window else { completionHandler(); return }
+        unlockPointer(notifyHouse: true)
+        let alert = NSAlert()
+        alert.messageText = "我的小屋"
+        alert.informativeText = message
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window) { _ in
+            completionHandler()
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard webView === house, let window else { completionHandler(false); return }
+        unlockPointer(notifyHouse: true)
+        let alert = NSAlert()
+        alert.messageText = "我的小屋"
+        alert.informativeText = message
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        alert.beginSheetModal(for: window) { response in
+            completionHandler(response == .alertFirstButtonReturn)
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (String?) -> Void) {
+        guard webView === house, let window else { completionHandler(nil); return }
+        unlockPointer(notifyHouse: true)
+        let alert = NSAlert()
+        alert.messageText = "我的小屋"
+        alert.informativeText = prompt
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        input.stringValue = defaultText ?? ""
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+        alert.beginSheetModal(for: window) { response in
+            completionHandler(response == .alertFirstButtonReturn ? input.stringValue : nil)
         }
     }
 

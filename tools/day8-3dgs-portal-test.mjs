@@ -930,6 +930,13 @@ test('blind-review regressions: 1.32M angularSpacing, behind-glass cull, near/ou
   const crParsed = P.parsePly(new TextEncoder().encode(crHeader));
   assert.equal(crParsed.count, 2);
   near(crParsed.pos[2], -1, 1e-6); near(crParsed.pos[5], -2, 1e-6);
+
+  // Mac App WKUIDelegate JS dialogs + gallery cancel banner clear.
+  const swift = readFileSync(new URL('../desktop/mac/HouseDesktop.swift', import.meta.url), 'utf8');
+  for (const sig of ['runJavaScriptAlertPanelWithMessage', 'runJavaScriptConfirmPanelWithMessage', 'runJavaScriptTextInputPanelWithPrompt']) {
+    assert.ok(swift.includes(sig), 'HouseDesktop.swift implements ' + sig);
+  }
+  assert.match(read('gallery.js'), /say\('已取消更新，保留原有相册。', 4000\);\s*return;/);
 });
 
 test('privacy: new and changed code has no real paths, IPs, personal names or secrets; no npm dependencies', () => {

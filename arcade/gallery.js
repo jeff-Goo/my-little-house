@@ -1546,7 +1546,10 @@ async function choose(fileList, picked) {
     }
     const overlaps = next.filter(a => albums.some(b => b.name === a.name));
     if (overlaps.length && !confirm((picked ? '同名照片会被替换。' : '将更新以下相册。新文件夹中缺失或无法读取的照片将从展厅移除，原文件不变。') +
-      '\n' + overlaps.map(a => a.name).join('、') + '\n无法读取的文件 ' + skipped + '，继续吗？')) return;
+      '\n' + overlaps.map(a => a.name).join('、') + '\n无法读取的文件 ' + skipped + '，继续吗？')) {
+      say('已取消更新，保留原有相册。', 4000);
+      return;
+    }
     let unstarred = 0;
     try { unstarred = await carryStars(next, picked); await commitAlbums(merge(next, picked)); }
     catch { say('Could not save. Previous albums kept. Check browser storage.', 8000); return; }
@@ -1640,8 +1643,8 @@ function picker(folder) {
   input.id = folder ? 'folderInput' : 'filesInput';
   input.addEventListener('change', async () => {
     if (remoteMode) { input.value = ''; return; }   // guests cannot add folders
-    await choose(input.files, !folder);
-    input.value = '';                    // so the same folder can be chosen again
+    try { await choose(input.files, !folder); }
+    finally { input.value = ''; }                   // so the same folder can be chosen again
   });
   document.body.appendChild(input);
   return input;
