@@ -12,7 +12,9 @@ function packHouse() {
     format: 'house-1', worlds: readSaves(), firstPerson, musicOn,
     best: localStorage.getItem('gc-best'),
     albums: albums.map(a => ({ ...a, music: part(a.music),
-      photos: a.photos.map(p => ({ ...p, depth: p.video ? undefined : backupDepth(p.depth), blob: part(p.blob), thumb: part(p.thumb) })) }))
+      photos: a.photos.map(p => ({ ...p, depth: p.video || backupPortal(p.portal) ? undefined : backupDepth(p.depth),
+        portal: p.video ? undefined : backupPortal(p.portal), portalAspect: p.video || !backupPortal(p.portal) ? undefined : backupAspect(p.portalAspect),
+        blob: part(p.blob), thumb: part(p.thumb) })) }))
   })]);
   if (header.size > 99999999) throw Error('Index too large');
   return new Blob([String(header.size).padStart(8, '0'), header, ...media]);
@@ -44,10 +46,19 @@ async function unpackHouse(file) {
     for (const p of a.photos) {
       check(typeof p.name === 'string' && (p.caption == null || typeof p.caption === 'string') &&
         (p.taken == null || (Number.isFinite(p.taken) && Math.abs(p.taken) <= 8640000000000000)));
-      p.blob = part(p.blob, p.video ? /^video\/mp4$/ : /^image\/jpeg$/);
+      // 3D portal photos carry an H3D1 scene (application/x-house-3d) and a JPEG cover.
+      const portal = p.video ? undefined : backupPortal(p.portal);
+      p.blob = part(p.blob, p.video ? /^video\/mp4$/ : portal ? /^application\/x-house-3d$/ : /^image\/jpeg$/);
+      if (portal) {
+        check(p.blob.size >= 4);
+        const magic = new Uint8Array(await p.blob.slice(0, 4).arrayBuffer());
+        check(magic[0] === 0x48 && magic[1] === 0x33 && magic[2] === 0x44 && magic[3] === 0x31);
+      }
       p.thumb = part(p.thumb, /^image\/jpeg$/);
+      if (portal) { p.portal = portal; p.portalAspect = backupAspect(p.portalAspect) ?? 1.5; delete p.depth; }
+      else { delete p.portal; delete p.portalAspect; }
       // 3D depth photos: keep 'tb' | 'lr', drop anything else (old backups simply have none).
-      if (backupDepth(p.depth) && !p.video) p.depth = backupDepth(p.depth); else delete p.depth;
+      if (!portal) { if (backupDepth(p.depth) && !p.video) p.depth = backupDepth(p.depth); else delete p.depth; }
       const bitmap = await createImageBitmap(p.thumb);
       bitmap.close();
     }
@@ -58,6 +69,9 @@ async function unpackHouse(file) {
 
 // The only depth layouts a 3D photo may have (photo-depth.js); undefined is left out of the JSON.
 function backupDepth(d) { return d === 'tb' || d === 'lr' ? d : undefined; }
+// 3D portal photos (photo-portal.js): 'ply' | 'splat', and the cover's aspect in [0.5, 2.2].
+function backupPortal(v) { return v === 'ply' || v === 'splat' ? v : undefined; }
+function backupAspect(v) { return typeof v === 'number' && v >= 0.5 && v <= 2.2 ? v : undefined; }
 
 // ---------------------------------------------------------------- restoring again
 // 恢复小屋 can be done again and again (Chrome → Safari and back). It only adds:
@@ -109,7 +123,8 @@ async function sameBlob(x, y) {
 }
 
 const albumWords = a => stable({ story: a.story || '', typed: a.typed || {}, wall: a.wall || {} });
-const photoWords = p => stable({ name: p.name, caption: p.caption || '', taken: p.taken ?? null, video: !!p.video, depth: p.video ? null : (backupDepth(p.depth) || null) });
+const photoWords = p => stable({ name: p.name, caption: p.caption || '', taken: p.taken ?? null, video: !!p.video, depth: p.video ? null : (backupDepth(p.depth) || null),
+  portal: p.video ? undefined : backupPortal(p.portal), portalAspect: p.video || !backupPortal(p.portal) ? undefined : backupAspect(p.portalAspect) });
 
 // Exactly the same door: words, stars, music, and every photo's bytes.
 async function sameAlbum(a, b) {

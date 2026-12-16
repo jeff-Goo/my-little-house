@@ -8,6 +8,17 @@ const memoryWall = (() => {
   // 3D depth photos (photo-depth.js): colour + depth in one texture, a bigger cap keeps both sharp.
   const depthOfPhoto = photo => (photo && !photo.video && typeof housePhotoDepth !== 'undefined'
     ? housePhotoDepth.validDepth(photo.depth) : null);
+  // 3D portal photos (photo-portal.js): the wall shows their cover, near frames open the real scene.
+  const portalOfPhoto = photo => (photo && !photo.video && (photo.portal === 'ply' || photo.portal === 'splat') ? photo.portal : null);
+  function markPortal(picture, photo) {
+    const portal = portalOfPhoto(photo);
+    if (!portal) return picture;
+    const a = photo.portalAspect;
+    picture.portal = portal;
+    picture.portalAspect = typeof a === 'number' && a >= 0.5 && a <= 2.2 ? a : picture.w / picture.h;
+    picture.portalBlob = photo.blob && photo.blob.type === 'application/x-house-3d' ? photo.blob : null;
+    return picture;
+  }
   const depthSize = max => Math.max(max, Math.min(typeof maxWallTexture === 'number' ? maxWallTexture : max, 2048));
   const placeholder = paint(256,192,c=>{
     c.fillStyle='#ded1b5';
@@ -40,8 +51,8 @@ const memoryWall = (() => {
         continue;
       }
       try {
-        const depth=depthOfPhoto(photo);
-        const picture=await wallPhotoTexture(slot.entry.photo,depth ? depthSize(max) : max);
+        const depth=portalOfPhoto(photo) ? null : depthOfPhoto(photo);
+        const picture=markPortal(await wallPhotoTexture(slot.entry.photo,depth ? depthSize(max) : max),photo);
         if(depth) picture.depth=depth;
         if(slots===page) slot.picture=picture;
         else gl.deleteTexture(picture.tex);
@@ -66,6 +77,7 @@ const memoryWall = (() => {
     slots=[];
     entries=[];
     source=null;
+    if(typeof housePhotoPortal!=='undefined' && housePhotoPortal.disposeCache) housePhotoPortal.disposeCache(gl);
     if(scene==='回忆馆') refresh();
   }
 
@@ -80,8 +92,8 @@ const memoryWall = (() => {
     slot.loading=true;
     try {
       const visibleCount=page.filter(s=>s.entry).length;
-      const depth=depthOfPhoto(photo), size=wallPhotoSize(visibleCount);
-      const picture=await wallPhotoTexture(photo,depth ? depthSize(size) : size);
+      const depth=portalOfPhoto(photo) ? null : depthOfPhoto(photo), size=wallPhotoSize(visibleCount);
+      const picture=markPortal(await wallPhotoTexture(photo,depth ? depthSize(size) : size),photo);
       if(depth) picture.depth=depth;
       if(slots!==page) { gl.deleteTexture(picture.tex); return; }
       if(slot.picture) gl.deleteTexture(slot.picture.tex);
@@ -113,7 +125,18 @@ const memoryWall = (() => {
         const y=2.92;
         box(x,y,-4.88,3.88,3.06,.22,'#542f24');
         box(x,y,-4.75,3.72,2.9,.06,'#d2a363');
-        if(picture && picture.depth) {
+        if(picture && picture.portal) {
+          // A 3D portal: a deep dark window box, brass lip and corner brackets; the glass is a stencil window.
+          box(x,y,-4.7,3.62,2.8,.05,'#1c1410',.2);
+          for(const [dx,dy,lw,lh] of [[0,h/2+.03,w+.12,.06],[0,-h/2-.03,w+.12,.06],[-w/2-.03,0,.06,h],[w/2+.03,0,.06,h]]) {
+            box(x+dx,y+dy,-4.62,lw,lh,.05,'#b8954a',.35);
+          }
+          for(const sx of [-1,1]) for(const sy of [-1,1]) {
+            box(x+sx*1.72,y+sy*1.31,-4.66,.16,.04,.03,'#c9a24a',.4);
+            box(x+sx*1.72,y+sy*1.31,-4.66,.04,.16,.03,'#c9a24a',.4);
+          }
+          if(!(typeof queuePortalFrame==='function' && queuePortalFrame(picture.tex,picture.portalBlob,picture.portalBlob,x,y,-4.65,w,h,1))) sign(picture.tex,x,y,-4.65,w,h);
+        } else if(picture && picture.depth) {
           // A 3D photo: a dark shadow-box liner and a brass lip; its face joins the depth batch.
           box(x,y,-4.7,3.62,2.8,.05,'#2a1c1a',.2);
           for(const [dx,dy,lw,lh] of [[0,h/2+.025,w+.1,.05],[0,-h/2-.025,w+.1,.05],[-w/2-.025,0,.05,h],[w/2+.025,0,.05,h]]) {
@@ -131,6 +154,8 @@ const memoryWall = (() => {
     });
     // All 3D frames of the wall in one program switch (a no-op without any).
     if(typeof flushDepthFrames==='function') flushDepthFrames();
+    // Then the 3D portal windows, still before the characters (they stand in front of the glass).
+    if(typeof flushPortalFrames==='function') flushPortalFrames();
     // The existing desk collision area now holds an open guest book.
     box(0,.95,-2.8,3.52,.17,1.4,'#653e2c');
     for(const side of [-1,1]) {

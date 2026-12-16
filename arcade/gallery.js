@@ -48,6 +48,14 @@ function nudgeHostView(albumIdx, photoIdx) {
 
 // 3D depth photos (photo-depth.js): 'tb' | 'lr' on photo.depth, or null for every ordinary photo.
 const depthOf = d => (typeof housePhotoDepth !== 'undefined' ? housePhotoDepth.validDepth(d) : null);
+// 3D portal photos (photo-portal.js): 'ply' | 'splat' on photo.portal; photo.blob is an H3D1 scene
+// (application/x-house-3d) and photo.thumb its 2D cover. A guest only ever gets JPEG covers.
+const PORTAL_MIME = 'application/x-house-3d';
+const PORTALS = /\.(ply|spz)$/i;
+const MAX_PORTAL_MB = 600;
+const portalOf = v => (v === 'ply' || v === 'splat' ? v : null);
+const isPortalBlob = b => !!b && b.type === PORTAL_MIME;
+const portalAspectOf = v => (typeof v === 'number' && v >= 0.5 && v <= 2.2 ? v : null);
 
 const inRoom = () => place >= 0;
 const galleryEnd = () =>
@@ -160,7 +168,7 @@ function wallPhotoSize(count) {
 }
 
 async function wallPhotoTexture(photo, max) {
-  if (!photo.video && photo.blob) {
+  if (!photo.video && photo.blob && !isPortalBlob(photo.blob)) {
     try { return await textureFrom(photo.blob, max); }
     catch (error) { if (!photo.thumb) throw error; }
   }
@@ -232,7 +240,8 @@ async function arrange(newPlace, newPage) {
       const max = wallPhotoSize(photos.length);
       for (const [k, p] of photos.entries()) {
         let picture = null;
-        const depth = p.video ? null : depthOf(p.depth);
+        const portal = p.video ? null : portalOf(p.portal);
+        const depth = p.video || portal ? null : depthOf(p.depth);
         const size = depth ? depthWallSize(max) : max;
         if (p._remote) {
           // Never fail on a host photo that has not arrived: hang a blank card and ask for it.
@@ -248,6 +257,7 @@ async function arrange(newPlace, newPage) {
           keep(picture.tex);
         }
         const extra = depth ? { depth } : {};
+        if (portal) Object.assign(extra, { portal, portalAspect: portalAspectOf(p.portalAspect), portalBlob: isPortalBlob(p.blob) ? p.blob : null });
         list.push({ type: 'photo', x: next(), i: first + k, video: p.video, pid: p.id, ...extra, ...picture });
       }
       if (a.photos.length > first + PER_PAGE) {
@@ -268,6 +278,7 @@ async function arrange(newPlace, newPage) {
   }
 
   textures.forEach(t => gl.deleteTexture(t));
+  if (newPlace < 0 && typeof housePhotoPortal !== 'undefined' && housePhotoPortal.disposeCache) housePhotoPortal.disposeCache(gl);
   const enteredAlbum = newPlace >= 0 && newPlace !== place;
   items = list; textures = made; roomSign = head;
   place = newPlace; page = newPage; focus = null;
@@ -289,6 +300,7 @@ function dropTexture(tex) {
 function dropScene() {
   textures.forEach(t => gl.deleteTexture(t));
   textures = []; items = []; roomSign = null; focus = null;
+  if (typeof housePhotoPortal !== 'undefined' && housePhotoPortal.disposeCache) housePhotoPortal.disposeCache(gl);
 }
 
 // Replace a blank card, missing door cover, or thumb->HD texture in place: yaw and focus kept.
@@ -625,8 +637,9 @@ function sign(tex, x, y, z, w, h) {
 // Fit a picture inside a box of the given size without stretching it.
 // A 3D photo's texture holds colour + depth: it is fitted by its colour half only.
 function fit(p, maxW, maxH) {
-  const s = p.depth && !p.placeholder && typeof housePhotoDepth !== 'undefined'
-    ? housePhotoDepth.displaySize(p.w, p.h, p.depth) : p;
+  const s = p.portal && !p.placeholder && typeof p.portalAspect === 'number' && p.portalAspect > 0 ? { w: p.portalAspect, h: 1 }
+    : p.depth && !p.placeholder && typeof housePhotoDepth !== 'undefined'
+      ? housePhotoDepth.displaySize(p.w, p.h, p.depth) : p;
   const w = Math.min(maxW, maxH * s.w / s.h);
   return [w, w * s.h / s.w];
 }
@@ -666,9 +679,37 @@ function drawDepthPicture(p, frame, w, h) {
   if (!queueDepthFrame(p.tex, p.w, p.h, p.depth, p.x, y, GZ + 0.23, w, h, 1)) sign(p.tex, p.x, y, GZ + 0.23, w, h);
 }
 
+// A 3D portal photo: a deep walnut museum box, an antique brass window lip and brass corner
+// brackets. Its glass is a stencil window into the real scene (photo-portal.js); near frames
+// open it in flushPortalFrames(), far ones show the 2D cover.
+function drawPortalPicture(p, frame, w, h) {
+  const active = p === focus, y = frame.y, lip = 0.06, lz = GZ + 0.255;
+  const W = frame.width + 0.1, H = frame.height + 0.1;
+  box(p.x, y, GZ + 0.11, W, H, 0.2, active ? '#fff27a' : '#3b2315', active ? 1 : 0);
+  box(p.x, y, GZ + 0.215, w + 0.2, h + 0.2, 0.01, '#1c1410', 0.2);
+  box(p.x, y + h / 2 + lip / 2, lz, w + lip * 2, lip, 0.05, '#b8954a', 0.35);
+  box(p.x, y - h / 2 - lip / 2, lz, w + lip * 2, lip, 0.05, '#b8954a', 0.35);
+  box(p.x - w / 2 - lip / 2, y, lz, lip, h, 0.05, '#a8853e', 0.35);
+  box(p.x + w / 2 + lip / 2, y, lz, lip, h, 0.05, '#a8853e', 0.35);
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    const cx = p.x + sx * (W / 2 - 0.09), cy = y + sy * (H / 2 - 0.09);
+    box(cx, cy, GZ + 0.225, 0.16, 0.04, 0.03, '#c9a24a', 0.4);
+    box(cx, cy, GZ + 0.225, 0.04, 0.16, 0.03, '#c9a24a', 0.4);
+  }
+  const queued = typeof queuePortalFrame === 'function' && queuePortalFrame(p.tex, p.portalBlob, p.portalBlob, p.x, y, GZ + 0.23, w, h, 1);
+  if (!queued) sign(p.tex, p.x, y, GZ + 0.23, w, h);
+}
+
 function drawPicture(p) {
   const active = p === focus, frame = photoFrame(p), y = frame.y;
   const [w, h] = fit(p, 3, 2.3);
+  if (p.portal && !p.placeholder) {
+    drawPortalPicture(p, frame, w, h);
+    box(p.x, y + h / 2 + 0.6, GZ + 0.35, 0.7, 0.12, 0.5, '#c9a227');
+    box(p.x, y + h / 2 + 0.53, GZ + 0.45, 0.5, 0.05, 0.25, '#fff6c0', 1);
+    floorStrip(p.x - 1.2, p.x + 1.2, GZ + 0.3, GZ + 1.7, active ? '#f6dca4' : '#d9ad76', -0.085);
+    return;
+  }
   if (p.depth && !p.placeholder && typeof queueDepthFrame === 'function') {
     drawDepthPicture(p, frame, w, h);
     box(p.x, y + h / 2 + 0.55, GZ + 0.35, 0.7, 0.12, 0.5, '#c9a227');
@@ -720,6 +761,8 @@ function drawGallery() {
   }
   // Every 3D photo face of this room in one program switch (nothing to do without one).
   if (typeof flushDepthFrames === 'function') flushDepthFrames();
+  // Then every 3D portal window (before the characters, so they depth-test in front of it).
+  if (typeof flushPortalFrames === 'function') flushPortalFrames();
 
   // Plants at both ends.
   for (const x of [WALL + 0.9, end - 0.8]) {
@@ -783,7 +826,7 @@ function galleryPrompt() {
     if (words.length > 40) words = words.slice(0, 39) + '…';
     const star = onWall(a, a.photos[focus.i]) ? '★ on the wall' : 'F ★';
     const action = `ENTER to ${verb} ${focus.i + 1} of ${a.photos.length}, C to write words, ${star}`;
-    const deep = focus.depth ? '✨ 3D · 左右走动看纵深  ·  ' : '';
+    const deep = focus.portal ? '🌀 真 3D 魔法窗 · 左右上下走动透过画框往里看  ·  ' : focus.depth ? '✨ 3D · 左右走动看纵深  ·  ' : '';
     return words ? `${deep}“${words}”  ·  ${action}` : deep + action;
   }
   if (focus.to === null) return 'Press ENTER to add a photo folder';
@@ -800,7 +843,7 @@ function remotePrompt() {
     const a = albums[place], p = a && a.photos[focus.i];
     let words = p ? captionOf(a, p) : '';
     if (words.length > 40) words = words.slice(0, 39) + '…';
-    const dTag = p && depthOf(p.depth) ? '✨ 3D · 左右走动看纵深  ·  ' : '';
+    const dTag = p && portalOf(p.portal) ? '🌀 3D 魔法窗封面（真 3D 仅房主本机可看）  ·  ' : p && depthOf(p.depth) ? '✨ 3D · 左右走动看纵深  ·  ' : '';
     const action = dTag + '按 Enter 查看大图 · Esc 回相册走廊（房主相册只读）';
     return words ? `“${words}”  ·  ${action}` : action;
   }
@@ -884,7 +927,8 @@ function show(i) {
       if (sliding && clip.getAttribute('src')===url) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
     });
   } else {
-    if (depthOf(item.depth)) setBigImage(item.blob, item.depth);
+    if (portalOf(item.portal) && isPortalBlob(item.blob)) showPortal(item);
+    else if (depthOf(item.depth)) setBigImage(item.blob, item.depth);
     else bigImage.src = URL.createObjectURL(item.blob);
     if (sliding) slideTimer = setTimeout(nextSlide, SLIDE_SECONDS * 1000);
   }
@@ -903,7 +947,8 @@ function remoteLine() {
   if (!viewed) return;
   const { album, photo } = viewed;
   const loading = !photo.blob && !photo.thumb ? '加载中…  ·  ' : '';
-  const video = photo.video ? '🎬 视频仅在房主本机播放（房主可在影院用共享电视一起看）  ·  ' : '';
+  const video = photo.video ? '🎬 视频仅在房主本机播放（房主可在影院用共享电视一起看）  ·  '
+    : portalOf(photo.portal) ? '🌀 3D 魔法窗封面（真 3D 仅房主本机可看）  ·  ' : '';
   const star = photo.star ? '★  ' : '';
   if (memoryView) {
     caption.textContent = `${star}${album.name} · ${photo.name}   —   ${loading}${video}房主的精选回忆 · Esc 关闭`;
@@ -968,7 +1013,37 @@ async function writeCaption(i) {
   finally { switching = false; }
 }
 
+// The interactive 3D lightbox for a portal photo: the cover shows at once, the real scene
+// replaces it as soon as it is on the GPU. releasePhoto() closes it and frees its context.
+let portalViewer = null, portalBox = null;
+function showPortal(item) {
+  if (item.thumb) bigImage.src = URL.createObjectURL(item.thumb);
+  if (typeof housePhotoPortal === 'undefined' || typeof housePhotoPortal.openPortalViewer !== 'function') return;
+  if (!portalBox) {
+    portalBox = document.createElement('div');
+    portalBox.id = 'portal3d';
+    portalBox.hidden = true;
+    portalBox.addEventListener('click', e => e.stopPropagation());
+    viewer.insertBefore(portalBox, bigImage);
+  }
+  const aspect = portalAspectOf(item.portalAspect) || 1.5;
+  portalBox.style.cssText = `position:relative;flex:0 1 auto;min-height:0;max-width:92vw;max-height:76vh;width:min(92vw, ${(76 * aspect).toFixed(1)}vh);aspect-ratio:${aspect};` +
+    'border-radius:8px;overflow:hidden;background:#0f0d14;box-shadow:0 16px 48px rgba(19,10,6,.48)';
+  const view = housePhotoPortal.openPortalViewer(portalBox, item.blob, { reduced: typeof reducedMotion === 'function' && reducedMotion() });
+  portalViewer = view;
+  view.ready.then(ok => {
+    if (!ok || portalViewer !== view || view.closed) return;
+    portalBox.hidden = false;
+    bigImage.hidden = true;
+  }).catch(error => { console.warn('3D portal viewer unavailable, showing the cover', error); });
+}
+function closePortalViewer() {
+  if (portalViewer) { try { portalViewer.close(); } catch {} portalViewer = null; }
+  if (portalBox) portalBox.hidden = true;
+}
+
 function releasePhoto() {
+  closePortalViewer();
   bigToken++;                            // a 3D crop still on its way is dropped
   const url=bigImage.getAttribute('src');
   if (url) URL.revokeObjectURL(url);
@@ -1205,6 +1280,7 @@ async function prepareDepth(file) {
 async function prepare(file) {
   const deep = await prepareDepth(file);
   if (deep) return deep;
+  if (PORTALS.test(file.name)) return preparePortal(file);
   const isVideo = VIDEOS.test(file.name);
   let source, blob;
   if (isVideo) {
@@ -1219,6 +1295,15 @@ async function prepare(file) {
   const full = await shrink(source, 1600);
   if (!isVideo) blob = await jpeg(full, 0.87);
   return { name: file.name, video: isVideo, blob, thumb: await jpeg(await shrink(full, WALL_PHOTO_SIZE), 0.92) };
+}
+
+// A 3D point cloud / Gaussian splat (.ply / .spz): an H3D1 scene plus its 2D cover.
+async function preparePortal(file) {
+  if (typeof housePhotoPortal === 'undefined') throw new Error('3D photos need photo-portal.js');
+  if (file.size > MAX_PORTAL_MB * 1e6) throw new Error('3D file too big');
+  const p = await housePhotoPortal.importFile(file);
+  if (!portalOf(p.portal) || !isPortalBlob(p.blob) || !p.thumb) throw new Error('3D import failed');
+  return { name: file.name, video: false, blob: p.blob, thumb: p.thumb, portal: p.portal, portalAspect: portalAspectOf(p.portalAspect) || 1.5 };
 }
 
 // When was it taken? Cameras and phones write the date inside the file.
@@ -1316,7 +1401,7 @@ function group(fileList) {
     const isStory = /^story\.txt$/i.test(file.name);
     const isCaptions = /^captions\.txt$/i.test(file.name);
     const isMusic = MUSIC.test(file.name);
-    if (!isStory && !isCaptions && !isMusic && !IMAGES.test(file.name) && !VIDEOS.test(file.name)) continue;
+    if (!isStory && !isCaptions && !isMusic && !IMAGES.test(file.name) && !VIDEOS.test(file.name) && !PORTALS.test(file.name)) continue;
     // parts: chosen folder / album / ... / file
     const name = parts.length > 2 ? parts[1] : parts[0] || 'Picked photos';
     if (!groups.has(name)) groups.set(name, { name, files: [], story: null, captions: null, music: null });
@@ -1488,6 +1573,7 @@ async function removeDoor() {
   try { await commitAlbums(albums.filter(a => a.name !== name)); }
   catch { say('Removal failed. Doors kept.', 5000); return; }
   finally { switching = false; }
+  if (typeof housePhotoPortal !== 'undefined' && housePhotoPortal.disposeCache) housePhotoPortal.disposeCache(gl);
   await go(-1, 0);
   say(`Removed “${name}”.`, 4000);
 }
@@ -1499,6 +1585,7 @@ async function takeDown() {
   try { await commitAlbums([]); }
   catch { say('Removal failed. Doors kept.', 5000); return; }
   finally { switching = false; }
+  if (typeof housePhotoPortal !== 'undefined' && housePhotoPortal.disposeCache) housePhotoPortal.disposeCache(gl);
   await arrange(-1, 0);
   say('All pictures taken down. Your files are untouched.', 5000);
 }
@@ -1548,7 +1635,7 @@ function picker(folder) {
   input.type = 'file';
   input.multiple = true;
   if (folder) input.webkitdirectory = true;
-  else input.accept = 'image/*,video/*,.heic,.heif';
+  else input.accept = 'image/*,video/*,.heic,.heif,.ply,.spz';
   input.hidden = true;
   input.id = folder ? 'folderInput' : 'filesInput';
   input.addEventListener('change', async () => {

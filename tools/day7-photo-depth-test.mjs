@@ -677,7 +677,8 @@ try {
 </script>`);
     assert.equal(await inChrome(temp, pathToFileURL(join(temp, 'depth.html')).href, 'window.__done'), 'WEBGL PASS');
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    // Chrome may still be flushing its profile right after SIGKILL: retry the cleanup.
+    rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 

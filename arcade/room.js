@@ -2,7 +2,9 @@
 'use strict';
 
 const canvas = document.getElementById('room');
-const gl = canvas.getContext('webgl');
+// WebGL 2 with a stencil buffer when the browser has it (3D portal frames, photo-portal.js);
+// every shader here is GLSL ES 1.00, so a WebGL 1 context draws the same house.
+const gl = canvas.getContext('webgl2', { stencil: true }) || canvas.getContext('webgl', { stencil: true });
 const prompt_ = document.getElementById('prompt');
 const player = document.getElementById('player');
 const frameEl = document.getElementById('game');
@@ -90,6 +92,7 @@ for (const a of ATTRIBS) if (a.loc >= 0) gl.enableVertexAttribArray(a.loc);
 // alone is not enough for that.
 const glCache = { mesh: null, useTex: undefined, glow: undefined, color: [NaN, NaN, NaN] };
 function resetGlCache() {
+  if (typeof gl.bindVertexArray === 'function') gl.bindVertexArray(null);
   gl.useProgram(prog);
   for (const a of ATTRIBS) if (a.loc >= 0) gl.enableVertexAttribArray(a.loc);
   glCache.mesh = null;
@@ -393,6 +396,17 @@ function setDepthCamera(cam, area) {
     ? { x: kid.x, y: (typeof inRoom === 'function' && inRoom() ? 0 : (typeof scene !== 'undefined' ? kidLocalY() : 0)) + 1.7, z: kid.z }
     : depthEye;
   if (typeof housePhotoDepth !== 'undefined' && housePhotoDepth.beginBatch) housePhotoDepth.beginBatch();
+  // Day 8 portals also need the camera's own view and projection (point sizes, splat Jacobians).
+  portalView = cam && cam.view ? cam.view : null;
+  portalProj = cam && cam.proj ? cam.proj : null;
+  if (typeof housePhotoPortal !== 'undefined' && housePhotoPortal.beginBatch) {
+    housePhotoPortal.beginBatch();
+    // Free portal GPU cache (~30 MB VRAM) as soon as the player leaves both 照片厅 and 回忆馆.
+    const mayShowPortal = (typeof inRoom === 'function' && inRoom()) || (typeof scene === 'string' && scene === '回忆馆');
+    if (!mayShowPortal && typeof housePhotoPortal.disposeCache === 'function' && housePhotoPortal.cacheInfo().size > 0) {
+      housePhotoPortal.disposeCache(gl);
+    }
+  }
 }
 // The camera eye in the coordinates being drawn right now (read-only copy), or null.
 function currentEyeLocal() {
@@ -454,6 +468,51 @@ function flushDepthFrames() {
     resetGlCache();
   }
   for (const f of result.skipped) drawDepthPlain(f);
+  return result.drawn;
+}
+
+// ---------------------------------------------------------------- 3D portal frames (day 8)
+// Point clouds / Gaussian splats behind a stencil "magic window" (photo-portal.js). Queued
+// like depth photos; near frames open the real 3D window, every other frame (far away, no
+// stencil buffer, no WebGL 2, still loading) shows its 2D cover through the main program.
+let portalView = null, portalProj = null;
+const portalStencil = !!(gl && typeof gl.getContextAttributes === 'function' && (gl.getContextAttributes() || {}).stencil);
+// The camera's view matrix in the coordinates being drawn right now (like currentViewProj()).
+function currentView() {
+  if (!portalView) return null;
+  const o = depthAreaOrigin;
+  const dx = o ? drawOrigin.x - o.x : 0, dy = o ? drawOrigin.y - o.y : 0, dz = o ? drawOrigin.z - o.z : 0;
+  return dx || dy || dz ? mul(portalView, translate(dx, dy, dz)) : portalView;
+}
+function drawPortalPlain(f) {
+  draw(QUAD, mul(translate(f.x, f.y, f.z), scale(f.w, f.h, 1)), null, f.tex, f.glow, f.group ? { group: f.group } : undefined);
+}
+// tex: the 2D cover texture; source: the H3D1 blob (or decoded scene); key: its cache key.
+// Returns false only when the caller should draw the picture the old way (structure logs).
+function queuePortalFrame(tex, source, key, x, y, z, w, h, glow = 1) {
+  if (typeof housePhotoPortal === 'undefined' || structureLog) return false;
+  const group = activeGroup;
+  if (group && cutawayState && cutawayState.hiddenGroups.has(group)) return true;   // cut away with its wall
+  const f = { tex, source, key: key || source, x, y, z, w, h, glow, group };
+  const eye = silhouetteColor || lightsMuted || !source ? null : currentEyeLocal();
+  const viewProj = eye && currentViewProj(), view = eye && currentView();
+  if (!eye || !viewProj || !view || !portalProj || !tex) { if (tex) drawPortalPlain(f); return true; }
+  const foc = currentFocusLocal();
+  const focusDist = foc ? Math.hypot(foc.x - x, foc.y - y, foc.z - z) : undefined;
+  if (!housePhotoPortal.queueFrame({ ...f, eye, focusDist, viewProj, view, proj: portalProj })) drawPortalPlain(f);
+  return true;
+}
+// Every queued portal of the room: the near ones through the stencil, the rest as covers.
+function flushPortalFrames() {
+  if (typeof housePhotoPortal === 'undefined' || !housePhotoPortal.pending()) return 0;
+  let result = null;
+  try {
+    result = housePhotoPortal.flushBatch(gl, QUAD, { stencil: portalStencil, viewportW: canvas.width, viewportH: canvas.height,
+      onDraw: g => perfCount(2, g) });
+  } finally {
+    resetGlCache();
+  }
+  for (const f of result.skipped) drawPortalPlain(f);
   return result.drawn;
 }
 
@@ -951,7 +1010,7 @@ function loop(now) {
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     gl.viewport(0, 0, w, h);
     gl.clearColor(0.09, 0.08, 0.18, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | (gl.STENCIL_BUFFER_BIT || 0));
     // One camera rig for both views (camera-rig.js). It works in world space and
     // hands back area-local matrices, so projection keeps its old meaning.
     cameraRig.setEyeHeight?.(kid.seated?.eyeY);

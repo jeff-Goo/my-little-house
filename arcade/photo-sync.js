@@ -92,6 +92,12 @@
   const isBlob = v => typeof Blob === 'function' && v instanceof Blob;
   // 3D depth photos carry 'tb' | 'lr'; anything else (missing, junk, hostile) is no depth at all.
   const validDepth = v => (v === 'tb' || v === 'lr' ? v : undefined);
+  // 3D portal photos: 'ply' | 'splat' and the cover's aspect. Their H3D1 scene never leaves the
+  // host: guests get the 2D cover (thumb and hd tiers), so byte caps and the JPEG-only blob
+  // protocol stay exactly as they are and a 4 MB scene can never stall the channel.
+  const PORTAL_MIME = 'application/x-house-3d';
+  const validPortal = v => (v === 'ply' || v === 'splat' ? v : undefined);
+  const validAspect = v => (typeof v === 'number' && isFinite(v) && v >= 0.5 && v <= 2.2 ? Math.round(v * 1000) / 1000 : undefined);
   // A packed colour + depth image needs more pixels per tier; the byte caps stay the same.
   const DEPTH_TIERS = Object.freeze({ thumb: Object.freeze({ max: 1024, quality: 0.9 }), hd: Object.freeze({ max: 1600, quality: 0.9 }) });
   const later = fn => setTimeout(fn, 0);
@@ -212,8 +218,14 @@
           video: !!photo.video, caption: cleanLine(captionText(album, photo), 200), star,
           w: size.w, h: size.h,
         };
-        const depth = photo.video ? undefined : validDepth(photo.depth);
+        const portal = photo.video ? undefined : validPortal(photo.portal);
+        const depth = photo.video || portal ? undefined : validDepth(photo.depth);
         if (depth) entry.depth = depth;
+        if (portal) {
+          entry.portal = portal;
+          const aspect = validAspect(photo.portalAspect);
+          if (aspect) entry.portalAspect = aspect;
+        }
         photos.push(entry);
       }
       if (mode === 'memory' && !photos.length) continue;
@@ -303,8 +315,8 @@
 
   function sourceFor(photo, tier) {
     const thumb = isBlob(photo.thumb) ? photo.thumb : null;
-    if (photo.video) return thumb;                         // a video only ever shares its poster
-    const full = isBlob(photo.blob) ? photo.blob : null;
+    if (photo.video || validPortal(photo.portal)) return thumb; // videos & 3D portals only share their JPEG cover
+    const full = isBlob(photo.blob) && photo.blob.type !== PORTAL_MIME ? photo.blob : null;
     return tier === 'hd' ? full || thumb : thumb || full;
   }
 
@@ -673,8 +685,14 @@
           h: Number.isInteger(p.h) && p.h > 0 && p.h <= 20000 ? p.h : 0,
           thumb: thumbs.get(p.id) || null, blob: hds.get(p.id) || null, _remote: true,
         };
-        const depth = p.video === true ? undefined : validDepth(p.depth);
+        const portal = p.video === true ? undefined : validPortal(p.portal);
+        const depth = p.video === true || portal ? undefined : validDepth(p.depth);
         if (depth) photo.depth = depth;
+        if (portal) {
+          photo.portal = portal;
+          const aspect = validAspect(p.portalAspect);
+          if (aspect) photo.portalAspect = aspect;
+        }
         ids.set(p.id, photo);
         album.photos.push(photo);
       }
