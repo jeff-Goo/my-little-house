@@ -874,6 +874,8 @@ function update(dt) {
     if (inRoom()) {
       kid.x = clamp(kid.x+dx*step,WALL+.6,galleryEnd()-.5);
       kid.z = clamp(kid.z+dz*step,GZ+.8,FRONT_Z-.5);
+      // The museum balustrade in front of 3D portal photos (gallery.js), only across its own span.
+      if (typeof galleryRailClamp === 'function') galleryRailClamp(oldX, oldZ);
     } else {
       walkHouse(dx*step,0);
       walkHouse(0,dz*step);
@@ -1014,6 +1016,8 @@ function loop(now) {
     // One camera rig for both views (camera-rig.js). It works in world space and
     // hands back area-local matrices, so projection keeps its old meaning.
     cameraRig.setEyeHeight?.(kid.seated?.eyeY);
+    // Optical telephoto in front of a 3D portal photo (gallery.js); 1 everywhere else.
+    if (typeof galleryFovScale === 'function' && cameraRig.setFovScale) cameraRig.setFovScale(galleryFovScale(w / h));
     let cam = cameraRig.frame({ firstPerson, x: kid.x, y: inRoom() ? 0 : kidLocalY(), z: kid.z, face: kid.face,
       area: inRoom() ? null : currentArea(), aspect: w / h, dt });
     // Cut-away and spring arm (house.js): may pull the eye in and hide walls.

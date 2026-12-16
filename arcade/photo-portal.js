@@ -765,6 +765,97 @@ const housePhotoPortal = (() => {
     return [(m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w, (m[2] * x + m[6] * y + m[10] * z + m[14]) / w];
   }
 
+  // ------------------------------------------------------------ the safe viewing cone (no black borders)
+  // Glass-local coordinates: the glass centre is the origin, depth z > 0 goes INTO the wall,
+  // the eye stands at distance D in front. After portalModel() the scene is a frustum: apex
+  // (the original camera) at distance A - RECESS in front of the glass and laterally at o,
+  // front plane RECESS behind the glass with half-width F (exactly W / 2 on the axis that
+  // fills the window, W / 2 up to aspect rounding on the other one), back plane at
+  // z_b = RECESS + depth. Every ray from the eye
+  // through the glass must still be inside that frustum at the back plane, which gives the
+  // exact safe lateral interval  e in [e0 - S, e0 + S]  at distance D:
+  //   S(D)  = (D / z_b) * (h_b - W / 2) - W / 2,    h_b = F * (A - RECESS + z_b) / A
+  //   e0(D) = -c_b * D / z_b,                       c_b = o * (RECESS - z_b) / A
+  // With F = W / 2 and o = 0 this is S = (W / 2) * (D * (1 - RECESS / z_b) / A - 1).
+  const SAFE_IN = 0.85, SAFE_OUT = 0.98;   // soft clamp: identity inside 0.85 S, asymptote 0.98 S
+  // C1 soft clamp of |u|: identity up to a, then a hyperbolic knee that approaches b and never reaches it.
+  function softClamp(u, a, b) {
+    const m = Math.abs(u);
+    if (m <= a) return u;
+    const span = b - a;
+    if (!(span > 0)) return Math.sign(u) * a;
+    const t = m - a;
+    return Math.sign(u) * (a + span * t / (span + t));
+  }
+  // C1 soft floor: exact above lo + knee, then lo + knee² / (knee + t), always > lo.
+  function softFloor(v, lo, knee) {
+    const top = lo + knee;
+    if (v >= top) return v;
+    const t = top - v;
+    return lo + knee * knee / (knee + t);
+  }
+  // One axis of the frustum: back half-width, back centre, and the distance where S = 0
+  // (Infinity for a letterboxed axis, whose bars no eye position can fill).
+  function coneAxis(F, half, o, A, zb) {
+    const hb = F * (A - RECESS + zb) / A, cb = o * (RECESS - zb) / A;
+    return { hb, cb, zero: hb > half * (1 + 1e-9) ? half * zb / (hb - half) : Infinity };
+  }
+  // The pure numbers behind the clamp. dist: the eye distance to evaluate halfX / halfY at
+  // (default: the frame's eye distance, else the safe minimum distance).
+  function safeViewSpec(meta, f, dist, place) {
+    place = place || portalModel(meta, f);
+    const A = place.apex, zb = Math.max(RECESS + place.depth, RECESS + 0.05);
+    const dn = Math.max(-meta.frontZ, 1e-3);
+    const ax = coneAxis(A * meta.frontW / dn / 2, f.w / 2, -A * meta.centerX / dn, A, zb);
+    const ay = coneAxis(A * meta.frontH / dn / 2, f.h / 2, -A * meta.centerY / dn, A, zb);
+    // Never closer than this: even a centred eye would see past the frustum (1.04 keeps a
+    // margin). Capped so a letterboxed scene is only centred, never sheared without limit.
+    const safeDist = Math.max(A * 1.04, A + 0.08, Math.min(1.04 * Math.max(ax.zero, ay.zero), 3 * A));
+    const knee = Math.max(0.15, 0.25 * A);
+    const D = finite(dist) ? dist : f.eye && finite(f.eye.z) ? f.eye.z - f.z : safeDist;
+    const at = (axis, half) => ({ half: Math.max(0, (D / zb) * (axis.hb - half) - half), centre: -axis.cb * D / zb });
+    const X = at(ax, f.w / 2), Y = at(ay, f.h / 2);
+    return { apex: A, safeDist, knee, dist: D, halfX: X.half, halfY: Y.half, centerX: X.centre, centerY: Y.centre, backZ: zb, depth: place.depth };
+  }
+  // The eye the scene is rendered for: the real eye inside the safe cone (bit-exact), else
+  // smoothly pulled back into it (C1 everywhere, so walking never shows a jump).
+  function clampPortalEye(meta, f, place) {
+    place = place || portalModel(meta, f);
+    const ex = f.eye.x - f.x, ey = f.eye.y - f.y, D = f.eye.z - f.z;
+    const base = safeViewSpec(meta, f, D, place);
+    const Dc = softFloor(D, base.safeDist, base.knee);
+    const s = Dc === D ? base : safeViewSpec(meta, f, Dc, place);
+    const pull = (e, centre, half) => (Math.abs(e - centre) <= SAFE_IN * half ? e
+      : centre + softClamp(e - centre, SAFE_IN * half, SAFE_OUT * half));
+    const exc = pull(ex, s.centerX, s.halfX), eyc = pull(ey, s.centerY, s.halfY);
+    const clamped = exc !== ex || eyc !== ey || Dc !== D;
+    return { clamped, ex, ey, D, exc, eyc, Dc, halfX: s.halfX, halfY: s.halfY, centerX: s.centerX, centerY: s.centerY,
+      safeDist: s.safeDist, knee: s.knee, apex: s.apex,
+      eye: { x: f.eye.x, y: f.eye.y, z: f.eye.z }, safe: { x: f.x + exc, y: f.y + eyc, z: f.z + Dc } };
+  }
+  // The glass-preserving affine shear  X' = X + ((z - gz) / (Ec.z - gz)) * (E - Ec):
+  // the glass plane z = gz is fixed, Ec + t (G - Ec) maps onto E + t (G - E) for every glass
+  // point G (what Ec sees through the window, E now sees through the same window), and
+  // z' - gz = (z - gz) * (E.z - gz) / (Ec.z - gz), so everything behind the glass stays behind.
+  // Same-depth points keep their lateral spacing, so point sizes need no correction.
+  // Returns null when E === Ec (nothing to do).
+  function shearMatrix(gz, E, Ec) {
+    const dx = E.x - Ec.x, dy = E.y - Ec.y, dz = E.z - Ec.z, Dc = Ec.z - gz;
+    if (!dx && !dy && !dz) return null;
+    if (!(Dc > 1e-6)) throw new Error('bad_safe_eye');
+    return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, dx / Dc, dy / Dc, 1 + dz / Dc, 0,
+      -dx * gz / Dc, -dy * gz / Dc, -dz * gz / Dc, 1]);
+  }
+  // portalModel() plus the view clamp: inside the safe cone the model is returned untouched.
+  function portalPlace(meta, f, clampOn = true) {
+    const place = portalModel(meta, f);
+    if (!clampOn || !f.eye) return { ...place, pointScaleMul: 1, clamp: null };
+    const c = clampPortalEye(meta, f, place);
+    const S = c.clamped ? shearMatrix(f.z, c.eye, c.safe) : null;
+    if (!S) return { ...place, pointScaleMul: 1, clamp: c };
+    return { ...place, model: mul4(S, place.model), baseModel: place.model, shear: S, pointScaleMul: 1, clamp: c };
+  }
+
   // Back-to-front order by view depth: one 16-bit counting (radix bucket) pass.
   const SORT_COUNTS = new Uint32Array(65537);
   function sortOrder(cpuPos, count, vm, out, keys, buckets) {
@@ -1038,7 +1129,7 @@ void main() { fragColor = uColor; }`;
       gl.uniform3f(S.U.uMin, d.min[0], d.min[1], d.min[2]);
       gl.uniform3f(S.U.uRange, range[0], range[1], range[2]);
       gl.uniform1f(S.U.uFrontDepth, place.frontDepth);
-      gl.uniform1f(S.U.uPointScale, d.spacing * place.s * viewport[1] * proj[5] * POINT_FILL);
+      gl.uniform1f(S.U.uPointScale, d.spacing * place.s * viewport[1] * proj[5] * POINT_FILL * (place.pointScaleMul || 1));
       gl.drawArrays(gl.POINTS, 0, scene.count);
       return;
     }
@@ -1157,7 +1248,7 @@ void main() { fragColor = uColor; }`;
   }
 
   // The 4-step stencil portal for one frame.
-  function drawPortal(gl, P, quad, f, scene, viewport) {
+  function drawPortal(gl, P, quad, f, scene, viewport, clampOn = true) {
     const G = P.glass, count = quad.count || 6, model = glassModel(f);
     const vao = glassVao(gl, P, quad);
     gl.enable(gl.DEPTH_TEST);
@@ -1187,7 +1278,8 @@ void main() { fragColor = uColor; }`;
     gl.drawArrays(gl.TRIANGLES, 0, count);
     // Step 3: the real scene, only where stencil == 1.
     gl.depthFunc(gl.LEQUAL);
-    const place = portalModel(scene.meta, f);
+    // Seen from outside the safe cone, the scene is sheared so the window stays full (no black edge).
+    const place = portalPlace(scene.meta, f, clampOn);
     drawScene(gl, P, scene, f.view, f.proj, place, viewport);
     // Step 4: seal the window at the glass's true depth, so characters in front win.
     gl.disable(gl.BLEND);
@@ -1243,7 +1335,7 @@ void main() { fragColor = uColor; }`;
       for (const f of list) {
         const scene = ready.get(f);
         if (!scene) { skipped.push(f); continue; }
-        drawPortal(gl, P, quad, f, scene, viewport);
+        drawPortal(gl, P, quad, f, scene, viewport, opts.clamp !== false);
         drawn++;
         if (typeof opts.onDraw === 'function') opts.onDraw(f.group);
       }
@@ -1485,7 +1577,7 @@ void main() { fragColor = uColor; }`;
     RECESS, MAX_DEPTH, BACKDROP, POINT_FILL, KIND,
     isPortalFile, validPortal, validAspect,
     parsePly, parseSpz, parse, normalize, encodeH3D, decodeH3D, positions, stratified, angularSpacing,
-    portalModel, transformPoint, sortOrder, frameDistance, coverSize, mul4, lookAt, perspective,
+    portalModel, transformPoint, sortOrder, safeViewSpec, clampPortalEye, shearMatrix, portalPlace, softClamp, softFloor, frameDistance, coverSize, mul4, lookAt, perspective,
     beginBatch, queueFrame, flushBatch, pending, cacheInfo, disposeCache, resetGl,
     renderCoverThumb, importFile, openPortalViewer, viewerCamera,
     shaderSource: Object.freeze({ pointsVertex: POINTS_VS, pointsFragment: POINTS_FS, splatVertex: SPLAT_VS,

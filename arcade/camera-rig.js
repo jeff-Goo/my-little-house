@@ -44,6 +44,9 @@ const cameraRig = (() => {
   const EASE_TAU = 0.12;            // recenter easing
   const FOLLOW_TAU = 0.08;          // third-person follow lag (world space)
   const SNAP_DIST = 1.5;            // m; a bigger jump in one frame is a teleport
+  // Optical telephoto (first person only): tan(fov / 2) is multiplied by the scale.
+  // 1 = no zoom and bit-identical matrices; 0.55 = the longest lens.
+  const FOV_SCALE_MIN = 0.55, FOV_TAU = 0.28;
 
   // ------------------------------------------------------------ matrices (same as room.js)
   const mul = (a, b) => {
@@ -136,9 +139,28 @@ const cameraRig = (() => {
     epoch: 0,            // counts history resets, for the spring arm's own history
     follow: null,        // smoothed third-person target, world space {x, y, z} (y = ground)
     last: null,          // last frame's raw target, world space
+    fovScale: 1,         // current telephoto scale (first person)
+    fovGoal: 1,          // where it is easing to
   };
 
-  function setReduced(on) { st.reduced = !!on; if (st.reduced && st.goal) finishEase(); }
+  function setReduced(on) {
+    st.reduced = !!on;
+    if (st.reduced && st.goal) finishEase();
+    if (st.reduced) st.fovScale = st.fovGoal;
+  }
+  // Optional optical zoom: the scale eases there in update(dt) (at once with reduced motion
+  // or snap). Anything that is not a finite number means "no zoom".
+  function setFovScale(v, snap = false) {
+    st.fovGoal = finite(v) ? clamp(v, FOV_SCALE_MIN, 1) : 1;
+    if (snap || st.reduced) st.fovScale = st.fovGoal;
+  }
+  function easeFov(dt) {
+    if (st.fovScale === st.fovGoal) return;
+    if (st.reduced) { st.fovScale = st.fovGoal; return; }
+    const next = st.fovScale + (st.fovGoal - st.fovScale) * (1 - Math.exp(-dt / FOV_TAU));
+    st.fovScale = Math.abs(st.fovGoal - next) < 1e-4 ? st.fovGoal : next;
+  }
+  const zoomed = fov => (st.fovScale === 1 ? fov : 2 * Math.atan(Math.tan(fov / 2) * st.fovScale));
   function finishEase() {
     if (!st.goal) return;
     for (const k of Object.keys(st.goal)) st[k] = st.goal[k];
@@ -192,6 +214,7 @@ const cameraRig = (() => {
   function reset() {
     st.pitch = DEFAULT_PITCH; st.elevation = DEFAULT_ELEVATION; st.yaw = 0; st.arm = DEFAULT_ARM;
     st.goal = null; st.idle = Infinity;
+    st.fovScale = st.fovGoal = 1;
     resetHistory();
   }
   function resetHistory() { st.follow = null; st.last = null; st.epoch++; }
@@ -201,6 +224,7 @@ const cameraRig = (() => {
   function update(dt, { firstPerson = false, moving = false } = {}) {
     if (!finite(dt) || dt <= 0) return;
     st.idle += dt;
+    easeFov(dt);
     if (st.goal) {
       if (st.reduced) finishEase();
       else {
@@ -240,7 +264,7 @@ const cameraRig = (() => {
       st.follow = null;                               // no lag through the eyes
       // An explicit eyeY (a cinema seat) is area-local; otherwise stand on the ground.
       const ey = finite(eyeY) ? eyeY : y ? y + st.eyeY : st.eyeY;
-      const fov = firstPersonFov(aspect);
+      const fov = zoomed(firstPersonFov(aspect));
       const rot = firstPersonRotation(face, st.pitch);
       const view = mul(rot, translate(-x, -ey, -z));
       const proj = perspective(fov, aspect, NEAR, FAR_1P);
@@ -254,6 +278,7 @@ const cameraRig = (() => {
       });
     }
 
+    st.fovScale = st.fovGoal = 1;                   // the telephoto is a first-person lens only
     // Follow in world space. Converged or snapped -> use the exact local target.
     let exact = true;
     if (jumped || st.reduced || !st.follow || !finite(dt) || dt <= 0) st.follow = { x: world.x, y: world.y, z: world.z };
@@ -319,19 +344,21 @@ const cameraRig = (() => {
   return Object.freeze({
     // constants
     EYE, DEFAULT_PITCH, PITCH_MIN, PITCH_MAX, DEFAULT_ELEVATION, ELEVATION_MIN, ELEVATION_MAX,
-    DEFAULT_ARM, ARM_MIN, ARM_MAX, PIVOT_K, FOV_3P, MAX_FOV_3P, LOOK_SPEED, DRAG_LOOK, LEVEL_DELAY,
+    DEFAULT_ARM, ARM_MIN, ARM_MAX, PIVOT_K, FOV_3P, MAX_FOV_3P, LOOK_SPEED, DRAG_LOOK, LEVEL_DELAY, FOV_SCALE_MIN,
     // live state (read-only views)
     get pitch() { return st.pitch; },
     get elevation() { return st.elevation; },
     get yaw() { return st.yaw; },
     get arm() { return st.arm; },
     get reducedMotion() { return st.reduced; },
+    get fovScale() { return st.fovScale; },
+    get fovScaleTarget() { return st.fovGoal; },
     get easing() { return !!st.goal; },
     get hasHistory() { return !!st.follow || !!st.last; },
     get historyEpoch() { return st.epoch; },
     // input
     lookUp, zoomBy, recenter, reset, resetHistory, setReducedMotion: setReduced,
-    setPitch, setEyeHeight, setElevation, setArm, setYaw, turn,
+    setPitch, setEyeHeight, setElevation, setArm, setYaw, turn, setFovScale,
     // per frame
     update, frame, withArm, reframe,
     // pure helpers

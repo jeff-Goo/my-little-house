@@ -612,6 +612,7 @@ async function go(newPlace, newPage) {
     const along = from === newPlace && newPage < fromPage ? -2 : 2;
     Object.assign(kid, { x: at.x, z: GZ + 2.2, face: firstPerson ? along : 0, moving: false });
     cameraRig.resetHistory();                            // album rooms are not walked into
+    if (cameraRig.setFovScale) cameraRig.setFovScale(1, true);   // a new room starts without telephoto
     // An album opens facing its picture wall; leaving gives back the angle you had.
     if (from < 0 && newPlace >= 0) { hallYaw = cameraRig.yaw; cameraRig.setYaw(0); }
     else if (from >= 0 && newPlace < 0) cameraRig.setYaw(keptYaw);
@@ -644,10 +645,51 @@ function fit(p, maxW, maxH) {
   return [w, w * s.h / s.w];
 }
 
+// ---- the 3D portal viewing gallery: eye-height glass, museum balustrade, viewing runner.
+// A portal's glass hangs centred at eye height (first person sees from 1.7 m), so the
+// vertical sightline goes straight through the middle of the window. Visitors stand on a
+// woven runner behind a low brass-and-walnut balustrade, where the whole window sits
+// inside photo-portal.js's safe viewing cone (true parallax, no black edge).
+const PORTAL_Y = 1.72;                   // portal glass centre height
+const PORTAL_GLASS_Z = GZ + 0.23;        // where the glass (stencil window) sits
+const RAIL_Z = GZ + 3.45;                // the balustrade line in front of portal photos
+const RAIL_HALF = 1.85;                  // half a balustrade bay around one portal photo
+const RAIL_BODY = 0.25;                  // the kid's half width at the end posts
+const RAIL_STAND = RAIL_Z + 0.3;         // the closest a visitor stands
+const RUNNER_Z0 = GZ + 3.55, RUNNER_Z1 = GZ + 4.65;
+const PORTAL_FOCUS_Z = GZ + 4.8, PORTAL_REACH = 1.85;
+const PORTAL_MOLDING = 0.18;             // the museum molding is this much wider than photoFrame()
+const portalHung = p => !!(p && p.portal && !p.placeholder);
+
 // A hung photo's outer frame: centre height and size. Drawing and picking share it.
 function photoFrame(p) {
   const [w, h] = fit(p, 3, 2.3);
-  return { y: 2.05, width: w + 0.36, height: h + 0.36 };
+  return { y: portalHung(p) ? PORTAL_Y : 2.05, width: w + 0.36, height: h + 0.36 };
+}
+
+// Neighbouring portal photos share ONE continuous balustrade: [{ x0, x1, bays, posts }].
+// Posts stand at both ends and halfway between two bays; doors, the story stand and
+// ordinary photos never get a rail (their own floor strip stays walkable).
+function portalRailRuns() {
+  const runs = [];
+  if (!inRoom()) return runs;
+  for (const p of items) {
+    if (p.type !== 'photo' || !portalHung(p)) continue;
+    const last = runs[runs.length - 1];
+    if (last && p.x - RAIL_HALF - last.x1 < 0.5) {
+      last.posts.push((last.bays[last.bays.length - 1].x + p.x) / 2);
+      last.x1 = p.x + RAIL_HALF;
+      last.bays.push(p);
+    } else runs.push({ x0: p.x - RAIL_HALF, x1: p.x + RAIL_HALF, bays: [p], posts: [] });
+  }
+  for (const r of runs) r.posts = [r.x0, ...r.posts, r.x1];
+  return runs;
+}
+
+// '#rrggbb' a toward b by t (0..1): a warm wash that suits every album's wall colour.
+function tintHex(a, b, t) {
+  const c = [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t));
+  return '#' + c.map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
 }
 
 function drawDoor(d) {
@@ -679,35 +721,112 @@ function drawDepthPicture(p, frame, w, h) {
   if (!queueDepthFrame(p.tex, p.w, p.h, p.depth, p.x, y, GZ + 0.23, w, h, 1)) sign(p.tex, p.x, y, GZ + 0.23, w, h);
 }
 
-// A 3D portal photo: a deep walnut museum box, an antique brass window lip and brass corner
-// brackets. Its glass is a stencil window into the real scene (photo-portal.js); near frames
-// open it in flushPortalFrames(), far ones show the 2D cover.
+// A 3D portal photo, hung like a museum piece: a warm light wash on the wall, a matte-ebony
+// shadow box with stepped walnut molding, a deep velvet cove, a two-step satin-brass window
+// lip and brass corner inlays. Its glass is a stencil window into the real scene
+// (photo-portal.js); near frames open it in flushPortalFrames(), far ones show the 2D cover.
+// Everything stays in front of / around the glass, never over it, and behind z = glass for
+// the box body, so the stencil pass depth-tests exactly as before.
 function drawPortalPicture(p, frame, w, h) {
-  const active = p === focus, y = frame.y, lip = 0.06, lz = GZ + 0.255;
-  const W = frame.width + 0.1, H = frame.height + 0.1;
-  box(p.x, y, GZ + 0.11, W, H, 0.2, active ? '#fff27a' : '#3b2315', active ? 1 : 0);
-  box(p.x, y, GZ + 0.215, w + 0.2, h + 0.2, 0.01, '#1c1410', 0.2);
-  box(p.x, y + h / 2 + lip / 2, lz, w + lip * 2, lip, 0.05, '#b8954a', 0.35);
-  box(p.x, y - h / 2 - lip / 2, lz, w + lip * 2, lip, 0.05, '#b8954a', 0.35);
-  box(p.x - w / 2 - lip / 2, y, lz, lip, h, 0.05, '#a8853e', 0.35);
-  box(p.x + w / 2 + lip / 2, y, lz, lip, h, 0.05, '#a8853e', 0.35);
+  const active = p === focus, y = frame.y;
+  const W = frame.width + PORTAL_MOLDING, H = frame.height + PORTAL_MOLDING;
+  // From the glass edge outwards: velvet cove, deep-brass chamfer, satin-brass lip, walnut face, ebony bead.
+  const cove = 0.035, cham = 0.02, lip = 0.055, bead = 0.07;
+  const walnut = '#4a2a17', brass = '#c6a052';
+  // Four bars framing the window: [inner offset, width, z centre, depth, colour, glow].
+  const ring = (off, width, z, d, color, glow = 0) => {
+    const iw = w + off * 2, ih = h + off * 2;
+    box(p.x, y + ih / 2 + width / 2, z, iw + width * 2, width, d, color, glow);
+    box(p.x, y - ih / 2 - width / 2, z, iw + width * 2, width, d, color, glow);
+    box(p.x - iw / 2 - width / 2, y, z, width, ih, d, color, glow);
+    box(p.x + iw / 2 + width / 2, y, z, width, ih, d, color, glow);
+  };
+  // The sconce's light pool washing the wall above and around the frame (two soft steps).
+  const wall = inRoom() && COLORS.length ? COLORS[place % COLORS.length][1] : '#f3e6cc';
+  box(p.x, y + H / 2 + 0.05, GZ + 0.008, W + 1.1, 1.3, 0.01, tintHex(wall, '#fff0cc', 0.35), 0.3);
+  box(p.x, y + H / 2 + 0.12, GZ + 0.016, W + 0.45, 0.9, 0.01, tintHex(wall, '#fff3d6', 0.6), 0.45);
+  // Shadow-box body (its face stays behind the glass) and the warm velvet cove lining it.
+  box(p.x, y, GZ + 0.11, W, H, 0.2, '#3b2315');
+  box(p.x, y, GZ + 0.215, w + 0.2, h + 0.2, 0.01, '#3a1420', 0.18);
+  // The molding, stepped forward from the glass: chamfer, walnut face, lip, then the outer bead.
+  ring(cove, cham, GZ + 0.245, 0.03, '#9c7a36', 0.2);
+  const face = cove + cham;
+  ring(face, (W - w) / 2 - face - bead, GZ + 0.25, 0.08, walnut);
+  ring(face, lip, GZ + 0.275, 0.05, brass, 0.32);
+  ring((W - w) / 2 - bead, bead, GZ + 0.3, 0.06, active ? '#ffe9a0' : '#1d1512', active ? 1 : 0);
+  // Delicate brass corner inlays on the walnut face.
+  const inset = (W - w) / 2 - bead - 0.06;
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
-    const cx = p.x + sx * (W / 2 - 0.09), cy = y + sy * (H / 2 - 0.09);
-    box(cx, cy, GZ + 0.225, 0.16, 0.04, 0.03, '#c9a24a', 0.4);
-    box(cx, cy, GZ + 0.225, 0.04, 0.16, 0.03, '#c9a24a', 0.4);
+    box(p.x + sx * (w / 2 + inset), y + sy * (h / 2 + inset), GZ + 0.293, 0.075, 0.075, 0.01, '#d9b765', 0.4);
   }
-  const queued = typeof queuePortalFrame === 'function' && queuePortalFrame(p.tex, p.portalBlob, p.portalBlob, p.x, y, GZ + 0.23, w, h, 1);
-  if (!queued) sign(p.tex, p.x, y, GZ + 0.23, w, h);
+  const queued = typeof queuePortalFrame === 'function' && queuePortalFrame(p.tex, p.portalBlob, p.portalBlob, p.x, y, PORTAL_GLASS_Z, w, h, 1);
+  if (!queued) sign(p.tex, p.x, y, PORTAL_GLASS_Z, w, h);
+}
+
+// The gallery track-spot above a portal: an antique-bronze wall bar holding a short track
+// with twin angled warm-amber spot housings (their lenses glow down at the picture).
+function drawPortalSconce(p, top, W) {
+  const bronze = '#6b4a2b', y = top + 0.42, reach = Math.min(W * 0.27, 0.8);
+  box(p.x, y, GZ + 0.03, 0.34, 0.12, 0.06, '#5a3d22');
+  box(p.x, y, GZ + 0.2, 0.06, 0.06, 0.34, bronze);
+  box(p.x, y, GZ + 0.38, reach * 2 + 0.2, 0.05, 0.06, '#7a5532', 0.1);
+  for (const sx of [-1, 1]) {
+    box(p.x + sx * reach, y - 0.07, GZ + 0.42, 0.13, 0.15, 0.2, '#4e3420');
+    box(p.x + sx * reach, y - 0.155, GZ + 0.46, 0.09, 0.02, 0.09, '#ffd98a', 1);
+  }
+}
+
+// The museum label beside the frame: dark walnut back, brushed-brass face, two engraved lines.
+function drawPortalNameplate(p, W) {
+  const x = p.x + W / 2 + 0.2, y = 1.36;
+  box(x, y, GZ + 0.03, 0.26, 0.18, 0.04, '#3a2214');
+  box(x, y, GZ + 0.056, 0.22, 0.14, 0.012, '#c8a55a', 0.25);
+  box(x, y + 0.025, GZ + 0.064, 0.15, 0.016, 0.004, '#5a4020');
+  box(x - 0.02, y - 0.02, GZ + 0.064, 0.11, 0.011, 0.004, '#6a4c28');
+}
+
+// One continuous balustrade per run of neighbouring portal photos, the woven viewing runner
+// behind it (where visitors stand) and a brass medallion in front of each picture.
+function drawPortalBalustrades() {
+  for (const r of portalRailRuns()) {
+    const mid = (r.x0 + r.x1) / 2, len = r.x1 - r.x0;
+    // The no-step zone between wall and rail: a darker polished walnut inlay.
+    floorStrip(r.x0, r.x1, GZ + 0.15, RAIL_Z - 0.2, '#5c3a22', -0.094);
+    // Runner: brass-gold piping, a deep wine border band and a warmer woven field.
+    floorStrip(r.x0 - 0.05, r.x1 + 0.05, RUNNER_Z0 - 0.05, RUNNER_Z1 + 0.05, '#c09a48', -0.092);
+    floorStrip(r.x0, r.x1, RUNNER_Z0, RUNNER_Z1, '#4c1a26', -0.09);
+    floorStrip(r.x0 + 0.14, r.x1 - 0.14, RUNNER_Z0 + 0.14, RUNNER_Z1 - 0.14, '#7a2e3a', -0.088);
+    const zc = (RUNNER_Z0 + RUNNER_Z1) / 2;
+    for (const p of r.bays) {
+      const lit = p === focus;
+      box(p.x, 0.016, zc, 0.64, 0.008, 0.36, '#c9a24a', lit ? 0.9 : 0.35);
+      box(p.x, 0.016, zc, 0.36, 0.008, 0.64, '#c9a24a', lit ? 0.9 : 0.35);
+      box(p.x, 0.021, zc, 0.4, 0.008, 0.22, lit ? '#ffe7a8' : '#e0bd6a', lit ? 1 : 0.45);
+      box(p.x, 0.021, zc, 0.22, 0.008, 0.4, lit ? '#ffe7a8' : '#e0bd6a', lit ? 1 : 0.45);
+    }
+    // Velvet cord and a slim brushed-brass top rail, one piece along the whole run.
+    box(mid, 0.78, RAIL_Z, len, 0.07, 0.07, '#7a1e2c', 0.12);
+    box(mid, 0.9, RAIL_Z, len, 0.025, 0.04, '#caa451', 0.25);
+    // Stanchions: weighted stepped brass base, turned walnut column, brass collar and finial.
+    for (const x of r.posts) {
+      box(x, 0.025, RAIL_Z, 0.32, 0.05, 0.32, '#7d5f2c');
+      box(x, 0.075, RAIL_Z, 0.22, 0.05, 0.22, '#b8913e', 0.15);
+      box(x, 0.5, RAIL_Z, 0.08, 0.8, 0.08, '#4a2a17');
+      box(x, 0.84, RAIL_Z, 0.12, 0.05, 0.12, '#c9a24a', 0.2);
+      box(x, 0.94, RAIL_Z, 0.1, 0.08, 0.1, '#d8b866', 0.35);
+    }
+  }
 }
 
 function drawPicture(p) {
   const active = p === focus, frame = photoFrame(p), y = frame.y;
   const [w, h] = fit(p, 3, 2.3);
-  if (p.portal && !p.placeholder) {
+  if (portalHung(p)) {
+    // Museum treatment; its balustrade and runner come from drawPortalBalustrades().
+    const W = frame.width + PORTAL_MOLDING;
     drawPortalPicture(p, frame, w, h);
-    box(p.x, y + h / 2 + 0.6, GZ + 0.35, 0.7, 0.12, 0.5, '#c9a227');
-    box(p.x, y + h / 2 + 0.53, GZ + 0.45, 0.5, 0.05, 0.25, '#fff6c0', 1);
-    floorStrip(p.x - 1.2, p.x + 1.2, GZ + 0.3, GZ + 1.7, active ? '#f6dca4' : '#d9ad76', -0.085);
+    drawPortalSconce(p, y + (frame.height + PORTAL_MOLDING) / 2, W);
+    drawPortalNameplate(p, W);
     return;
   }
   if (p.depth && !p.placeholder && typeof queueDepthFrame === 'function') {
@@ -759,6 +878,9 @@ function drawGallery() {
     else if (it.type === 'story') tagged('gallery-north', () => drawStand(it));
     else drawStand(it);
   }
+  // The museum balustrades and viewing runners stand on the floor (never cut away with the
+  // wall), and go before the portal windows so their posts depth-test in front of the glass.
+  if (typeof drawPortalBalustrades === 'function') drawPortalBalustrades();
   // Every 3D photo face of this room in one program switch (nothing to do without one).
   if (typeof flushDepthFrames === 'function') flushDepthFrames();
   // Then every 3D portal window (before the characters, so they depth-test in front of it).
@@ -787,6 +909,57 @@ function galleryStep(dz) {
   if (d) go(d.to, d.page);
 }
 
+// The museum balustrade is solid, but only across its own X span: the kid stops on the
+// viewing runner (RAIL_STAND), while z in [RAIL_STAND, FRONT_Z] stays open for strolling the
+// whole room, and the hallway door, other doors and ordinary photos keep their wall strip.
+// Coming along the wall from the side, the end post stops the kid instead.
+function galleryRailClamp(oldX, oldZ) {
+  if (!inRoom() || !(kid.z < RAIL_STAND)) return false;
+  for (const r of portalRailRuns()) {
+    const a = r.x0 - RAIL_BODY, b = r.x1 + RAIL_BODY;
+    if (!(kid.x > a && kid.x < b)) continue;
+    if (!(oldX > a && oldX < b) && oldZ < RAIL_STAND) kid.x = oldX;
+    else kid.z = RAIL_STAND;
+    return true;
+  }
+  return false;
+}
+
+// Is the kid standing at this item? Portal photos are looked at from the viewing runner
+// behind their balustrade; everything else from right in front of it.
+function standingAt(it) {
+  if (it.type === 'easel') return Math.hypot(kid.x - it.x, kid.z - EASEL.z) < 2;
+  if (it.type === 'photo' && portalHung(it)) return kid.z < PORTAL_FOCUS_Z && Math.abs(kid.x - it.x) < PORTAL_REACH;
+  return kid.z < GZ + 3.4 && Math.abs(kid.x - it.x) < 1.7;
+}
+
+// The optical telephoto for portal photos (first person, album rooms only): standing near a
+// portal's viewing spot and facing it, the lens eases in so the glass window fills about
+// ZOOM_FILL of the screen; turning away, walking off, 3P or leaving releases it to 1.
+const ZOOM_REACH = 2.2, ZOOM_FILL = 0.72;
+const zoomRamp = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+function galleryFovScale(aspect) {
+  if (!firstPerson || !inRoom() || switching || shown >= 0 || kid.seated || !(aspect > 0) || !isFinite(aspect)) return 1;
+  const rig = typeof cameraRig !== 'undefined' ? cameraRig : null;
+  const tanV = Math.tan((rig ? rig.firstPersonFov(aspect) : 1.1) / 2), tanH = tanV * aspect;
+  const eyeY = rig ? rig.EYE : 1.7, pitch = rig ? rig.pitch : 0;
+  const lookX = Math.sin(kid.face), lookZ = Math.cos(kid.face);
+  let best = 1;
+  for (const p of items) {
+    if (p.type !== 'photo' || !portalHung(p)) continue;
+    const dx = p.x - kid.x, D = kid.z - PORTAL_GLASS_Z;
+    if (Math.abs(dx) >= ZOOM_REACH || !(D > 0.5)) continue;
+    const facing = (lookX * dx - lookZ * D) / Math.hypot(dx, D);
+    const weight = zoomRamp(ZOOM_REACH, 1.45, Math.abs(dx)) * zoomRamp(0.8, 0.93, facing)
+      * zoomRamp(GZ + 5.7, GZ + 4.95, kid.z) * zoomRamp(0.62, 0.38, Math.abs(pitch - Math.atan2(PORTAL_Y - eyeY, D)));
+    if (!(weight > 0)) continue;
+    const [w, h] = fit(p, 3, 2.3);
+    const want = Math.max(0.55, Math.min(1, Math.max(w / 2 / D / tanH, h / 2 / D / tanV) / ZOOM_FILL));
+    best = Math.min(best, 1 - (1 - want) * weight);
+  }
+  return best;
+}
+
 // Finds what the kid is standing at and returns the message for the bottom of
 // the screen, or null in the game room.
 function galleryPrompt() {
@@ -802,10 +975,7 @@ function galleryPrompt() {
   focus = null;
   if (inside) {
     for (const it of items) {
-      const reach = it.type === 'easel' ? 2 : 1.7;
-      const close = it.type === 'easel'
-        ? Math.hypot(kid.x - it.x, kid.z - EASEL.z) < reach
-        : kid.z < GZ + 3.4 && Math.abs(kid.x - it.x) < reach;
+      const close = standingAt(it);
       if (close && inSight(it.x, it.type === 'easel' ? EASEL.z : GZ) && (!focus || Math.abs(kid.x - it.x) < Math.abs(kid.x - focus.x))) focus = it;
     }
   }
@@ -1630,7 +1800,8 @@ async function addDemo3d() {
   await go(target, Math.max(0, Math.floor(index / PER_PAGE)));
   const it = items.find(x => x.type === 'photo' && x.i === index);
   if (it) {
-    Object.assign(kid, { x: it.x, z: GZ + 2.6, face: Math.PI, moving: false });
+    // A portal photo is looked at from its viewing runner, behind the balustrade.
+    Object.assign(kid, { x: it.x, z: portalHung(it) ? RAIL_STAND + 0.35 : GZ + 2.6, face: Math.PI, moving: false });
     if (typeof cameraRig !== 'undefined') { cameraRig.setYaw(0); cameraRig.resetHistory(); }
   }
   say('✨ 3D 样片挂好了：左右走动或转动视角，看看画里的纵深！', 8000);

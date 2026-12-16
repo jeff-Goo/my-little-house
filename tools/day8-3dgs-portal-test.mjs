@@ -853,6 +853,264 @@ test('P2P: manifest carries validated portal + aspect; the H3D1 scene never leav
   guest.housePhotoSync.onSessionEnd();
 });
 
+// ------------------------------------------------------------------ Option C: the safe viewing cone
+const SAFE_PROPS = [['float', 'x'], ['float', 'y'], ['float', 'z'], ['uchar', 'red'], ['uchar', 'green'], ['uchar', 'blue']];
+const galleryGlass = { x: 16, y: 1.72, z: -4.77, w: 3, h: 2 };
+const wideMeta = () => P.decodeH3D(P.encodeH3D(P.parsePly(ply(SAFE_PROPS, sceneRows(160, 100, { fovX: 0.6, fovY: 0.4 })))));
+const eyeAt = (f, ex, ey, D) => ({ ...f, eye: { x: f.x + ex, y: f.y + ey, z: f.z + D } });
+
+test('view clamp: exact glass-preserving affine shear — glass fixed, same glass point, stays behind the glass, identity inside the safe cone', () => {
+  const meta = wideMeta(), f0 = galleryGlass;
+  const spec = P.safeViewSpec(meta, f0);
+  assert.ok(spec.apex > 1 && spec.safeDist >= spec.apex * 1.04 - 1e-12 && spec.safeDist >= spec.apex + 0.08 - 1e-12, JSON.stringify(spec));
+  assert.ok(spec.knee > 0 && spec.backZ > P.RECESS);
+
+  // 1) Strictly inside the safe cone: E_c === E, no shear, the model is untouched (bit for bit).
+  const Din = spec.safeDist + spec.knee + 0.6, sIn = P.safeViewSpec(meta, f0, Din);
+  assert.ok(sIn.halfX > 0.3 && sIn.halfY > 0.2, 'a comfortable safe cone at the viewing distance');
+  const inside = eyeAt(f0, sIn.centerX + 0.6 * sIn.halfX, sIn.centerY - 0.6 * sIn.halfY, Din);
+  const c0 = P.clampPortalEye(meta, inside);
+  assert.equal(c0.clamped, false);
+  assert.deepEqual([c0.exc, c0.eyc, c0.Dc], [c0.ex, c0.ey, c0.D], 'exact, not merely close');
+  assert.equal(P.shearMatrix(f0.z, c0.eye, c0.safe), null);
+  const pl0 = P.portalPlace(meta, inside);
+  assert.deepEqual([...pl0.model], [...P.portalModel(meta, inside).model]);
+  assert.equal(pl0.shear, undefined);
+  assert.equal(pl0.pointScaleMul, 1);
+
+  // 2) Too close, extreme sideways, 3P high pitch, and nearly on the glass: clamped and sheared.
+  const cases = [['too close', eyeAt(f0, 0, -0.02, 0.5 * spec.apex)], ['sideways +2.5 m', eyeAt(f0, 2.5, -0.02, 3.8)],
+    ['3P high +2.5 m', eyeAt(f0, 0.3, 2.5, 4.2)], ['sideways -2.5 m, close', eyeAt(f0, -2.5, 0.4, 1.4)], ['on the glass', eyeAt(f0, -1, -1, 0.06)]];
+  for (const [name, f] of cases) {
+    const c = P.clampPortalEye(meta, f);
+    assert.ok(c.clamped, name);
+    assert.ok(c.Dc >= c.D && c.Dc > c.safeDist, name + ': D_c never below the safe distance');
+    assert.ok(Math.abs(c.exc - c.centerX) < 0.98 * c.halfX + 1e-12 && Math.abs(c.eyc - c.centerY) < 0.98 * c.halfY + 1e-12, name + ': inside 0.98 S');
+    const S = P.shearMatrix(f.z, c.eye, c.safe);
+    assert.ok(S, name);
+    const T = (x, y, z) => P.transformPoint(S, x, y, z);
+    const E = [f.eye.x, f.eye.y, f.eye.z], Ec = [c.safe.x, c.safe.y, c.safe.z];
+    for (const [gx, gy] of [[-1.5, -1], [1.5, 1], [-1.5, 1], [0.3, -0.7], [0, 0]]) {
+      const G = [f.x + gx, f.y + gy, f.z];
+      // S(G) = G: the glass plane is fixed, so the stencil and the depth seal see the same window.
+      const g = T(...G);
+      for (let k = 0; k < 3; k++) near(g[k], G[k], 1e-4, `${name}: glass fixed [${k}]`);
+      // The ray from E_c through G maps onto the ray from E through the SAME G (both sides of the glass).
+      for (const t of [0.25, 1, -0.4, -1.7]) {
+        const X = G.map((v, k) => v + t * (Ec[k] - v)), want = G.map((v, k) => v + t * (E[k] - v));
+        const got = T(...X);
+        for (let k = 0; k < 3; k++) near(got[k], want[k], 2e-4, `${name}: ray t=${t} [${k}]`);
+      }
+    }
+    // Behind the glass stays behind: z' - gz = (z - gz) * D / D_c < 0.
+    for (const dz of [-P.RECESS, -0.8, -spec.backZ, -4]) for (const [x, y] of [[f.x - 2, f.y + 1], [f.x + 0.5, f.y - 0.4]]) {
+      const q = T(x, y, f.z + dz);
+      assert.ok(q[2] < f.z, `${name}: behind`);
+      near(q[2] - f.z, dz * c.D / c.Dc, 1e-4, `${name}: depth scale`);
+    }
+    // Same-depth points keep their lateral spacing, and the shader divides by the sheared
+    // view depth itself: the projected point size is already exact, so pointScaleMul = 1.
+    const a = T(f.x + 0.2, f.y, f.z - 1.3), b = T(f.x + 0.25, f.y + 0.03, f.z - 1.3);
+    near(b[0] - a[0], 0.05, 1e-5); near(b[1] - a[1], 0.03, 1e-5); near(b[2], a[2], 1e-6);
+    const pl = P.portalPlace(meta, f);
+    assert.equal(pl.pointScaleMul, 1);
+    const want = P.mul4(S, P.portalModel(meta, f).model);
+    for (let i = 0; i < 16; i++) near(pl.model[i], want[i], 1e-5, `${name}: model = S * model [${i}]`);
+    assert.equal(P.portalPlace(meta, f, false).model.join(), P.portalModel(meta, f).model.join(), 'clamp off: the plain model');
+  }
+});
+
+test('view clamp: zero black border by construction — every window ray from E_c lands inside the scene frustum, over a full eye grid', () => {
+  const meta = wideMeta(), f0 = galleryGlass;
+  const place = P.portalModel(meta, f0);
+  // The scene frustum's back rectangle, straight from the real portal transform (not from the clamp's formula).
+  const dn = -meta.frontZ, df = -meta.min[2];
+  const back = (ux, uy) => P.transformPoint(place.model, (meta.centerX + ux * meta.frontW / 2) / dn * df, (meta.centerY + uy * meta.frontH / 2) / dn * df, -df);
+  const lo = back(-1, -1), hi = back(1, 1), bz = lo[2];
+  near(f0.z - bz, P.RECESS + place.depth, 1e-3, 'back plane depth');
+  const raysInside = E => {
+    for (const gx of [-f0.w / 2, f0.w / 2]) for (const gy of [-f0.h / 2, f0.h / 2]) {
+      const s = (bz - E.z) / (f0.z - E.z);
+      const x = E.x + s * (f0.x + gx - E.x), y = E.y + s * (f0.y + gy - E.y);
+      if (x < lo[0] - 1e-6 || x > hi[0] + 1e-6 || y < lo[1] - 1e-6 || y > hi[1] + 1e-6) return false;
+    }
+    return true;
+  };
+  let eyes = 0, rawBad = 0, exact = 0;
+  for (let ex = -4; ex <= 4; ex += 0.25) for (let ey = -1.8; ey <= 3.6; ey += 0.3) for (const D of [0.08, 0.4, 1, 1.8, 2.6, 3.2, 3.8, 4.5, 6, 9, 14]) {
+    const f = eyeAt(f0, ex, ey, D), c = P.clampPortalEye(meta, f);
+    eyes++;
+    if (!raysInside(f.eye)) rawBad++;
+    if (!c.clamped) exact++;
+    assert.ok(raysInside(c.safe), `black border possible from E_c for eye (${ex}, ${ey}, ${D})`);
+  }
+  assert.ok(rawBad > eyes * 0.3, 'the unclamped eyes really do see past the scene: ' + rawBad + ' / ' + eyes);
+  assert.ok(exact > 50, 'and many eyes keep exact parallax: ' + exact);
+});
+
+test('view clamp: C1 soft clamp / soft floor — identity inside, never past 0.98 S or below D_min, smooth as you walk', () => {
+  const a = 0.85, b = 0.98, h = 1e-6;
+  for (const u of [0, 0.3, -0.84, 0.85]) assert.equal(P.softClamp(u, a, b), u);
+  for (const u of [0.9, 2, 50, 1e9, -3]) assert.ok(Math.abs(P.softClamp(u, a, b)) < b && Math.abs(P.softClamp(u, a, b)) > a);
+  near((P.softClamp(a + h, a, b) - P.softClamp(a, a, b)) / h, 1, 1e-4, 'slope 1 at the knee');
+  for (let u = 0; u < 5; u += 0.01) assert.ok(P.softClamp(u + 0.01, a, b) > P.softClamp(u, a, b) - 1e-15, 'monotonic');
+  assert.equal(P.softClamp(5, 0, 0), 0, 'no safe width at all: centred');
+  const lo = 2.6, knee = 0.65;
+  for (const v of [lo + knee, lo + knee + 0.1, 10]) assert.equal(P.softFloor(v, lo, knee), v);
+  near((P.softFloor(lo + knee, lo, knee) - P.softFloor(lo + knee - h, lo, knee)) / h, 1, 1e-4);
+  for (const v of [lo, 0, -5, -1e9]) assert.ok(P.softFloor(v, lo, knee) > lo);
+  // Walking sideways and forwards past the cone edge: the safe eye moves continuously.
+  const meta = wideMeta();
+  let prev = null;
+  for (let ex = -4; ex <= 4; ex += 0.01) {
+    const c = P.clampPortalEye(meta, eyeAt(galleryGlass, ex, 0.3, 2.2 + ex * 0.2));
+    if (prev) assert.ok(Math.abs(c.exc - prev.exc) < 0.02 && Math.abs(c.Dc - prev.Dc) < 0.01 && Math.abs(c.eyc - prev.eyc) < 0.02, 'jump at ex ' + ex.toFixed(2));
+    prev = c;
+  }
+});
+
+// ------------------------------------------------------------------ the optical telephoto
+test('cameraRig.setFovScale: default 1 is bit-identical, eases to a telephoto, clamps, resets on reset() / 3P / reduced motion', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(read('camera-rig.js') + '\nglobalThis.cameraRig = cameraRig;', ctx, { filename: 'camera-rig.js' });
+  const R = ctx.cameraRig;
+  const args = { firstPerson: true, x: 16, z: -1, face: Math.PI, aspect: 1.6, dt: 1 / 60 };
+  const ref = R.frame(args), ref3 = R.frame({ ...args, firstPerson: false });
+  assert.equal(R.fovScale, 1); assert.equal(R.fovScaleTarget, 1); assert.equal(R.FOV_SCALE_MIN, 0.55);
+  assert.equal(ref.fov, R.firstPersonFov(1.6));
+  assert.deepEqual([...ref.viewProj], [...R.firstPersonViewProj(16, -1, Math.PI, 1.6, R.pitch)], 'no zoom: the old first-person camera');
+  R.setFovScale(1); R.update(1 / 60);
+  assert.deepEqual([...R.frame(args).viewProj], [...ref.viewProj]);
+  // Ease in: never jumps, never overshoots, lands exactly.
+  R.setFovScale(0.65);
+  assert.equal(R.fovScaleTarget, 0.65); assert.equal(R.fovScale, 1, 'eases, no jump');
+  let prev = 1;
+  for (let i = 0; i < 20; i++) { R.update(1 / 60); assert.ok(R.fovScale < prev && R.fovScale > 0.65, 'step ' + i); prev = R.fovScale; }
+  for (let i = 0; i < 400; i++) R.update(1 / 60);
+  assert.equal(R.fovScale, 0.65);
+  const z = R.frame(args);
+  near(z.tanHalfFov, Math.tan(R.firstPersonFov(1.6) / 2) * 0.65, 1e-12, 'optical: tan(fov / 2) scales');
+  near(z.proj[5], 1 / (Math.tan(R.firstPersonFov(1.6) / 2) * 0.65), 1e-5);
+  // Clamped and validated.
+  R.setFovScale(0.1); assert.equal(R.fovScaleTarget, 0.55);
+  R.setFovScale(3); assert.equal(R.fovScaleTarget, 1);
+  R.setFovScale(NaN); assert.equal(R.fovScaleTarget, 1);
+  // Release back to 1: bit-identical again.
+  for (let i = 0; i < 600; i++) R.update(1 / 60);
+  assert.equal(R.fovScale, 1);
+  assert.deepEqual([...R.frame(args).viewProj], [...ref.viewProj]);
+  // reset() and a switch to third person drop the lens at once; 3P is never zoomed.
+  R.setFovScale(0.6, true); assert.equal(R.fovScale, 0.6);
+  R.reset(); assert.equal(R.fovScale, 1); assert.equal(R.fovScaleTarget, 1);
+  R.setFovScale(0.6, true);
+  const t3 = R.frame({ ...args, firstPerson: false });
+  assert.equal(R.fovScale, 1);
+  assert.equal(t3.fov, ref3.fov);
+  // Reduced motion: no animation, straight to the goal.
+  R.setReducedMotion(true); R.setFovScale(0.7); assert.equal(R.fovScale, 0.7);
+  R.setFovScale(1); assert.equal(R.fovScale, 1); R.setReducedMotion(false);
+  // room.js asks gallery.js for the lens every frame, before cameraRig.frame().
+  const room = read('room.js');
+  assert.match(room, /if \(typeof galleryFovScale === 'function' && cameraRig\.setFovScale\) cameraRig\.setFovScale\(galleryFovScale\(w \/ h\)\);\s*let cam = cameraRig\.frame\(/);
+});
+
+// ------------------------------------------------------------------ the museum viewing gallery
+test('gallery: portals hang at eye height, ONE continuous balustrade per run, rail never blocks doors / 2D photos, focus + telephoto from the runner', () => {
+  const H = house();
+  const g = read('gallery.js');
+  H.run(between(g, 'function galleryRailClamp(', '// Finds what the kid is standing at'), 'gallery-walking');
+  H.run('let firstPerson = true, switching = false, shown = -1;');
+  // Eye height: portal glass centred at 1.72 m; ordinary, Day 7 depth and placeholder frames keep 2.05 m.
+  assert.equal(H.run('photoFrame({ type: "photo", portal: "ply", portalAspect: 1.5, w: 1024, h: 683 }).y'), 1.72);
+  assert.equal(H.run('photoFrame({ type: "photo", w: 1600, h: 1000 }).y'), 2.05);
+  assert.equal(H.run('photoFrame({ type: "photo", depth: "tb", w: 1600, h: 2016 }).y'), 2.05);
+  assert.equal(H.run('photoFrame({ type: "photo", portal: "ply", placeholder: true, w: 320, h: 240 }).y'), 2.05);
+  assert.ok(Math.abs(H.run('PORTAL_Y - cameraRig.EYE')) < 0.05, 'dead centre for the first-person eye');
+  const fr = H.run('photoFrame({ type: "photo", portal: "ply", portalAspect: 1.5, w: 1024, h: 683 })');
+  assert.ok(fr.y - fr.height / 2 > 0.3, 'the frame clears the floor');
+  // An album wall: Hallway door, four portals, an ordinary photo, one more portal, a Later door.
+  const W0 = H.run('WALL'), src = sceneSource();
+  const door = (x, to, title) => ({ type: 'door', x, to, page: 0, title, color: '#6b4423', sign: { door: x } });
+  const flat = x => ({ type: 'photo', x, i: 9, tex: { flat: x }, w: 1600, h: 1000 });
+  H.env.items = [door(W0 + 2.4, -1, 'Hallway'), ...[6.4, 10.4, 14.4, 18.4].map(d => portalItem(W0 + d, src)), flat(W0 + 22.4),
+    portalItem(W0 + 26.4, src), door(W0 + 30.4, 0, 'Later')];
+  H.run('items = globalThis.items; place = 0;');
+  const runs = JSON.parse(H.run('JSON.stringify(portalRailRuns().map(r => ({ x0: r.x0, x1: r.x1, posts: r.posts, bays: r.bays.map(p => p.x) })))'));
+  assert.equal(runs.length, 2, 'four neighbours share one balustrade; the lone portal gets its own');
+  assert.deepEqual(runs[0].bays, [6.4, 10.4, 14.4, 18.4].map(d => W0 + d));
+  assert.equal(runs[0].posts.length, 5, 'posts at both ends and between bays, never doubled');
+  for (let i = 1; i < runs[0].posts.length; i++) assert.ok(runs[0].posts[i] - runs[0].posts[i - 1] > 3, 'clean post spacing');
+  assert.equal(runs[1].posts.length, 2);
+  const RAIL = JSON.parse(H.run('JSON.stringify({ z: RAIL_Z, stand: RAIL_STAND, body: RAIL_BODY, gz: GZ, front: FRONT_Z, r0: RUNNER_Z0, r1: RUNNER_Z1 })'));
+  near(RAIL.z, RAIL.gz + 3.45, 1e-12); near(RAIL.r0, RAIL.gz + 3.55, 1e-12); near(RAIL.r1, RAIL.gz + 4.65, 1e-12);
+  for (const r of runs) {
+    assert.ok(r.x0 - RAIL.body > W0 + 2.4 + 0.8 && r.x1 + RAIL.body < W0 + 30.4 - 0.8, 'doors keep their walk-through strip');
+    assert.ok(r.x1 + RAIL.body < W0 + 22.4 - 1.7 || r.x0 - RAIL.body > W0 + 22.4 + 1.7, 'the ordinary photo keeps its viewing strip');
+  }
+  // Walking, exactly like room.js's album-room step (clamp, then the balustrade).
+  const walk = (x, z, dx, dz, steps) => JSON.parse(H.run(`(() => { kid.x = ${x}; kid.z = ${z};
+    for (let i = 0; i < ${steps}; i++) { const ox = kid.x, oz = kid.z;
+      kid.x = clamp(kid.x + ${dx}, WALL + .6, WALL + 40); kid.z = clamp(kid.z + ${dz}, GZ + .8, FRONT_Z - .5); galleryRailClamp(ox, oz); }
+    return JSON.stringify([kid.x, kid.z]); })()`));
+  near(walk(W0 + 2.4, 4, 0, -0.05, 300)[1], RAIL.gz + 0.8, 1e-9, 'Hallway door: walk right up to it');
+  near(walk(W0 + 30.4, 4, 0, -0.05, 300)[1], RAIL.gz + 0.8, 1e-9, 'Later door');
+  near(walk(W0 + 22.4, 4, 0, -0.05, 300)[1], RAIL.gz + 0.8, 1e-9, 'ordinary photo');
+  near(walk(W0 + 10.4, 4, 0, -0.05, 300)[1], RAIL.stand, 1e-9, 'portal: stop on the runner, behind the rail');
+  const slid = walk(W0 + 12.4, RAIL.stand + 1, 0.03, -0.05, 60);
+  near(slid[1], RAIL.stand, 1e-9, 'diagonal: stop at the rail ...');
+  near(slid[0], W0 + 12.4 + 1.8, 1e-6, '... and slide along it');
+  near(walk(W0 + 1, RAIL.stand + 0.05, 0.05, 0, 800)[0], W0 + 40, 1e-9, 'stroll the whole gallery on the runner');
+  near(walk(W0 + 1, 3, 0.05, 0, 800)[0], W0 + 40, 1e-9, 'and further back');
+  const along = walk(W0 + 2.4, RAIL.gz + 1, 0.05, 0, 400)[0];
+  assert.ok(along <= runs[0].x0 - RAIL.body && along > runs[0].x0 - RAIL.body - 0.06, 'along the wall: the end post stops you ' + along);
+  // Focus from the viewing runner (ENTER / F / C work from there); 2D photos still need you close.
+  const at = (x, z, code) => H.run(`kid.x = ${x}; kid.z = ${z}; ${code}`);
+  assert.equal(at(W0 + 10.4 + 1.5, RAIL.stand + 0.4, 'standingAt(items[2])'), true);
+  assert.equal(at(W0 + 10.4, RAIL.gz + 4.9, 'standingAt(items[2])'), false);
+  assert.equal(at(W0 + 22.4, RAIL.stand + 0.4, 'standingAt(items[5])'), false);
+  assert.equal(at(W0 + 22.4, RAIL.gz + 3, 'standingAt(items[5])'), true);
+  assert.match(g, /const close = standingAt\(it\);/);
+  // The telephoto: facing the portal on the runner -> about ZOOM_FILL of the screen; release otherwise.
+  const zoom = (x, z, face, extra = '') => H.run(`kid.x = ${x}; kid.z = ${z}; kid.face = ${face}; kid.seated = null; ${extra} galleryFovScale(1.6)`);
+  const s = zoom(W0 + 10.4, RAIL.gz + 4.1, Math.PI);
+  assert.ok(s >= 0.55 && s < 0.8, 'zoomed in: ' + s);
+  const [gw, gh] = H.run('fit(items[2], 3, 2.3)');
+  const D = RAIL.gz + 4.1 - (RAIL.gz + 0.23), tanV = Math.tan(1.1 / 2), win = Math.max(gw / 2 / D / (tanV * 1.6), gh / 2 / D / tanV) / s;
+  assert.ok(s === 0.55 || Math.abs(win - 0.72) < 1e-9, 'the window fills ~72 % of the screen: ' + win);
+  assert.equal(zoom(W0 + 10.4, RAIL.gz + 4.1, 0), 1, 'turned away');
+  assert.equal(zoom(W0 + 10.4, RAIL.gz + 4.1, Math.PI / 2), 1, 'looking along the wall');
+  assert.equal(zoom(W0 + 10.4, RAIL.gz + 7, Math.PI), 1, 'walked away');
+  assert.equal(zoom(W0 + 22.4, RAIL.gz + 4.1, Math.PI), 1, 'an ordinary photo');
+  assert.equal(zoom(W0 + 10.4, RAIL.gz + 4.1, Math.PI, 'firstPerson = false;'), 1, 'third person');
+  assert.equal(zoom(W0 + 10.4, RAIL.gz + 4.1, Math.PI, 'firstPerson = true; place = -1;'), 1, 'hallway');
+  assert.equal(zoom(W0 + 10.4, RAIL.gz + 4.1, Math.PI, 'place = 0; shown = 3;'), 1, 'big viewer open');
+  H.run('shown = -1;');
+  let last = 1;
+  for (let k = 0; k <= 40; k++) {
+    const v = zoom(W0 + 10.4, RAIL.gz + 4.1, Math.PI - 0.9 + k * 0.9 / 40);
+    assert.ok(v <= last + 1e-12, 'turning towards the portal only zooms in');
+    last = v;
+  }
+  // Drawing: the museum pieces are plain boxes on the main program; the portals still open.
+  H.env.cam = cam(W0 + 10.4, RAIL.gz + 4.1);
+  H.run('focus = items[2]; setDepthCamera(globalThis.cam, null);');
+  H.log.length = 0;
+  H.run('drawGallery()');
+  const withRails = H.log.filter(e => e[0] === 'drawArrays').length;
+  assert.equal(H.log.filter(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST').length, 5, 'all five portals open');
+  H.env.items = H.env.items.map(it => (it.portal ? flat(it.x) : it));
+  H.run('items = globalThis.items; setDepthCamera(globalThis.cam, null);');
+  H.log.length = 0;
+  H.run('drawGallery()');
+  const plain = H.log.filter(e => e[0] === 'drawArrays').length;
+  assert.ok(withRails > plain + 5 * 25, 'molding, sconce, label, balustrade and runner drawn: ' + withRails + ' vs ' + plain);
+  assert.ok(withRails < plain + 5 * 60, 'within a sane draw budget: ' + withRails + ' vs ' + plain);
+  // A demo photo that lands on a portal is placed on its runner; a room switch drops the lens.
+  assert.match(g, /z: portalHung\(it\) \? RAIL_STAND \+ 0\.35 : GZ \+ 2\.6/);
+  assert.match(g, /cameraRig\.setFovScale\(1, true\)/);
+  assert.match(read('room.js'), /kid\.z = clamp\(kid\.z\+dz\*step,GZ\+\.8,FRONT_Z-\.5\);\s*\/\/[^\n]*\n\s*if \(typeof galleryRailClamp === 'function'\) galleryRailClamp\(oldX, oldZ\);/);
+});
+
 // ------------------------------------------------------------------ pinned files and privacy
 test('pinned: cinema.js, webroom.js, home.js 1-333, saves.js 37-54 & 214-248 are byte-identical to v3.3.3', () => {
   const sha = s => createHash('sha256').update(s).digest('hex');
@@ -1172,12 +1430,12 @@ try {
   const frame = { x: 0, y: 0, z: 0, w: 1.0, h: 0.75 };
   const proj = H.perspective(1.0, W / Hh, 0.1, 50);
   const render = (scene, ex, extra) => {
-    const view = H.lookAt([ex, 0, 1.6], [0, 0, 0]), viewProj = H.mul4(proj, view);
+    const view = H.lookAt([ex, 0, 2.2], [0, 0, 0]), viewProj = H.mul4(proj, view);
     gl.viewport(0, 0, W, Hh);
     gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     H.beginBatch();
-    if (!H.queueFrame({ ...frame, tex: {}, source: scene, key: scene, glow: 1, eye: { x: ex, y: 0, z: 1.6 }, viewProj, view, proj })) throw Error('not queued');
+    if (!H.queueFrame({ ...frame, tex: {}, source: scene, key: scene, glow: 1, eye: { x: ex, y: 0, z: 2.2 }, viewProj, view, proj })) throw Error('not queued');
     const r = H.flushBatch(gl, quad, { viewportW: W, viewportH: Hh });
     if (r.drawn !== 1) throw Error('portal not drawn: ' + errs.join(' '));
     if (gl.getError() !== gl.NO_ERROR) throw Error('GL error after the portal');
@@ -1289,6 +1547,124 @@ try {
 </script>`);
     const result = await inChrome(temp, pathToFileURL(join(temp, 'portal.html')).href, 'window.__done');
     assert.match(result, /^WEBGL2 PASS/, result);
+  } finally {
+    rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
+test('real WebGL 2: too close, extreme sideways and 3P high views show ZERO black backdrop pixels in the window; the rail view is pixel-identical (exact parallax)', { skip: !chrome && 'no Chrome' }, async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'house-day8-safe-'));
+  try {
+    writeFileSync(join(temp, 'portal.js'), SRC);
+    writeFileSync(join(temp, 'safe.html'), `<!doctype html><meta charset="utf-8"><body style="margin:0">
+<canvas id="c" width="240" height="180"></canvas>
+<script src="portal.js"></script><script>
+window.__done = (async () => {
+try {
+  const H = housePhotoPortal, W = 240, Hh = 180;
+  const gl = document.getElementById('c').getContext('webgl2', { stencil: true, antialias: false, preserveDrawingBuffer: true });
+  if (!gl || !gl.getContextAttributes().stencil) throw Error('WebGL 2 with stencil unavailable');
+  const A = 0.5, c = [[-A,-A,0],[A,-A,0],[A,A,0],[-A,A,0]], uv = [[0,1],[1,1],[1,0],[0,0]], data = [];
+  for (const i of [0,1,2,0,2,3]) data.push(...c[i], 0,0,1, ...uv[i]);
+  const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  const quad = { buf: qb, count: 6 };
+  // A smooth slanted scene (no occluders, so no disocclusion holes): any backdrop pixel is a border leak.
+  const smooth = (Wn, Hn, splat) => {
+    const n = Wn * Hn, pos = new Float32Array(n * 3), col = new Uint8Array(n * (splat ? 4 : 3));
+    const scale = new Float32Array(n * 3), rot = new Float32Array(n * 4);
+    for (let j = 0; j < Hn; j++) for (let i = 0; i < Wn; i++) {
+      const k = j * Wn + i, ax = ((i + 0.5) / Wn * 2 - 1) * 0.6, ay = (1 - (j + 0.5) / Hn * 2) * 0.45;
+      const d = 2.0 + 0.6 * (ax + 0.6) + 0.35 * (ay + 0.45);
+      const cc = ((Math.floor((ax + 0.6) * 10) + Math.floor((ay + 0.45) * 10)) & 1) ? [200, 60, 50] : [230, 190, 90];
+      pos[k * 3] = ax * d; pos[k * 3 + 1] = ay * d; pos[k * 3 + 2] = -d;
+      for (let q = 0; q < 3; q++) col[k * (splat ? 4 : 3) + q] = cc[q];
+      if (splat) {
+        col[k * 4 + 3] = 250;
+        const s = 1.2 / Wn * d;
+        scale[k * 3] = s; scale[k * 3 + 1] = s; scale[k * 3 + 2] = s * 0.3;
+        rot[k * 4] = 1;
+      }
+    }
+    return splat ? { kind: 'splat', count: n, pos, rgba: col, scale, rot } : { kind: 'pointcloud', count: n, pos, rgb: col };
+  };
+  const scenes = { ply: H.decodeH3D(H.encodeH3D(smooth(260, 195, false))), splat: H.decodeH3D(H.encodeH3D(smooth(200, 150, true))) };
+  const frame = { x: 0, y: 0, z: 0, w: 3, h: 2.25 };
+  const proj = H.perspective(1.0, W / Hh, 0.1, 60);
+  const render = (scene, eye, clamp) => {
+    const view = H.lookAt(eye, [0, 0, 0]), viewProj = H.mul4(proj, view);
+    gl.viewport(0, 0, W, Hh);
+    gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+    H.beginBatch();
+    H.queueFrame({ ...frame, tex: {}, source: scene, key: scene, glow: 1, eye: { x: eye[0], y: eye[1], z: eye[2] }, viewProj, view, proj });
+    const r = H.flushBatch(gl, quad, { viewportW: W, viewportH: Hh, clamp });
+    if (r.drawn !== 1) throw Error('portal not drawn');
+    if (gl.getError() !== gl.NO_ERROR) throw Error('GL error');
+    const px = new Uint8Array(W * Hh * 4); gl.readPixels(0, 0, W, Hh, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const corners = [[-1.5,-1.125],[1.5,-1.125],[1.5,1.125],[-1.5,1.125]].map(([x, y]) => {
+      const m = viewProj, cw = m[3]*x + m[7]*y + m[15];
+      return [((m[0]*x + m[4]*y + m[12]) / cw * 0.5 + 0.5) * W, ((m[1]*x + m[5]*y + m[13]) / cw * 0.5 + 0.5) * Hh];
+    });
+    const inside = (x, y) => {
+      let sgn = 0;
+      for (let i = 0; i < 4; i++) {
+        const [ax, ay] = corners[i], [bx, by] = corners[(i + 1) % 4];
+        const cr = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+        if (Math.abs(cr) < 1e-9) continue;
+        if (sgn === 0) sgn = Math.sign(cr); else if (Math.sign(cr) !== sgn) return false;
+      }
+      return true;
+    };
+    const dist = (x, y) => Math.min(...corners.map((a, i) => {
+      const b = corners[(i + 1) % 4], dx = b[0] - a[0], dy = b[1] - a[1];
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy)));
+      return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+    }));
+    let black = 0, area = 0, leaks = 0;
+    for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4, cx = x + 0.5, cy = y + 0.5, r = px[i], g = px[i+1], b = px[i+2];
+      if (!inside(cx, cy)) { if (dist(cx, cy) > 1.5 && !(r === 0 && g === 0 && b === 255)) leaks++; continue; }
+      if (dist(cx, cy) < 1.5) continue;
+      area++;
+      if (Math.abs(r - 15) < 12 && Math.abs(g - 13) < 12 && Math.abs(b - 20) < 12) black++;
+    }
+    return { black, area, leaks, px };
+  };
+  const out = {};
+  const spec = H.safeViewSpec(scenes.ply, frame);
+  const railD = spec.safeDist + spec.knee + 0.3, railSpec = H.safeViewSpec(scenes.ply, frame, railD);
+  const cases = {
+    close: [0, 0.05, 0.5 * spec.apex],
+    side: [2.5, -0.02, 3.8],
+    high3P: [0.3, 2.5, 4.2],
+    sideClose: [-2.5, 0.6, 1.6],
+  };
+  for (const [name, scene] of Object.entries(scenes)) {
+    for (const [label, eye] of Object.entries(cases)) {
+      if (!H.clampPortalEye(scene, { ...frame, eye: { x: eye[0], y: eye[1], z: eye[2] } }).clamped) throw Error(name + ' ' + label + ': expected a clamped view');
+      const on = render(scene, eye, true);
+      if (on.area < 2000) throw Error(name + ' ' + label + ': window too small to judge ' + on.area);
+      if (on.black) throw Error(name + ' ' + label + ': ' + on.black + ' black backdrop pixels inside the window');
+      if (on.leaks) throw Error(name + ' ' + label + ': ' + on.leaks + ' pixels leaked outside the window');
+      const off = render(scene, eye, false);
+      out[name + ':' + label] = { clampedBlack: on.black, unclampedBlack: off.black, area: on.area };
+    }
+    // The rail view sits inside the safe cone: exactly the unclamped picture, pixel for pixel.
+    const rail = [0.6 * railSpec.halfX, -0.02, railD];
+    if (H.clampPortalEye(scene, { ...frame, eye: { x: rail[0], y: rail[1], z: rail[2] } }).clamped) throw Error(name + ': rail view clamped');
+    const a = render(scene, rail, true), b = render(scene, rail, false);
+    if (a.black) throw Error(name + ' rail: ' + a.black + ' black pixels');
+    for (let i = 0; i < a.px.length; i++) if (a.px[i] !== b.px[i]) throw Error(name + ' rail: the clamp changed a pixel inside the safe cone');
+  }
+  // The clamp is what removes them: without it the same extreme views do show the backdrop.
+  const without = Object.values(out).filter(v => v.unclampedBlack > 20).length;
+  if (without < 4) throw Error('the unclamped extreme views should leak backdrop: ' + JSON.stringify(out));
+  return 'ZERO-BLACK PASS ' + JSON.stringify(out);
+} catch (error) { return 'ZERO-BLACK FAIL ' + (error && error.message || error); }
+})();
+</script>`);
+    const result = await inChrome(temp, pathToFileURL(join(temp, 'safe.html')).href, 'window.__done');
+    assert.match(result, /^ZERO-BLACK PASS/, result);
   } finally {
     rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
