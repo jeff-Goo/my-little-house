@@ -189,8 +189,8 @@
         <div class="opt" id="mirrorOpt">
           <label>AI 模型下载源（首次约 25 MB，之后离线缓存）</label>
           <select id="mirrorSelect">
-            <option value="mirror" selected>🇨🇳 国内高速镜像（hf-mirror.com，推荐）</option>
-            <option value="official">🌐 HuggingFace 官方源</option>
+            <option value="official" selected>🌐 HuggingFace 官方源（支持浏览器跨域，推荐）</option>
+            <option value="mirror">🇨🇳 hf-mirror（部分网络可能被浏览器 CORS 拦截）</option>
           </select>
         </div>
         <div class="opt">
@@ -237,8 +237,8 @@
       <div class="preview-tools">
         <label class="check-row"><input id="showDepthToggle" type="checkbox"> 对比查看灰度深度图（近白远黑）</label>
         <label style="display:flex;align-items:center;gap:6px">
-          立体强度 <input id="depthSlider" type="range" min="0" max="0.12" step="0.005" value="0.065">
-          <span id="depthVal">0.065</span>
+          立体强度 <input id="depthSlider" type="range" min="0" max="0.16" step="0.005" value="0.095">
+          <span id="depthVal">0.095</span>
         </label>
       </div>
     </div>
