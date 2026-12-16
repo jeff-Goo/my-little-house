@@ -10,7 +10,7 @@
 //
 // On the wall the frame's glass is a stencil window: everything behind it is the real
 // scene, drawn with WebGL 2 (points or sorted splats), so walking past the frame shows
-// true perspective. Far frames (> PORTAL_DIST), GPUs without WebGL 2 or a stencil buffer,
+// true perspective. Far frames (> PORTAL_DIST, or beyond the closest MAX_ACTIVE_PORTALS), GPUs without WebGL 2 or a stencil buffer,
 // silhouettes and structure logs simply show the 2D cover.
 //
 //   housePhotoPortal.isPortalFile(name)                  .ply / .spz
@@ -23,13 +23,17 @@
 //
 // Nothing touches the DOM or GL at load time, so the script runs in a bare Node vm.
 const housePhotoPortal = (() => {
-  const PORTAL_DIST = 5.5;               // metres: nearer frames open the real 3D window
-  const MAX_ACTIVE_PORTALS = 2;          // at most this many stencil portals per frame
-  const MAX_CACHED = 3;                  // GPU scenes kept (LRU), the rest are deleted
+  const PORTAL_DIST = 24;                // metres: the whole 照片厅 / 回忆馆 wall is real 3D from the doorway
+  const MAX_ACTIVE_PORTALS = 6;          // at most this many stencil portals per frame (a full wall)
+  const MAX_CACHED = 8;                  // GPU scenes kept (LRU): > MAX_ACTIVE_PORTALS, so no thrashing
   const MAX_POINTS = 450000;             // point cloud budget (9 bytes each)
   const MAX_SPLATS = 200000;             // Gaussian splat budget (16 bytes each)
   const MIN_SPLAT_ALPHA = 0.04;
-  const MAX_INPUT = 8000000;             // vertices we are willing to read from one file
+  const MAX_INPUT = 30000000;            // vertices we are willing to read from one file (~450 MB binary)
+  const BIG_CLOUD = 1000000;             // binary point clouds above this are sampled straight from the bytes
+  const PARSE_SAMPLE = 900000;           // ... down to this many vertices (2x the H3D1 budget)
+  const BIG_SPLATS = 2000000;            // binary 3DGS PLYs above this are read per vertex, alpha-filtered
+  const SPLAT_PARSE_CAP = 2000000;       // ... and only the strongest this many are kept in RAM
   const MAX_UNZIPPED = 768 * 1024 * 1024;
   const SH_C0 = 0.28209479177387814;
   const MIME = 'application/x-house-3d';
@@ -131,6 +135,11 @@ const housePhotoPortal = (() => {
     for (const k of ['x', 'y', 'z']) if (!index.has(k)) throw new Error('ply_no_xyz');
     const splat = SPLAT_NAMES.every(k => index.has(k));
     const colorSet = COLOR_NAMES.find(set => set.every(k => index.has(k))) || null;
+    if (format !== 'ascii') {
+      // Huge binary files: never build n-sized columns (an 8.8 M point cloud used ~470 MB).
+      if (!splat && n > BIG_CLOUD) return sampleBinaryCloud(binaryLayout(bytes, format, elements, vi, body), vertex, colorSet);
+      if (splat && n > BIG_SPLATS) return streamBinarySplats(binaryLayout(bytes, format, elements, vi, body), vertex);
+    }
     const want = ['x', 'y', 'z', ...(splat ? SPLAT_NAMES : colorSet || [])];
     const cols = {};
     for (const name of want) cols[name] = new Float32Array(n);
@@ -164,17 +173,7 @@ const housePhotoPortal = (() => {
         }
       }
     } else {
-      const le = format === 'binary_little_endian';
-      const sizeOf = el => {
-        let size = 0;
-        for (const p of el.props) { if (p.list) throw new Error('ply_list'); size += TYPE_SIZE[p.type]; }
-        return size;
-      };
-      let start = body;
-      for (let e = 0; e < vi; e++) start += elements[e].count * sizeOf(elements[e]);
-      const stride = sizeOf(vertex);
-      if (start + stride * n > bytes.length) throw new Error('ply_truncated');
-      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const { le, start, stride, dv } = binaryLayout(bytes, format, elements, vi, body);
       let off = 0;
       for (let p = 0; p < vertex.props.length; p++) {
         const prop = vertex.props[p], out = slots[p], o0 = start + off;
@@ -221,6 +220,115 @@ const housePhotoPortal = (() => {
       }
     } else rgb.fill(200);                  // no colour at all: a soft clay grey
     return { kind: 'pointcloud', count: n, pos, rgb };
+  }
+
+  // Where the vertex records of a binary PLY live, and the byte offset of every property.
+  function binaryLayout(bytes, format, elements, vi, body) {
+    const sizeOf = el => {
+      let size = 0;
+      for (const p of el.props) { if (p.list) throw new Error('ply_list'); size += TYPE_SIZE[p.type]; }
+      return size;
+    };
+    let start = body;
+    for (let e = 0; e < vi; e++) start += elements[e].count * sizeOf(elements[e]);
+    const vertex = elements[vi], stride = sizeOf(vertex);
+    if (start + stride * vertex.count > bytes.length) throw new Error('ply_truncated');
+    const props = new Map();
+    let off = 0;
+    for (const p of vertex.props) { props.set(p.name, { type: p.type, off }); off += TYPE_SIZE[p.type]; }
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return { le: format === 'binary_little_endian', start, stride, props, dv, bytes, n: vertex.count };
+  }
+  // One scalar property as a function of the vertex record's byte offset.
+  function fieldReader(L, name) {
+    const { type, off } = L.props.get(name), { dv, le, bytes } = L;
+    switch (type) {
+      case 'f32': return o => dv.getFloat32(o + off, le);
+      case 'f64': return o => dv.getFloat64(o + off, le);
+      case 'u8': return o => bytes[o + off];
+      case 'i8': return o => dv.getInt8(o + off);
+      case 'u16': return o => dv.getUint16(o + off, le);
+      case 'i16': return o => dv.getInt16(o + off, le);
+      case 'u32': return o => dv.getUint32(o + off, le);
+      default: return o => dv.getInt32(o + off, le);
+    }
+  }
+
+  // A big binary point cloud: a stratified sample of PARSE_SAMPLE vertices is read straight
+  // from the file bytes (only x, y, z and the colour channels), so peak RAM stays ~20 MB
+  // instead of 50+ bytes per input vertex. encodeH3D() then keeps MAX_POINTS of these.
+  function sampleBinaryCloud(L, vertex, colorSet) {
+    const pick = stratified(L.n, Math.min(L.n, PARSE_SAMPLE), 0x2545f491), m = pick.length;
+    const { start, stride } = L;
+    const rx = fieldReader(L, 'x'), ry = fieldReader(L, 'y'), rz = fieldReader(L, 'z');
+    const pos = new Float32Array(m * 3);
+    for (let k = 0; k < m; k++) {
+      const o = start + pick[k] * stride;
+      pos[k * 3] = rx(o); pos[k * 3 + 1] = ry(o); pos[k * 3 + 2] = rz(o);
+    }
+    const rgb = new Uint8Array(m * 3);
+    if (colorSet) {
+      const col = new Float32Array(m);
+      for (let c = 0; c < 3; c++) {
+        const read = fieldReader(L, colorSet[c]), type = L.props.get(colorSet[c]).type;
+        let hi = 0;
+        for (let k = 0; k < m; k++) { const v = read(start + pick[k] * stride); col[k] = v; if (v > hi) hi = v; }
+        // Same scaling rules as the exact path: u16 -> /257, float 0..1 -> *255, float 0..255 as is.
+        const s = type === 'u16' ? 1 / 257 : type === 'f32' || type === 'f64' ? (hi <= 1.0001 ? 255 : 1) : 1;
+        for (let k = 0; k < m; k++) rgb[k * 3 + c] = clamp(Math.round(col[k] * s), 0, 255);
+      }
+    } else rgb.fill(200);
+    return { kind: 'pointcloud', count: m, pos, rgb, sourceCount: L.n };
+  }
+
+  // A big binary 3DGS PLY: read per vertex straight into pos / rgba / scale / rot, dropping
+  // invisible splats (alpha < MIN_SPLAT_ALPHA) on the fly. If more than SPLAT_PARSE_CAP stay,
+  // a log-weight histogram (alpha * max scale, as pickSplats ranks them) keeps the strongest.
+  function streamBinarySplats(L) {
+    const { start, stride, n } = L;
+    const R = Object.fromEntries(['x', 'y', 'z', ...SPLAT_NAMES].map(k => [k, fieldReader(L, k)]));
+    const minA = MIN_SPLAT_ALPHA * 255;
+    const logScale = v => (isFinite(v) ? clamp(v, -20, 10) : -20);
+    const alphaAt = o => { const op = R.opacity(o); return isFinite(op) ? Math.round(255 / (1 + Math.exp(-clamp(op, -30, 30)))) : 0; };
+    const BINS = 4096, LO = -24, HI = 11;
+    const binAt = (o, a) => {
+      const w = Math.log(a / 255) + Math.max(logScale(R.scale_0(o)), logScale(R.scale_1(o)), logScale(R.scale_2(o)));
+      return clamp(Math.floor((w - LO) / (HI - LO) * BINS), 0, BINS - 1);
+    };
+    const hist = new Uint32Array(BINS);
+    let alive = 0;
+    for (let i = 0, o = start; i < n; i++, o += stride) {
+      const a = alphaAt(o);
+      if (a < minA) continue;
+      alive++;
+      hist[binAt(o, a)]++;
+    }
+    if (!alive) throw new Error('no_points');
+    // Bins above `cut` are all kept; bin `cut` itself only until the cap is reached.
+    let cut = -1, quota = Infinity;
+    if (alive > SPLAT_PARSE_CAP) {
+      let above = 0;
+      for (cut = BINS - 1; cut >= 0 && above + hist[cut] <= SPLAT_PARSE_CAP; cut--) above += hist[cut];
+      quota = SPLAT_PARSE_CAP - above;
+    }
+    const m = Math.min(alive, SPLAT_PARSE_CAP);
+    const pos = new Float32Array(m * 3), rgba = new Uint8Array(m * 4), scale = new Float32Array(m * 3), rot = new Float32Array(m * 4);
+    const dc = v => Math.round(clamp(0.5 + SH_C0 * (isFinite(v) ? v : 0), 0, 1) * 255);
+    let w = 0;
+    for (let i = 0, o = start; i < n && w < m; i++, o += stride) {
+      const a = alphaAt(o);
+      if (a < minA) continue;
+      if (cut >= 0) {
+        const b = binAt(o, a);
+        if (b < cut || (b === cut && quota-- <= 0)) continue;
+      }
+      pos[w * 3] = R.x(o); pos[w * 3 + 1] = R.y(o); pos[w * 3 + 2] = R.z(o);
+      rgba[w * 4] = dc(R.f_dc_0(o)); rgba[w * 4 + 1] = dc(R.f_dc_1(o)); rgba[w * 4 + 2] = dc(R.f_dc_2(o)); rgba[w * 4 + 3] = a;
+      scale[w * 3] = Math.exp(logScale(R.scale_0(o))); scale[w * 3 + 1] = Math.exp(logScale(R.scale_1(o))); scale[w * 3 + 2] = Math.exp(logScale(R.scale_2(o)));
+      setQuat(rot, w, R.rot_0(o), R.rot_1(o), R.rot_2(o), R.rot_3(o));
+      w++;
+    }
+    return { kind: 'splat', count: w, pos, rgba, scale, rot, sourceCount: n };
   }
 
   // Quaternions are kept as (w, x, y, z), normalised; a broken one becomes the identity.
@@ -337,11 +445,12 @@ const housePhotoPortal = (() => {
     const M = Math.min(n, 60000);
     if (M < 2) return 0.002;
     const pick = stratified(n, M, 0x517cc1b7);
-    const ax = new Float32Array(M), ay = new Float32Array(M);
+    const ax = new Float32Array(M), ay = new Float32Array(M), az = new Float32Array(M);
     for (let k = 0; k < M; k++) {
       const i = pick[k], d = Math.max(-pos[i * 3 + 2], 1e-3);
       ax[k] = pos[i * 3] / d;
       ay[k] = pos[i * 3 + 1] / d;
+      az[k] = d;
     }
     const sx = Float32Array.from(ax).sort(), sy = Float32Array.from(ay).sort();
     const x0 = quantile(sx, 0.02), x1 = quantile(sx, 0.98);
@@ -353,18 +462,29 @@ const housePhotoPortal = (() => {
     let gw = clamp(Math.ceil(spanX / cell), 4, 256);
     let gh = clamp(Math.ceil(spanY / cell), 4, 256);
     const cw = spanX / gw, ch = spanY / gh, cellArea = cw * ch;
-    const counts = new Uint32Array(gw * gh);
-    let inside = 0;
+    const cellOf = new Int32Array(M);
     for (let k = 0; k < M; k++) {
       const ux = (ax[k] - x0) / spanX, uy = (ay[k] - y0) / spanY;
-      if (ux < 0 || ux > 1 || uy < 0 || uy > 1) continue;
+      if (ux < 0 || ux > 1 || uy < 0 || uy > 1) { cellOf[k] = -1; continue; }
       const gx = Math.min(gw - 1, Math.floor(ux * gw));
       const gy = Math.min(gh - 1, Math.floor(uy * gh));
-      counts[gx + gy * gw]++;
-      inside++;
+      cellOf[k] = gx + gy * gw;
     }
+    // Per cell, sorted by depth: a jump of > LAYER_GAP in depth starts another layer (a
+    // foreground surface plus an inferred occlusion backing layer behind it share the same
+    // angular pixels). Density per layer = count / layers, so 2-3 stacked layers never
+    // shrink the point size; a single smooth surface (no such jump) keeps count / 1.
+    const order = Uint32Array.from({ length: M }, (_, k) => k).sort((a, b) => cellOf[a] - cellOf[b] || az[a] - az[b]);
+    const LAYER_GAP = 1.05;
     const occ = [];
-    for (let c = 0; c < counts.length; c++) if (counts[c] >= 2) occ.push(counts[c]);
+    for (let s = 0; s < M;) {
+      const c = cellOf[order[s]];
+      let e = s + 1, layers = 1;
+      for (; e < M && cellOf[order[e]] === c; e++) if (az[order[e]] > az[order[e - 1]] * LAYER_GAP) layers++;
+      const count = e - s;
+      if (c >= 0 && count >= 2) occ.push(count / layers);
+      s = e;
+    }
     if (!occ.length) return Math.sqrt(area / Math.max(n, 1));
     occ.sort((a, b) => a - b);
     const med = occ[occ.length >> 1];
@@ -1361,6 +1481,7 @@ void main() { fragColor = uColor; }`;
 
   return Object.freeze({
     PORTAL_DIST, MAX_ACTIVE_PORTALS, MAX_CACHED, MAX_POINTS, MAX_SPLATS, MIN_SPLAT_ALPHA, SH_C0, MIME, HEADER,
+    MAX_INPUT, BIG_CLOUD, PARSE_SAMPLE, BIG_SPLATS, SPLAT_PARSE_CAP,
     RECESS, MAX_DEPTH, BACKDROP, POINT_FILL, KIND,
     isPortalFile, validPortal, validAspect,
     parsePly, parseSpz, parse, normalize, encodeH3D, decodeH3D, positions, stratified, angularSpacing,

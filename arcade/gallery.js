@@ -1301,7 +1301,10 @@ async function prepare(file) {
 async function preparePortal(file) {
   if (typeof housePhotoPortal === 'undefined') throw new Error('3D photos need photo-portal.js');
   if (file.size > MAX_PORTAL_MB * 1e6) throw new Error('3D file too big');
-  const p = await housePhotoPortal.importFile(file);
+  if (file.size > 100e6 && typeof say === 'function') {
+    say(`正在读取大型 3D 文件（${Math.round(file.size / 1e6)} MB），请稍候… Reading a large 3D file, please wait…`);
+  }
+  const p =await housePhotoPortal.importFile(file);
   if (!portalOf(p.portal) || !isPortalBlob(p.blob) || !p.thumb) throw new Error('3D import failed');
   return { name: file.name, video: false, blob: p.blob, thumb: p.thumb, portal: p.portal, portalAspect: portalAspectOf(p.portalAspect) || 1.5 };
 }

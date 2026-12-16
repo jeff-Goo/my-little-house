@@ -131,7 +131,8 @@ test('bare-VM: loads with no DOM / GL, frozen global, nothing touched at load', 
   const H = ctx.housePhotoPortal;
   assert.ok(H && Object.isFrozen(H));
   assert.equal(vm.runInContext('typeof housePhotoPortal', ctx), 'object');
-  assert.equal(H.PORTAL_DIST, 5.5); assert.equal(H.MAX_ACTIVE_PORTALS, 2); assert.equal(H.MAX_CACHED, 3);
+  assert.equal(H.PORTAL_DIST, 24); assert.equal(H.MAX_ACTIVE_PORTALS, 6); assert.equal(H.MAX_CACHED, 8);
+  assert.equal(H.MAX_INPUT, 30000000); assert.equal(H.PARSE_SAMPLE, 900000); assert.ok(H.MAX_CACHED > H.MAX_ACTIVE_PORTALS);
   assert.equal(H.MAX_POINTS, 450000); assert.equal(H.MAX_SPLATS, 200000); assert.equal(H.MIME, 'application/x-house-3d');
   assert.equal(H.SH_C0, 0.28209479177387814);
   for (const fn of ['isPortalFile', 'parsePly', 'parseSpz', 'encodeH3D', 'decodeH3D', 'renderCoverThumb', 'importFile',
@@ -509,18 +510,18 @@ test('room.js: WebGL 2 + stencil context first, WebGL 1 fallback, stencil cleare
   assert.match(between(room, 'function flushPortalFrames()', '\n}\n'), /finally \{\s*resetGlCache\(\);\s*\}/);
 });
 
-test('stencil portal: exact 4-step GL sequence, closest 2 within 5.5 m, far frames show their 2D cover, main program restored', () => {
+test('stencil portal: exact 4-step GL sequence, closest 6 within 24 m, the 7th+ show their 2D cover, main program restored', () => {
   const H = house();
-  const src = [sceneSource(), sceneSource(), sceneSource(), sceneSource()];
-  H.env.items = [portalItem(16, src[0]), portalItem(18, src[1]), portalItem(20, src[2]), portalItem(30, src[3])];
+  // Eight frames on one wall, all within 24 m: the closest six (14..24) are real 3D at once.
+  H.env.items = [14, 16, 18, 20, 22, 24, 26, 28].map(x => portalItem(x, sceneSource()));
   H.env.cam = cam(16, -1.2);
-  H.run('items = globalThis.items; setDepthCamera(globalThis.cam, null);');
+  H.run('kid.x = 16; kid.z = -1.2; items = globalThis.items; setDepthCamera(globalThis.cam, null);');
   H.log.length = 0;
   H.run('drawGallery()');
   const log = H.log, main = H.mainProgram();
-  // Two portals (16 and 18 are the closest; 20 is within 5.5 m but third), each a full 4-step pass.
+  // Six portals (the closest six), each a full 4-step pass; the 7th and 8th fall back to 2D.
   const enables = log.filter(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST').length;
-  assert.equal(enables, 2, 'two active portals');
+  assert.equal(enables, 6, 'six active portals');
   const first = log.findIndex(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST');
   const pass = log.slice(first, log.findIndex((e, i) => i > first && e[0] === 'disable' && e[1] === 'STENCIL_TEST') + 1);
   const pick = pass.filter(e => ['stencilFunc', 'stencilOp', 'stencilMask', 'colorMask', 'depthMask', 'depthFunc', 'drawArrays', 'clear', 'enable', 'disable'].includes(e[0]))
@@ -541,10 +542,10 @@ test('stencil portal: exact 4-step GL sequence, closest 2 within 5.5 m, far fram
   const firstUse = after.find(e => e[0] === 'useProgram');
   assert.equal(firstUse[1], main, 'resetGlCache() restores the main program');
   const covers = after.filter(e => e[0] === 'bindTexture' && e[1] && e[1].cover).map(e => e[1].cover);
-  assert.deepEqual(covers.sort((a, b) => a - b), [20, 30], 'far + third portal show their cover');
+  assert.deepEqual(covers.sort((a, b) => a - b), [26, 28], 'the 7th and 8th portal show their cover');
   assert.ok(log.some(e => e[0] === 'bindVertexArray' && e[1] === null), 'default VAO restored');
   assert.equal(H.run('housePhotoPortal.pending()'), 0);
-  assert.equal(H.run('housePhotoPortal.cacheInfo().ready'), 2);
+  assert.equal(H.run('housePhotoPortal.cacheInfo().ready'), 6);
 });
 
 test('stencil portal: 3DGS splats blend back-to-front, sort only when the view moves, integer texture never left bound', () => {
@@ -595,8 +596,9 @@ test('proximity: 3P camera 8.6 m back still opens the portal when the kid stands
   H.log.length = 0;
   H.run('drawGallery()');
   assert.equal(H.log.filter(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST').length, 1, '3P: kid near -> real 3D');
-  // Kid walks away: cover only.
-  H.run('kid.x = 30; kid.z = 3; setDepthCamera(globalThis.cam, null);');
+  // Camera and kid both far away (> 24 m): cover only.
+  H.env.cam = cam(48, 6.0);
+  H.run('kid.x = 46; kid.z = 3; setDepthCamera(globalThis.cam, null);');
   H.log.length = 0;
   H.run('drawGallery()');
   assert.equal(H.log.filter(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST').length, 0, 'far -> 2D cover');
@@ -639,16 +641,16 @@ test('fallbacks: no stencil buffer, silhouettes, structure logs, cut-away walls,
   assert.ok(H.log.some(e => e[0] === 'bindTexture' && e[1] && e[1].cover === 16));
 });
 
-test('LRU GPU cache: at most 3 scenes, evicted buffers / textures / VAOs are deleted, failures never retried per frame', async () => {
+test('LRU GPU cache: at most 8 scenes, evicted buffers / textures / VAOs are deleted, failures never retried per frame', async () => {
   const H = house();
-  const srcs = [sceneSource(), splatSource(), sceneSource(), splatSource(), sceneSource()];
+  const srcs = Array.from({ length: 10 }, (_, k) => (k % 2 ? splatSource() : sceneSource()));
   for (const [k, s] of srcs.entries()) {
     H.env.items = [portalItem(16, s)];
     H.env.cam = cam(16, -1.2);
     H.run('items = globalThis.items; setDepthCamera(globalThis.cam, null); drawGallery();');
-    assert.ok(H.run('housePhotoPortal.cacheInfo().size') <= 3, 'bounded at step ' + k);
+    assert.ok(H.run('housePhotoPortal.cacheInfo().size') <= 8, 'bounded at step ' + k);
   }
-  assert.equal(H.run('housePhotoPortal.cacheInfo().size'), 3);
+  assert.equal(H.run('housePhotoPortal.cacheInfo().size'), 8);
   const deleted = H.log.filter(e => ['deleteBuffer', 'deleteTexture', 'deleteVertexArray'].includes(e[0]));
   assert.ok(deleted.filter(e => e[0] === 'deleteVertexArray').length >= 2, 'two scenes evicted');
   assert.ok(deleted.some(e => e[0] === 'deleteTexture'), 'an evicted splat scene frees its data texture');
@@ -937,6 +939,165 @@ test('blind-review regressions: 1.32M angularSpacing, behind-glass cull, near/ou
     assert.ok(swift.includes(sig), 'HouseDesktop.swift implements ' + sig);
   }
   assert.match(read('gallery.js'), /say\('已取消更新，保留原有相册。', 4000\);\s*return;/);
+});
+
+// A big binary PLY written straight into one buffer (no row arrays): write(dv, offset, i).
+function bigPly(props, n, write, format = 'binary_little_endian') {
+  const head = Buffer.from(`ply\nformat ${format} 1.0\nelement vertex ${n}\n` + props.map(([t, k]) => `property ${t} ${k}\n`).join('') + 'end_header\n', 'latin1');
+  const stride = props.reduce((s, [t]) => s + SIZES[t], 0);
+  const out = new Uint8Array(head.length + stride * n);
+  out.set(head, 0);
+  const dv = new DataView(out.buffer);
+  for (let i = 0, o = head.length; i < n; i++, o += stride) write(dv, o, i);
+  return out;
+}
+
+test('large PLY: a 9 M-vertex binary point cloud (15-byte stride) is sampled straight from the bytes, never too_many_points', () => {
+  // A 3000 x 3000 "camera" grid on a wall 3 m away; red = column % 256, green = row % 256.
+  const W = 3000, Hh = 3000, n = W * Hh, fovX = 0.4, fovY = 0.3;
+  assert.ok(n > 8787800 && n <= P.MAX_INPUT);
+  const props = [['float', 'x'], ['float', 'y'], ['float', 'z'], ['uchar', 'red'], ['uchar', 'green'], ['uchar', 'blue']];
+  const t0 = Date.now();
+  const file = bigPly(props, n, (dv, o, k) => {
+    const i = k % W, j = (k / W) | 0;
+    dv.setFloat32(o, ((i + 0.5) / W * 2 - 1) * fovX * 3, true);
+    dv.setFloat32(o + 4, (1 - (j + 0.5) / Hh * 2) * fovY * 3, true);
+    dv.setFloat32(o + 8, -3, true);
+    dv.setUint8(o + 12, i & 255); dv.setUint8(o + 13, j & 255); dv.setUint8(o + 14, 7);
+  });
+  const parsed = P.parsePly(file);
+  assert.equal(parsed.kind, 'pointcloud');
+  assert.equal(parsed.count, P.PARSE_SAMPLE, 'stratified sample, not 6 full columns');
+  assert.equal(parsed.sourceCount, n);
+  assert.equal(parsed.pos.length, P.PARSE_SAMPLE * 3);
+  // Every sampled vertex is an exact record of the file: colour matches its own x / y.
+  for (let k = 0; k < parsed.count; k += 997) {
+    const i = Math.round(((parsed.pos[k * 3] / 3) / fovX + 1) / 2 * W - 0.5);
+    const j = Math.round((1 - (parsed.pos[k * 3 + 1] / 3) / fovY) / 2 * Hh - 0.5);
+    assert.equal(parsed.pos[k * 3 + 2], -3);
+    assert.deepEqual([...parsed.rgb.subarray(k * 3, k * 3 + 3)], [i & 255, j & 255, 7], 'record ' + k);
+  }
+  // Evenly spread over the whole picture (stratified): every 100-column band is hit.
+  const bands = new Uint32Array(30);
+  for (let k = 0; k < parsed.count; k++) bands[Math.min(29, Math.floor(((parsed.pos[k * 3] / 3) / fovX + 1) / 2 * 30))]++;
+  for (const b of bands) near(b, parsed.count / 30, parsed.count / 30 * 0.05, 'band');
+  const h3d = P.decodeH3D(P.encodeH3D(parsed));
+  assert.equal(h3d.count, P.MAX_POINTS, '<= 450k H3D1 points');
+  near(h3d.aspect, fovX / fovY, 0.03, 'aspect');
+  // Spacing stays tied to the real density: true step (sqrt of the angular area per pixel)
+  // * depth * sqrt(9 M / 450 k).
+  const want = Math.sqrt((2 * fovX / W) * (2 * fovY / Hh)) * 3 * Math.sqrt(n / P.MAX_POINTS);
+  assert.ok(h3d.spacing > want * 0.85 && h3d.spacing < want * 1.15, `spacing ${h3d.spacing} vs ${want}`);
+  assert.ok(Date.now() - t0 < 20000, 'fast');
+  // Over 30 M vertices is still refused, before any body is read; 9 M with no body is truncated.
+  const enc = s => new TextEncoder().encode(s);
+  assert.throws(() => P.parsePly(enc('ply\nformat binary_little_endian 1.0\nelement vertex 30000001\nproperty float x\nproperty float y\nproperty float z\nend_header\n')), /too_many_points/);
+  assert.throws(() => P.parsePly(enc('ply\nformat binary_little_endian 1.0\nelement vertex 9000000\nproperty float x\nproperty float y\nproperty float z\nend_header\n')), /ply_truncated/);
+});
+
+test('large PLY: big-endian float 0..1 colours and little-endian ushort colours scale like the exact path', () => {
+  const n = 1050000;
+  const be = bigPly([['double', 'x'], ['double', 'y'], ['float', 'z'], ['float', 'r'], ['float', 'g'], ['float', 'b']], n, (dv, o, i) => {
+    dv.setFloat64(o, (i % 1000) / 1000 - 0.5, false); dv.setFloat64(o + 8, ((i / 1000) | 0) / 1050 - 0.5, false); dv.setFloat32(o + 16, -2, false);
+    dv.setFloat32(o + 20, 1, false); dv.setFloat32(o + 24, 0.5, false); dv.setFloat32(o + 28, 0, false);
+  }, 'binary_big_endian');
+  const a = P.parsePly(be);
+  assert.equal(a.count, P.PARSE_SAMPLE);
+  for (let k = 0; k < a.count; k += 4999) {
+    assert.equal(a.pos[k * 3 + 2], -2);
+    assert.ok(a.pos[k * 3] >= -0.5 && a.pos[k * 3] < 0.5);
+    assert.deepEqual([...a.rgb.subarray(k * 3, k * 3 + 3)], [255, 128, 0]);
+  }
+  const u16 = bigPly([['float', 'x'], ['float', 'y'], ['float', 'z'], ['ushort', 'red'], ['ushort', 'green'], ['ushort', 'blue']], n, (dv, o, i) => {
+    dv.setFloat32(o, (i % 1000) / 1000, true); dv.setFloat32(o + 4, ((i / 1000) | 0) / 1050, true); dv.setFloat32(o + 8, -1.5, true);
+    dv.setUint16(o + 12, 65535, true); dv.setUint16(o + 14, 257 * 100, true); dv.setUint16(o + 16, 0, true);
+  });
+  const b = P.parsePly(u16);
+  for (let k = 0; k < b.count; k += 4999) assert.deepEqual([...b.rgb.subarray(k * 3, k * 3 + 3)], [255, 100, 0]);
+  // Small clouds (<= 1 M) still take the exact full path.
+  const small = P.parsePly(ply([['float', 'x'], ['float', 'y'], ['float', 'z']], sceneRows(40, 30)));
+  assert.equal(small.count, 1200); assert.equal(small.sourceCount, undefined);
+});
+
+test('large PLY: a > 2 M binary 3DGS PLY streams per vertex, drops alpha < 0.04 on the fly, keeps the strongest 2 M', () => {
+  const props = ['x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3'].map(k => ['float', k]);
+  const n = 2150000;
+  // Every 50th splat is invisible (opacity -10); every 7th is big (log scale -2 vs -6).
+  const file = bigPly(props, n, (dv, o, i) => {
+    const v = [(i % 1500) / 1500 - 0.5, ((i / 1500) | 0) / 1500 - 0.5, 2 + (i % 3) * 0.01, 1, 0, -1,
+      i % 50 === 0 ? -10 : 3, i % 7 === 0 ? -2 : -6, -6, -6, 2, 0, 0, 0];
+    for (let c = 0; c < 14; c++) dv.setFloat32(o + c * 4, v[c], true);
+  });
+  const p = P.parsePly(file);
+  assert.equal(p.kind, 'splat');
+  assert.equal(p.sourceCount, n);
+  assert.equal(p.count, P.SPLAT_PARSE_CAP, 'capped at 2 M');
+  const minA = Math.ceil(P.MIN_SPLAT_ALPHA * 255);
+  let big = 0;
+  for (let i = 0; i < p.count; i++) {
+    assert.ok(p.rgba[i * 4 + 3] >= minA, 'no invisible splat kept');
+    if (p.scale[i * 3] > 0.1) big++;
+  }
+  // Visible big splats (n/7 minus the invisible overlap) all survive the cap.
+  let wantBig = 0;
+  for (let i = 0; i < n; i += 7) if (i % 50) wantBig++;
+  assert.equal(big, wantBig, 'strongest (alpha * max scale) kept');
+  near(p.scale[0], Math.exp(-6), 1e-9);              // splat 0 is invisible: the first kept is splat 1
+  assert.deepEqual([p.rot[0], p.rot[1]], [1, 0], 'quaternion normalised');
+  near(p.rgba[0], Math.round((0.5 + P.SH_C0) * 255), 0);
+  assert.ok(P.decodeH3D(P.encodeH3D(p)).count <= P.MAX_SPLATS);
+});
+
+test('angularSpacing: a foreground layer plus 1-2 occlusion backing layers on the same angular pixels keeps the single-layer step', () => {
+  const W = 600, Hh = 450, fov = 0.5, step = 2 * fov / W;
+  const cloud = depths => {
+    const n = W * Hh * depths.length, pos = new Float32Array(n * 3);
+    let k = 0;
+    for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) for (const d0 of depths) {
+      const ax = ((i + 0.5) / W * 2 - 1) * fov, ay = ((j + 0.5) / Hh * 2 - 1) * fov * Hh / W, d = d0 + (i / W) * 0.4;
+      pos[k * 3] = ax * d; pos[k * 3 + 1] = ay * d; pos[k * 3 + 2] = -d; k++;
+    }
+    return P.angularSpacing(pos, n);
+  };
+  const one = cloud([2]), two = cloud([2, 2.6]), three = cloud([2, 2.6, 3.4]);
+  for (const [label, est] of [['1 layer', one], ['2 layers', two], ['3 layers', three]]) {
+    assert.ok(est > step * 0.85 && est < step * 1.15, `${label}: ${est} vs ${step}`);
+  }
+});
+
+test('portal distance: frames at 10 m and 16 m open real 3D, > 24 m stays a 2D cover; 6 at once, the 7th a cover; cache <= 8', () => {
+  const Q = bare().housePhotoPortal;           // its own GPU cache
+  const { gl } = fakeGl2();
+  const quad = { buf: { glass: 1 }, count: 6 };
+  const view = Q.lookAt([0, 0, 1], [0, 0, 0]), proj = Q.perspective(1.0, 1.5, 0.1, 100), viewProj = Q.mul4(proj, view);
+  const props = [['float', 'x'], ['float', 'y'], ['float', 'z'], ['uchar', 'red'], ['uchar', 'green'], ['uchar', 'blue']];
+  const scene = () => Q.decodeH3D(Q.encodeH3D(Q.parsePly(ply(props, sceneRows(30, 20)))));
+  // Each frame sits at x = k on the wall, the eye straight in front at distance d.
+  const frame = (k, d, extra = {}) => { const s = scene(); return { x: k * 2, y: 1.5, z: -5, w: 1, h: 0.7, tex: { cover: k }, source: s, key: s,
+    eye: { x: k * 2, y: 1.5, z: -5 + d }, viewProj, view, proj, ...extra }; };
+  const flush = frames => { Q.beginBatch(); for (const f of frames) assert.ok(Q.queueFrame(f)); return Q.flushBatch(gl, quad, { viewportW: 1280, viewportH: 850 }); };
+  let r = flush([frame(0, 10), frame(1, 16), frame(2, 23.5), frame(3, 24.5), frame(4, 40)]);
+  assert.equal(r.drawn, 3, '10 m, 16 m and 23.5 m are real 3D');
+  assert.deepEqual([...r.skipped.map(f => f.tex.cover)].sort((a, b) => a - b), [3, 4], 'beyond 24 m: 2D cover');
+  // Seven frames all within 24 m: the closest six render, the farthest falls back to its cover.
+  r = flush([2, 5, 8, 11, 14, 17, 20].map((d, k) => frame(10 + k, d)));
+  assert.equal(r.drawn, 6, 'six simultaneous portals');
+  assert.deepEqual([...r.skipped.map(f => f.tex.cover)], [16], 'the 7th (20 m) shows its cover');
+  // Behind the glass never opens, even near.
+  r = flush([frame(30, -2)]);
+  assert.equal(r.drawn, 0);
+  // 6 active + earlier scenes: LRU stays bounded at 8, disposeCache frees VRAM on room exit.
+  assert.ok(Q.cacheInfo().size <= Q.MAX_CACHED);
+  assert.equal(Q.cacheInfo().size, 8);
+  Q.disposeCache(gl);
+  assert.equal(Q.cacheInfo().size, 0);
+});
+
+test('gallery: large 3D files (> 100 MB) show a progress message; the 600 MB limit covers ~450 MB 30 M point clouds', () => {
+  const g = read('gallery.js');
+  assert.match(g, /const MAX_PORTAL_MB = 600;/);
+  assert.ok(P.MAX_INPUT * 15 / 1e6 <= 600, '30 M x 15-byte vertices fit under MAX_PORTAL_MB');
+  assert.match(between(g, 'async function preparePortal(', '// When was it taken?'), /file\.size > 100e6[\s\S]*say\(`正在读取大型 3D 文件/);
 });
 
 test('privacy: new and changed code has no real paths, IPs, personal names or secrets; no npm dependencies', () => {
