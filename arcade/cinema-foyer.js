@@ -1,6 +1,6 @@
 'use strict';
 // 小屋 2.0 「暗光廊道」: the cinema's real entrance, in cinema-local metres.
-// The hall door (x = 12, |z| < 1.84) opens outward into the hall. Behind it:
+// The hall door (x = 12, |z| < 1.84) slides apart. Behind it:
 //   light-lock vestibule  x 9.6 .. 12, |z| < 1.84, an oxblood velvet curtain at x 9.6
 //   dim corridor          x 6.6 .. 9.6, z -1.84 .. 5.88: velvet over walnut, two warm
 //                         amber floor runners, four backlit vintage poster frames,
@@ -12,6 +12,8 @@
 // their sightlines and the wall projection. cinema.js is untouched: media-rooms.js
 // draws this in place of the cinema's own east wall dressing (group 'cinema-east').
 // Static parts are cached batches (one per material); posters are painted once.
+// Both curtains part by themselves for anyone near (update), and are solid while
+// drawn (blocked). walkable() stays stateless: it knows the walls, not the velvet.
 const cinemaFoyer = (() => {
   const W1 = 6.6, W2 = 9.6, DOOR = 12, VEST = 1.84, BACK = 5.88, NORTH = -5.15, OPEN_Z = 4.0, CEIL = 4.1;
   const R = .45;
@@ -26,6 +28,65 @@ const cinemaFoyer = (() => {
     [(W1 + .16 + DOOR) / 2, 4.6, (NORTH + BACK) / 2, DOOR - W1 - .16, .8, BACK - NORTH],   // void above the low ceiling
   ].map(Object.freeze));
   const CEILING = Object.freeze([(W1 + .16 + DOOR) / 2, CEIL + .05, (NORTH + BACK) / 2, DOOR - W1 - .16, .1, BACK - NORTH]);
+
+  // ---- automatic bi-parting curtains. open runs 0 (drawn) .. 1 (stacked at the jambs).
+  const OPEN_S = .50, HOLD_S = 1.0, SENSE_X = 2.4, SAFE_X = .78, SHOULDER = .34, CLOTH_X = .40, JAMB = .02;
+  const CURTAINS = Object.freeze([
+    { id: 'vestibule', x: W2, z0: -VEST, z1: VEST, h: 3.9, stack: .20, pleatsPerSide: 6, senseEast: 3.6 },
+    { id: 'aisle', x: W1 + .08, z0: OPEN_Z, z1: BACK, h: 3.9, stack: .16, pleatsPerSide: 4, senseEast: SENSE_X },
+  ].map(c => Object.freeze({ ...c, zc: (c.z0 + c.z1) / 2, halfSpan: (c.z1 - c.z0) / 2 })));
+  const live = Object.fromEntries(CURTAINS.map(c => [c.id, { open: 0, want: false, hold: 0, reversals: 0 }]));
+  const clamp01 = t => Math.max(0, Math.min(1, t));
+  const ease = t => t * t * (3 - 2 * t);
+  // One panel's width, jamb to leading edge.
+  const panelWidth = cur => cur.halfSpan + (cur.stack - cur.halfSpan) * ease(live[cur.id].open);
+
+  // people: cinema-local [{x, z}], everyone who may need a way through.
+  function update(dt, people = []) {
+    if (!(dt > 0)) dt = 0;
+    const list = people.filter(p => p && Number.isFinite(p.x) && Number.isFinite(p.z));
+    for (const cur of CURTAINS) {
+      const c = live[cur.id];
+      const sensed = list.some(p => {
+        const dx = p.x - cur.x;
+        return dx > -SENSE_X && dx < cur.senseEast && p.z > cur.z0 - .4 && p.z < cur.z1 + .4;
+      });
+      const safety = list.some(p => Math.abs(p.x - cur.x) < SAFE_X && p.z > cur.z0 && p.z < cur.z1);
+      if (!c.want && c.open > 0 && safety) { c.reversals++; c.want = true; c.hold = 0; }   // never close on anyone
+      if (sensed || safety) { c.want = true; c.hold = 0; }
+      else if (c.want) { c.hold += dt; if (c.hold >= HOLD_S) c.want = false; }
+      c.open = clamp01(c.open + (c.want ? 1 : -1) * dt / OPEN_S);
+    }
+  }
+  // Half-width of the gap a body fits through (0 = drawn).
+  function passHalf(id) {
+    const cur = CURTAINS.find(c => c.id === id);
+    return cur ? Math.max(0, cur.halfSpan - panelWidth(cur) - SHOULDER) : 0;
+  }
+  // Does the velvet stop a step (x0, z0) -> (x1, z1)?
+  function blocked(x0, z0, x1, z1) {
+    const zMid = (z0 + z1) / 2;
+    return CURTAINS.some(cur => {
+      const within = Math.abs(x1 - cur.x) < CLOTH_X && z1 > cur.z0 && z1 < cur.z1;
+      const crosses = x0 !== x1 && (x0 - cur.x) * (x1 - cur.x) <= 0 && zMid >= cur.z0 && zMid <= cur.z1;
+      if (!within && !crosses) return false;
+      const pass = passHalf(cur.id), zCheck = within ? z1 : zMid;
+      if (pass > .05 && Math.abs(zCheck - cur.zc) < pass) return false;
+      // Never trap someone already near the jamb: allow stepping strictly outward or toward the center gap.
+      if (!crosses && (Math.abs(x1 - cur.x) > Math.abs(x0 - cur.x) + 1e-6 ||
+        pass > .05 && Math.abs(z1 - cur.zc) < Math.abs(z0 - cur.zc) - 1e-6)) return false;
+      return true;
+    });
+  }
+  // A saved game may wake up inside a curtain: it is already open then.
+  function snapOpenAt(x, z) {
+    for (const cur of CURTAINS)
+      if (Math.abs(x - cur.x) < .9 && z > cur.z0 && z < cur.z1) Object.assign(live[cur.id], { open: 1, want: true, hold: 0 });
+  }
+  const state = () => Object.fromEntries(CURTAINS.map(c => [c.id, { ...live[c.id], passHalf: passHalf(c.id) }]));
+  function reset(open = 0) {
+    for (const c of Object.values(live)) Object.assign(c, { open: clamp01(open), want: open > 0, hold: 0, reversals: 0 });
+  }
 
   // Where feet may stand inside the cinema east of the seats (x > 6.05).
   function walkable(x, z) {
@@ -63,14 +124,8 @@ const cinemaFoyer = (() => {
     add(W1 - .03, 1.0, (NORTH + OPEN_Z) / 2, .04, .05, OPEN_Z - NORTH, C.walnutHi);
     add(W1 - .03, 4.32, (OPEN_Z + BACK) / 2, .06, .2, .7, '#1f3a24', 0);
     add(W1 - .06, 4.32, (OPEN_Z + BACK) / 2, .01, .12, .56, '#5cf08a', 1);
-    // Velvet curtains: the light-lock at x 9.6 and the rear aisle at x 6.6 (soft: walk-through).
-    const curtain = (x, z0, z1, h) => {
-      add(x, h + .07, (z0 + z1) / 2, .14, .1, z1 - z0 + .1, C.brass, .35);
-      for (let z = z0 + .12, k = 0; z < z1; z += .24, k++)
-        add(x + (k % 2 ? .04 : -.04), h / 2, z, .08, h, .25, k % 2 ? C.velvet : C.velvetHi);
-    };
-    curtain(W2, -VEST, VEST, 3.9);
-    curtain(W1 + .08, OPEN_Z, BACK, 3.9);
+    // The curtains' brass tracks; the velvet itself moves (drawCurtains).
+    for (const { x, z0, z1, zc, h } of CURTAINS) add(x, h + .07, zc, .14, .1, z1 - z0 + .1, C.brass, .35);
     // Vestibule: walnut walls, a coat hook rail, a small brass bench.
     for (const f of [-1, 1]) {
       add((W2 + DOOR) / 2, 1.5, f * (VEST - .02), DOOR - W2 - .1, 3, .03, C.walnutHi);
@@ -122,6 +177,25 @@ const cinemaFoyer = (() => {
     });
   }
 
+  // Two panels per curtain, gathered towards the jambs: the same folds at any
+  // opening, only narrower and deeper. 34 boxes for both curtains.
+  function drawCurtains() {
+    for (const cur of CURTAINS) {
+      const n = cur.pleatsPerSide, gap = ease(live[cur.id].open);
+      const width = panelWidth(cur) - JAMB, pitch = width / n, ripple = .04 + .025 * gap;
+      for (const s of [-1, 1]) {
+        const jamb = cur.zc + s * (cur.halfSpan - JAMB);        // folds run from here to the middle
+        for (let k = 0; k < n; k++) {
+          const odd = k % 2, lap = k ? .01 : 0;                 // each fold tucks under the one before
+          box(cur.x + (odd ? ripple : -ripple), cur.h / 2 + .015, jamb - s * (pitch * (k + .5) - lap / 2),
+            2 * ripple + .004, cur.h - .03, pitch + lap, odd ? C.velvet : C.velvetHi);
+          if (!odd) box(cur.x, cur.h - .02, jamb - s * pitch * (k + 1), 4 * ripple + .04, .05, .025, C.brassHi, .35);
+        }
+        box(cur.x, cur.h / 2, jamb - s * (width - .015), 4 * ripple + .02, cur.h - .08, .03, C.brass, .25);   // gold hem
+      }
+    }
+  }
+
   let scenery, posters;
   const cache = () => scenery ||= typeof mediaRooms !== 'undefined' ? mediaRooms.sceneryCache() : null;
   // The whole foyer, in the cinema's frame (drawRoom's 'cinema-east' slot, or from
@@ -135,6 +209,7 @@ const cinemaFoyer = (() => {
     grp('cinema-east', () => {
       run('foyer', staticParts);
       for (const [x, y, z, w, h, d] of WALLS.slice(0, 4)) box(x, y, z, w, h, d, C.walnut);
+      drawCurtains();
       if (typeof paint === 'function' && typeof draw === 'function' && typeof QUAD !== 'undefined') {
         posters ||= ART.map(paintPoster);
         POSTERS.forEach(([x, z, f], i) => draw(QUAD, chain(translate(x + f * .065, 1.85, z), rotY(f * Math.PI / 2),
@@ -155,6 +230,6 @@ const cinemaFoyer = (() => {
   }
   const stats = () => ({ walls: WALLS.length, parts: floorParts().length + staticParts().length, posters: POSTERS.length });
 
-  return Object.freeze({ W1, W2, DOOR, VEST, BACK, NORTH, OPEN_Z, CEIL, WALLS, CEILING, POSTERS,
-    walkable, draw: drawFoyer, drawFromHall, parts: () => [...floorParts(), ...staticParts()], stats });
+  return Object.freeze({ W1, W2, DOOR, VEST, BACK, NORTH, OPEN_Z, CEIL, WALLS, CEILING, POSTERS, CURTAINS,
+    walkable, update, passHalf, blocked, snapOpenAt, state, reset, draw: drawFoyer, drawFromHall, parts: () => [...floorParts(), ...staticParts()], stats });
 })();

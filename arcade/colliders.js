@@ -438,21 +438,13 @@ const houseColliders = (() => {
       part(0, 4.56, 0, 3.68, .88, .36);
       part(0, .015, 0, 3.2, .03, .56);
 
-      // Optional live door poses. Several AABBs bound a diagonal leaf without
-      // filling the whole opening with a single box. A changing pose requires a rebuild.
+      // Live door poses: two leaves slide apart along the wall line, clipped at the
+      // jambs (|u| <= 1.60) as drawn by entrance(). A changing pose requires a rebuild.
       const angle = opts.doorAngles?.[p.id] ?? source.find(r => idOf(r) === p.id)?.angle ?? 0;
-      const c = Math.cos(angle), s = Math.sin(angle);
-      const pieces = Math.abs(c * s) < 1e-8 ? 1 : 12;
-      const width = 3.18 / pieces;
-      const leaf = (u, y, v, w, h, d) => part(-1.6 + u * c - v * s, y, u * s + v * c,
-        Math.abs(c) * w + Math.abs(s) * d, h, Math.abs(s) * w + Math.abs(c) * d);
-      for (let i = 0; i < pieces; i++) {
-        leaf(.01 + (i + .5) * width, 1.95, 0, width, 3.9, .13);
-      }
-      for (const side of [-1, 1]) {
-        leaf(2.88, 1.62, .17 * side, .14, .42, .18);
-        leaf(2.74, 1.68, .29 * side, .41, .09, .09);
-      }
+      const open = Math.max(0, Math.min(1, angle / (Math.PI / 2)));
+      const gap = open * open * (3 - 2 * open), slide = gap * 1.52;
+      const visW = Math.max(0, 1.60 - slide);
+      if (visW > .04) for (const s of [-1, 1]) part(s * (slide + visW / 2), 1.93, 0, visW, 3.86, .13);
     }
 
     const media = typeof mediaRooms !== 'undefined' ? mediaRooms : null;

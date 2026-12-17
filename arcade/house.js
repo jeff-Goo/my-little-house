@@ -16,10 +16,10 @@ const wings = [
   ['回忆馆',-1,12,Y2],['编程室',1,12,Y2],['花园',0,-23,0]
 ].map(([name,side,row,y])=>{
   const x = name==='游戏室' ? -7-WALL : name==='照片厅' ? 7-WALL : side*19;
-  // 影院 and 网络房 are annexes: their rooms are mediaRooms', their doors swing out
-  // into the hall (like real theatre doors) and close by themselves.
+  // 影院 and 网络房 are annexes: their rooms are mediaRooms', and their doors only
+  // open for someone who may enter. angle is every door's travel: 0 shut .. PI/2 open.
   const annex = name==='影院' || name==='网络房';
-  return {name,side,row,x,y,z:side?row:-29,angle:0,open:false,annex,swing:annex?-1:1,idle:0};
+  return {name,side,row,x,y,z:side?row:-29,angle:0,open:false,annex,swing:annex?-1:1,idle:0,hold:0,manual:null,reversals:0};
 });
 const levels = () => typeof houseLevels!=='undefined' ? houseLevels : null;
 const wingY = r => r && r.y || 0;
@@ -44,8 +44,14 @@ function leafDistance(u,v,a) {
   const t=clamp((u+1.6)*c+v*s,0,3.2);
   return Math.hypot(u+1.6-t*c,v-t*s);
 }
-// The same, for a door that may swing out into the hall (swing -1).
+// Swinging-door distance: the sliding doors no longer use it; kept for outside callers.
 const leafDist = (r,u,v,a) => leafDistance(u,v*(r.swing||1),a);
+// Every door is two leaves that slide apart into the walls: how far each has gone,
+// and the half-width a body fits through.
+const DOOR_MAX_SLIDE=1.52;
+const doorEase = t => t*t*(3-2*t);
+const doorSlide = r => doorEase(clamp(r.angle/(Math.PI/2),0,1))*DOOR_MAX_SLIDE;
+const doorPassHalf = r => Math.max(0,Math.min(1.15,doorSlide(r)-.37));
 function pointAtDoor(r) {
   const area=currentArea();
   return doorway(r,kid.x+area.x,kid.z+area.z);
@@ -70,10 +76,13 @@ function toggleDoor(r) {
   // 网络房 needs permission: a guest without it never opens (or peeks through) its door.
   if(!r.open && r.annex && !canEnter(r.name)) { if(typeof houseNet!=='undefined') houseNet.notifyRoomLocked?.(); return; }
   r.open=!r.open;
+  r.manual=r.open ? 'open' : 'closed';
+  r.hold=0;
   r.idle=0;
 }
 function resetDoors() {
-  for(const r of wings) {r.open=false;r.angle=0;r.idle=0;}
+  for(const r of wings) {r.open=false;r.angle=0;r.idle=0;r.hold=0;r.manual=null;r.reversals=0;}
+  if(typeof cinemaFoyer!=='undefined') cinemaFoyer.reset?.(0);
 }
 // Everyone near a point, in world metres: the kid and every visible peer
 // (houseAvatars), with the floor each stands on.
@@ -90,29 +99,47 @@ function avatarsWorld() {
   }
   return out;
 }
-// Self-closing annex doors: 1.5 s after nobody stands within 2.5 m of the doorway.
-const SELF_CLOSE_S=1.5, SELF_CLOSE_M=2.5;
+// Automatic doors: they open for anyone in the sense zone, shut DOOR_HOLD_S after
+// the last one leaves, and never close on anyone in the safety zone. E / Enter or a
+// click overrides that (r.manual) until everybody has left the doorway.
+const DOOR_OPEN_S=.45, DOOR_HOLD_S=.9, DOOR_SENSE_U=2.2, DOOR_SENSE_V=2.8, DOOR_SAFE_U=1.9, DOOR_SAFE_V=.9;
 function updateDoors(dt) {
   syncLevel();
   const people=avatarsWorld();
   if(typeof houseEntry!=='undefined')
     houseEntry.update(dt,people.filter(p=>p.room===hall.name && p.level===0));
   for(const r of wings) {
-    if(r.annex) {
-      if(r.open && !canEnter(r.name)) r.open=false;
-      const near=people.some(p=>p.level===wingLevel(r) && (p.room===hall.name || p.room===r.name) &&
-        Math.hypot(p.x-r.side*7,p.z-r.row)<SELF_CLOSE_M);
-      r.idle=r.open && !near ? r.idle+dt : 0;
-      if(r.idle>=SELF_CLOSE_S) { r.open=false; r.idle=0; }
+    const spots=people.filter(p=>p.level===wingLevel(r) && (p.room===hall.name || p.room===r.name))
+      .map(p=>doorway(r,p.x,p.z));
+    const within=(du,dv)=>spots.some(([u,v])=>Math.abs(u)<du && Math.abs(v)<dv);
+    const safety=within(DOOR_SAFE_U,DOOR_SAFE_V), sensed=within(DOOR_SENSE_U,DOOR_SENSE_V);
+    if(r.annex && !canEnter(r.name)) { r.open=false; r.manual=null; r.hold=0; }
+    else {
+      if(!sensed && !safety) r.manual=null;
+      if(r.manual==='closed') {
+        r.open=false;
+        // Shut by hand with someone between the leaves: let them out.
+        if(within(1.55,.45)) { r.manual=null; r.open=true; r.hold=0; r.reversals++; }
+      } else if(r.manual==='open') { r.open=true; r.hold=0; }
+      else {
+        if(!r.open && r.angle>0 && safety) r.reversals++;
+        if(sensed || safety) { r.open=true; r.hold=0; }
+        else if(r.open) { r.hold+=dt; if(r.hold>=DOOR_HOLD_S) { r.open=false; r.hold=0; } }
+      }
     }
-    const next=clamp(r.angle+(r.open?1:-1)*dt*2.6,0,Math.PI/2);
-    if(next===r.angle) continue;
-    const [u,v]=pointAtDoor(r);
-    if(!reachableDoor(r) || leafDist(r,u,v,next)>.53) r.angle=next;
-    else if(!r.open) r.open=true;
+    r.angle=clamp(r.angle+(r.open?1:-1)*dt*(Math.PI/2)/DOOR_OPEN_S,0,Math.PI/2);
   }
+  updateCurtains(dt,people);
   const r=nearbyDoor();
-  if(r) prompt_.textContent=r.name+' · E / Enter '+(r.open?'关门':'推开门')+' · 方向键行走';
+  if(r) prompt_.textContent=r.name+' · 自动门 · E / Enter '+(r.open?'关门':'开门')+' · 方向键行走';
+}
+// 影院's velvet curtains follow everyone inside, and anyone at its open door.
+function updateCurtains(dt,people) {
+  if(typeof cinemaFoyer==='undefined' || !cinemaFoyer.update) return;
+  const cin=wings.find(r=>r.name==='影院');
+  cinemaFoyer.update(dt,people.filter(p=>p.room===cin.name ||
+    p.room===hall.name && p.level===0 && cin.angle>.2 && Math.hypot(p.x-cin.side*7,p.z-cin.row)<2.5)
+    .map(p=>({x:p.x-cin.x,z:p.z-cin.z})));
 }
 // Keep kid.y / kid.level true to the floor after any teleport (travel, restore,
 // relocation, album jumps). A normal stride already keeps them (walkHouse).
@@ -155,13 +182,22 @@ function walkHouse(dx,dz) {
   for(const r of wings) {
     if(old!==hall && r!==old) continue;
     if(old===hall && wingLevel(r)!==lv) continue;
-    const [u,v]=doorway(r,x,z), sv=v*(r.swing||1);
-    if(Math.abs(u)>2.2 || sv<-.6 || sv>3.8) continue;
-    if(leafDist(r,u,v,r.angle)<.52) return;
+    const [u,v]=doorway(r,x,z), [,v0]=doorway(r,kid.x+old.x,kid.z+old.z);
+    const crossesDoor=v0*v<=0 && Math.abs(v0-v)>0;
+    if((Math.abs(v)<.52 || crossesDoor) && Math.abs(u)<1.85) {
+      if(r.annex && !canEnter(r.name)) { destination=null; return; }
+      const pass=doorPassHalf(r);
+      const steppingAway=!crossesDoor && Math.abs(v)>Math.abs(v0)+1e-6;
+      if(!steppingAway && (pass<=.05 || Math.abs(u)>=pass)) return;
+    }
     if(Math.abs(v)<=.56 && Math.abs(u)<1.07) {
       area=v>0?r:hall;
       passage=true;
     }
+  }
+  if((old.name==='影院' || area.name==='影院') && typeof cinemaFoyer!=='undefined') {
+    const cin=wings.find(r=>r.name==='影院');
+    if(cinemaFoyer.blocked?.(kid.x+old.x-cin.x,kid.z+old.z-cin.z,x-cin.x,z-cin.z)) return;
   }
   if(!passage) {
     if(area===hall && L) {
@@ -196,6 +232,7 @@ function restorePosition({x,z,face,lv}) {
   if(![x,z,face].every(Number.isFinite)) return false;
   if(inRoom()) { kid.y=0; kid.level=0; return x>=WALL+.5 && x<=galleryEnd()-.5 && z>=GZ+.8 && z<=5.5; }
   const area=currentArea(x), L=levels();
+  if(area.name==='影院' && typeof cinemaFoyer!=='undefined') cinemaFoyer.snapOpenAt?.(x,z);
   if(mediaArea(area.name)) return settle(area,mediaRooms.walkable(area.name,x,z));
   const hint=lv===1 ? 1 : lv===0 ? 0 : undefined;
   const level=area===hall ? (L ? L.infer(x,z,hint) : 0) : wingLevel(area);
@@ -205,7 +242,7 @@ function restorePosition({x,z,face,lv}) {
     const [u,v]=doorway(r,x+area.x,z+area.z);
     if(Math.abs(v)<=.56 && Math.abs(u)<1.1 && (area===hall?v<=0:v>=0)) {
       if(r.annex && !canEnter(r.name)) continue;
-      r.open=true;r.angle=Math.PI/2;
+      r.open=true;r.angle=Math.PI/2;r.manual=null;r.hold=0;
       return settle(area,true,wingLevel(r));
     }
   }
@@ -274,19 +311,16 @@ function pickScene(e) {
   if(!album) for(const r of wings) {
     if(a!==hall && a!==r) continue;
     if(a===hall && wingLevel(r)!==kidLevel(a)) continue;
-    const c=Math.cos(r.angle), s=Math.sin(r.angle), sw=r.swing||1, ry=wingY(r);
-    const onLeaf=p=>{
-      const [u,w]=doorway(r,p.x,p.z), v=w*sw;
-      return {along:(u+1.6)*c+v*s, across:v*c-(u+1.6)*s};
-    };
+    const ry=wingY(r), slide=doorSlide(r);
     const more={target:r,door:areaIds[r.name]};
     const offerDoor=t=>offer('door',r.name,t,more);
-    const p=onLeaf(from), q=onLeaf(to), t=p.across/(p.across-q.across);
+    // The leaves slide in the door plane v = 0.
+    const [u0,v0]=doorway(r,from.x,from.z), [u1,v1]=doorway(r,to.x,to.z), t=v0/(v0-v1);
     // A cut door is only its stump: clicks above it reach the floor behind.
     const cut=hidden(doorGroup(r));
     if(t>0 && t<1) {
-      const along=mix(p.along,q.along,t), height=mix(from.y,to.y,t)-ry;
-      if(along>=0 && along<=3.2 && height>=0 && height<=(cut?.45:3.9)) offerDoor(t);
+      const uHit=Math.abs(mix(u0,u1,t)), height=mix(from.y,to.y,t)-ry;
+      if(uHit>=slide && uHit<=1.6 && height>=0 && height<=(cut?.45:3.9)) offerDoor(t);
     }
     if(matShown(r)) {
       const m=matSpot(r,a);
@@ -680,18 +714,28 @@ function entrance(r,cut) {
   if(!cut) part(frame,0,4.03,0,3.68,.22,.55,wood);
   if(!cut) part(frame,0,4.56,0,3.68,.88,.36,'#ffe7c4');
   part(frame,0,.015,0,3.2,.03,.56,brass);
-  const leaf=chain(frame,translate(-1.6,0,0),rotY(-r.angle*(r.swing||1)));
-  part(leaf,1.6,1.95,0,3.18,3.9,.13,wood);
-  for(const side of [-1,1]) {
+  if(!cut) {
+    part(frame,0,3.89,0,3.24,.06,.16,brass,.25);
+    // Through-lintel motion sensor visible on both faces: red = locked, green = open, amber = ready.
+    const led=r.annex && !canEnter(r.name) ? '#ef4444' : r.open || r.angle>.03 ? '#34d399' : '#ffb547';
+    part(frame,0,4.03,0,.34,.12,.61,brass,.25);
+    part(frame,0,4.03,0,.14,.045,.63,led,1);
+  }
+  // Two leaves slide into the walls. Whatever passes the jamb (|u| = 1.60) is clipped.
+  // Through-leaf relief cuts draw count in half while matching on both hall and room faces.
+  const slide=doorSlide(r), visW=Math.max(0,1.6-slide);
+  if(visW>.02) for(const s2 of [-1,1]) {
+    part(frame,s2*(slide+visW/2),1.93,0,visW,3.86,.13,wood);
+    // A strip of the leaf between two distances from the middle of the doorway.
+    const strip=(u0,u1,y,h,d,color)=>{ if(u1-u0>.04) part(frame,s2*(u0+u1)/2,y,0,u1-u0,h,d,color); };
+    strip(slide+.1,1.54,1.95,3.55,.165,style ? style.panel : '#d7a674');
     for(const y of [1,2.9]) {
-      part(leaf,1.6,y,.075*side,2.78,1.65,.04,style ? style.panel : '#d7a674');
-      part(leaf,1.6,y,.1*side,2.59,1.46,.025,style ? style.inset : s?'#ba8052':'#749c8b');
+      strip(slide+.18,1.46,y,1.46,.188,style ? style.inset : s?'#ba8052':'#749c8b');
+      // Padded leather: a diamond of brass studs that rides with the leaf.
+      if(style?.studs) for(const [du,dy] of [[.37,0],[.82,-.5],[.82,.5],[1.27,0]])
+        if(slide+du<=1.5) part(frame,s2*(slide+du),y+dy,0,.05,.05,.21,style.studs,.5);
     }
-    // Padded leather: a diamond of brass studs on each panel.
-    if(style?.studs) for(const y of [1,2.9]) for(const [du,dy] of [[-.9,0],[0,-.5],[0,.5],[.9,0],[0,0]])
-      part(leaf,1.6+du,y+dy,.115*side,.05,.05,.02,style.studs,.5);
-    part(leaf,2.88,1.62,.17*side,.14,.42,.18,brass,.55);
-    part(leaf,2.74,1.68,.29*side,.41,.09,.09,brass,.7);
+    if(visW>=.16) part(frame,s2*(slide+.11),1.5,0,.035,.85,.235,brass,.6);
   }
   const tex=panelOf(r);
   const blade=bladeShown(r);
