@@ -142,7 +142,7 @@ const houseStereo = (() => {
     return it;
   }
 
-  const stage = { canvas: null, g: null, tex: null, uploaded: false, key: '', t: 0, arm: 0, last: 0 };
+  const stage = { canvas: null, g: null, tex: null, uploaded: false, key: '', t: 0, arm: 0, ang: 0.6, last: 0 };
   const LYRICS = ['愿此刻慢一点', '风穿过花之厅', '灯一盏一盏亮起', '你在这里就好', '让音乐把小屋装满'];
   const clock2 = v => { const n = Math.max(0, Math.floor(v)); return String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0'); };
   const span = (pos, dur) => (dur > 0 ? clock2(pos) + ' / ' + clock2(dur) : '');
@@ -193,7 +193,7 @@ const houseStereo = (() => {
     const bg = g.createRadialGradient(300, 288, 40, 420, 288, 760);
     bg.addColorStop(0, '#473828'); bg.addColorStop(0.55, '#2d231a'); bg.addColorStop(1, '#1d1610');
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
-    const cx = 290, cy = 300, R = 215, ang = playing ? t * 1.9 : 0.6;
+    const cx = 290, cy = 300, R = 215, ang = Number.isFinite(stage.ang) ? stage.ang : 0.6;
     // disc: shadow, black body, grooves, sheen
     g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.arc(cx + 8, cy + 14, R + 6, 0, 6.2832); g.fill();
     g.fillStyle = '#0c0a09'; g.beginPath(); g.arc(cx, cy, R, 0, 6.2832); g.fill();
@@ -300,11 +300,12 @@ const houseStereo = (() => {
     }
     const playing = isPlaying(), info = trackInfo();
     const dt = Math.min(0.1, Math.max(0, t - stage.t));
+    if (playing) stage.ang = (stage.ang + dt * (Math.PI * 2 / 24)) % (Math.PI * 2);
     const goal = playing ? 1 : 0, settling = Math.abs(goal - stage.arm) > 0.002;
     if (settling) stage.arm += (goal - stage.arm) * (1 - Math.exp(-dt / 0.35));
     const wv = liveWeb();                                // a new remote state clears stage.key itself
     const key = [playing, st.local.on, st.mode, wall.docked, wall.parked, wall.vinyl, info.title, info.artist, info.src, wv ? [wv.title, wv.artist, wv.time, wv.activeIdx, wv.lyrics.length, wv.coverReady].join('~') : ''].join('|');
-    const due = key !== stage.key || !stage.uploaded || ((playing || settling) && t - stage.last >= 1 / 12);
+    const due = key !== stage.key || !stage.uploaded || ((playing || settling) && t - stage.last >= 1 / 24);
     if (due) {
       stage.key = key; stage.last = t;
       paintStage(stage.g, t, playing, stage.arm, info);
