@@ -9,6 +9,8 @@ import { runInNewContext } from 'node:vm';
 import { createWebSocketServer } from './ws-lite.mjs';
 
 const defaultArcadeDir = fileURLToPath(new URL('../arcade/', import.meta.url));
+const defaultSiteDir = fileURLToPath(new URL('../site/', import.meta.url));
+const defaultDownloadsDir = fileURLToPath(new URL('../downloads/', import.meta.url));
 const protocolSource = readFileSync(new URL('../arcade/net-protocol.js', import.meta.url), 'utf8');
 const sandbox = { URL };
 runInNewContext(protocolSource, sandbox, { filename: 'net-protocol.js' });
@@ -37,6 +39,11 @@ const MIME_TYPES = new Map([
   ['.webm', 'video/webm'],
 ]);
 
+const DOWNLOAD_MIME = new Map([
+  ['.dmg', 'application/octet-stream'],
+  ['.zip', 'application/zip'],
+]);
+
 function empty(res, status, headers) {
   res.writeHead(status, headers);
   res.end();
@@ -46,42 +53,25 @@ function restrictedSegment(segment) {
   return segment.startsWith('.') || /[\\\x00-\x1f\x7f]/.test(segment);
 }
 
-async function serveStatic(req, res, arcadeDir) {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Cache-Control', 'no-store');
-  if (req.method !== 'GET' && req.method !== 'HEAD') return empty(res, 405, { Allow: 'GET, HEAD' });
-
-  const question = req.url.indexOf('?');
-  const pathname = question < 0 ? req.url : req.url.slice(0, question);
-  if (pathname === '/') {
-    const query = question < 0 ? '' : req.url.slice(question);
-    return empty(res, 302, { Location: '/arcade/' + query });
-  }
-  if (pathname === '/healthz') {
-    const body = '{"ok":true}';
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
-    return res.end(req.method === 'HEAD' ? undefined : body);
-  }
-  if (!pathname.startsWith('/arcade/')) return empty(res, 404);
-
+async function sendSafeFile(req, res, baseDir, relative, mimeMap, attachmentName = '') {
   let file;
   try {
-    const relative = decodeURIComponent(pathname.slice('/arcade/'.length)) || 'index.html';
     const segments = relative.split('/');
-    const mime = MIME_TYPES.get(path.extname(relative).toLowerCase());
+    const mime = mimeMap.get(path.extname(relative).toLowerCase());
     if (!mime || segments.some(segment => !segment || restrictedSegment(segment))) return empty(res, 404);
 
-    const root = await realpath(arcadeDir);
+    const root = await realpath(baseDir);
     const target = await realpath(path.join(root, ...segments));
     const canonical = path.relative(root, target);
     if (!canonical || path.isAbsolute(canonical) || canonical.split(path.sep).some(restrictedSegment)
-      || MIME_TYPES.get(path.extname(target).toLowerCase()) !== mime) return empty(res, 404);
+      || mimeMap.get(path.extname(target).toLowerCase()) !== mime) return empty(res, 404);
 
     file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = await file.stat();
     if (!stat.isFile()) return empty(res, 404);
-    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': stat.size });
+    const headers = { 'Content-Type': mime, 'Content-Length': stat.size };
+    if (attachmentName) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(attachmentName)}`;
+    res.writeHead(200, headers);
     if (req.method === 'HEAD') return res.end();
     await pipeline(file.createReadStream(), res);
   } catch {
@@ -90,6 +80,45 @@ async function serveStatic(req, res, arcadeDir) {
   } finally {
     await file?.close().catch(() => {});
   }
+}
+
+async function serveStatic(req, res, arcadeDir, siteDir = defaultSiteDir, downloadsDir = defaultDownloadsDir) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'HEAD') return empty(res, 405, { Allow: 'GET, HEAD' });
+
+  const question = req.url.indexOf('?');
+  const pathname = question < 0 ? req.url : req.url.slice(0, question);
+  if (pathname === '/') {
+    if (question >= 0 && req.url.length > question + 1) {
+      return empty(res, 302, { Location: '/arcade/' + req.url.slice(question) });
+    }
+    return sendSafeFile(req, res, siteDir, 'index.html', MIME_TYPES);
+  }
+  if (pathname === '/healthz') {
+    const body = '{"ok":true}';
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+    return res.end(req.method === 'HEAD' ? undefined : body);
+  }
+  if (pathname.startsWith('/site/')) {
+    let relative;
+    try { relative = decodeURIComponent(pathname.slice('/site/'.length)) || 'index.html'; }
+    catch { return empty(res, 404); }
+    return sendSafeFile(req, res, siteDir, relative, MIME_TYPES);
+  }
+  if (pathname.startsWith('/downloads/')) {
+    let relative;
+    try { relative = decodeURIComponent(pathname.slice('/downloads/'.length)); }
+    catch { return empty(res, 404); }
+    if (!relative || relative.includes('/')) return empty(res, 404);
+    return sendSafeFile(req, res, downloadsDir, relative, DOWNLOAD_MIME, relative);
+  }
+  if (!pathname.startsWith('/arcade/')) return empty(res, 404);
+  let relative;
+  try { relative = decodeURIComponent(pathname.slice('/arcade/'.length)) || 'index.html'; }
+  catch { return empty(res, 404); }
+  return sendSafeFile(req, res, arcadeDir, relative, MIME_TYPES);
 }
 
 export function mintTurnCredentials({ peerId, expiresAt, turnSecret, turnUrls }) {
