@@ -1097,14 +1097,48 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             el.style.removeProperty('display');
             el.removeAttribute('data-house-hidden');
           });
+          const host = location.hostname || '', path = location.pathname || '';
+          const isNetease = /(^|\\.)music\\.163\\.com$/i.test(host);
           if (!active) {
             document.documentElement.classList.remove('__houseWallFill', '__houseWallParked');
             if (window.__houseNeteaseVinyl) window.__houseNeteaseVinyl.set(false, false);
+            if (isNetease && !window.__houseNeteaseMetaTimer && window.webkit?.messageHandlers?.houseStereoMeta) {
+              let lastSig = '';
+              const pushLite = () => {
+                if (window.__houseNeteaseVinyl?.active?.()) return;
+                const ply = document.querySelector('#g_player .ply, .m-playbar .ply');
+                const isPlaying = !!(ply && (ply.classList.contains('pas') || /暂停/.test(ply.title || '')));
+                const nameNode = document.querySelector('#g_player .fc1.f-fl, .m-playbar .name');
+                const artNode = document.querySelector('#g_player .by, .m-playbar .by');
+                const imgNode = document.querySelector('#g_player .head img, .m-playbar .head img');
+                const timeNode = document.querySelector('#g_player .time, .m-playbar .time');
+                const link = document.querySelector('#g_player a[href*="song?id="], .m-playbar a[href*="song?id="]');
+                const idm = /song\\?id=(\\d{1,16})/.exec(link?.getAttribute('href') || '');
+                const songUrl = idm ? 'https://music.163.com/#/song?id=' + idm[1] : '';
+                const rawTitle = (nameNode?.textContent || '').trim();
+                const rawArtist = (artNode?.textContent || '').trim();
+                const timeStr = (timeNode?.textContent || '').trim();
+                let hiCover = (imgNode?.getAttribute('src') || '').trim().replace(/param=\\d+y\\d+/i, 'param=420y420');
+                if (hiCover.startsWith('//')) hiCover = 'https:' + hiCover;
+                else if (/^http:\\/\\//i.test(hiCover)) hiCover = hiCover.replace(/^http:\\/\\//i, 'https://');
+                if (!rawTitle && !songUrl) return;
+                const sig = [rawTitle, rawArtist, isPlaying ? 1 : 0, timeStr, songUrl, hiCover].join('|');
+                if (sig === lastSig) return;
+                lastSig = sig;
+                try {
+                  window.webkit.messageHandlers.houseStereoMeta.postMessage({
+                    title: rawTitle.slice(0, 120), artist: rawArtist.slice(0, 120),
+                    playing: isPlaying, time: timeStr.slice(0, 40),
+                    lyrics: [], activeIdx: -1, coverUrl: hiCover.slice(0, 512), songUrl,
+                  });
+                } catch (_) {}
+              };
+              pushLite();
+              window.__houseNeteaseMetaTimer = setInterval(pushLite, 900);
+            }
             window.dispatchEvent(new Event('resize'));
             return;
           }
-          const host = location.hostname || '', path = location.pathname || '';
-          const isNetease = /(^|\\.)music\\.163\\.com$/i.test(host);
           if (isNetease) {
             document.documentElement.classList.remove('__houseWallFill', '__houseWallParked');
             if (!window.__houseNeteaseVinyl) {
@@ -1341,7 +1375,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                   }
                 }
                 if (metaHandler) {
-                  const mSig = [title, artist, isPlaying ? 1 : 0, timeStr, curIdx, hiCover, texts.length].join('|');
+                  const sLink = document.querySelector('#g_player a[href*="song?id="], .m-playbar a[href*="song?id="]');
+                  const sidm = /song\\?id=(\\d{1,16})/.exec(sLink?.getAttribute('href') || '');
+                  const songUrl = sidm ? 'https://music.163.com/#/song?id=' + sidm[1] : '';
+                  const mSig = [title, artist, isPlaying ? 1 : 0, timeStr, curIdx, hiCover, texts.length, songUrl].join('|');
                   if (mSig !== lastMetaSig) {
                     lastMetaSig = mSig;
                     try {
@@ -1353,12 +1390,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                         lyrics: texts.slice(0, 160),
                         activeIdx: curIdx,
                         coverUrl: hiCover.slice(0, 512),
+                        songUrl,
                       });
                     } catch (_) {}
                   }
                 }
               };
               window.__houseNeteaseVinyl = {
+                active() { return on; },
                 set(enable, parkedNow) {
                   on = !!enable;
                   root.classList.toggle('on', on);
@@ -1967,9 +2006,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let lyrics = Array(rawLyrics.prefix(160).map { String($0.prefix(200)) })
         let activeIdx = Int(Self.number(body["activeIdx"]) ?? -1)
         let coverUrl = String((body["coverUrl"] as? String ?? "").prefix(512))
+        let rawSongUrl = String((body["songUrl"] as? String ?? "").prefix(120))
+        let songUrl = rawSongUrl.range(of: #"^https://music\.163\.com/#/song\?id=\d{1,16}$"#, options: .regularExpression) != nil ? rawSongUrl : ""
         var payload: [String: Any] = [
             "title": title, "artist": artist, "playing": playing,
-            "time": time, "lyrics": lyrics, "activeIdx": activeIdx, "coverUrl": coverUrl
+            "time": time, "lyrics": lyrics, "activeIdx": activeIdx, "coverUrl": coverUrl, "songUrl": songUrl
         ]
         if !coverUrl.isEmpty && coverUrl == lastCoverUrl && !lastCoverDataUrl.isEmpty {
             payload["coverDataUrl"] = lastCoverDataUrl
@@ -2114,6 +2155,67 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 """
                 web.callAsyncJavaScript(js, arguments: ["fn": fn, "val": val], in: nil, in: .page, completionHandler: nil)
             }
+        case "syncStereo":
+            if let h = web.url?.host?.lowercased(), h == "163.com" || h.hasSuffix(".163.com") {
+                let rawId = String((data["songId"] as? String ?? "").prefix(16))
+                let songId = rawId.range(of: #"^\d{1,16}$"#, options: .regularExpression) != nil ? rawId : ""
+                let playing = Self.boolean(data["playing"]) ?? false
+                let pos = max(0, Self.number(data["pos"]) ?? 0)
+                let dur = max(0, Self.number(data["dur"]) ?? 0)
+                let js = """
+                (() => {
+                  const ply = document.querySelector('#g_player .ply, .m-playbar .ply');
+                  const isPlaying = !!(ply && (ply.classList.contains('pas') || /暂停/.test(ply.title || '')));
+                  const link = document.querySelector('#g_player a[href*="song?id="], .m-playbar a[href*="song?id="]');
+                  const curId = (/song\\?id=(\\d{1,16})/.exec(link?.getAttribute('href') || '') || [])[1] || '';
+                  if (songId && songId !== curId) {
+                    const wantHash = '#/song?id=' + songId;
+                    if (location.hash !== wantHash) location.hash = wantHash;
+                    if (playing) {
+                      clearInterval(window.__houseStereoPlayRetry);
+                      let tries = 0;
+                      window.__houseStereoPlayRetry = setInterval(() => {
+                        tries++;
+                        try {
+                          const doc = document.getElementById('g_iframe')?.contentDocument || document;
+                          const btn = doc.querySelector('[data-res-id="' + songId + '"][data-res-action="play"], .m-lycifo [data-res-action="play"], .u-btn2-2.u-btni-addply');
+                          if (btn) { btn.click(); clearInterval(window.__houseStereoPlayRetry); return; }
+                        } catch (_) {}
+                        if (tries >= 10) clearInterval(window.__houseStereoPlayRetry);
+                      }, 450);
+                    }
+                    return;
+                  }
+                  if (ply && isPlaying !== playing) ply.click();
+                  if (dur > 0 && Number.isFinite(pos) && pos >= 0 && pos < dur) {
+                    const audio = document.querySelector('audio');
+                    let cur = audio && Number.isFinite(audio.currentTime) ? audio.currentTime : NaN;
+                    if (!Number.isFinite(cur)) {
+                      const t = (document.querySelector('#g_player .time, .m-playbar .time')?.textContent || '');
+                      const m = /(\\d+):(\\d{1,2})/.exec(t);
+                      if (m) cur = +m[1] * 60 + +m[2];
+                    }
+                    if (!Number.isFinite(cur) || Math.abs(cur - pos) > 2.5) {
+                      if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+                        audio.currentTime = Math.min(audio.duration - 0.2, pos);
+                      } else {
+                        const bar = document.querySelector('.m-pbar .barbg');
+                        if (bar) {
+                          const r = bar.getBoundingClientRect();
+                          if (r.width > 10) {
+                            const cx = r.left + r.width * Math.max(0, Math.min(0.99, pos / dur));
+                            const cy = r.top + r.height / 2;
+                            bar.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: cx, clientY: cy }));
+                            window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: cx, clientY: cy }));
+                          }
+                        }
+                      }
+                    }
+                  }
+                })();
+                """
+                web.callAsyncJavaScript(js, arguments: ["songId": songId, "playing": playing, "pos": pos, "dur": dur], in: nil, in: .page, completionHandler: nil)
+            }
         default: break
         }
     }
@@ -2251,7 +2353,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         sendState(webView)
-        if let web = screen, webView === web, fillVideoActive { applyWallFill(web, active: true) }
+        if let web = screen, webView === web {
+            if fillVideoActive { applyWallFill(web, active: true) }
+            else if let h = web.url?.host?.lowercased(), h == "music.163.com" || h.hasSuffix(".music.163.com") {
+                applyWallFill(web, active: false)
+            }
+        }
         // A new document gets a fresh, dormant tap: wake it while the Shared TV is live.
         if let web = screen, webView === web, tvSharing { setTvTap(true) }
     }

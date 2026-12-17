@@ -9,7 +9,7 @@
   const EMOTES = { wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄' };
   const SEATS = ['seat-0', 'seat-1', 'seat-2', 'seat-3', 'seat-4', 'seat-5'];
   const BASE_ROOMS = ['大厅', '影院'];
-  const EXTRA_ROOMS = ['花园', '网络房', '音乐室', '照片厅', '回忆馆'];
+  const EXTRA_ROOMS = ['花园', '网络房', '音乐室', '游戏室', '照片厅', '回忆馆'];
   const PHOTO_ROOMS = ['照片厅', '回忆馆'];   // opt-in per room session, photos travel P2P only
   const GALLERY_ROOM = '照片厅';
   const MUSIC_ROOM = '音乐室', CINEMA_ROOM = '影院';

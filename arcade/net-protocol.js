@@ -3,7 +3,7 @@
 
   const VERSION = 1;
   const PUBLIC_ROOMS = Object.freeze(['大厅', '影院']);
-  const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房', '音乐室', '照片厅', '回忆馆']);
+  const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房', '音乐室', '游戏室', '照片厅', '回忆馆']);
   // Private rooms that no host setting, admit list or live toggle can ever open to guests.
   const NEVER_SHARED = Object.freeze(['日记室', '编程室']);
   const Z_MIN = -60, Z_MAX = 80;   // presence z: garden (north) .. storybook town (south)

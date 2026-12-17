@@ -79,6 +79,7 @@ test('3. Hall Hi-Fi Stereo: bare-VM safe, console draws, footprint collider clea
   const bare = runBare(['arcade/stereo.js']);
   const S0 = get(bare, 'houseStereo');
   assert.equal(Object.isFrozen(S0), true);
+  assert.equal(bare.houseStereo, S0, 'houseStereo exposed on globalThis');
   assert.equal(S0.draw(), 0);
   assert.equal(S0.action(), null);
 
@@ -527,4 +528,55 @@ test('9. Bidirectional switch: 小屋 BGM -> 网易云 pauses BGM & docks screen
   assert.equal(S.openMusicScreen(), true);
   assert.equal(S.isWallDocked(), true);
   assert.ok(!frame().texts.some(t => /小屋 BGM/.test(t)), 'stage leaves 小屋 BGM when returning to NetEase');
+});
+
+test('10. Dual-Mac real-time NetEase sync: host prefers songUrl over homepage, guest follow emits syncStereo on song change / pause / clear', () => {
+  const sent = [];
+  const H = stereoHarness({ native: true, houseNet: { isHost: () => true, sendStereoState: p => { sent.push(JSON.parse(JSON.stringify(p))); return true; } } });
+  H.S.openMusicScreen();
+  H.S.onWebVinylState({
+    title: '晴天', artist: '周杰伦', playing: true, time: '00:15 / 04:29',
+    lyrics: ['故事的小黄花'], activeIdx: 0, songUrl: 'https://music.163.com/#/song?id=186016',
+  });
+  assert.equal(sent.at(-1).url, 'https://music.163.com/#/song?id=186016', 'host broadcasts exact songUrl even when wall.url is homepage');
+
+  const G = stereoHarness({ native: true });
+  const id = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+  G.S.applyRemoteState({
+    source: 'netease', url: 'https://music.163.com/#/song?id=186016', title: '晴天', artist: '周杰伦',
+    playing: true, pos: 40, dur: 269, rate: 1, lyricWindow: ['故事的小黄花'], lyricActive: 0, serverTime: 5000,
+  }, 5000);
+  G.S.openDesk();
+  G.desk.button('在顶部大屏打开同款网易云').fire('click');
+  const cam = G.S.dockCamera({ eyeLocal: { x: 0, y: 1.7, z: 0 }, view: id }, 16 / 9, 1.0);
+  G.S.syncWallViewport(cam.viewProj, 1280, 720);
+  G.posted.length = 0;
+
+  // Host switches song -> guest automatically receives syncStereo with new songId
+  G.S.applyRemoteState({
+    source: 'netease', url: 'https://music.163.com/#/song?id=185811', title: '稻香', artist: '周杰伦',
+    playing: true, pos: 5, dur: 223, rate: 1, lyricWindow: [], lyricActive: -1, serverTime: 6000,
+  }, 6000);
+  const s1 = G.posted.find(m => m.action === 'syncStereo');
+  assert.ok(s1, 'guest emits syncStereo on host song change');
+  assert.equal(s1.songId, '185811');
+  assert.equal(s1.playing, true);
+
+  // Host pauses -> guest emits syncStereo playing: false
+  G.posted.length = 0;
+  G.S.applyRemoteState({
+    source: 'netease', url: 'https://music.163.com/#/song?id=185811', title: '稻香', artist: '周杰伦',
+    playing: false, pos: 12, dur: 223, rate: 1, lyricWindow: [], lyricActive: -1, serverTime: 7000,
+  }, 7000);
+  const s2 = G.posted.find(m => m.action === 'syncStereo');
+  assert.ok(s2 && s2.playing === false, 'guest emits syncStereo pause');
+
+  // Guest closes wall -> follow stops, no further syncStereo
+  G.S.closeWall();
+  G.posted.length = 0;
+  G.S.applyRemoteState({
+    source: 'netease', url: 'https://music.163.com/#/song?id=99999', title: '七里香', artist: '周杰伦',
+    playing: true, pos: 0, dur: 299, rate: 1, lyricWindow: [], lyricActive: -1, serverTime: 8000,
+  }, 8000);
+  assert.equal(G.posted.some(m => m.action === 'syncStereo'), false, 'closing wall disables follow mode');
 });

@@ -464,6 +464,7 @@ const houseStereo = (() => {
         const resuming = wall.nativeOpened;                 // live page already exists: unpark it, never reload
         wall.openSent = wall.nativeOpened = true; wall.rect = rect;
         postWall('open', { rect, fillVideo: wall.vinyl, resume: resuming });
+        if (follow.on && typeof setTimeout === 'function') setTimeout(() => driveFollow(true), 1200);
       } else if (changed) { wall.rect = rect; postWall('resize', { rect }); }
       return null;
     }
@@ -482,6 +483,7 @@ const houseStereo = (() => {
   function resetWall() {
     wall.docked = wall.parked = wall.openSent = wall.nativeOpened = false;
     wall.rect = wall.quad = wall.from = null; wall.ease = 0;
+    follow.on = false; follow.sig = '';
     st.webVinyl = null; stage.key = ''; stage.pos = NaN;
     if (st.native.netease?.web) st.native.netease = null;   // only ever the page's title, gone with the page
     if (wall.ui?.bar) wall.ui.bar.hidden = true;
@@ -645,12 +647,16 @@ const houseStereo = (() => {
   function onWebVinylState(p) {
     if (!p || typeof p !== 'object') return;
     const prev = st.webVinyl;
-    const lyrics = Array.isArray(p.lyrics) ? p.lyrics.slice(0, 160).map(x => String(x).trim().slice(0, 120)) : [];
-    const idx = Number.isFinite(p.activeIdx) ? Math.floor(p.activeIdx) : -1;
+    const nextTitle = String(p.title || '').slice(0, 80);
+    const rawLyrics = Array.isArray(p.lyrics) ? p.lyrics.slice(0, 160).map(x => String(x).trim().slice(0, 120)).filter(Boolean) : [];
+    const sameSong = !!(prev && prev.title && prev.title === nextTitle);
+    const lyrics = rawLyrics.length ? rawLyrics : (sameSong ? prev.lyrics : []);
+    const idx = Number.isFinite(p.activeIdx) && p.activeIdx >= 0 ? Math.floor(p.activeIdx) : (sameSong && !rawLyrics.length ? prev.activeIdx : -1);
     const wv = st.webVinyl = {
-      title: String(p.title || '').slice(0, 80), artist: String(p.artist || '').slice(0, 80),
+      title: nextTitle, artist: String(p.artist || '').slice(0, 80),
       playing: !!p.playing, time: String(p.time || '').slice(0, 24), lyrics, activeIdx: idx < lyrics.length ? idx : -1,
       coverUrl: typeof p.coverUrl === 'string' ? p.coverUrl : '',
+      songUrl: typeof p.songUrl === 'string' && NETEASE_PAGE.test(p.songUrl) ? p.songUrl : (prev ? prev.songUrl : ''),
       coverData: prev ? prev.coverData : '', coverImg: prev ? prev.coverImg : null, coverReady: prev ? prev.coverReady : false,
     };
     const data = typeof p.coverDataUrl === 'string' && p.coverDataUrl.startsWith('data:image/') ? p.coverDataUrl : '';
@@ -681,7 +687,10 @@ const houseStereo = (() => {
     if (!own) return out;
     const secs = v => (Number.isFinite(v) && v > 0 ? v : 0);
     Object.assign(out, { source: own.source, title: own.title, artist: own.artist, playing: own.playing, pos: secs(own.pos), dur: secs(own.dur) });
-    if (own.source === 'netease' && onWall() && NETEASE_PAGE.test(wall.url)) out.url = wall.url;
+    if (own.source === 'netease' && onWall()) {
+      const candidate = own.web?.songUrl || wall.url || '';
+      if (NETEASE_PAGE.test(candidate)) out.url = candidate;
+    }
     const lines = own.web?.lyrics || [];
     if (lines.length) {
       const idx = own.web.activeIdx, from = Math.max(0, idx - 3);
@@ -702,10 +711,31 @@ const houseStereo = (() => {
     sent.key = key; sent.at = now; sent.pos = p.pos;
     return true;
   }
+  const follow = { on: false, at: 0, sig: '' };
+  function setFollow(on) {
+    follow.on = !!on;
+    if (!follow.on) follow.sig = '';
+    refreshUi();
+  }
+  function driveFollow(force = false) {
+    const r = st.remote;
+    if (!follow.on || !r || r.source !== 'netease' || !wallBridge() || !wall.nativeOpened) return false;
+    const idm = /song\?id=(\d{1,16})/.exec(r.url || '');
+    const songId = idm ? idm[1] : '';
+    const sig = songId + '|' + (r.playing ? 1 : 0);
+    const now = Date.now();
+    if (!force && sig === follow.sig && now - follow.at < STEADY_MS) return false;
+    follow.sig = sig; follow.at = now;
+    postWall('syncStereo', { songId, playing: r.playing, pos: remotePos(r), dur: r.dur });
+    return true;
+  }
   // Guest: the host's music as relayed by net.js, or null when it stops or the room is left.
   function applyRemoteState(sync, serverNowMs) {
-    if (!sync || typeof sync !== 'object' || !Object.keys(SOURCE).includes(sync.source)) st.remote = null;
-    else {
+    if (!sync || typeof sync !== 'object' || !Object.keys(SOURCE).includes(sync.source)) {
+      if (follow.on && wallBridge() && wall.nativeOpened) postWall('syncStereo', { songId: '', playing: false, pos: 0, dur: 0 });
+      follow.on = false; follow.sig = '';
+      st.remote = null;
+    } else {
       const num = v => (Number.isFinite(v) && v > 0 ? v : 0), text = v => String(v ?? '').slice(0, 120);
       const lyricWindow = Array.isArray(sync.lyricWindow) ? sync.lyricWindow.slice(0, 7).map(text) : [];
       const active = Number.isInteger(sync.lyricActive) && sync.lyricActive >= 0 && sync.lyricActive < lyricWindow.length ? sync.lyricActive : -1;
@@ -716,6 +746,7 @@ const houseStereo = (() => {
         lead, receivedAt: Date.now() };
     }
     stage.key = '';
+    if (follow.on) driveFollow();
     refreshUi();
   }
 
@@ -766,6 +797,7 @@ const houseStereo = (() => {
     }
   }
   function yieldWallToLocal() {
+    follow.on = false; follow.sig = '';
     if (wall.parked && wall.nativeOpened) {
       if (wall.keepAudio) { wall.mutedByLocal = true; wall.keepAudio = false; }
       wall.quad = null;
@@ -886,13 +918,17 @@ const houseStereo = (() => {
     setText(u.hostText, (r.playing ? '🎵 房主正在播：' : '🎵 房主暂停了：') + (r.title || SOURCE[r.source]));
     const page = r.source === 'netease' && r.url;
     u.hostGo.hidden = !(page || r.source === 'local');
-    setText(u.hostGo, page ? (wallBridge() ? '在顶部大屏打开同款网易云' : '在网页里打开同款网易云 ↗') : '同步小屋 BGM');
+    setText(u.hostGo, page ? (wallBridge() ? (follow.on ? '✓ 同步收听中（点此停止）' : '在顶部大屏打开同款网易云') : '在网页里打开同款网易云 ↗') : '同步小屋 BGM');
   }
   function joinHost() {
     const r = st.remote;
     if (!r) return;
-    if (r.source === 'netease' && r.url) openSynced(r.url);
-    else if (r.source === 'local') { showRecord('local'); playLocal(); }
+    if (r.source === 'netease' && r.url) {
+      if (wallBridge() && follow.on) { setFollow(false); return; }
+      if (wallBridge()) setFollow(true);
+      openSynced(r.url);
+      driveFollow(true);
+    } else if (r.source === 'local') { showRecord('local'); playLocal(); }
   }
   const SLEEVES = [
     ['screen', '网易云', '顶部巨幕', '游戏内选歌 · 歌词大屏'],
@@ -1024,3 +1060,5 @@ const houseStereo = (() => {
     performAction: () => openDesk(),
   });
 })();
+if (typeof window !== 'undefined') window.houseStereo = houseStereo;
+if (typeof globalThis !== 'undefined') globalThis.houseStereo = houseStereo;

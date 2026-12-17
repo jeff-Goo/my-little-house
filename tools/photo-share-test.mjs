@@ -18,7 +18,7 @@ function loadProtocol() {
 test('protocol: photo rooms opt-in, private rooms never shared, presence sub', () => {
   const p = loadProtocol();
   assert.deepEqual([...p.PUBLIC_ROOMS], ['大厅', '影院']);
-  assert.deepEqual([...p.OPTIONAL_ROOMS], ['大厅', '影院', '花园', '网络房', '音乐室', '照片厅', '回忆馆']);
+  assert.deepEqual([...p.OPTIONAL_ROOMS], ['大厅', '影院', '花园', '网络房', '音乐室', '游戏室', '照片厅', '回忆馆']);
   assert.deepEqual([...p.NEVER_SHARED], ['日记室', '编程室']);
   const up = p.validateClientMessage({ v: 1, type: 'update_rooms', allowedRooms: ['照片厅', '日记室', '编程室', '回忆馆', 'x'] });
   assert.equal(up.ok, true);
