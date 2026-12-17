@@ -1752,6 +1752,13 @@
   });
 
   if (typeof document !== 'undefined') {
+    if (root.addEventListener) {
+      root.addEventListener('house:tv-audio-status', e => {
+        if (e && e.detail === 'denied' && isHost()) {
+          toast('🔊 需要系统权限才能实时传声：系统设置 → 隐私与安全性 → 录屏与系统录音 → 勾选「我的小屋」后重开');
+        }
+      });
+    }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
     else init();
   }

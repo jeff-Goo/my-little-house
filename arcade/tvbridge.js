@@ -21,6 +21,10 @@
 
   let session = null;                 // the one active Shared TV session
   let gestureArmed = false;
+  const stats = { rx: 0, pulled: 0 };
+  if (typeof root === 'object' && root) {
+    root.__tvAudioStats = () => ({ rx: stats.rx, pulled: stats.pulled, state: session?.ac?.state || 'none', ring: session?.ring?.size || 0 });
+  }
 
   const desktop = () => root.houseDesktop;
 
@@ -143,6 +147,7 @@
   // Int16LE interleaved stereo -> Float32 L/R, linearly resampled to the bridge context rate.
   function onAudio(s, view) {
     if (!s.ring || view.byteLength < 5) return;
+    stats.rx++;
     if (s.ac && s.ac.state !== 'running') wakeAudio();
     const sampleRate = view.getUint32(1, true);
     if (!(sampleRate >= 8000 && sampleRate <= 96000)) return;
@@ -177,6 +182,7 @@
     const ring = s.ring;
     const n = left.length;
     if (!ring || !ring.primed) { left.fill(0); if (right !== left) right.fill(0); return; }
+    stats.pulled++;
     const cap = ring.l.length;
     let k = 0;
     for (; k < n && ring.size > 0; k++) {

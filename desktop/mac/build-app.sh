@@ -112,6 +112,10 @@ cat > "$stage_app/Contents/Info.plist" << 'EOF'
   <true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>用于联机小屋的语音连麦功能（默认关闭，仅在你点击开麦时启用）。</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>用于联机共享电视与音乐时捕获「我的小屋」自身播放的声音（不录制屏幕或其他应用）。</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>用于联机共享电视与音乐时捕获「我的小屋」自身播放的声音。</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>

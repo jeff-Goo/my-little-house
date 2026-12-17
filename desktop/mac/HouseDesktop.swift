@@ -1,13 +1,142 @@
 import AppKit
 import ApplicationServices
+import CoreMedia
 import CryptoKit
 import Foundation
 import ImageIO
 import Network
 import QuartzCore
+import ScreenCaptureKit
 import Security
 import UniformTypeIdentifiers
 import WebKit
+
+/// Captures audio emitted by this app (and its WebKit helper processes) at the macOS OS layer,
+/// bypassing WKWebView CORS / createMediaElementSource limitations (works for Bilibili, YouTube,
+/// Douyin, NetEase VIP, iQiyi, Netflix, and local media with zero host echo).
+@available(macOS 13.0, *)
+private final class AppAudioCapturer: NSObject, SCStreamOutput, @unchecked Sendable {
+    private let queue = DispatchQueue(label: "house.sck-audio", qos: .userInteractive)
+    private let onAudio: @Sendable (Data, UInt32) -> Void
+    private var stream: SCStream?
+    private var silenceTail = 0
+    private var stopped = false
+
+    init(onAudio: @escaping @Sendable (Data, UInt32) -> Void) {
+        self.onAudio = onAudio
+        super.init()
+    }
+
+    func start(completion: @escaping @Sendable (Bool) -> Void) {
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { [weak self] content, error in
+            guard let self, !self.stopped, let content, error == nil, let display = content.displays.first else {
+                completion(false); return
+            }
+            let myPid = ProcessInfo.processInfo.processIdentifier
+            let myBundle = Bundle.main.bundleIdentifier ?? "app.mylittlehouse.sevendoors"
+            let included = content.applications.filter { app in
+                app.processID == myPid || app.bundleIdentifier == myBundle || app.bundleIdentifier.hasPrefix("com.apple.WebKit")
+            }
+            guard !included.isEmpty else { completion(false); return }
+            let filter = SCContentFilter(display: display, including: included, exceptingWindows: [])
+            let cfg = SCStreamConfiguration()
+            cfg.width = 2
+            cfg.height = 2
+            cfg.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+            cfg.capturesAudio = true
+            cfg.excludesCurrentProcessAudio = false
+            cfg.sampleRate = 48_000
+            cfg.channelCount = 2
+            let sc = SCStream(filter: filter, configuration: cfg, delegate: nil)
+            do {
+                try sc.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.queue)
+            } catch {
+                completion(false); return
+            }
+            sc.startCapture { [weak self] startErr in
+                guard let self else { completion(false); return }
+                if startErr != nil || self.stopped {
+                    sc.stopCapture { _ in }
+                    completion(false)
+                    return
+                }
+                self.queue.async { self.stream = sc }
+                completion(true)
+            }
+        }
+    }
+
+    func stop() {
+        stopped = true
+        queue.async {
+            guard let sc = self.stream else { return }
+            self.stream = nil
+            sc.stopCapture { _ in }
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard !stopped, type == .audio, sampleBuffer.isValid,
+              let fmt = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(fmt) else { return }
+        let asbd = asbdPtr.pointee
+        let frames = CMSampleBufferGetNumSamples(sampleBuffer)
+        let rate = Int(asbd.mSampleRate.rounded())
+        guard frames > 0, rate >= 8000, rate <= 96000 else { return }
+        let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+        let isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
+        guard isFloat, asbd.mBitsPerChannel == 32 else { return }
+
+        var needed = 0
+        CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+            sampleBuffer, bufferListSizeNeededOut: &needed, bufferListOut: nil, bufferListSize: 0,
+            blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: nil)
+        guard needed > 0 else { return }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: needed, alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        let ablPtr = raw.bindMemory(to: AudioBufferList.self, capacity: 1)
+        var block: CMBlockBuffer?
+        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+            sampleBuffer, bufferListSizeNeededOut: nil, bufferListOut: ablPtr, bufferListSize: needed,
+            blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: &block)
+        guard status == noErr else { return }
+        let buffers = UnsafeMutableAudioBufferListPointer(ablPtr)
+        guard !buffers.isEmpty else { return }
+
+        var pcm = Data(count: frames * 4)
+        var loud = false
+        pcm.withUnsafeMutableBytes { outRaw in
+            let out = outRaw.bindMemory(to: Int16.self)
+            if isNonInterleaved {
+                guard let lPtr = buffers[0].mData?.bindMemory(to: Float32.self, capacity: frames) else { return }
+                let rPtr = (buffers.count > 1 ? buffers[1].mData?.bindMemory(to: Float32.self, capacity: frames) : nil) ?? lPtr
+                let lCount = Int(buffers[0].mDataByteSize) / 4
+                let rCount = buffers.count > 1 ? Int(buffers[1].mDataByteSize) / 4 : lCount
+                let n = min(frames, lCount, rCount)
+                for i in 0..<n {
+                    let l = lPtr[i], r = rPtr[i]
+                    if abs(l) > 1e-4 || abs(r) > 1e-4 { loud = true }
+                    out[i * 2] = Int16(max(-1, min(1, l)) * 32767).littleEndian
+                    out[i * 2 + 1] = Int16(max(-1, min(1, r)) * 32767).littleEndian
+                }
+            } else {
+                let ch = max(1, Int(asbd.mChannelsPerFrame))
+                guard let src = buffers[0].mData?.bindMemory(to: Float32.self, capacity: frames * ch) else { return }
+                let n = min(frames, Int(buffers[0].mDataByteSize) / (4 * ch))
+                for i in 0..<n {
+                    let l = src[i * ch], r = ch > 1 ? src[i * ch + 1] : l
+                    if abs(l) > 1e-4 || abs(r) > 1e-4 { loud = true }
+                    out[i * 2] = Int16(max(-1, min(1, l)) * 32767).littleEndian
+                    out[i * 2 + 1] = Int16(max(-1, min(1, r)) * 32767).littleEndian
+                }
+            }
+        }
+        if loud { silenceTail = 3 }
+        else if silenceTail > 0 { silenceTail -= 1 }
+        else { return }
+        onAudio(pcm, UInt32(rate))
+    }
+}
 
 private let loopback = "127.0.0.1"
 
@@ -508,6 +637,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var tvSnapshotInFlight = false
     private var tvSnapshotStartedAt = Date.distantPast
     private var tvEncodeBusy = false
+    private var sckAudioCapturer: AnyObject?
+    private var sckAudioActive = false
+    private var sckAudioDeniedNotified = false
     /// Snapshot width in pixels: 1280 (HD, default) or 960 (smooth), chosen by the house page.
     private var tvTargetWidth: Double = 1280
     // Mouse-look pointer lock (WKWebView has no usable Pointer Lock API of its own).
@@ -1754,7 +1886,39 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         RunLoop.main.add(timer, forMode: .common)
         tvTimer = timer
         setTvTap(true)
+        startAppAudioCapture(generation: tvGeneration)
         tvTick()
+    }
+
+    private func startAppAudioCapture(generation: Int) {
+        stopAppAudioCapture()
+        guard #available(macOS 13.0, *), let srv = server else { return }
+        let cap = AppAudioCapturer { pcm, rate in
+            srv.sendTvAudio(pcm, sampleRate: rate)
+        }
+        sckAudioCapturer = cap
+        cap.start { [weak self] ok in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.tvSharing, self.tvGeneration == generation else {
+                    cap.stop(); return
+                }
+                self.sckAudioActive = ok
+                if !ok && !self.sckAudioDeniedNotified {
+                    self.sckAudioDeniedNotified = true
+                    self.house?.evaluateJavaScript(
+                        "window.dispatchEvent(new CustomEvent('house:tv-audio-status', { detail: 'denied' }));",
+                        completionHandler: nil)
+                }
+            }
+        }
+    }
+
+    private func stopAppAudioCapture() {
+        sckAudioActive = false
+        if #available(macOS 13.0, *), let cap = sckAudioCapturer as? AppAudioCapturer {
+            cap.stop()
+        }
+        sckAudioCapturer = nil
     }
 
     private func stopTvShare(notifyHouse: Bool) {
@@ -1767,6 +1931,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         tvSnapshotInFlight = false
         tvEncodeBusy = false
         setTvTap(false)
+        stopAppAudioCapture()
         guard wasSharing else { return }
         server?.closeTvClient()
         if notifyHouse {
@@ -1819,7 +1984,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     private func receiveTvAudio(_ message: WKScriptMessage) {
-        guard tvSharing, let web = screen, message.webView === web, message.frameInfo.isMainFrame,
+        guard tvSharing, !sckAudioActive, let web = screen, message.webView === web, message.frameInfo.isMainFrame,
               message.world.name == Self.tvWorldName,
               let frameURL = website(message.frameInfo.request.url), frameURL.host == web.url?.host,
               let body = message.body as? [String: Any], body.count == 2,
