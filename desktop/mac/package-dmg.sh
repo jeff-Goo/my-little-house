@@ -23,7 +23,8 @@ app="$here/.build/$app_name"
 [ -d "$app" ] || { printf 'Missing app bundle: %s\n' "$app" >&2; exit 1; }
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/house-dmg.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
+tmp_dmg="${TMPDIR:-/tmp}/house-dmg-out.$$.dmg"
+trap 'rm -rf -- "$stage" "$tmp_dmg"' EXIT
 
 # 2. Stage the disk image contents.
 /usr/bin/ditto "$app" "$stage/$app_name"
@@ -56,7 +57,7 @@ fi
 
 # 3. Build and verify compressed disk image atomically (never overwrite previous DMG on failure).
 mkdir -p "$out_dir"
-tmp_dmg="$stage/tmp.dmg"
+rm -f "$tmp_dmg"
 /usr/bin/hdiutil create -quiet -volname "$volume_name" -srcfolder "$stage" \
   -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$tmp_dmg"
 /usr/bin/hdiutil verify -quiet "$tmp_dmg"

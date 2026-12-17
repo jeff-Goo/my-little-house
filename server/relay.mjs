@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants, readFileSync } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -209,6 +209,7 @@ export function createRelayServer({
   host = '127.0.0.1',
   port = 8790,
   turnSecret, turnUrls,
+  hostPasscode = '',
   inviteTtlMs = 2 * 3600 * 1000,
   maxRooms = 16,
   heartbeatMs = 25_000,
@@ -248,8 +249,24 @@ export function createRelayServer({
     return true;
   }
 
+  const requiredPassHash = hostPasscode && typeof hostPasscode === 'string' && hostPasscode.trim()
+    ? createHash('sha256').update(hostPasscode.trim()).digest()
+    : null;
+
   function createRoom(ws, session, msg) {
-    if (rooms.size >= maxRooms || !allowCreateRoom(session.ip)) {
+    if (!allowCreateRoom(session.ip)) {
+      send(ws, 'error', { reason: 'room_limit' });
+      return;
+    }
+    if (requiredPassHash) {
+      const candidate = typeof msg.passcode === 'string' ? msg.passcode.trim() : '';
+      const candHash = createHash('sha256').update(candidate).digest();
+      if (!candidate || !timingSafeEqual(candHash, requiredPassHash)) {
+        send(ws, 'error', { reason: 'invalid_passcode' });
+        return;
+      }
+    }
+    if (rooms.size >= maxRooms) {
       send(ws, 'error', { reason: 'room_limit' });
       return;
     }
@@ -654,6 +671,7 @@ async function main(args) {
   const options = {
     turnSecret: process.env.TURN_SECRET,
     turnUrls: (process.env.TURN_URLS || '').split(',').map(url => url.trim()).filter(Boolean),
+    hostPasscode: (process.env.HOST_PASSCODE || '').trim(),
   };
   const flags = new Map([['--host', 'host'], ['--port', 'port'], ['--arcade', 'arcadeDir']]);
   for (let index = 0; index < args.length; index += 2) {

@@ -18,6 +18,8 @@
     room_full: '房间人数已满', invalid_invite: '邀请链接无效', expired: '邀请链接已过期',
     invite_expired: '邀请链接已过期', no_room: '房间不存在', room_not_found: '房间不存在',
     room_unavailable: '房间不存在、已上锁或邀请已失效',
+    invalid_passcode: '建房暗号不对或未填写，请向服主确认',
+    room_limit: '房间数量已达上限或操作太频繁，请稍后再试',
   };
 
   let ws = null, status = 'offline';   // offline | connecting | knocking | online
@@ -1303,6 +1305,10 @@
 
   function createView() {
     const fields = identityFields('小房主');
+    const passInput = el('input', {
+      type: 'password', maxLength: 128, value: load('passcode', ''),
+      placeholder: '服务器未设暗号可留空', autocomplete: 'off',
+    });
     const boxes = EXTRA_ROOMS.map(room => el('input', { type: 'checkbox', value: room, checked: hostAllowed.includes(room) }));
     const joinInput = el('input', {
       type: 'text', placeholder: '粘贴朋友的邀请链接 https://.../?room=...&invite=...',
@@ -1311,15 +1317,20 @@
     return [
       el('p', { text: '开一个房间，把邀请链接发给朋友。朋友敲门后由你决定放不放进来。' }),
       ...fields.nodes,
+      el('label', { className: 'mp-field' }, [el('span', { text: '建房暗号（仅当房主需要）' }), passInput]),
       el('fieldset', {}, [
         el('legend', { text: '朋友可以去哪里（大厅、影院固定开放）' }),
         ...boxes.map(box => el('label', { className: 'mp-check' }, [box, el('span', { text: box.value })])),
       ]),
       button('创建房间', () => {
         const me = fields.read();
+        const passcode = String(passInput.value || '').trim();
+        store('passcode', passcode);
         myName = me.name;
         hostAllowed = BASE_ROOMS.concat(boxes.filter(b => b.checked).map(b => b.value));
-        connect(me.url, { type: 'create_room', name: me.name, shirt: me.shirt, allowedRooms: hostAllowed });
+        const payload = { type: 'create_room', name: me.name, shirt: me.shirt, allowedRooms: hostAllowed };
+        if (passcode) payload.passcode = passcode;
+        connect(me.url, payload);
       }, 'mp-primary'),
       el('h3', { text: '或者去朋友家做客' }),
       joinInput,

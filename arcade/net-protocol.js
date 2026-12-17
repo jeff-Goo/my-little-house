@@ -119,9 +119,13 @@
     });
 
     switch (raw.type) {
-      case 'create_room':
-        Object.assign(msg, identity(), { allowedRooms: allowedRooms(raw.allowedRooms) });
+      case 'create_room': {
+        const passcode = typeof raw.passcode === 'string'
+          ? raw.passcode.replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim().slice(0, 128)
+          : '';
+        Object.assign(msg, identity(), { allowedRooms: allowedRooms(raw.allowedRooms), passcode });
         break;
+      }
       case 'knock':
         if (!validId(raw.roomId) || !validId(raw.inviteCode)) return invalid;
         Object.assign(msg, identity(), {
