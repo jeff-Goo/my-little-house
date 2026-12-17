@@ -1343,12 +1343,23 @@ const houseCinema = (() => {
         ui.video.controls = false;
       }
     }
-    // Autoplay with sound may be blocked: fall back to muted; the sync banner offers unmute.
+    // Autoplay with sound may be blocked: try unmuted first, fall back to muted and auto-unmute on next gesture.
+    ui.video.muted = false;
     const p = ui.video.play?.();
     if (p && p.catch) p.catch(() => {
       if (liveStream !== stream) return;
       ui.video.muted = true;
       ui.video.play?.()?.catch?.(() => {});
+      if (typeof document !== 'undefined' && document.addEventListener) {
+        const unlock = () => {
+          for (const ev of ['pointerdown', 'keydown', 'touchend']) document.removeEventListener(ev, unlock, true);
+          if (liveStream !== stream || !ui?.video) return;
+          ui.video.muted = false;
+          ui.video.play?.()?.catch?.(() => {});
+          syncDock();
+        };
+        for (const ev of ['pointerdown', 'keydown', 'touchend']) document.addEventListener(ev, unlock, true);
+      }
       syncDock();
     });
     syncDock();

@@ -811,7 +811,16 @@
         entry.audio.muted = !!r.muted;
         entry.audio.volume = r.volume;
         const p = entry.audio.play && entry.audio.play();
-        if (p && p.catch) p.catch(() => {});
+        if (p && p.catch) p.catch(() => {
+          if (typeof document === 'undefined' || !document.addEventListener) return;
+          const unlock = () => {
+            for (const ev of ['pointerdown', 'keydown', 'touchend']) document.removeEventListener(ev, unlock, true);
+            if (conns.get(peerId) !== entry || !entry.audio) return;
+            const r2 = entry.audio.play && entry.audio.play();
+            if (r2 && r2.catch) r2.catch(() => {});
+          };
+          for (const ev of ['pointerdown', 'keydown', 'touchend']) document.addEventListener(ev, unlock, true);
+        });
       }
       if (entry.meter) entry.meter.stop();
       entry.meter = makeMeter(voice);

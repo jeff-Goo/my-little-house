@@ -487,6 +487,15 @@ const houseWebRoom = (() => {
       if (liveStream !== stream) return;
       liveVideo.muted = true;
       liveVideo.play?.()?.catch?.(() => {});
+      if (typeof document !== 'undefined' && document.addEventListener) {
+        const unlock = () => {
+          for (const ev of ['pointerdown', 'keydown', 'touchend']) document.removeEventListener(ev, unlock, true);
+          if (liveStream !== stream || !liveVideo) return;
+          liveVideo.muted = false;
+          liveVideo.play?.()?.catch?.(() => {});
+        };
+        for (const ev of ['pointerdown', 'keydown', 'touchend']) document.addEventListener(ev, unlock, true);
+      }
     });
     return true;
   }

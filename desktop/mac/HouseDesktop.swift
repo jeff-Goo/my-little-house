@@ -539,7 +539,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       if (!handler || typeof AC !== 'function') return;
     \(videoPicker)
       const host = String(location.hostname || '').toLowerCase();
-      const isMseHost = /(^|\\.)(youtube\\.com|bilibili\\.com|douyin\\.com|vimeo\\.com)$/.test(host);
+      const isMseHost = /(^|\\.)(youtube\\.com|bilibili\\.com|douyin\\.com|vimeo\\.com|iqiyi\\.com|netflix\\.com|music\\.163\\.com)$/.test(host);
+      const pickMedia = () => {
+        const v = pick();
+        if (v && (!v.paused || v.currentSrc)) return v;
+        const audios = [...document.querySelectorAll('audio')].filter(a => a.currentSrc && !a.ended);
+        return audios.find(a => !a.paused) || audios[0] || v || null;
+      };
       // One shared document AudioContext + WeakMap<video, MediaElementAudioSourceNode>.
       // source -> ctx.destination stays connected permanently so the host always hears full stereo sound.
       const taps = window.__houseTvTaps || (window.__houseTvTaps = new WeakMap());
@@ -623,23 +629,25 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       };
       const check = async () => {
         if (!active || busy) return;
-        const v = pick();
+        const v = pickMedia();
         if (branch && branch.v === v && readable(v) && branch.tap.ctx.state === 'running') return;
         closeBranch();
         if (!v || !readable(v)) return;
         busy = true;
         try {
           const tap = await tapFor(v);
-          if (tap && active && !branch && pick() === v && readable(v)) openBranch(v, tap);
+          if (tap && active && !branch && pickMedia() === v && readable(v)) openBranch(v, tap);
         } catch (_) {
         } finally { busy = false; }
       };
       const onPlay = () => { check(); };
+      const GESTURES = ['pointerdown', 'keydown', 'click'];
       Object.defineProperty(window, '__houseTvTap', { value: on => {
         if (on) {
           if (!active) {
             active = true;
             document.addEventListener('play', onPlay, true);
+            for (const g of GESTURES) document.addEventListener(g, onPlay, true);
             timer = setInterval(check, 1000);
           }
           check();
@@ -648,6 +656,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
           clearInterval(timer);
           timer = 0;
           document.removeEventListener('play', onPlay, true);
+          for (const g of GESTURES) document.removeEventListener(g, onPlay, true);
           closeBranch();
         }
       } });

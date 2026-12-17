@@ -15,7 +15,7 @@
   // Detached canvases may be throttled by WebKit: keep the capture canvas in the DOM, invisible.
   const OFFSCREEN_CSS = 'position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0.01;pointer-events:none;';
   const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
-  const JITTER_MAX_S = 0.15;          // the audio ring never holds more than this
+  const JITTER_MAX_S = 0.30;          // the audio ring never holds more than this
   const OPEN_TIMEOUT_MS = 4000;
   const BACKDROP = '#0b0910';
 
@@ -143,6 +143,7 @@
   // Int16LE interleaved stereo -> Float32 L/R, linearly resampled to the bridge context rate.
   function onAudio(s, view) {
     if (!s.ring || view.byteLength < 5) return;
+    if (s.ac && s.ac.state !== 'running') wakeAudio();
     const sampleRate = view.getUint32(1, true);
     if (!(sampleRate >= 8000 && sampleRate <= 96000)) return;
     const frames = Math.floor((view.byteLength - 5) / 4);
@@ -216,11 +217,20 @@
       }
       const node = ac.createScriptProcessor(2048, 0, 2);
       const dest = ac.createMediaStreamDestination();
+      const sink = ac.createGain ? ac.createGain() : null;
       node.onaudioprocess = event => pullAudio(s, event);
-      node.connect(dest);                      // never ac.destination: the host must not hear an echo
+      node.connect(dest);                      // never audible on ac.destination: the host must not hear an echo
+      // WebKit only keeps a ScriptProcessorNode actively pulling when rooted at ac.destination;
+      // route through a zero-gain sink so onaudioprocess runs continuously with 0.000 host echo.
+      if (sink && ac.destination) {
+        sink.gain.value = 0;
+        node.connect(sink);
+        sink.connect(ac.destination);
+      }
       s.ac = ac;
       s.node = node;
       s.dest = dest;
+      s.sink = sink;
       s.ring = newRing(Math.ceil(ac.sampleRate * JITTER_MAX_S));
       s.prime = Math.min(s.ring.l.length - 1, 2048);
       s.resample = { rate: 0, pos: 0, lastL: 0, lastR: 0 };
@@ -262,9 +272,12 @@
       s.node.onaudioprocess = null;
       try { s.node.disconnect(); } catch {}
     }
+    if (s.sink) {
+      try { s.sink.disconnect(); } catch {}
+    }
     if (s.ac && s.ac.close) s.ac.close().catch(() => {});
     s.ring = null;
-    s.node = s.dest = s.ac = null;
+    s.node = s.dest = s.sink = s.ac = null;
     s.pendingBlob = null;
     if (s.canvas) {
       s.canvas.width = 2; s.canvas.height = 2;

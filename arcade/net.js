@@ -27,7 +27,7 @@
   let allowedRooms = BASE_ROOMS.slice(), hostAllowed = BASE_ROOMS.slice();
   let seats = {}, mySeat = null, locked = false, serverUrl = '', hostName = '';
   const peers = new Map(), knocks = new Map();
-  let seq = 0, lastPresence = null, lastSentAt = 0, lastCinemaTick = 0, lastState = null;
+  let seq = 0, lastPresence = null, lastSentAt = 0, lastCinemaTick = 0, lastState = null, lastStereoSig = '';
   let timers = [], warnedRoom = '', notice = '', lastLockToast = 0;
   let rates = { chat: [], emote: [], piano: [], pet: [] };
   let ui = null, invite = null;
@@ -866,6 +866,7 @@
     if (rtc()) rtc().reset();
     if (coop()) coop().reset();
     if (stereoApi() && stereoApi().applyRemoteState) stereoApi().applyRemoteState(null);
+    lastStereoSig = '';
     if (liveRemote || (cinemaApi() && cinemaApi().isLiveStreaming && cinemaApi().isLiveStreaming())
       || (webRoomApi() && webRoomApi().isLiveStreaming && webRoomApi().isLiveStreaming())) {
       liveRemote = null;
@@ -1137,9 +1138,17 @@
     stereo_sync(msg) {
       if (isHost() || !msg) return;
       if (stereoApi() && stereoApi().applyRemoteState) {
-        if (!msg.stereo) { stereoApi().applyRemoteState(null); return; }
+        if (!msg.stereo) { lastStereoSig = ''; stereoApi().applyRemoteState(null); return; }
         const now = sync() && sync().serverNow ? sync().serverNow() : Date.now();
         stereoApi().applyRemoteState(msg.stereo, now);
+        const s = msg.stereo;
+        const sig = s.source === 'none' ? '' : `${s.source}|${s.title}|${s.url}`;
+        if (s.playing && sig && sig !== lastStereoSig) {
+          lastStereoSig = sig;
+          toast(`🎵 房主正在放歌：${clean(s.title, 40) || '音乐'}，点大厅音响可同步收听`);
+        } else if (!sig) {
+          lastStereoSig = '';
+        }
       }
     },
     pong(msg) {
