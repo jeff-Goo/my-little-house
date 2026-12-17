@@ -348,6 +348,25 @@ function pickScene(e) {
   const cat=!album && !mediaArea(a.name) && typeof companion!=='undefined' && companion.spot?.();
   if(cat) local('tuanzi','团子',[cat.x-.45,cat.y,cat.z-.45],[cat.x+.45,cat.y+.8,cat.z+.45]);
 
+  // The wish stand under the blossom tree, and every wish in sight (lanterns.js).
+  if(a===hall && !album && typeof houseLanterns!=='undefined') {
+    const {STAND,GROUND_Y}=houseLanterns;
+    local('lanternStand','许愿灯树',[STAND.x-.55,GROUND_Y,STAND.z-.55],[STAND.x+.55,GROUND_Y+2.2,STAND.z+.55]);
+    const wish=houseLanterns.pick(e,projection,canvas);
+    if(wish) offer('lantern',wish.id,wish.t,{target:wish.item});
+  }
+
+  // The Hi-Fi console on the 1F east wall (stereo.js).
+  if(a===hall && !album && kidLevel(a)===0 && typeof houseStereo!=='undefined' && houseStereo.BOX)
+    local('stereo','大厅音响',houseStereo.BOX.min,houseStereo.BOX.max);
+
+  // The giant overhead music screen (stereo.js): from 1F and 2F, from in front of its tilted plane.
+  if(a===hall && !album && typeof houseStereo!=='undefined' && houseStereo.SCREEN_BOX && !hidden('hall-screen')) {
+    const eye=from, c=houseStereo.SCREEN_CENTER;
+    if((eye.z-c.z)*.99281-(eye.y-c.y)*.11971>0)
+      local('stereoScreen','大厅顶部音乐大屏',houseStereo.SCREEN_BOX.min,houseStereo.SCREEN_BOX.max);
+  }
+
   if(!album && a.name==='游戏室' && typeof machines!=='undefined')
     machines.forEach((m,i)=>local('machine',i,[m.x-1.1,0,m.z-.66],[m.x+1.1,3.12,m.z+.86],{target:m}));
 
@@ -951,6 +970,8 @@ function drawHouse() {
   drawBase(-7,7,-23,21);
   if(typeof hallCourt!=='undefined') hallCourt.plaque();
   if(typeof houseTown!=='undefined') houseTown.draw();
+  if(typeof houseLanterns!=='undefined') houseLanterns.draw();
+  if(typeof houseStereo!=='undefined') houseStereo.draw();
   for(const r of wings) {
     if(!roomShown(r,a) || sealedOff(r,a)) continue;
     const id=areaIds[r.name];

@@ -6,6 +6,18 @@
 const WALL = HALF_W + 1.2;               // the wall between games and photos
 const GZ = -5;                           // the picture wall
 const FIRST = WALL + 6, GAP = 4;         // where doors and pictures stand
+const PORTAL_GAP = 7.6;                  // a 3D portal photo keeps this much wall to the next portal
+// Walks along the picture wall: each call gives the next thing's x. Everything owns half a gap on
+// each side, so 2D-2D stays GAP, portal-2D is 5.8 m and portal-portal is PORTAL_GAP.
+function wallPlacer(x) {
+  let before = 0;
+  return portal => {
+    const half = (portal ? PORTAL_GAP : GAP) / 2;
+    if (before) x += before + half;
+    before = half;
+    return x;
+  };
+}
 const MAX_ALBUMS = 20, PER_PAGE = 12;
 const MAX_VIDEO_MB = 300, MAX_MUSIC_MB = 30;
 const SLIDE_SECONDS = 4;                 // how long each photo shows in a slideshow
@@ -228,8 +240,7 @@ async function arrange(newPlace, newPage) {
     } else {
       const a = albums[newPlace], color = COLORS[newPlace % COLORS.length][0];
       title = a.name;
-      let x = WALL + 2.4;
-      const next = () => (x += GAP) - GAP;
+      const next = wallPlacer(WALL + 2.4);
       await door(next(), -1, 0, 'Hallway', 'all the stories', '#6b4423');
       if (newPage > 0) await door(next(), newPlace, newPage - 1, '⬅ Earlier', `part ${newPage}`, color);
       if (newPage === 0 && a.story) {
@@ -258,7 +269,7 @@ async function arrange(newPlace, newPage) {
         }
         const extra = depth ? { depth } : {};
         if (portal) Object.assign(extra, { portal, portalAspect: portalAspectOf(p.portalAspect), portalBlob: isPortalBlob(p.blob) ? p.blob : null });
-        list.push({ type: 'photo', x: next(), i: first + k, video: p.video, pid: p.id, ...extra, ...picture });
+        list.push({ type: 'photo', x: next(!!portal), i: first + k, video: p.video, pid: p.id, ...extra, ...picture });
       }
       if (a.photos.length > first + PER_PAGE) {
         await door(next(), newPlace, newPage + 1, 'Later ➜', `part ${newPage + 2}`, color);
@@ -667,7 +678,8 @@ function photoFrame(p) {
   return { y: portalHung(p) ? PORTAL_Y : 2.05, width: w + 0.36, height: h + 0.36 };
 }
 
-// Neighbouring portal photos share ONE continuous balustrade: [{ x0, x1, bays, posts }].
+// One balustrade bay per portal photo; bays that (nearly) touch merge into ONE continuous rail:
+// [{ x0, x1, bays, posts }]. At PORTAL_GAP spacing every portal has its own, with open floor between.
 // Posts stand at both ends and halfway between two bays; doors, the story stand and
 // ordinary photos never get a rail (their own floor strip stays walkable).
 function portalRailRuns() {

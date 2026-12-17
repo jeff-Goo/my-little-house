@@ -14,7 +14,7 @@
 // Static geometry goes through createStaticBatch / drawBatch (room.js): a shared
 // palette keeps the whole town to a few dozen draws (window.__perf.groups.town).
 // blocks(x, z) gives the walkable town its footprints (cottages, bakery, lamps,
-// trees, windmill, fences, bench, mailbox, mounds). No storage, network or timers.
+// trees, windmill, fences, bench, mailbox, mounds, the wish stand of lanterns.js). No storage, network or timers.
 // Bare VM (no gl / createStaticBatch): every entry point is a harmless no-op.
 const houseTown = (() => {
   // ------------------------------------------------------------ palette (shared)
@@ -433,7 +433,7 @@ const houseTown = (() => {
     rects.push([5.3, 33.6, .35, .9]);                                                 // park bench
     rects.push([-26, 46, 5.2, 7.2]);                                                  // west mound
     for (const l of LAMPS) discs.push([l.x, l.z, .2]);
-    discs.push([TREE.x, TREE.z, .25], [-2.6, 27.2, .22], [WINDMILL.x, WINDMILL.z, 2.98]);
+    discs.push([TREE.x, TREE.z, .25], [TREE.x + 0.7, TREE.z, 0.28], [-2.6, 27.2, .22], [WINDMILL.x, WINDMILL.z, 2.98]);
     for (const [x, z] of [[-18, 26], [-20, 39], [19.5, 34], [20, 25], [-6, 46.5], [7, 47.5], [-13, 47], [13, 50]]) discs.push([x, z, .16]);
     for (const f of [[-3.2, 24.5, -3.2, 31], [-3.4, 39.5, -3.0, 45.5], [5.4, 32, 5.6, 35], [4.6, 40.5, 3.6, 45.5],
       [-6.5, 24, -3.2, 24.5], [3.2, 24.5, 6, 24]]) segs.push(f);

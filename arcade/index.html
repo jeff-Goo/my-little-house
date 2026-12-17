@@ -359,6 +359,17 @@
   <button id="webWallPark" type="button" class="wall-primary" title="把当前视频满屏投在 3D 墙屏并退回房间自由漫步">退回漫步 Esc</button>
   <button id="webWallClose" type="button" aria-label="关闭网页">×</button>
 </div>
+<div id="stereoWallBar" class="stereo-wall-bar" hidden role="region" aria-label="大厅顶部音乐大屏控制条">
+  <button id="stereoWallPick" type="button" aria-pressed="true" title="网易云音乐网页版 music.163.com">☁️ 网易云选歌</button>
+  <button id="stereoWallVinyl" type="button" aria-pressed="false" title="只显示黑胶歌词全屏画面">💿 黑胶歌词大屏</button>
+  <button id="stereoWallBack" type="button" aria-label="后退">←</button>
+  <button id="stereoWallForward" type="button" aria-label="前进">→</button>
+  <button id="stereoWallReload" type="button" aria-label="重新加载">↻</button>
+  <button id="stereoWallAudio" type="button" aria-pressed="true" title="退回漫步或离开大厅后，音乐继续作为全屋背景音乐">♪ 留声</button>
+  <button id="stereoWallDesk" type="button" title="打开 Hi-Fi 音响面板">🎛 音响面板</button>
+  <button id="stereoWallPark" type="button" class="wall-primary" title="把大屏留在 3D 墙上并退回房间自由漫步">退回漫步 Esc</button>
+  <button id="stereoWallClose" type="button" aria-label="关闭网易云大屏">×</button>
+</div>
 <div id="viewer" hidden><img id="big" alt=""><video id="clip" controls loop playsinline hidden></video><div id="story" hidden></div><div id="words" hidden></div><div id="caption"></div></div>
 <div id="fade"></div>
 <button id="savesButton">☰ Saves (M)</button>
@@ -411,6 +422,8 @@
 <script src="magic.js"></script>
 <script src="hall-court.js"></script>
 <script src="town.js"></script>
+<script src="lanterns.js"></script>
+<script src="stereo.js"></script>
 <script src="entry-door.js"></script>
 <script src="gameroom-decor.js"></script>
 <script src="companion.js"></script>

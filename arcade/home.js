@@ -96,6 +96,8 @@ function scenePrompt() {
   if(media) { prompt_.textContent=media.prompt(kid); return; }
   const portal=scene==='大厅' && typeof mediaRooms!=='undefined' && mediaRooms.nearbyPortal(kid.x,kid.z);
   if(portal) { prompt_.textContent=portal.name+' · E / Enter 进入'; return; }
+  const hifi=typeof houseStereo!=='undefined' && houseStereo.action();
+  if(hifi) { prompt_.textContent=hifi.prompt; return; }
   if(scene==='回忆馆') { prompt_.textContent=memoryWall.hint(); return; }
   if(scene==='花园') { prompt_.textContent='花园 · E / Enter 种花或玩露珠花圃 · Esc 回大厅'; return; }
   if(byChair()) { prompt_.textContent='窗边阅读 · E / Enter 读日记'; return; }
@@ -117,6 +119,7 @@ function useScene() {
 async function travel(name, index=-1, photo=-1) {
   if(switching) return; if(typeof houseNet!=='undefined' && !houseNet.canEnterRoom(name)) { houseNet.notifyRoomLocked?.(); return; }
   desk.close();
+  clearJump();
   if(typeof mediaRooms!=='undefined' && scene && scene!==name) mediaRooms.leave(scene);
   switching = true;
   clearKeys();
@@ -158,7 +161,7 @@ function houseMap() {
   action('切换视角 V',()=>{ toggleView(); desk.close(); });
   action('互动 Enter',()=>{ desk.close(); if(scene) setTimeout(useScene,0); else if(near?.game) open(near); else galleryEnter(); });
   action('换装与地毯',decorate);
-  element('p','点击地面走动 · 拖动画面 360° 环绕与抬头低头 · Q / Z 俯仰 · X 回中 · 滚轮或双指缩放 · M 存档和备份',desk);
+  element('p','空格跳跃 · 拖动画面 360° 环绕与抬头低头 · Q / Z 俯仰 · X 回中 · 滚轮或双指缩放 · M 存档和备份',desk);
 }
 document.getElementById('homeButton').onclick=houseMap;
 const lobbyButton = document.getElementById('lobbyButton');
@@ -402,6 +405,10 @@ function clickWorld(e) {
   else if(type==='portal') travel(target);
   else if(type==='media') mediaRooms.engine(scene)?.open(target);
   else if(type==='tuanzi') companion.poke();
+  else if(type==='lanternStand') houseLanterns.openDesk();
+  else if(type==='lantern') houseLanterns.openRead(target);
+  else if(type==='stereo') houseStereo.openDesk();
+  else if(type==='stereoScreen') houseStereo.openMusicScreen();
   else if(type==='machine') {
     if(target.game) open(target);
     else destination={x:target.x,y:0,z:target.z+1.6};
@@ -410,7 +417,6 @@ function clickWorld(e) {
   else if(type==='screen') plotter.open();
   else if(type==='seat') readDiary();
   else if(type==='desk') workstation();
-  else if(type==='floor') destination=point;
 }
 
 // Canvas gestures, tracked per pointerId (B1a).
@@ -433,7 +439,7 @@ for(const type of ['pointerup','pointercancel']) {
 const pointers=new Map();
 let drag=null, pinch=null;
 const TAP_SLOP={mouse:6,pen:6,touch:12}, TOUCH_BAND=12, TURN_PER_PX=.006;
-const cameraInput=()=>!menuOpen && !switching && shown<0 && !playing && !desk.open && !(typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen());
+const cameraInput=()=>!menuOpen && !switching && shown<0 && !playing && !desk.open && !(typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen()) && !(typeof houseStereo!=='undefined' && houseStereo.isOpen?.());
 const band=v=>Math.sign(v)*Math.max(0,Math.abs(v)-TOUCH_BAND);
 const fingerSpan=()=>{
   const [a,b]=[...pointers.values()];

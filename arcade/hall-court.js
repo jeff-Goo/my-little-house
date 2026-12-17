@@ -314,6 +314,18 @@ const hallCourt = (() => {
       for (const s of [-1, 1]) { star(c, w / 2 + s * 196, h / 2, 22); c.fillStyle = accent; c.fill(); }
     });
   }
+  // The slender side banners of the open atrium arches: the same name, one character above the other.
+  function bannerTexture(text, accent) {
+    return tex['banner' + text] ||= paint(176, 544, (c, w, h) => {
+      c.fillStyle = '#c98f3c'; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#fff3dc'; c.fillRect(7, 7, w - 14, h - 14);
+      c.strokeStyle = '#e3b25a'; c.lineWidth = 4; c.strokeRect(17, 17, w - 34, h - 34);
+      c.fillStyle = '#5a3418'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.font = 'bold 104px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+      [...text].forEach((ch, i, all) => c.fillText(ch, w / 2, h / 2 + (i - (all.length - 1) / 2) * 122 + 4));
+      for (const s of [-1, 1]) { star(c, w / 2, h / 2 + s * 216, 21); c.fillStyle = accent; c.fill(); }
+    });
+  }
   function plaqueTexture(name) {
     const key = 'plaque' + name;
     if (tex.plaqueKey === key) return tex.plaque;
@@ -369,13 +381,13 @@ const hallCourt = (() => {
     });
   }
   function pawTexture() {
-    return tex.paws ||= paint(512, 48, (c, w, h) => {
-      c.fillStyle = '#fff3dc'; c.fillRect(0, 0, w, h);
-      c.fillStyle = 'rgba(150,96,60,.75)';
-      for (let k = 0; k < 7; k++) {
-        const x = 30 + k * 68, y = k % 2 ? 16 : 32;
-        c.beginPath(); c.ellipse(x, y, 7, 6, 0, 0, 7); c.fill();
-        for (let j = 0; j < 3; j++) { c.beginPath(); c.arc(x + 9, y - 6 + j * 6, 2.6, 0, 7); c.fill(); }
+    return tex.paws ||= paint(256, 128, (c, w, h) => {
+      c.fillStyle = '#9a6a3f'; c.fillRect(0, 0, w, h);          // the capital's own timber
+      c.fillStyle = 'rgba(255,236,205,.9)';
+      for (let k = 0; k < 4; k++) {
+        const x = 34 + k * 58, y = k % 2 ? 42 : 86;
+        c.beginPath(); c.ellipse(x, y, 14, 12, 0, 0, 7); c.fill();
+        for (let j = 0; j < 3; j++) { c.beginPath(); c.arc(x + 19, y - 12 + j * 12, 5.2, 0, 7); c.fill(); }
       }
     });
   }
@@ -512,7 +524,17 @@ const hallCourt = (() => {
   const SIGNS = [['hall-arch1', -8, '花之厅', '光之庭', '#8fdc6a'], ['hall-arch2', 6, '光之庭', '星之厅', '#ffd34d'],
     ['hall-arch3', 18, '星之厅', '南门厅', '#7fb2ff']];
   function drawSigns() {
+    const plan = typeof houseColliders !== 'undefined' && houseColliders.hallPlan ? houseColliders.hallPlan() : null;
     for (const [group, z, south, north, accent] of SIGNS) inGroup(group, () => {
+      if (plan?.openArches?.includes(group)) {
+        // Open atrium arch: a banner each side, readable both ways, nothing across the middle.
+        const B = plan.banner, w = B.w - .05, h = B.h - .05, off = B.d / 2 + .006;
+        for (const s of [-1, 1]) {
+          draw(QUAD, chain(translate(s * B.x, B.y, z + off), scale(w, h, 1)), null, bannerTexture(south, accent), .35);
+          draw(QUAD, chain(translate(s * B.x, B.y, z - off), rotY(Math.PI), scale(w, h, 1)), null, bannerTexture(north, accent), .35);
+        }
+        return;
+      }
       // Mounted on the keystone: the name of the bay beyond, on each face.
       draw(QUAD, chain(translate(0, 4.62, z + .315), scale(1.9, .54, 1)), null, signTexture(south, accent), .35);
       draw(QUAD, chain(translate(0, 4.62, z - .315), rotY(Math.PI), scale(1.9, .54, 1)), null, signTexture(north, accent), .35);
@@ -524,9 +546,10 @@ const hallCourt = (() => {
     // 2) A smiling star on the back (north face) of arch 1's west pilaster.
     inGroup('hall-arch1', () => draw(QUAD, chain(translate(-6.525, 1.35, -8 - .315), rotY(Math.PI), scale(.34, .34, 1)),
       null, emblemTexture(), .2));
-    // 3) Paw prints across the top of arch 2: Tuanzi's secret path, seen from above.
-    inGroup('hall-arch2', () => draw(QUAD, chain(translate(0, 5.004, 6), rotX(-Math.PI / 2), scale(5.6, .42, 1)),
-      null, pawTexture(), 0));
+    // 3) Paw prints on the ledge of arch 2's west pilaster capital (y 3.42): Tuanzi's secret
+    // path, seen from above, e.g. looking down across the atrium from the 2F east gallery.
+    inGroup('hall-arch2', () => draw(QUAD, chain(translate(-6.28, 3.424, 6), rotY(Math.PI / 2), rotX(-Math.PI / 2), scale(.7, .32, 1)),
+      null, pawTexture(), .1));
   }
 
   // ------------------------------------------------------------ entry points

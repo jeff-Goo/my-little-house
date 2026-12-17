@@ -112,3 +112,343 @@
   object-fit: contain;
   background: #0c090d;
 }
+
+/* 大厅顶部音乐大屏控制条: warm walnut / cocoa / brass */
+.stereo-wall-bar {
+  position: fixed;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: .32rem;
+  max-width: min(96vw, 1180px);
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(45, 35, 26, 0.88);
+  backdrop-filter: blur(16px) saturate(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  border: 1px solid rgba(201, 162, 74, 0.5);
+  box-shadow: 0 10px 30px rgba(20, 12, 6, 0.5);
+  color: #fff8ee;
+  font-size: .8rem;
+}
+.stereo-wall-bar[hidden] { display: none !important; }
+.stereo-wall-bar button {
+  border: 1px solid rgba(201, 162, 74, 0.38);
+  border-radius: 999px;
+  background: rgba(107, 67, 40, 0.72);
+  color: #fff8ee;
+  font: inherit;
+  padding: 4px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.stereo-wall-bar button:hover { background: rgba(138, 90, 54, 0.9); }
+.stereo-wall-bar button[aria-pressed="true"] {
+  background: rgba(201, 162, 74, 0.34);
+  border-color: #c9a24a;
+}
+.stereo-wall-bar button.wall-primary {
+  background: linear-gradient(135deg, #8a5a36, #c9a24a);
+  border-color: #e3c274;
+  color: #1d1610;
+  font-weight: 600;
+}
+
+/* 大厅 Hi-Fi 音响: the listening deck, a walnut drawer inside #desk (stereo.js adds .stereo-deck
+   while it is open). Brass is for trim and the one main action; amber only lights up with music. */
+#desk.stereo-deck {
+  --walnut: #3b2317;
+  --walnut-deep: #26150d;
+  --walnut-light: #6b4328;
+  --brass: #d3ab55;
+  --cream: #fff3dc;
+  --cream-soft: #dcc3a0;
+  --amber: #ffb347;
+  box-sizing: border-box;
+  width: min(860px, 94vw);
+  max-height: min(88dvh, 760px);
+  overflow: auto;
+  padding: 20px 24px 24px;
+  border: 1px solid #8f6a35;
+  border-radius: 20px;
+  color: var(--cream);
+  background:
+    repeating-linear-gradient(91deg, #ffffff08 0 2px, transparent 2px 9px, #0000000f 9px 11px, transparent 11px 23px),
+    linear-gradient(170deg, #55341f, var(--walnut) 45%, #2e1a10);
+  box-shadow: inset 0 1px 0 #ffd99a55, inset 0 0 0 5px #00000026, 0 26px 70px #120803b3;
+  animation: deck-in .52s cubic-bezier(.2, 1.35, .4, 1) both;
+}
+#desk.stereo-deck::backdrop { background: radial-gradient(circle at 50% 45%, #2a160a99, #0e0705d9); }
+@keyframes deck-in { from { opacity: 0; transform: translateY(46px) scale(.95); } 45% { opacity: 1; } }
+#desk.stereo-deck h2 { margin: 4px 0 18px; font-size: 22px; color: #f3d390; text-shadow: 0 1px 0 #1a0d06; }
+#desk.stereo-deck p { margin: 0; }
+#desk.stereo-deck button {
+  margin: 0;
+  padding: 8px 15px;
+  border: 1px solid #a37e42;
+  border-radius: 999px;
+  background: linear-gradient(#6f4729, #553319);
+  color: var(--cream);
+  font-size: 14px;
+  box-shadow: inset 0 1px 0 #ffe2ad33, 0 2px 0 #1f1009;
+  transition: transform .14s, box-shadow .14s, background .14s;
+}
+#desk.stereo-deck button:hover { background: linear-gradient(#84572f, #65401f); }
+#desk.stereo-deck button:active { transform: translateY(2px); box-shadow: inset 0 1px 3px #0008; }
+#desk.stereo-deck button:focus { outline: none; }
+#desk.stereo-deck :is(button, input):focus-visible { outline: 3px solid #ffdc8a; outline-offset: 2px; }
+#desk.stereo-deck button.deck-primary {
+  border-color: #f0cf86;
+  background: linear-gradient(#efcb7c, #c9983c);
+  color: #2b180b;
+  font-weight: 700;
+}
+#desk.stereo-deck button.deck-primary:hover { background: linear-gradient(#f8da94, #d6a647); }
+#desk.stereo-deck [hidden] { display: none; }
+
+.stereo-deck .deck-body { display: grid; grid-template-columns: minmax(230px, 5fr) 8fr; gap: 24px; align-items: start; }
+.stereo-deck .deck-shelf { display: grid; gap: 16px; min-width: 0; }
+
+/* the turntable */
+.stereo-deck .deck-plinth {
+  position: relative;
+  padding: 16px 16px 12px;
+  border: 1px solid #a37e42;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #7a4e2d, #4d2e1a);
+  box-shadow: inset 0 1px 0 #ffe2ad55, 0 8px 18px #0006;
+}
+.stereo-deck .deck-platter {
+  width: 80%;
+  padding: 5px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: conic-gradient(#f1d99c, #9c7433, #ecd08c, #8d6629, #f1d99c);
+  box-shadow: 0 5px 12px #0007;
+}
+.stereo-deck .deck-disc {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    conic-gradient(from 20deg, transparent 0 8%, #ffffff1f 12%, transparent 17% 50%, #ffffff1a 61%, transparent 68%),
+    repeating-radial-gradient(circle, #15100e 0 2px, #262020 2px 4px);
+  animation: deck-spin 1.8s linear infinite paused;
+}
+.stereo-deck .is-playing .deck-disc { animation-play-state: running; }
+@keyframes deck-spin { to { transform: rotate(1turn); } }
+.stereo-deck .deck-label {
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #1d120c 0 8%, transparent 9%),
+    radial-gradient(circle at 36% 34%, #fff1cf 0 15%, transparent 16%),
+    linear-gradient(140deg, #eca868 52%, #8f4c3a 53%);
+  box-shadow: 0 0 0 2px #0006;
+}
+.stereo-deck .deck-arm {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, #fff0c8, #b98a3a 62%, #7a5620);
+  box-shadow: 0 2px 5px #0008;
+  transform: rotate(2deg);
+  transition: transform .7s cubic-bezier(.3, 1.2, .5, 1);
+}
+.stereo-deck .deck-arm::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 14px;
+  width: 6px;
+  height: 118px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #fff6e2, #c7ab79);
+  box-shadow: 3px 3px 5px #0005;
+}
+.stereo-deck .deck-arm::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 126px;
+  width: 14px;
+  height: 20px;
+  border-radius: 3px;
+  background: #f0dfbd;
+}
+.stereo-deck .is-playing .deck-arm { transform: rotate(27deg); }
+.stereo-deck .deck-vu {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  height: 34px;
+  margin-top: 14px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #1a0e08;
+  box-shadow: inset 0 2px 6px #000b, 0 1px 0 #ffe2ad33;
+}
+.stereo-deck .deck-vu i {
+  flex: 1;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(#ffe39a, var(--amber) 45%, #c9722a);
+  opacity: .3;
+  transform: scaleY(.14);
+  transform-origin: bottom;
+}
+.stereo-deck .is-playing .deck-vu { box-shadow: inset 0 2px 6px #000b, 0 0 18px #ffb34755; }
+.stereo-deck .is-playing .deck-vu i { opacity: 1; animation: deck-vu .9s ease-in-out infinite alternate; }
+.stereo-deck .deck-vu i:nth-child(3n + 1) { animation-duration: .62s; }
+.stereo-deck .deck-vu i:nth-child(3n + 2) { animation-duration: .83s; animation-delay: -.3s; }
+.stereo-deck .deck-vu i:nth-child(4n) { animation-duration: .71s; animation-delay: -.52s; }
+@keyframes deck-vu { 0% { transform: scaleY(.2); } 40% { transform: scaleY(.72); } 70% { transform: scaleY(.42); } to { transform: scaleY(1); } }
+
+.stereo-deck .deck-now { margin-top: 14px; min-width: 0; }
+.stereo-deck .deck-state { font-size: 13px; color: #f2c777; }
+#desk.stereo-deck .deck-title { margin: 3px 0 1px; font-size: 19px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.stereo-deck .deck-artist { font-size: 14px; color: var(--cream-soft); overflow-wrap: anywhere; }
+.stereo-deck .deck-time { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--cream-soft); white-space: nowrap; }
+.stereo-deck .deck-bar { flex: 1; height: 5px; overflow: hidden; border-radius: 3px; background: #1a0e08; }
+.stereo-deck .deck-bar i { display: block; height: 100%; border-radius: 3px; background: var(--amber); }
+
+/* the host's card (online guests) */
+.stereo-deck .deck-host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid #e0b75f;
+  border-radius: 12px;
+  background: #f5b84f24;
+  font-size: 15px;
+}
+.stereo-deck .deck-host p { flex: 1 1 170px; min-width: 0; overflow-wrap: anywhere; }
+
+/* the record crate: four sleeves standing in a walnut box */
+.stereo-deck .deck-crate {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 24px 14px 14px;
+  border: 1px solid #815a30;
+  border-radius: 12px;
+  background: linear-gradient(#1f110a, #35200f);
+  box-shadow: inset 0 8px 18px #000a, 0 1px 0 #ffe2ad33;
+}
+#desk.stereo-deck .deck-sleeve {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+  text-align: left;
+  line-height: 1.3;
+}
+#desk.stereo-deck .deck-sleeve:hover { background: none; }
+#desk.stereo-deck .deck-sleeve:active { transform: translateY(2px); box-shadow: none; }
+.stereo-deck .deck-sleeve strong { margin-top: 8px; font-size: 14px; }
+.stereo-deck .deck-sleeve small { font-size: 12px; color: var(--cream-soft); }
+.stereo-deck .deck-art { position: relative; display: block; width: 100%; aspect-ratio: 1; transition: transform .3s cubic-bezier(.2, 1.6, .4, 1); }
+.stereo-deck .deck-cover {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px #fff3, inset 5px 0 7px -5px #fff8, 0 5px 10px #0009;
+}
+.stereo-deck .deck-peek {
+  position: absolute;
+  inset: 5%;
+  border-radius: 50%;
+  background: radial-gradient(circle, #d3ab55 0 14%, transparent 15%), repeating-radial-gradient(circle, #17110f 0 2px, #4a403c 2px 4px);
+  box-shadow: 0 0 0 1px #8d7a6a;
+  transition: transform .34s cubic-bezier(.2, 1.4, .4, 1);
+}
+.stereo-deck .deck-sleeve:is(:hover, :focus-visible, [aria-pressed="true"]) .deck-art { transform: translateY(-5px); }
+.stereo-deck .deck-sleeve:is(:hover, :focus-visible, [aria-pressed="true"]) .deck-peek { transform: translateY(-14%); }
+.stereo-deck .deck-sleeve[aria-pressed="true"] .deck-cover { box-shadow: inset 0 0 0 2px #ffe3a0, 0 0 16px #ffb34780, 0 5px 10px #0009; }
+/* Cover art, drawn in CSS: a lit screen over the hall, a sunrise, the little house at dusk, a photo album. */
+.stereo-deck .sleeve-screen .deck-cover {
+  background:
+    linear-gradient(#fff6e4, #fff6e4) 50% 34% / 58% 3px no-repeat,
+    linear-gradient(#ffd9cf, #ffd9cf) 50% 46% / 40% 3px no-repeat,
+    linear-gradient(#7d1f1c, #7d1f1c) 50% 38% / 76% 46% no-repeat,
+    linear-gradient(90deg, #e9b65c, #f7dc98, #e9b65c) 50% 38% / 82% 52% no-repeat,
+    linear-gradient(#c43a30, #8f2420);
+}
+.stereo-deck .sleeve-music .deck-cover {
+  background:
+    radial-gradient(circle at 50% 66%, #fff1c4 0 17%, transparent 18%),
+    repeating-radial-gradient(circle at 50% 66%, #f58a6c 0 9%, #f2b27a 9% 18%, #e76f74 18% 27%);
+}
+.stereo-deck .sleeve-local .deck-cover {
+  background:
+    linear-gradient(#ffd36e, #ffd36e) 50% 79% / 12% 13% no-repeat,
+    conic-gradient(from 135deg at 50% 36%, #5b3527 0 25%, transparent 0) 50% 70% / 62% 44% no-repeat,
+    linear-gradient(#f0d9b4, #f0d9b4) 50% 88% / 42% 30% no-repeat,
+    radial-gradient(circle at 76% 22%, #fff0bd 0 9%, transparent 10%),
+    linear-gradient(#2f6a68, #69a08d 70%, #3f6b45 71%);
+}
+.stereo-deck .sleeve-album .deck-cover {
+  background:
+    linear-gradient(#7aa6b8, #cfe0d2 60%, #7f9a5e 61%) 27% 27% / 40% 34% no-repeat,
+    linear-gradient(#fffaf0, #fffaf0) 22% 22% / 48% 43% no-repeat,
+    linear-gradient(#e8a27c, #f3d1a0 60%, #a8654b 61%) 76% 78% / 40% 34% no-repeat,
+    linear-gradient(#fffaf0, #fffaf0) 80% 82% / 48% 43% no-repeat,
+    linear-gradient(135deg, #c99a4e, #a8742f);
+}
+
+/* the controls of the chosen record */
+.stereo-deck .deck-panel { display: grid; justify-items: start; gap: 12px; }
+.stereo-deck .deck-info { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.stereo-deck .deck-hint { font-size: 13px; color: var(--cream-soft); }
+.stereo-deck .deck-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.stereo-deck .deck-volume { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--cream-soft); }
+#desk.stereo-deck input[type="range"] { width: 180px; padding: 0; accent-color: var(--brass); background: none; }
+.stereo-deck .deck-tracks { display: flex; flex-wrap: wrap; gap: 8px; max-height: 168px; overflow: auto; padding: 4px; margin: -4px; }
+#desk.stereo-deck .deck-track { display: flex; align-items: center; gap: 9px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.stereo-deck .deck-track::before {
+  content: '';
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffd36e 0 25%, #14100e 27%);
+}
+#desk.stereo-deck .deck-track[aria-pressed="true"] { border-color: #ffe3a0; background: #8a5c2e; }
+.stereo-deck .deck-track[aria-pressed="true"]::before { animation: deck-spin 1.8s linear infinite; background: radial-gradient(circle, #ffd36e 0 25%, transparent 27%), conic-gradient(#14100e 0 40%, #5c5048 50%, #14100e 60%); }
+#desk.stereo-deck .deck-link { padding: 2px 0; border: 0; border-radius: 4px; background: none; box-shadow: none; font-size: 13px; color: #f2c777; text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 680px) {
+  #desk.stereo-deck { padding: 16px; }
+  .stereo-deck .deck-body { grid-template-columns: 1fr; gap: 16px; }
+  .stereo-deck .deck-player { display: grid; grid-template-columns: 136px 1fr; gap: 14px; align-items: center; }
+  .stereo-deck .deck-plinth { padding: 9px 9px 8px; }
+  .stereo-deck .deck-arm { top: 10px; right: 8px; width: 14px; height: 14px; }
+  .stereo-deck .deck-arm::before { left: 5px; top: 9px; width: 4px; height: 56px; }
+  .stereo-deck .deck-arm::after { left: 2px; top: 62px; width: 10px; height: 12px; }
+  .stereo-deck .deck-vu { height: 24px; margin-top: 8px; padding: 4px 6px; gap: 3px; }
+  .stereo-deck .deck-now { margin-top: 0; }
+  .stereo-deck .deck-crate { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 18px 14px 14px; }
+  .stereo-deck .deck-art { aspect-ratio: 5 / 3; }
+  .stereo-deck .deck-peek { inset: 5% 24%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #desk.stereo-deck, .stereo-deck .deck-disc, .stereo-deck .is-playing .deck-vu i, .stereo-deck .deck-track::before { animation: none !important; }
+  .stereo-deck .is-playing .deck-vu i { transform: scaleY(.6); }
+  .stereo-deck .is-playing .deck-vu i:nth-child(even) { transform: scaleY(.85); }
+  .stereo-deck * { transition: none !important; }
+}

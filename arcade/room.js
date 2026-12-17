@@ -530,14 +530,20 @@ const BATCH_ROOF = [
   [[A,-A,A], [A,-A,-A], [0,A,-A], [0,A,A]],
   BOX_FACES[5][1],
 ];
+// A flat 12-sided disc facing +z (d only has to be positive): the soft halos of lanterns.js.
+const BATCH_DISC = Array.from({ length: 12 }, (_, k) => [[0, 0, 0],
+  ...[k, k + 1].map(i => [A * Math.cos(i * Math.PI / 6), A * Math.sin(i * Math.PI / 6), 0])]);
+const BATCH_SHAPES = new Map([['box', BATCH_BOX], ['roof', BATCH_ROOF], ['gable', BATCH_ROOF], ['disc', BATCH_DISC]]);
 const BATCH_IDENTITY = translate(0, 0, 0);
 
-function createStaticBatch(items) {
-  if (!Array.isArray(items)) throw new TypeError('createStaticBatch expects an array');
-  if (!items.length || !gl?.createBuffer || !gl.bindBuffer || !gl.bufferData) return null;
+// Scratch corners and vertex orders: moving batches are packed every frame.
+const PACK = new Float64Array(12), PACK_TRI = [0, 1, 2], PACK_QUAD = [0, 1, 2, 0, 2, 3];
+const PACK_UV = [[0, 1], [1, 1], [1, 0], [0, 0]];
+// Items to interleaved vertices, one contiguous range per material (colour + glow).
+function packBatchItems(items) {
   const materials = new Map();
   for (const { type = 'box', x, y, z, w, h, d, color, rx = 0, ry = 0, rz = 0, glow = 0 } of items) {
-    const faces = type === 'box' ? BATCH_BOX : type === 'roof' || type === 'gable' ? BATCH_ROOF : null;
+    const faces = BATCH_SHAPES.get(type);
     const tint = typeof color === 'string' && /^#[\da-f]{6}$/i.test(color) ? rgb(color) :
       (Array.isArray(color) || ArrayBuffer.isView(color)) && color.length === 3 ? Array.from(color) : [];
     if (!faces || ![x, y, z, w, h, d, rx, ry, rz, glow].every(Number.isFinite) ||
@@ -550,23 +556,19 @@ function createStaticBatch(items) {
     if (!materials.has(key)) materials.set(key, { color: tint, glow, data: [] });
     const { data } = materials.get(key);
     const c = Math.cos(rz), s = Math.sin(rz);
-    const rotation = chain(new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]), rotY(ry), rotX(rx));
+    const rotation = rx || ry || rz ? chain(new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]), rotY(ry), rotX(rx)) : BATCH_IDENTITY;
     for (const face of faces) {
-      const points = face.map(([px, py, pz]) => {
-        const a = px * w, b = py * h, c = pz * d;
-        return [rotation[0]*a + rotation[4]*b + rotation[8]*c,
-          rotation[1]*a + rotation[5]*b + rotation[9]*c,
-          rotation[2]*a + rotation[6]*b + rotation[10]*c];
-      });
-      const [a, b, c] = points;
-      const u = b.map((v, i) => v - a[i]), v = c.map((v, i) => v - a[i]);
-      const normal = [u[1]*v[2] - u[2]*v[1], u[2]*v[0] - u[0]*v[2], u[0]*v[1] - u[1]*v[0]];
-      const len = Math.hypot(...normal);
-      const n = normal.map(v => v / len);
-      const uv = [[0, 1], [1, 1], [1, 0], [0, 0]];
-      for (const i of points.length === 3 ? [0, 1, 2] : [0, 1, 2, 0, 2, 3]) {
-        const p = points[i];
-        data.push(p[0] + x, p[1] + y, p[2] + z, ...n, ...uv[i]);
+      const n = face.length;
+      for (let i = 0; i < n; i++) {
+        const a = face[i][0] * w, b = face[i][1] * h, c = face[i][2] * d;
+        for (let k = 0; k < 3; k++) PACK[i * 3 + k] = rotation[k]*a + rotation[4 + k]*b + rotation[8 + k]*c;
+      }
+      const ux = PACK[3] - PACK[0], uy = PACK[4] - PACK[1], uz = PACK[5] - PACK[2];
+      const vx = PACK[6] - PACK[0], vy = PACK[7] - PACK[1], vz = PACK[8] - PACK[2];
+      const nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx, len = Math.hypot(nx, ny, nz);
+      for (const i of n === 3 ? PACK_TRI : PACK_QUAD) {
+        data.push(PACK[i * 3] + x, PACK[i * 3 + 1] + y, PACK[i * 3 + 2] + z, nx / len, ny / len, nz / len,
+          PACK_UV[i][0], PACK_UV[i][1]);
       }
     }
   }
@@ -578,11 +580,42 @@ function createStaticBatch(items) {
     ranges.push({ color, glow, first: offset / 8, count: data.length / 8 });
     offset += data.length;
   }
+  return { vertices, ranges };
+}
+
+function createStaticBatch(items) {
+  if (!Array.isArray(items)) throw new TypeError('createStaticBatch expects an array');
+  if (!items.length || !gl?.createBuffer || !gl.bindBuffer || !gl.bufferData) return null;
+  const { vertices, ranges } = packBatchItems(items);
   const buf = gl.createBuffer();
   if (!buf) return null;
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  glCache.mesh = null;
   gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
   return { buf, count: vertices.length / 8, ranges };
+}
+
+// Scenery that moves: the same packing into one buffer that is refilled each frame and
+// only reallocated when it has to grow (cap, in vertices). Draw it like a static batch;
+// with a single material it is also a plain mesh for addLight().
+function createDynamicBatch() {
+  if (!gl?.createBuffer || !gl.bindBuffer || !gl.bufferData) return null;
+  const buf = gl.createBuffer();
+  return buf ? { buf, count: 0, cap: 0, ranges: [] } : null;
+}
+function updateDynamicBatch(batch, items) {
+  if (!Array.isArray(items)) throw new TypeError('updateDynamicBatch expects an array');
+  if (!batch?.buf) return null;
+  const { vertices, ranges } = packBatchItems(items), count = vertices.length / 8;
+  if (count) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, batch.buf);
+    glCache.mesh = null;
+    if (count <= batch.cap) gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
+    else { gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW); batch.cap = count; }
+  }
+  batch.count = count;
+  batch.ranges = ranges;
+  return batch;
 }
 
 function drawBatch(batch, model = BATCH_IDENTITY, glow = 0, opts) {
@@ -658,7 +691,10 @@ const banner = paint(1024, 128, (c, w, h) =>
   label(c, w, h, [['★  GAME ROOM  ★', 80, h / 2 + 4]], '#7a2ea8'));
 
 // y / level: height and floor in the two-storey hall (house-levels.js); 0 everywhere else.
-const kid = { x: 0, y: 0, z: 2, level: 0, face: Math.PI, walk: 0, moving: false };
+const kid = { x: 0, y: 0, z: 2, level: 0, face: Math.PI, walk: 0, moving: false,
+  jumpY: 0, vy: 0, coyote: 0, jumpBuffer: 0, landImpact: 0, vx: 0, vz: 0 };
+const JUMP_G = -20, JUMP_V0 = 6.5, COYOTE_S = 0.085;
+function clearJump() { kid.jumpY = kid.vy = kid.coyote = kid.jumpBuffer = kid.landImpact = 0; kid.vx = kid.vz = 0; }
 let near = null, playing = false, clock = 0;
 let menuOpen = true;                     // the saved-worlds menu (saves.js)
 
@@ -699,12 +735,54 @@ function drawMachine(m) {
 // only = 'head' draws the head alone (visibility sampling).
 // The kid's height in the drawn area: stairs, gallery and ramp in the hall; wings are flat.
 function kidLocalY() {
-  if (scene !== '大厅' || !Number.isFinite(kid.y)) return 0;
-  return kid.y;
+  return (scene === '大厅' && Number.isFinite(kid.y) ? kid.y : 0) + (kid.jumpY || 0);
 }
+// Headroom above the current floor (m): the most a jump may rise.
+function jumpCeiling() {
+  if (scene === '大厅' && kid.z > 21.5) return 3.0;
+  if (scene === '影院' && kid.x > 6.4) return 1.95;
+  if (typeof nearbyDoor === 'function') {
+    const d = nearbyDoor();
+    if (d && typeof doorway === 'function' && typeof currentArea === 'function') {
+      const a = currentArea();
+      if (a && Number.isFinite(a.x) && Number.isFinite(a.z)) {
+        const v = doorway(d, kid.x + a.x, kid.z + a.z)[1];
+        if (Math.abs(v) < 0.7) return 1.85;
+      }
+    }
+  }
+  if (scene === '大厅' && kid.level === 0 && (Math.abs(kid.x) > 4.2 || kid.z < -18 || kid.z > 17.5)) return 2.8;
+  return 2.6;
+}
+// Soft muffled footstep tick: audio is created only after the first user gesture.
+let stepCtx = null, stepGesture = false, stepSide = 0;
+if (typeof addEventListener === 'function') {
+  for (const t of ['pointerdown', 'keydown', 'touchstart']) addEventListener(t, () => { stepGesture = true; }, { capture: true, passive: true });
+}
+function footstep() {
+  if (!stepGesture) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    stepCtx ||= new AC();
+    if (stepCtx.state === 'suspended') { stepCtx.resume(); return; }
+    const t = stepCtx.currentTime, o = stepCtx.createOscillator(), g = stepCtx.createGain(), f = stepCtx.createBiquadFilter();
+    stepSide ^= 1;
+    o.type = 'triangle'; o.frequency.setValueAtTime(stepSide ? 92 : 80, t); o.frequency.exponentialRampToValueAtTime(46, t + 0.08);
+    f.type = 'lowpass'; f.frequency.value = 260;
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.035, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+    o.connect(f); f.connect(g); g.connect(stepCtx.destination); o.start(t); o.stop(t + 0.12);
+  } catch {}
+}
+let lastStride = 0, lastWalkSeen = 0;
 // Outside the glass door the hall prompt names the storybook town instead.
 function outdoorPrompt() {
   if (scene !== '大厅' || typeof prompt_ === 'undefined' || !prompt_) return;
+  // Beside a door E still means the door, so its prompt stays.
+  const wish = typeof houseLanterns !== 'undefined' ? houseLanterns?.action?.() : null;
+  if (wish && !(typeof nearbyDoor === 'function' && nearbyDoor())) { prompt_.textContent = wish.prompt; return; }
+  const hifi = typeof houseStereo !== 'undefined' ? houseStereo.action?.() : null;
+  if (hifi && !(typeof nearbyDoor === 'function' && nearbyDoor())) { prompt_.textContent = hifi.prompt; return; }
   if (kid.z > 21.5) prompt_.textContent = '绘本小镇 · 室外 · 走回玻璃门进大厅 · H 地图';
   else if (kid.level === 1 && prompt_.textContent.startsWith('中央大厅')) prompt_.textContent = '二楼回廊 · 走近门按 E 或点击门 · 楼梯下楼';
 }
@@ -720,11 +798,12 @@ function drawKid(only) {
     draw(CUBE, chain(joint, translate(0, -len / 2, 0), scale(0.2, len, 0.22)), rgb(c));
     draw(CUBE, chain(joint, translate(0, -len, 0.04), scale(0.22, 0.16, 0.3)), rgb(end));
   };
-  const swing = !seated && kid.moving ? Math.sin(kid.walk) * 0.7 : 0;
-  const legL = seated ? -1.42 : swing;
-  const legR = seated ? -1.42 : -swing;
-  const armL = seated ? -0.32 : -swing;
-  const armR = seated ? -0.32 : swing;
+  const air = !seated && kid.jumpY > 0.06;
+  const swing = !seated && kid.moving && !air ? Math.sin(kid.walk) * 0.7 : 0;
+  const legL = seated ? -1.42 : air ? -0.5 : swing;
+  const legR = seated ? -1.42 : air ? -0.3 : -swing;
+  const armL = seated ? -0.32 : air ? -1.1 : -swing;
+  const armR = seated ? -0.32 : air ? -1.1 : swing;
   if (only !== 'head') {
     limb(-0.15, 0.62, 0.55, legL, '#2447c9', '#6b3a12');
     limb(0.15, 0.62, 0.55, legR, '#2447c9', '#6b3a12');
@@ -776,6 +855,7 @@ const keys = new Set();
 let destination = null, projection;
 const clearKeys = () => {
   keys.clear();
+  clearJump();
   destination = null;
   if (typeof resetPointers === 'function') resetPointers();
   if (typeof touchPad !== 'undefined') touchPad.reset();
@@ -798,6 +878,12 @@ addEventListener('keydown', e => {
     // Multiplayer dialogs dismiss even when focus rests on document.body.
     if (typeof houseNet !== 'undefined' && houseNet.handleEscape?.()) {
       e.preventDefault();
+      return;
+    }
+    // Docked overhead Hall music screen parks on Escape even before overlayOpen() early-return.
+    if (typeof houseStereo !== 'undefined' && houseStereo.isOpen?.()) {
+      e.preventDefault();
+      houseStereo.handleEscape?.();
       return;
     }
   }
@@ -826,14 +912,31 @@ addEventListener('keydown', e => {
   if (e.code === 'Enter') e.preventDefault();
   if (e.repeat) return;
   if (e.code === 'KeyV' && !e.metaKey && !e.ctrlKey) { toggleView(); return; }
-  if (['KeyE','Enter','Space'].includes(e.code) && nearbyDoor()) return toggleDoor(nearbyDoor());
-  if (['KeyE','Enter','Space'].includes(e.code) && typeof mediaRooms!=='undefined' &&
+  if (e.code === 'Space') {
+    const tag = e.target && e.target.tagName;
+    if (!(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') &&
+        !menuOpen && !desk.open && shown < 0 && !playing && !switching) {
+      e.preventDefault();
+      if (kid.seated) {
+        if (typeof houseCinema !== 'undefined' && houseCinema.standUp) houseCinema.standUp(false); else kid.seated = null;
+      } else kid.jumpBuffer = 0.11;
+    }
+    return;
+  }
+  if (['KeyE','Enter'].includes(e.code) && nearbyDoor()) return toggleDoor(nearbyDoor());
+  // A lantern in the hands goes before anything else E could do; the wish tree and a due
+  // lantern come after the rooms' own uses. preventDefault keeps this "e" out of the wish field.
+  const wish = e.code === 'KeyE' && typeof houseLanterns !== 'undefined' ? houseLanterns?.action?.() : null;
+  if (wish?.kind === 'release') { e.preventDefault(); houseLanterns.performAction(); return; }
+  if (e.code === 'KeyE' && typeof houseStereo !== 'undefined' && houseStereo.action?.()) { e.preventDefault(); houseStereo.openDesk(); return; }
+  if (['KeyE','Enter'].includes(e.code) && typeof mediaRooms!=='undefined' &&
     (mediaRooms.engine(scene) || scene==='大厅' && mediaRooms.nearbyPortal(kid.x,kid.z))) return useScene();
   if (e.code==='KeyE' && (scene==='音乐室' || scene==='编程室' || scene==='花园' || byChair())) return useScene();
   if (galleryKey(e)) return;
+  if (wish) { e.preventDefault(); houseLanterns.performAction(); return; }
   if ((e.code === 'KeyP' || e.code === 'KeyE') && typeof companion !== 'undefined' && companion.tryPet()) return;
   keys.add(e.code);
-  if (e.code !== 'Enter' && e.code !== 'Space') return;
+  if (e.code !== 'Enter') return;
   if (scene) return useScene();
   if (near && near.game) open(near);
   else galleryEnter();
@@ -841,7 +944,25 @@ addEventListener('keydown', e => {
 
 const machineBlocks = (x,z) => machines.some(m => Math.abs(x - m.x) < 1.35 && z > m.z - 1 && z < m.z + 1.1);
 
+function stepJump(dt) {
+  const grounded = !(kid.jumpY > 0) && !(kid.vy > 0);
+  kid.coyote = grounded ? COYOTE_S : Math.max(0, kid.coyote - dt);
+  kid.jumpBuffer = Math.max(0, kid.jumpBuffer - dt);
+  if (kid.jumpBuffer > 0 && kid.coyote > 0 && !kid.seated) {
+    kid.vy = JUMP_V0; kid.jumpY = 1e-4; kid.jumpBuffer = 0; kid.coyote = 0;
+  }
+  if (!(kid.jumpY > 0) && !(kid.vy > 0)) { kid.jumpY = 0; kid.vy = 0; return; }
+  kid.vy += JUMP_G * dt;
+  kid.jumpY += kid.vy * dt;
+  const maxJump = jumpCeiling();
+  if (kid.jumpY >= maxJump && kid.vy > 0) { kid.jumpY = maxJump; kid.vy = 0; return; }
+  if (kid.jumpY <= 0) {
+    if (kid.vy < -1.5) kid.landImpact = Math.abs(kid.vy);
+    kid.jumpY = 0; kid.vy = 0;
+  }
+}
 function update(dt) {
+  if (menuOpen || desk.open) clearJump();
   if (switching || menuOpen || desk.open || shown >= 0 || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;     // between two rooms, or in the menu
   const held = (...c) => c.some(k => keys.has(k) || touchPad.held(k)) ? 1 : 0;
   // Q looks up, Z looks down (first person: pitch, third person: elevation).
@@ -866,11 +987,28 @@ function update(dt) {
     dz = goal.z - kid.z;
     if (Math.hypot(dx,dz) < .12 && goal === destination) { destination = null; dx = dz = 0; }
   }
+  stepJump(dt);
   kid.moving = !!(dx || dz);
-  if (kid.moving) {
-    const speed = held('ShiftLeft', 'ShiftRight') ? 9 : 4.5;
-    const step = speed * dt / Math.hypot(dx, dz);
+  // First person without a click target: velocity eases in and out (tauAccel 0.090 / tauDecel 0.080 s).
+  const inertia = firstPerson && !destination && !kid.seated;
+  let glide = false, mdx = dx, mdz = dz, step = 0;
+  const speed = held('ShiftLeft', 'ShiftRight') ? 9 : 4.5;
+  if (inertia) {
+    const len = Math.hypot(dx, dz) || 1;
+    const tx = kid.moving ? dx / len * speed : 0, tz = kid.moving ? dz / len * speed : 0;
+    const k = 1 - Math.exp(-dt / (kid.moving ? 0.090 : 0.080));
+    kid.vx += (tx - kid.vx) * k; kid.vz += (tz - kid.vz) * k;
+    if (!kid.moving && Math.hypot(kid.vx, kid.vz) < 0.04) kid.vx = kid.vz = 0;
+    glide = !kid.moving && (kid.vx !== 0 || kid.vz !== 0);
+    if (kid.moving || glide) { mdx = kid.vx; mdz = kid.vz; step = dt; }
+  } else {
+    kid.vx = kid.vz = 0;
+    if (kid.moving) step = speed * dt / Math.hypot(dx, dz);
+  }
+  if (kid.moving || glide) {
     const oldX = kid.x, oldZ = kid.z;
+    if (glide) { dx = mdx; dz = mdz; }
+    else if (inertia) { dx = mdx; dz = mdz; }
     if (inRoom()) {
       kid.x = clamp(kid.x+dx*step,WALL+.6,galleryEnd()-.5);
       kid.z = clamp(kid.z+dz*step,GZ+.8,FRONT_Z-.5);
@@ -886,9 +1024,15 @@ function update(dt) {
       const turn = Math.atan2(dx, dz) - kid.face;
       kid.face += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 14);
     }
-    kid.walk += dt * 11;
-    if (oldX === kid.x && oldZ === kid.z) destination = null;
-    if (!scene && kid.x>WALL) galleryStep(dz / Math.hypot(dx, dz));
+    if (kid.moving) {
+      kid.walk += dt * 11;
+      if (!(kid.jumpY > 0.02)) {
+        const stride = Math.floor(kid.walk / Math.PI);
+        if (stride !== lastStride) { lastStride = stride; footstep(); }
+      }
+    }
+    if (oldX === kid.x && oldZ === kid.z) { destination = null; kid.vx = kid.vz = 0; }
+    if (kid.moving && !scene && kid.x>WALL) galleryStep(dz / Math.hypot(dx, dz));
   }
   if (scene) { scenePrompt(); outdoorPrompt(); return; }
   // The closest machine in front of the kid lights up.
@@ -949,7 +1093,8 @@ function drawCharacters() {
   // With the camera pulled in to the kid's head, the kid is left out.
   const showKid = !firstPerson && !cutawayState?.nearHidden &&
     !(typeof houseWebRoom !== 'undefined' && houseWebRoom.isWallDocked?.()) &&
-    !(typeof houseCinema !== 'undefined' && houseCinema.isWallDocked?.());
+    !(typeof houseCinema !== 'undefined' && houseCinema.isWallDocked?.()) &&
+    !(typeof houseStereo !== 'undefined' && houseStereo.isWallDocked?.());
   if (showKid && !kid.seated && cutawayState?.furnitureOccluded) {
     drawSilhouette(kidShade(), drawKid);
     if (tuanzi) drawSilhouette(TUANZI_SHADE, () => companion.draw());
@@ -981,7 +1126,7 @@ function punchWallCutout(cutout) {
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ZERO, gl.ZERO);
   try {
-    emit(QUAD, chain(translate(cutout.x, cutout.y, cutout.z), scale(cutout.w, cutout.h, 1)), [0, 0, 0], null, 1, 'cutout');
+    emit(QUAD, chain(translate(cutout.x, cutout.y, cutout.z), rotY(cutout.ry || 0), rotX(cutout.rx || 0), scale(cutout.w, cutout.h, 1)), [0, 0, 0], null, 1, 'cutout');
   } finally {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
@@ -1004,7 +1149,10 @@ function loop(now) {
       if (!switching && !menuOpen && !inRoom()) updateDoors(dt);
       lobbyButton.hidden = menuOpen || scene === '大厅' || shown >= 0;
       cameraRig.setReducedMotion(reducedMotion());
-      cameraRig.update(dt, { firstPerson, moving: kid.moving });
+      const walkDelta = kid.walk - lastWalkSeen; lastWalkSeen = kid.walk;
+      cameraRig.update(dt, { firstPerson, moving: kid.moving, walk: walkDelta, speed: Math.hypot(kid.vx, kid.vz),
+        jumpY: kid.jumpY, landed: kid.landImpact });
+      kid.landImpact = 0;
     });
     const dpr = renderDpr();
     const w = Math.round(canvas.clientWidth * dpr);
@@ -1015,7 +1163,7 @@ function loop(now) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | (gl.STENCIL_BUFFER_BIT || 0));
     // One camera rig for both views (camera-rig.js). It works in world space and
     // hands back area-local matrices, so projection keeps its old meaning.
-    cameraRig.setEyeHeight?.(kid.seated?.eyeY);
+    cameraRig.setEyeHeight?.(kid.seated?.eyeY ?? (inRoom() && kid.jumpY ? 1.7 + kid.jumpY : undefined));
     // Optical telephoto in front of a 3D portal photo (gallery.js); 1 everywhere else.
     if (typeof galleryFovScale === 'function' && cameraRig.setFovScale) cameraRig.setFovScale(galleryFovScale(w / h));
     let cam = cameraRig.frame({ firstPerson, x: kid.x, y: inRoom() ? 0 : kidLocalY(), z: kid.z, face: kid.face,
@@ -1028,7 +1176,22 @@ function loop(now) {
     if (typeof houseCinema !== 'undefined' && houseCinema.dockCamera) {
       cam = houseCinema.dockCamera(cam, w / h, dt) || cam;
     }
+    if (typeof houseStereo !== 'undefined' && houseStereo.dockCamera) {
+      cam = houseStereo.dockCamera(cam, w / h, dt) || cam;
+    }
     projection = cam.viewProj;
+    // Dispatch parked 3D wall quad BEFORE WebGL draw calls so AppKit's presentation-sync
+    // callback pairs this frame's TV transform with this exact WebGL RemoteLayerTree commit.
+    let wallCutout = null;
+    if (typeof houseWebRoom !== 'undefined' && houseWebRoom.syncWallViewport) {
+      wallCutout = houseWebRoom.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
+    }
+    if (typeof houseCinema !== 'undefined' && houseCinema.syncWallViewport) {
+      wallCutout = houseCinema.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
+    }
+    if (typeof houseStereo !== 'undefined' && houseStereo.syncWallViewport) {
+      wallCutout = houseStereo.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
+    }
     setDepthCamera(cam, inRoom() || typeof currentArea !== 'function' ? null : currentArea());
     perfPhase('scene', () => drawSky(cam));
     gl.enable(gl.DEPTH_TEST);
@@ -1039,14 +1202,10 @@ function loop(now) {
     perfPhase(inRoom() ? 'scene' : 'house', drawScenery);
     perfPhase('kid', drawCharacters);
     perfPhase(inRoom() ? 'scene' : 'house', drawLight);
-    let wallCutout = null;
-    if (typeof houseWebRoom !== 'undefined' && houseWebRoom.syncWallViewport) {
-      wallCutout = houseWebRoom.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
+    if (wallCutout) {
+      punchWallCutout(wallCutout);
+      gl.flush?.();
     }
-    if (typeof houseCinema !== 'undefined' && houseCinema.syncWallViewport) {
-      wallCutout = houseCinema.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
-    }
-    if (wallCutout) punchWallCutout(wallCutout);
     setWallCutoutClass(!!wallCutout);
     if (typeof window !== 'undefined' && typeof window.__housePostFrame === 'function') {
       const cb = window.__housePostFrame; window.__housePostFrame = null; try { cb(canvas); } catch {}

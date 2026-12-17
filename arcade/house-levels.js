@@ -51,6 +51,7 @@ const houseLevels = (() => {
   // under-stair bookshelves and nook). The flight's own band stays open at its foot.
   function hall1F(x, z) {
     if (plants(x, z) || Math.abs(x) > 6.45 || z < -22.45 || z > DOOR.z0) return false;
+    if (x > 5.65 && z > 7.25 && z < 9.65) return false;                   // the Hi-Fi console (stereo.js)
     const ax = Math.abs(x);
     if (ax >= STAIR.x0 - R && z >= STAIR.zTop - R && z <= STAIR.zFoot + R)
       return ax >= STAIR.walk0 && ax <= STAIR.walk1 && z > STAIR.zFoot;

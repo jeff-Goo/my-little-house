@@ -6,12 +6,20 @@ Keep CLI prompts short, structured, and in **English** to reduce token burn and 
 
 Model IDs evolve over time—keep concrete strings in `config.example.json` (or a project-local `.cowork-runs/config.json`, passed explicitly with `cowork-init.mjs --config <path>`) and route by **role**:
 
-| Role | Tier | Default Mapping | Quota Guidance |
+| Role | Tier | Default Mapping | Cost & Quota Guidance |
 |---|---|---|---|
-| Coordinator & Sole Integrator | Active host agent | Antigravity (or Codex when rotated) | Single writer to main repo |
-| Design Alignment / Scaffolding / Tests / Factual Proof | `light` | Claude `sonnet` / Codex `gpt-6.2-sol` | Keep sessions short & fresh |
-| Cross-Agent Read-Only Blind Review | `blindReview` | Different agent from author (e.g., Codex `gpt-6.3-astra` or Claude `sonnet`) | One bounded pass per slice |
-| Core Architecture / Visual Art / Editorial Polish | `flagship` | Claude `opus` (or top review model for unresolved blockers) | Reserve for high-leverage calls |
+| Coordinator & Sole Integrator | Active host agent | Antigravity (or Codex when rotated) | Single writer to main repo; chooses peer tier per subtask |
+| Tiny edits, Scaffolding, Tests, Factual Proof, Large-Context (>10k tok) Reviews | `light` | Claude `sonnet` (or `haiku` for trivial tasks) / DeepSeek `deepseek-chat` / Codex `gpt-6.2-sol` | Default workhorse (~5× cheaper than `opus`); avoids reasoner truncation on big diffs |
+| Standard Feature Engineering, Physics, UI & Backend Wiring | `standard` | Claude `sonnet` / DeepSeek `deepseek-chat` / Codex `gpt-6.2-sol` | Use for 80% of implementation work; only escalate if stuck |
+| Concise (<5k tok) Architectural Critique, Math/Concurrency Proofs & Blind Review | `blindReview` | Different agent from author: DeepSeek `deepseek-reasoner` (<5k tok) or `deepseek-chat` (>10k tok) / Codex `gpt-6.3-astra` / Claude `sonnet` | One bounded pass per slice; match packet size to model |
+| Core 3D Visual Art, Spatial Aesthetics, Editorial Layout, Unresolved Blockers | `flagship` | Claude `opus` (or Codex `gpt-6.3-astra`) | Reserve strictly for high-taste creative/architectural leaps |
+
+### Pre-Dispatch Model Selection Rule (Antigravity Coordinator Checklist)
+
+Before invoking any peer CLI or API, pick the **lowest sufficient tier**:
+1. Does the task truly require bespoke artistic taste, deep cross-file architecture invention, or resolving a blocker a lighter model failed on? If **no**, do **NOT** use `opus` — dispatch `sonnet` or `deepseek-chat`.
+2. Is the prompt packet **>10,000 tokens** (e.g., full candidate file + diffs for blind review)? If **yes**, use `deepseek-chat` (or `sonnet`), **NOT** `deepseek-reasoner` (which can exhaust output tokens in `reasoning_content`).
+3. Always state `(model: <id>, reason: <short cost/fit rationale>)` in the monitor dispatch summary.
 
 ### Quota Exhaustion & Handoff Protocol
 
@@ -93,6 +101,18 @@ cp ".cowork-runs/$RUN_ID/contracts.md" ".cowork-runs/$RUN_ID/copies/codex/contra
   < ".cowork-runs/$RUN_ID/agents/codex/impl-prompt.txt" \
   > ".cowork-runs/$RUN_ID/agents/codex/impl.stdout" \
   2> ".cowork-runs/$RUN_ID/agents/codex/impl.err"
+```
+
+### DeepSeek API (Text-Only Design, Blind Review, or Isolated `@@FILE` Build)
+
+When Codex CLI is quota-capped, use [deepseek-exec.mjs](../scripts/deepseek-exec.mjs) as a text-only third peer. Store `DEEPSEEK_API_KEY` strictly outside the repository (environment variable or `~/.config/cowork/secrets.env` with `chmod 600`). The script enforces `privacy-scan.mjs` before every API request and jails optional `--extract-dir` outputs strictly inside `copies/deepseek/`:
+
+```sh
+mkdir -p ".cowork-runs/$RUN_ID/review"
+node <skill-dir>/scripts/deepseek-exec.mjs \
+  --model deepseek-reasoner \
+  --prompt ".cowork-runs/$RUN_ID/review/deepseek-blind-prompt.txt" \
+  --out ".cowork-runs/$RUN_ID/review/deepseek-blind.md"
 ```
 
 ### Streaming Live Activity to the Monitor

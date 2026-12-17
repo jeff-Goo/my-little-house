@@ -881,7 +881,7 @@ const houseCinema = (() => {
     return { x: (cx / cw * 0.5 + 0.5) * vw, y: (0.5 - cy / cw * 0.5) * vh };
   }
 
-  const WALL_CUTOUT_BLEED = 0.015;
+  const WALL_CUTOUT_BLEED = 0.035;
   function wallAperture() {
     return { x: 0, y: screen.dims[1], z: -4.936, w: screen.dims[3] - 0.08, h: screen.dims[4] - 0.08 };
   }
@@ -944,7 +944,7 @@ const houseCinema = (() => {
     if (!a && !b) return false;
     if (!a || !b) return true;
     for (const k of ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight']) {
-      if (Math.abs(a[k] - b[k]) >= 0.35) return true;
+      if (Math.abs(a[k] - b[k]) >= 0.01) return true;
     }
     return false;
   }
@@ -1160,6 +1160,7 @@ const houseCinema = (() => {
     }
     if (liveStream) closeLiveStream();
     if (videoURL || ui?.video?.src) releaseVideo();
+    if (native && typeof houseStereo !== 'undefined') houseStereo?.releaseWall?.();
     streamBridge = native;
     streamMode = true;
     streamFromRemote = !!opts.fromRemote;

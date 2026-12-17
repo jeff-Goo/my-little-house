@@ -235,13 +235,14 @@ export function createRelayServer({
       peers: new Map([[peerId, peer]]), pending: new Map(), seats: {},
       cinema: { mode: 'none', src: '', title: '', playing: false, pos: 0, rate: 1, revision: 0, serverTime: Date.now() },
       webroom: { url: '', title: '', revision: 0, serverTime: Date.now() },
+      stereo: { source: 'none', url: '', title: '', artist: '', playing: false, pos: 0, dur: 0, rate: 1, lyricWindow: [], lyricActive: -1, revision: 0, serverTime: Date.now() },
     };
     rooms.set(roomId, room);
     Object.assign(session, { room, peer });
     send(ws, 'room_created', {
       rtcConfig: mintTurnCredentials({ peerId, expiresAt, turnSecret, turnUrls }),
       roomId, inviteCode, peerId, expiresAt, allowedRooms: room.allowedRooms,
-      seats: room.seats, cinema: room.cinema, webroom: room.webroom,
+      seats: room.seats, cinema: room.cinema, webroom: room.webroom, stereo: room.stereo,
     });
   }
 
@@ -292,6 +293,7 @@ export function createRelayServer({
       peerId, roomId: room.roomId, role: 'guest', hostName: room.host.info.name,
       allowedRooms: peer.allowedRooms, peers, seats: room.seats, cinema: room.cinema,
       webroom: peer.allowedRooms.includes('网络房') ? room.webroom : null,
+      stereo: room.stereo,
       serverTime: Date.now(),
     });
     // Only the host learns which rooms this guest may enter (it gates P2P photo sharing).
@@ -521,6 +523,16 @@ export function createRelayServer({
         if (!isHost) break;
         room.webroom = { url: msg.url, title: msg.title, revision: room.webroom.revision + 1, serverTime: Date.now() };
         broadcastRoomAllowed(room, '网络房', 'webroom_sync', { webroom: room.webroom }, ws);
+        break;
+      }
+      case 'stereo_state': {
+        if (!isHost) break;
+        const { source, url, title, artist, playing, pos, dur, rate, lyricWindow, lyricActive } = msg;
+        room.stereo = {
+          source, url, title, artist, playing, pos, dur, rate, lyricWindow, lyricActive,
+          revision: room.stereo.revision + 1, serverTime: Date.now(),
+        };
+        broadcast(room, 'stereo_sync', { stereo: room.stereo });
         break;
       }
     }

@@ -376,7 +376,7 @@ const houseWebRoom = (() => {
     return { x: (cx / cw * 0.5 + 0.5) * vw, y: (0.5 - cy / cw * 0.5) * vh };
   }
 
-  const WALL_CUTOUT_BLEED = 0.015;
+  const WALL_CUTOUT_BLEED = 0.035;
   function wallAperture() {
     return { x: 0, y: screen.dims[1], z: -4.936, w: screen.dims[3] - 0.08, h: screen.dims[4] - 0.08 };
   }
@@ -428,7 +428,7 @@ const houseWebRoom = (() => {
     if (!a && !b) return false;
     if (!a || !b) return true;
     for (const k of ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight']) {
-      if (Math.abs(a[k] - b[k]) >= 0.35) return true;
+      if (Math.abs(a[k] - b[k]) >= 0.01) return true;
     }
     return false;
   }
@@ -589,7 +589,7 @@ const houseWebRoom = (() => {
     lastQuad = immediateQuad;
     if (ui?.wallBar) ui.wallBar.hidden = true;
     // 墙幕满屏 OFF keeps the whole page on the 3D wall; ON shows only the video.
-    if (bridge) bridge.postMessage({ action: 'park', keepAudio, fillVideo: wallFill, quad: immediateQuad });
+    if (bridge) bridge.postMessage({ action: 'park', keepAudio, fillVideo: wallFill, baseWidth: 1120, baseHeight: 560, quad: immediateQuad });
     if (typeof clearKeys === 'function') clearKeys();
   }
 
@@ -876,6 +876,7 @@ const houseWebRoom = (() => {
     if(typeof document==='undefined' || isOpen() || !document.getElementById('webRoomOverlay')) return;
     if(!ui) init();
     bridge=window.houseDesktop?.native && typeof window.houseDesktop.postMessage==='function' ? window.houseDesktop : undefined;
+    if(bridge && typeof houseStereo!=='undefined') houseStereo?.releaseWall?.();
     focusBefore=document.activeElement;
     if(typeof clearKeys==='function') clearKeys();
     ui.status.textContent='';

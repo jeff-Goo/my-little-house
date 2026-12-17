@@ -38,6 +38,9 @@ const houseColliders = (() => {
   // flights |x| 2.7..4.5 from z -9.2 (y 0) up to z -18.8 (y 5.4). The 1F walls,
   // arches, plants and the rug lane (|x| < 2.5) are exactly as before.
   const ARCH_ROWS = Object.freeze({ 'hall-portico': -21, 'hall-arch1': -8, 'hall-arch2': 6, 'hall-arch3': 18 });
+  // The atrium arches are open in the middle; each side carries a slender name banner.
+  const OPEN_ARCHES = Object.freeze(['hall-arch1', 'hall-arch2']);
+  const ARCH_BANNER = Object.freeze({ x: 5.0, y: 3.96, w: .44, h: 1.36, d: .07 });
   const LIFT = 3.0, ROOF_LIFT = 5.5, Y2 = 5.4, HALL_TOP = 10.8;
   const LANTERN = Object.freeze({ z0: -8, z1: 6, cz: -1, top: 9.5 + LIFT, apothem: 3.6, base: 5 + LIFT });
   const ENTRY = Object.freeze({ z: 21, half: 2, height: 3.1, fanY: 3.25, fanR: 1.6 });
@@ -69,22 +72,43 @@ const houseColliders = (() => {
     const PLASTER = '#fff0d4', TIMBER = '#8a5a34', OAK = '#a8754a', GOLD = '#f3c25a', LAMP = '#ffe2a1',
       BRASS = '#e8bf6a', FLOOR = '#c99a68', LED = '#ffd38a';
 
-    // Three formal arches: timber plinth and capital, cream plaster shaft and a
-    // stepped span (soffit 3.42 at the walls, 4.35 over the walkway), timber
-    // soffit boards, a gold keystone and a lamp on each pilaster.
+    // Three formal bays on the same pilasters: timber plinth and capital, cream
+    // plaster shaft and a lamp. Only arch 3 (the entry, under the south bridge) is
+    // spanned: soffit 3.42 at the walls, 4.35 over the walkway, gold keystone.
+    // Arches 1 and 2 stand in the two-storey atrium and stay open: nothing within
+    // |x| < 4.6, so the overhead screen and the skylight are clear from the floor.
+    // Each side is a slim upper shaft, a carved oak corbel stepping out under the
+    // 2F balcony (brass beads and nose), and a name banner on a brass rod.
     for (const group of ['hall-arch1', 'hall-arch2', 'hall-arch3']) {
       const z = ARCH_ROWS[group];
       for (const s of [-1, 1]) {
         put(group, s * 6.485, .21, z, .67, .42, .68, TIMBER);
         put(group, s * 6.525, 1.6, z, .59, 3.2, .62, PLASTER, { glow: .12 });
         put(group, s * 6.46, 3.31, z, .72, .22, .74, '#9a6a3f');
+        put(group, s * 6.13, 2.75, z, .2, .5, .22, TIMBER);
+        put(group, s * 5.95, 2.95, z, .26, .4, .26, LAMP, { glow: 1 });
+        if (OPEN_ARCHES.includes(group)) {
+          put(group, s * 6.64, 4.1, z, .36, 1.36, .44, PLASTER, { glow: .12 });        // upper shaft
+          put(group, s * 5.72, 4.89, z, 2.2, .22, .42, OAK);                           // bracket beam, |x| 4.62..6.82
+          put(group, s * 5.72, 5.05, z, 2.2, .1, .5, TIMBER, { ghost: true });         // packing up to the balcony
+          put(group, s * 4.64, 4.89, z, .04, .26, .46, BRASS, { glow: .35 });          // brass nose
+          for (const [x0, y0, h, d] of [[5.5, 4.6, .18, .36], [5.82, 4.38, .22, .34], [6.14, 4.1, .28, .32]]) {
+            put(group, s * (x0 + 6.46) / 2, y0 + h / 2, z, 6.46 - x0, h, d, OAK);      // corbel steps
+            put(group, s * (x0 + .04), y0 - .02, z, .1, .04, d + .04, BRASS, { glow: .35, ghost: true });
+          }
+          const B = ARCH_BANNER;
+          put(group, s * B.x, B.y + B.h / 2 + .06, z, B.w + .2, .05, .05, BRASS, { glow: .35 });   // rod
+          for (const k of [-1, 1]) put(group, s * B.x + k * .18, B.y + B.h / 2 + .115, z, .025, .07, .025, BRASS, { glow: .35, ghost: true });
+          put(group, s * B.x, B.y, z, B.w, B.h, B.d, TIMBER);                           // banner board (face: hall-court.js)
+          put(group, s * B.x, B.y - B.h / 2 - .03, z, B.w * .5, .06, B.d, BRASS, { glow: .35 });   // foot
+          continue;
+        }
         put(group, s * 5.86, 4.21, z, 1.92, 1.58, .5, PLASTER, { glow: .12 });
         put(group, s * 3.95, 4.475, z, 1.9, 1.05, .5, PLASTER, { glow: .12 });
         put(group, s * 5.5, 3.38, z, 1.2, .08, .56, OAK);
         put(group, s * 3.95, 3.91, z, 1.9, .08, .56, OAK);
-        put(group, s * 6.13, 2.75, z, .2, .5, .22, TIMBER);
-        put(group, s * 5.95, 2.95, z, .26, .4, .26, LAMP, { glow: 1 });
       }
+      if (OPEN_ARCHES.includes(group)) continue;
       put(group, 0, 4.675, z, 6, .65, .5, PLASTER, { glow: .12 });
       put(group, 0, 4.31, z, 6, .08, .56, OAK);
       put(group, 0, 4.62, z, .56, .62, .62, GOLD, { glow: .35 });
@@ -327,7 +351,7 @@ const houseColliders = (() => {
     for (const p of parts) (byGroup[p.group] ||= []).push(p);
     for (const g of Object.keys(byGroup)) Object.freeze(byGroup[g]);
     plan = Object.freeze({ parts: Object.freeze(parts), byGroup: Object.freeze(byGroup),
-      arches: ARCH_ROWS, lantern: LANTERN, oculus: OCULUS, entry: ENTRY, stairs: STAIRS,
+      arches: ARCH_ROWS, openArches: OPEN_ARCHES, banner: ARCH_BANNER, lantern: LANTERN, oculus: OCULUS, entry: ENTRY, stairs: STAIRS,
       upperGroups: UPPER_GROUPS, Y2, HALL_TOP, LIFT, ROOF_LIFT });
     return plan;
   }

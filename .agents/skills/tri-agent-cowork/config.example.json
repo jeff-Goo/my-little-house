@@ -21,17 +21,20 @@
     "light": {
       "useFor": "Round-1 design alignment, scaffolding, tests, factual proofreads, routine fixes",
       "claude": "sonnet",
-      "codex": "gpt-6.2-sol"
+      "codex": "gpt-6.2-sol",
+      "deepseek": "deepseek-chat"
     },
     "blindReview": {
       "useFor": "Independent read-only blind review by a different agent than the author",
       "claude": "sonnet",
-      "codex": "gpt-6.3-astra"
+      "codex": "gpt-6.3-astra",
+      "deepseek": "deepseek-chat"
     },
     "flagship": {
       "useFor": "Core architecture, 3D/visual art direction, editorial layout, unresolved blockers",
       "claude": "opus",
-      "codex": "gpt-6.3-astra"
+      "codex": "gpt-6.3-astra",
+      "deepseek": "deepseek-reasoner"
     }
   },
   "notes": {

@@ -233,6 +233,35 @@
           title: sanitizeText(raw.title, LIMITS.maxTitle),
         });
         break;
+      case 'stereo_state': {
+        if (!['none', 'netease', 'music', 'local'].includes(raw.source)
+          || typeof raw.playing !== 'boolean'
+          || !finite(raw.pos) || raw.pos < 0
+          || !finite(raw.dur) || raw.dur < 0) return invalid;
+        const rate = raw.rate === undefined ? 1 : raw.rate;
+        if (!finite(rate) || rate < 0.5 || rate > 2) return invalid;
+        if (raw.lyricWindow !== undefined && (!Array.isArray(raw.lyricWindow) || raw.lyricWindow.length > 7)) {
+          return invalid;
+        }
+        const lyricWindow = Array.isArray(raw.lyricWindow)
+          ? raw.lyricWindow.slice(0, 7).map(line => sanitizeText(line, 120))
+          : [];
+        const lyricActive = raw.lyricActive === undefined ? -1 : raw.lyricActive;
+        if (!Number.isInteger(lyricActive) || lyricActive < -1 || lyricActive > 6) return invalid;
+        Object.assign(msg, {
+          source: raw.source,
+          url: raw.source === 'netease' ? sanitizeMediaUrl(raw.url) : '',
+          title: sanitizeText(raw.title, LIMITS.maxTitle),
+          artist: sanitizeText(raw.artist, LIMITS.maxTitle),
+          playing: raw.playing,
+          pos: raw.pos,
+          dur: raw.dur,
+          rate,
+          lyricWindow,
+          lyricActive: lyricActive < lyricWindow.length ? lyricActive : -1,
+        });
+        break;
+      }
       case 'ping':
         if (!finite(raw.t0)) return invalid;
         msg.t0 = raw.t0;

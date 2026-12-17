@@ -59,6 +59,7 @@ const cameraRig = (() => {
   const translate = (x, y, z) => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]);
   const rotX = a => new Float32Array([1,0,0,0, 0,Math.cos(a),Math.sin(a),0, 0,-Math.sin(a),Math.cos(a),0, 0,0,0,1]);
   const rotY = a => new Float32Array([Math.cos(a),0,-Math.sin(a),0, 0,1,0,0, Math.sin(a),0,Math.cos(a),0, 0,0,0,1]);
+  const rotZ = a => new Float32Array([Math.cos(a),Math.sin(a),0,0, -Math.sin(a),Math.cos(a),0,0, 0,0,1,0, 0,0,0,1]);
   const chain = (...m) => m.reduce(mul);
   function perspective(fov, aspect, near, far) {
     const f = 1 / Math.tan(fov / 2), d = near - far;
@@ -141,12 +142,16 @@ const cameraRig = (() => {
     last: null,          // last frame's raw target, world space
     fovScale: 1,         // current telephoto scale (first person)
     fovGoal: 1,          // where it is easing to
+    bobPhase: 0, bobAmp: 0, breath: 0, landDip: 0, landVel: 0, motionActive: false,   // first-person walking feel
   };
+  function resetMotion() {
+    st.bobPhase = st.bobAmp = st.breath = st.landDip = st.landVel = 0; st.motionActive = false;
+  }
 
   function setReduced(on) {
     st.reduced = !!on;
     if (st.reduced && st.goal) finishEase();
-    if (st.reduced) st.fovScale = st.fovGoal;
+    if (st.reduced) { st.fovScale = st.fovGoal; resetMotion(); }
   }
   // Optional optical zoom: the scale eases there in update(dt) (at once with reduced motion
   // or snap). Anything that is not a finite number means "no zoom".
@@ -215,13 +220,32 @@ const cameraRig = (() => {
     st.pitch = DEFAULT_PITCH; st.elevation = DEFAULT_ELEVATION; st.yaw = 0; st.arm = DEFAULT_ARM;
     st.goal = null; st.idle = Infinity;
     st.fovScale = st.fovGoal = 1;
+    resetMotion();
     resetHistory();
   }
-  function resetHistory() { st.follow = null; st.last = null; st.epoch++; }
+  function resetHistory() { st.follow = null; st.last = null; st.epoch++; resetMotion(); }
 
   // Per-frame time step: recenter easing and first-person auto-level.
   // Third person never re-centres by itself: the chosen elevation stays.
-  function update(dt, { firstPerson = false, moving = false } = {}) {
+  function stepMotion(dt, o) {
+    dt = Math.min(Math.max(dt || 0, 0), 0.05);
+    if (!o.firstPerson || st.reduced) {
+      st.bobAmp = 0; st.landDip = 0; st.landVel = 0; st.motionActive = false;
+      return;
+    }
+    st.motionActive = true;
+    if (finite(o.landed) && o.landed > 0) st.landVel = -Math.min(0.65, o.landed * 0.11);
+    // critically damped spring (k = 190, c = 26), semi-implicit Euler
+    st.landVel += (-190 * st.landDip - 26 * st.landVel) * dt;
+    const nextDip = st.landDip + st.landVel * dt;
+    if (nextDip < -0.026) { st.landDip = -0.026; if (st.landVel < 0) st.landVel = 0; }
+    else if (nextDip > 0) { st.landDip = 0; if (st.landVel > 0) st.landVel = 0; }
+    else st.landDip = nextDip;
+    if (Math.abs(st.landDip) < 1e-5 && Math.abs(st.landVel) < 1e-4) { st.landDip = 0; st.landVel = 0; }
+  }
+  function update(dt, opts = {}) {
+    const { firstPerson = false, moving = false } = opts;
+    stepMotion(dt, opts || {});
     if (!finite(dt) || dt <= 0) return;
     st.idle += dt;
     easeFov(dt);
@@ -265,15 +289,21 @@ const cameraRig = (() => {
       // An explicit eyeY (a cinema seat) is area-local; otherwise stand on the ground.
       const ey = finite(eyeY) ? eyeY : y ? y + st.eyeY : st.eyeY;
       const fov = zoomed(firstPersonFov(aspect));
-      const rot = firstPersonRotation(face, st.pitch);
-      const view = mul(rot, translate(-x, -ey, -z));
+      let rot = firstPersonRotation(face, st.pitch);
+      let view, ex = x, eyFinal = ey, ez = z;
+      if (st.reduced || !st.motionActive || Math.abs(st.landDip) < 1e-4) {
+        view = mul(rot, translate(-x, -ey, -z));            // exact legacy path
+      } else {
+        eyFinal = ey + st.landDip;               // landing cushion only: walking is rock-steady
+        view = mul(rot, translate(-ex, -eyFinal, -ez));
+      }
       const proj = perspective(fov, aspect, NEAR, FAR_1P);
       return Object.freeze({
         mode: 'first', view, proj, viewProj: mul(proj, view),
         fov, tanHalfFov: Math.tan(fov / 2), aspect, near: NEAR, far: FAR_1P,
         cameraRotation: rotationOf(rot),
-        eyeWorld: Object.freeze({ x: world.x, y: ay ? ey + ay : ey, z: world.z }),
-        eyeLocal: Object.freeze({ x, y: ey, z }),
+        eyeWorld: Object.freeze({ x: ex + ax, y: ay ? eyFinal + ay : eyFinal, z: ez + az }),
+        eyeLocal: Object.freeze({ x: ex, y: eyFinal, z: ez }),
         pitch: st.pitch, elevation: st.elevation, yaw: st.yaw, arm: st.arm, reduced: st.reduced,
       });
     }

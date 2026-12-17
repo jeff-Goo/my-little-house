@@ -164,7 +164,8 @@ const mediaRooms = (() => {
   const drawPortals = () => {};
   const hitPortal = () => null;
   const nearbyPortal = () => null;
-  const overlayOpen = () => !!(engine('影院')?.isOpen() || engine('网络房')?.isOpen());
+  const overlayOpen = () => !!(engine('影院')?.isOpen() || engine('网络房')?.isOpen() ||
+    (typeof houseStereo !== 'undefined' && houseStereo.isOpen?.()));
   const leave = name => {
     if (name === '影院') engine('影院')?.close();
     if (name === '网络房') engine('网络房')?.close();

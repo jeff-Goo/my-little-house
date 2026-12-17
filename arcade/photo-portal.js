@@ -23,9 +23,9 @@
 //
 // Nothing touches the DOM or GL at load time, so the script runs in a bare Node vm.
 const housePhotoPortal = (() => {
-  const PORTAL_DIST = 24;                // metres: the whole 照片厅 / 回忆馆 wall is real 3D from the doorway
-  const MAX_ACTIVE_PORTALS = 6;          // at most this many stencil portals per frame (a full wall)
-  const MAX_CACHED = 8;                  // GPU scenes kept (LRU): > MAX_ACTIVE_PORTALS, so no thrashing
+  const PORTAL_DIST = 9.0;               // metres: a frame opens once you walk up to it
+  const MAX_ACTIVE_PORTALS = 1;          // one live parallax window at a time: several shifting at once is dizzying
+  const MAX_CACHED = 8;                  // GPU scenes kept (LRU), so walking back to a seen portal is instant
   const MAX_POINTS = 450000;             // point cloud budget (9 bytes each)
   const MAX_SPLATS = 200000;             // Gaussian splat budget (16 bytes each)
   const MIN_SPLAT_ALPHA = 0.04;
@@ -1301,7 +1301,7 @@ void main() { fragColor = uColor; }`;
     return place;
   }
 
-  // Draws every nearby queued portal (closest MAX_ACTIVE_PORTALS within PORTAL_DIST) and
+  // Draws the nearest queued portal (closest MAX_ACTIVE_PORTALS within PORTAL_DIST) and
   // hands every other frame back in `skipped` so room.js draws its 2D cover the plain way.
   // Leaves another program bound: the caller must call resetGlCache() afterwards (room.js
   // does). Blending, colour / depth / stencil masks and the depth func are restored here.

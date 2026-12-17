@@ -70,6 +70,10 @@ const touchPad=(()=>{
   function actionLabel(){
     const d=nearbyDoor();
     if(d)return d.open?'关门':'开门';
+    const wish=typeof houseLanterns!=='undefined'?houseLanterns?.action?.():null;
+    if(wish)return wish.label;
+    const hifi=typeof houseStereo!=='undefined'?houseStereo?.action?.():null;
+    if(hifi)return hifi.label;
     if(scene==='日记室')return byChair()?'阅读':'日记';
     if(scene==='音乐室')return '弹琴';
     if(scene==='回忆馆')return '相册';
@@ -91,6 +95,8 @@ const touchPad=(()=>{
     if(!visible||blocked())return;
     const door=nearbyDoor();
     if(door)toggleDoor(door);
+    else if(typeof houseLanterns!=='undefined'&&houseLanterns?.action?.())houseLanterns.performAction();
+    else if(typeof houseStereo!=='undefined'&&houseStereo?.action?.())houseStereo.openDesk();
     else if(typeof scene==='string'&&scene)useScene();
     else if(near?.game)open(near);
     else if(focus)galleryEnter();

@@ -103,6 +103,35 @@ test('arches: three formal arches (z -8, 6, 18) + 花之厅 portico (z -21); pil
   assert.equal(app.run('interior(hall, 0, 20.45)'), true);
 });
 
+test('open atrium: arches 1 and 2 leave |x| < 4.4 clear from floor to skylight; their name banners hang at the sides', () => {
+  assert.deepEqual([...plan.openArches], ['hall-arch1', 'hall-arch2']);
+  for (const group of plan.openArches) {
+    const parts = partsOf(group);
+    for (const p of parts) assert.ok(Math.min(Math.abs(bound(p).min.x), Math.abs(bound(p).max.x)) >= 4.4 && p.x !== 0, `${group} part at x ${p.x}`);
+    assert.ok(Math.max(...parts.map(p => bound(p).max.y)) <= 5.1 + 1e-9, 'under the balcony slab');
+  }
+  assert.ok(partsOf('hall-arch3').some(p => p.x === 0), 'the entry arch keeps its span');
+  // From the 1F walkway the whole 5.76 x 3.24 overhead screen is in plain sight.
+  const solid = hallBoxes.filter(b => b.kind !== 'floor');
+  for (const ex of [-3, 0, 3]) for (const ez of [1, 5, 8, 12, 16]) for (const sx of [-2.88, 0, 2.88]) for (const sy of [-1.6, 0, 1.6]) {
+    const o = xyz(ex, 1.7, ez), d = xyz(sx - ex, 6.95 + sy - 1.7, -7.3 - ez);
+    const hit = solid.find(b => b.group in ARCHES && app.run(`houseColliders.rayBox(${JSON.stringify(o)}, ${JSON.stringify(d)}, ${JSON.stringify(b)})`)?.tMin <= 1);
+    assert.equal(hit?.group, undefined, `${ex},${ez} -> ${sx},${sy}`);
+  }
+  // Banners: both faces, both sides, on their boards; the centre sign is left to arch 3 alone.
+  const a = load();
+  a.at(0, 2);
+  a.frame(true);
+  const B = plan.banner, quads = a.drawsOf('hallCourt.draw(0, 2)').filter(d => d.tex && d.count === 6 && !d.blend);
+  for (const row of [-8, 6]) {
+    const at = quads.filter(d => Math.abs(d.z - row) < .1 && Math.abs(d.y - B.y) < 1e-6);
+    assert.equal(at.length, 4, 'four banner faces at ' + row);
+    assert.ok(at.every(d => Math.abs(Math.abs(d.x) - B.x) < 1e-6));
+    assert.ok(!quads.some(d => Math.abs(d.z - row) < .5 && Math.abs(d.x) < 4.4 && d.y > 1), 'no sign across the middle');
+  }
+  for (const ch of '光之庭花厅星') assert.ok(a.texts.includes(ch), ch);
+});
+
 test('portico: garlands and blossoms high, 2.3 m from side doors; south stair bay z 16..21 keeps its floor clear', () => {
   const draws = app.drawsOf('houseMagic.hall(12)');
   const portico = draws.filter(d => d.z > -20.8 && d.z < -20.6 && d.high > 4 && d.maxX - d.minX < 12);
@@ -316,7 +345,7 @@ test('threshold mats: seven jewel trims; a visited room lights its mat and its p
   assert.deepEqual([...a.run('hallCourt.visited()')], []);
 });
 
-test('orbit secrets: a chalk Tuanzi facing north, a star on a pilaster back, paw prints on top of arch 2', () => {
+test('orbit secrets: a chalk Tuanzi facing north, a star on a pilaster back, paw prints on an arch 2 pilaster capital', () => {
   const a = load();
   a.at(0, 2);
   a.frame(true);
@@ -327,8 +356,14 @@ test('orbit secrets: a chalk Tuanzi facing north, a star on a pilaster back, paw
   assert.ok(doodle && normal(doodle)[2] < -.9, 'doodle on the planter, facing north');
   const star = quads.find(d => Math.abs(d.x + 6.525) < 1e-6 && d.z < -8.3);
   assert.ok(star && normal(star)[2] < -.9, 'star on the north face of arch 1');
-  const paws = quads.find(d => Math.abs(d.z - 6) < 1e-6 && d.y > 5);
-  assert.ok(paws && normal(paws)[1] > .9, 'paw prints facing up on arch 2');
+  const paws = quads.find(d => Math.abs(d.z - 6) < 1e-6 && normal(d)[1] > .9);
+  assert.ok(paws, 'paw prints facing up on arch 2');
+  // They lie on the capital's open ledge: just above its top, inside its edges, beside the upper shaft.
+  const cap = partsOf('hall-arch2').map(bound).find(b => Math.abs(b.max.y - 3.42) < 1e-6 && b.max.x < 0);
+  assert.ok(paws.y > cap.max.y && paws.y < cap.max.y + .01);
+  assert.ok(paws.minX >= cap.min.x && paws.maxX <= cap.max.x && paws.minZ >= cap.min.z && paws.maxZ <= cap.max.z);
+  assert.ok(!partsOf('hall-arch2').map(bound).some(b => b.max.x < 0 && b.min.y < 3.5 && b.max.y > 3.43 &&
+    b.min.x < paws.maxX && b.max.x > paws.minX), 'nothing stands on the paw prints');
   assert.ok(a.texts.includes('团子到此一游'));
   // They hide in the default view: in the foyer the camera sits south of the kid, behind the doodle.
   a.at(3.5, 19.5);

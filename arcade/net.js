@@ -76,6 +76,7 @@
   const rtc = () => root.houseRtc;
   const tvBridge = () => root.houseTvBridge;
   const coop = () => root.houseCoop;
+  const stereoApi = () => root.houseStereo;
   const photoSync = () => root.housePhotoSync;
   // Notify the P2P photo sync without letting its errors break the room.
   function photoCall(name, ...args) {
@@ -302,6 +303,36 @@
     const p = protocol();
     const cleanUrl = p && p.sanitizeMediaUrl ? p.sanitizeMediaUrl(String(url || '')) : '';
     return send({ type: 'webroom_state', url: cleanUrl, title: clean(title, 120) });
+  }
+
+  function sendStereoState(payload) {
+    if (!isHost() || !payload || typeof payload !== 'object') return false;
+    const p = protocol();
+    const source = ['none', 'netease', 'music', 'local'].includes(payload.source) ? payload.source : 'none';
+    const cleanUrl = source === 'netease' && p && p.sanitizeMediaUrl
+      ? p.sanitizeMediaUrl(String(payload.url || '')) : '';
+    const pos = Number.isFinite(Number(payload.pos)) ? Math.max(0, Number(payload.pos)) : 0;
+    const dur = Number.isFinite(Number(payload.dur)) ? Math.max(0, Number(payload.dur)) : 0;
+    const rateRaw = Number.isFinite(Number(payload.rate)) ? Number(payload.rate) : 1;
+    const rate = Math.max(0.5, Math.min(2, rateRaw));
+    const lyricWindow = Array.isArray(payload.lyricWindow)
+      ? payload.lyricWindow.slice(0, 7).map(line => clean(line, 120))
+      : [];
+    const lyricActiveRaw = Number.isInteger(payload.lyricActive) ? payload.lyricActive : -1;
+    const lyricActive = lyricActiveRaw >= 0 && lyricActiveRaw < lyricWindow.length ? lyricActiveRaw : -1;
+    return send({
+      type: 'stereo_state',
+      source,
+      url: cleanUrl,
+      title: clean(payload.title, 120),
+      artist: clean(payload.artist, 120),
+      playing: !!payload.playing,
+      pos,
+      dur,
+      rate,
+      lyricWindow,
+      lyricActive,
+    });
   }
 
   // ------------------------------------------------------------ co-op
@@ -832,6 +863,7 @@
     rates = { chat: [], emote: [], piano: [], pet: [] };
     if (rtc()) rtc().reset();
     if (coop()) coop().reset();
+    if (stereoApi() && stereoApi().applyRemoteState) stereoApi().applyRemoteState(null);
     if (liveRemote || (cinemaApi() && cinemaApi().isLiveStreaming && cinemaApi().isLiveStreaming())
       || (webRoomApi() && webRoomApi().isLiveStreaming && webRoomApi().isLiveStreaming())) {
       liveRemote = null;
@@ -947,6 +979,7 @@
       startRtc(msg.rtcConfig);
       applySeats(msg.seats);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: true });
+      if (stereoApi() && stereoApi().broadcastStereo) stereoApi().broadcastStereo();
       photoCall('onHostSessionStart', allowedRooms.slice());
       openPanel(true);
     },
@@ -969,6 +1002,11 @@
       applySeats(msg.seats);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: false });
       if (msg.webroom && msg.webroom.url) sharedWebRoom = msg.webroom;
+      if (msg.stereo && stereoApi() && stereoApi().applyRemoteState) {
+        const now = Number.isFinite(msg.serverTime) ? msg.serverTime
+          : (sync() && sync().serverNow ? sync().serverNow() : Date.now());
+        stereoApi().applyRemoteState(msg.stereo, now);
+      }
       photoCall('onGuestSessionStart', hostPeerId(), allowedRooms.slice());
       closeKnockDialog();
       toast('欢迎进门！');
@@ -1093,6 +1131,14 @@
       sharedWebRoom = msg.webroom;
       render();
       toast('🌐 房主在网络房分享了页面，点联机面板可同步打开');
+    },
+    stereo_sync(msg) {
+      if (isHost() || !msg) return;
+      if (stereoApi() && stereoApi().applyRemoteState) {
+        if (!msg.stereo) { stereoApi().applyRemoteState(null); return; }
+        const now = sync() && sync().serverNow ? sync().serverNow() : Date.now();
+        stereoApi().applyRemoteState(msg.stereo, now);
+      }
     },
     pong(msg) {
       if (sync()) sync().recordPong(msg.t0, msg.serverTime);
@@ -1679,7 +1725,7 @@
   }
 
   root.houseNet = Object.freeze({
-    isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, tick, init,
+    isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, sendStereoState, tick, init,
     sendPianoNote, sendPetCat, handleEscape,
     currentSub, peerAllowedRooms, allowedRoomList, hostPeerId,
     requestLiveTv, isTvHandlingSite,

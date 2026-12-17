@@ -131,7 +131,7 @@ test('bare-VM: loads with no DOM / GL, frozen global, nothing touched at load', 
   const H = ctx.housePhotoPortal;
   assert.ok(H && Object.isFrozen(H));
   assert.equal(vm.runInContext('typeof housePhotoPortal', ctx), 'object');
-  assert.equal(H.PORTAL_DIST, 24); assert.equal(H.MAX_ACTIVE_PORTALS, 6); assert.equal(H.MAX_CACHED, 8);
+  assert.equal(H.PORTAL_DIST, 9); assert.equal(H.MAX_ACTIVE_PORTALS, 1); assert.equal(H.MAX_CACHED, 8);
   assert.equal(H.MAX_INPUT, 30000000); assert.equal(H.PARSE_SAMPLE, 900000); assert.ok(H.MAX_CACHED > H.MAX_ACTIVE_PORTALS);
   assert.equal(H.MAX_POINTS, 450000); assert.equal(H.MAX_SPLATS, 200000); assert.equal(H.MIME, 'application/x-house-3d');
   assert.equal(H.SH_C0, 0.28209479177387814);
@@ -510,18 +510,18 @@ test('room.js: WebGL 2 + stencil context first, WebGL 1 fallback, stencil cleare
   assert.match(between(room, 'function flushPortalFrames()', '\n}\n'), /finally \{\s*resetGlCache\(\);\s*\}/);
 });
 
-test('stencil portal: exact 4-step GL sequence, closest 6 within 24 m, the 7th+ show their 2D cover, main program restored', () => {
+test('stencil portal: exact 4-step GL sequence, only the closest within 9 m, the others show their 2D cover, main program restored', () => {
   const H = house();
-  // Eight frames on one wall, all within 24 m: the closest six (14..24) are real 3D at once.
+  // Eight frames on one wall, several within 9 m: only the one in front of the kid (16) is real 3D.
   H.env.items = [14, 16, 18, 20, 22, 24, 26, 28].map(x => portalItem(x, sceneSource()));
   H.env.cam = cam(16, -1.2);
   H.run('kid.x = 16; kid.z = -1.2; items = globalThis.items; setDepthCamera(globalThis.cam, null);');
   H.log.length = 0;
   H.run('drawGallery()');
   const log = H.log, main = H.mainProgram();
-  // Six portals (the closest six), each a full 4-step pass; the 7th and 8th fall back to 2D.
+  // One portal, a full 4-step pass; every other frame falls back to 2D.
   const enables = log.filter(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST').length;
-  assert.equal(enables, 6, 'six active portals');
+  assert.equal(enables, 1, 'one active portal');
   const first = log.findIndex(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST');
   const pass = log.slice(first, log.findIndex((e, i) => i > first && e[0] === 'disable' && e[1] === 'STENCIL_TEST') + 1);
   const pick = pass.filter(e => ['stencilFunc', 'stencilOp', 'stencilMask', 'colorMask', 'depthMask', 'depthFunc', 'drawArrays', 'clear', 'enable', 'disable'].includes(e[0]))
@@ -542,10 +542,10 @@ test('stencil portal: exact 4-step GL sequence, closest 6 within 24 m, the 7th+ 
   const firstUse = after.find(e => e[0] === 'useProgram');
   assert.equal(firstUse[1], main, 'resetGlCache() restores the main program');
   const covers = after.filter(e => e[0] === 'bindTexture' && e[1] && e[1].cover).map(e => e[1].cover);
-  assert.deepEqual(covers.sort((a, b) => a - b), [26, 28], 'the 7th and 8th portal show their cover');
+  assert.deepEqual(covers.sort((a, b) => a - b), [14, 18, 20, 22, 24, 26, 28], 'all the others show their cover');
   assert.ok(log.some(e => e[0] === 'bindVertexArray' && e[1] === null), 'default VAO restored');
   assert.equal(H.run('housePhotoPortal.pending()'), 0);
-  assert.equal(H.run('housePhotoPortal.cacheInfo().ready'), 6);
+  assert.equal(H.run('housePhotoPortal.cacheInfo().ready'), 1);
 });
 
 test('stencil portal: 3DGS splats blend back-to-front, sort only when the view moves, integer texture never left bound', () => {
@@ -596,7 +596,7 @@ test('proximity: 3P camera 8.6 m back still opens the portal when the kid stands
   H.log.length = 0;
   H.run('drawGallery()');
   assert.equal(H.log.filter(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST').length, 1, '3P: kid near -> real 3D');
-  // Camera and kid both far away (> 24 m): cover only.
+  // Camera and kid both far away (> 9 m): cover only.
   H.env.cam = cam(48, 6.0);
   H.run('kid.x = 46; kid.z = 3; setDepthCamera(globalThis.cam, null);');
   H.log.length = 0;
@@ -1097,7 +1097,7 @@ test('gallery: portals hang at eye height, ONE continuous balustrade per run, ra
   H.log.length = 0;
   H.run('drawGallery()');
   const withRails = H.log.filter(e => e[0] === 'drawArrays').length;
-  assert.equal(H.log.filter(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST').length, 5, 'all five portals open');
+  assert.equal(H.log.filter(e => e[0] === 'enable' && e[1] === 'STENCIL_TEST').length, 1, 'only the portal in front opens');
   H.env.items = H.env.items.map(it => (it.portal ? flat(it.x) : it));
   H.run('items = globalThis.items; setDepthCamera(globalThis.cam, null);');
   H.log.length = 0;
@@ -1112,12 +1112,12 @@ test('gallery: portals hang at eye height, ONE continuous balustrade per run, ra
 });
 
 // ------------------------------------------------------------------ pinned files and privacy
-test('pinned: cinema.js, webroom.js, home.js 1-333, saves.js 37-54 & 214-248 are byte-identical to v3.3.3', () => {
+test('pinned: cinema.js, webroom.js, home.js 1-333, saves.js 37-54 & 214-248 are byte-identical to the pinned release', () => {
   const sha = s => createHash('sha256').update(s).digest('hex');
   const lines = (s, a, b) => s.split('\n').slice(a - 1, b).join('\n');
-  assert.equal(sha(read('cinema.js')), '63f7810cf5e138b10416f66bd1f8c811d43ec00240acbbbfcbe9d81f6ca83f4e');
-  assert.equal(sha(read('webroom.js')), 'a1738c00b30bb884d6febb031011a150d4acd58a5bc3a0f790d820f6ada54283');
-  assert.equal(sha(lines(read('home.js'), 1, 333)), 'ea5016ca8852a347e34e5af333433d550a87dc60dd5deec82c7b663e920a973a');
+  assert.equal(sha(read('cinema.js')), '6357fc5deca3fad5e76d5a047c7a19ca88ae1da1a9b3eb45babbe41c80b00dc2');
+  assert.equal(sha(read('webroom.js')), '84551849e1c68ef877261485600ab9d688bd9b0c3101f0142e8f70f223ef77f2');
+  assert.equal(sha(lines(read('home.js'), 1, 333)), 'd080d97524f9365569de7f3e4c7d81d6d3578bbe0fadb8fcaac07ac28a66071e');
   assert.equal(sha(lines(read('saves.js'), 37, 54)), 'f250b1aa9ac7e63eece6262dcd68e2ee1a812ec16fa06a010dae95f85c03cd94');
   assert.equal(sha(lines(read('saves.js'), 214, 248)), '266fd1b838749acdb11350831af452f511472a2cfdf2cbd5e83edf01380bfc9f');
 });
@@ -1323,7 +1323,7 @@ test('angularSpacing: a foreground layer plus 1-2 occlusion backing layers on th
   }
 });
 
-test('portal distance: frames at 10 m and 16 m open real 3D, > 24 m stays a 2D cover; 6 at once, the 7th a cover; cache <= 8', () => {
+test('portal distance: a frame opens within 9 m, farther stays a 2D cover; one at a time; cache <= 8', () => {
   const Q = bare().housePhotoPortal;           // its own GPU cache
   const { gl } = fakeGl2();
   const quad = { buf: { glass: 1 }, count: 6 };
@@ -1334,21 +1334,54 @@ test('portal distance: frames at 10 m and 16 m open real 3D, > 24 m stays a 2D c
   const frame = (k, d, extra = {}) => { const s = scene(); return { x: k * 2, y: 1.5, z: -5, w: 1, h: 0.7, tex: { cover: k }, source: s, key: s,
     eye: { x: k * 2, y: 1.5, z: -5 + d }, viewProj, view, proj, ...extra }; };
   const flush = frames => { Q.beginBatch(); for (const f of frames) assert.ok(Q.queueFrame(f)); return Q.flushBatch(gl, quad, { viewportW: 1280, viewportH: 850 }); };
-  let r = flush([frame(0, 10), frame(1, 16), frame(2, 23.5), frame(3, 24.5), frame(4, 40)]);
-  assert.equal(r.drawn, 3, '10 m, 16 m and 23.5 m are real 3D');
-  assert.deepEqual([...r.skipped.map(f => f.tex.cover)].sort((a, b) => a - b), [3, 4], 'beyond 24 m: 2D cover');
-  // Seven frames all within 24 m: the closest six render, the farthest falls back to its cover.
-  r = flush([2, 5, 8, 11, 14, 17, 20].map((d, k) => frame(10 + k, d)));
-  assert.equal(r.drawn, 6, 'six simultaneous portals');
-  assert.deepEqual([...r.skipped.map(f => f.tex.cover)], [16], 'the 7th (20 m) shows its cover');
+  let r = flush([frame(0, 8.9), frame(1, 9.1), frame(2, 16)]);
+  assert.equal(r.drawn, 1, '8.9 m is real 3D');
+  assert.deepEqual([...r.skipped.map(f => f.tex.cover)].sort((a, b) => a - b), [1, 2], 'beyond 9 m: 2D cover');
+  assert.equal(flush([frame(3, 9.1)]).drawn, 0);
+  // Several in reach: only the closest one is live, wherever it is in the queue.
+  r = flush([5, 3, 2, 4, 8].map((d, k) => frame(10 + k, d)));
+  assert.equal(r.drawn, 1, 'one portal at a time');
+  assert.deepEqual([...r.skipped.map(f => f.tex.cover)], [10, 11, 13, 14], 'the closest (12) is live');
   // Behind the glass never opens, even near.
   r = flush([frame(30, -2)]);
   assert.equal(r.drawn, 0);
-  // 6 active + earlier scenes: LRU stays bounded at 8, disposeCache frees VRAM on room exit.
-  assert.ok(Q.cacheInfo().size <= Q.MAX_CACHED);
+  // Walking along a long wall: seen scenes stay cached (no re-upload on the way back), never more than 8.
+  const wall = Array.from({ length: 10 }, (_, k) => frame(40 + k, 3));
+  for (const f of wall) { assert.equal(flush([f]).drawn, 1); assert.ok(Q.cacheInfo().size <= Q.MAX_CACHED); }
   assert.equal(Q.cacheInfo().size, 8);
+  const kept = Q.cacheInfo().keys;
+  for (const f of wall.slice(2).reverse()) assert.equal(flush([f]).drawn, 1);
+  assert.deepEqual(new Set(Q.cacheInfo().keys), new Set(kept), 'walking back evicts nothing');
   Q.disposeCache(gl);
   assert.equal(Q.cacheInfo().size, 0);
+});
+
+test('gallery spacing: 2D things stay 4 m apart, portal photos get 7.6 m, portal next to 2D 5.8 m; rails, clamp and room end follow', () => {
+  const g = read('gallery.js');
+  assert.match(g, /GAP = 4;/); assert.match(g, /const PORTAL_GAP = 7\.6;/);
+  const env = vm.createContext({ Math });
+  vm.runInContext('const GAP = 4, PORTAL_GAP = 7.6;' + between(g, 'function wallPlacer(', 'const MAX_ALBUMS'), env);
+  const place = flags => { env.flags = flags; return [...vm.runInContext('(() => { const next = wallPlacer(10); return flags.map(f => next(f)); })()', env)]; };
+  const steps = flags => { const xs = place(flags); return xs.slice(1).map((x, i) => +(x - xs[i]).toFixed(9)); };
+  assert.equal(place([false])[0], 10, 'the Hallway door does not move');
+  assert.deepEqual(steps([false, false, false]), [4, 4], 'ordinary walls are unchanged');
+  assert.deepEqual(steps([false, true, true, false, false, true]), [5.8, 7.6, 5.8, 4, 5.8]);
+  assert.match(g, /x: next\(!!portal\), i: first \+ k/);
+  assert.match(g, /FIRST \+ i \* GAP, i, 0, a\.name/, 'hallway doors keep GAP');
+  // The spaced wall with the real rail code: every portal has its own balustrade with open floor between.
+  const H = house();
+  H.run(between(g, 'function galleryRailClamp(', '// Finds what the kid is standing at'), 'gallery-walking');
+  H.run(between(g, 'const galleryEnd = () =>', 'const plural').replace('galleryEnd', 'realGalleryEnd'));
+  const W0 = H.run('WALL'), src = sceneSource();
+  H.env.items = [0, 5.8, 13.4, 21].map((d, k) => k ? portalItem(W0 + 2.4 + d, src) : { type: 'door', x: W0 + 2.4, to: -1, page: 0, title: 'Hallway', color: '#6b4423', sign: {} });
+  H.run('items = globalThis.items; place = 0;');
+  const runs = JSON.parse(H.run('JSON.stringify(portalRailRuns().map(r => [r.x0, r.x1, r.bays.length]))'));
+  assert.deepEqual(runs.map(r => r[2]), [1, 1, 1]);
+  for (let i = 1; i < runs.length; i++) assert.ok(runs[i][0] - runs[i - 1][1] > 3.8, 'calm wall between the rails');
+  const walk = x => H.run(`(() => { kid.x = ${x}; kid.z = 3; for (let i = 0; i < 300; i++) { const oz = kid.z; kid.z = Math.max(GZ + .8, kid.z - .05); galleryRailClamp(kid.x, oz); } return kid.z; })()`);
+  near(walk(W0 + 2.4 + 13.4), H.run('RAIL_STAND'), 1e-9, 'stopped at the moved rail');
+  near(walk(W0 + 2.4 + 9.6), H.run('GZ') + 0.8, 1e-9, 'free between two portals');
+  near(H.run('realGalleryEnd()'), W0 + 2.4 + 21 + 4, 1e-9, 'the room grows with the wall');
 });
 
 test('gallery: large 3D files (> 100 MB) show a progress message; the 600 MB limit covers ~450 MB 30 M point clouds', () => {
@@ -1500,17 +1533,18 @@ try {
   const behind = render(scenes.ply, 0, vp => drawCard(vp, 0.1, 0, -0.4, 0.2, 0.2));
   if (front.magenta < 30) throw Error('a character in front of the glass is hidden: ' + front.magenta);
   if (behind.magenta !== 0) throw Error('something behind the glass shows through the sealed window: ' + behind.magenta);
-  // Two portals at once, side by side: still no leaks, both drawn.
+  // Two portals side by side: only the nearer (left) one opens; the other's place stays untouched for its 2D cover.
   {
-    const view = H.lookAt([0, 0, 2.2], [0, 0, 0]), viewProj = H.mul4(proj, view);
+    const view = H.lookAt([-0.1, 0, 2.2], [-0.1, 0, 0]), viewProj = H.mul4(proj, view);
     gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     H.beginBatch();
-    for (const [x, s] of [[-0.6, scenes.ply], [0.6, scenes.splat]]) H.queueFrame({ x, y: 0, z: 0, w: 0.8, h: 0.6, tex: {}, source: s, key: s, glow: 1, eye: { x: 0, y: 0, z: 2.2 }, viewProj, view, proj });
+    for (const [x, s] of [[-0.6, scenes.ply], [0.6, scenes.splat]]) H.queueFrame({ x, y: 0, z: 0, w: 0.8, h: 0.6, tex: {}, source: s, key: s, glow: 1, eye: { x: -0.1, y: 0, z: 2.2 }, viewProj, view, proj });
     const r = H.flushBatch(gl, quad, { viewportW: W, viewportH: Hh });
-    if (r.drawn !== 2) throw Error('two portals expected, got ' + r.drawn);
+    if (r.drawn !== 1 || r.skipped.length !== 1 || r.skipped[0].x !== 0.6) throw Error('only the nearer portal expected, got ' + r.drawn);
     const px = new Uint8Array(W * Hh * 4); gl.readPixels(0, 0, W, Hh, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    const mid = (Math.round(Hh / 2) * W + Math.round(W / 2)) * 4;
-    if (!(px[mid] === 0 && px[mid + 1] === 0 && px[mid + 2] === 255)) throw Error('gap between the two windows is not clean');
+    let left = 0, right = 0;
+    for (let i = 0; i < W * Hh; i++) if (!(px[i*4] === 0 && px[i*4+1] === 0 && px[i*4+2] === 255)) { if (i % W < W / 2) left++; else right++; }
+    if (!left || right) throw Error('only the left window may be drawn: ' + left + ' / ' + right);
   }
   // The 2D cover: 1024 px long edge at the scene's aspect, showing the scene.
   const coverBlob = await H.renderCoverThumb(H.encodeH3D(grid(220, 165, false)), 1024);

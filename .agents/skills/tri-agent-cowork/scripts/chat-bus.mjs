@@ -28,6 +28,7 @@ import { redactText } from './privacy-scan.mjs';
 const ROLE_NAMES = {
   claude: 'Claude Code',
   codex: 'Codex CLI',
+  deepseek: 'DeepSeek',
   antigravity: 'Antigravity',
   user: '用户',
   system: '系统播报',
