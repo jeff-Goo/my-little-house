@@ -5,6 +5,13 @@
   "author": "Ja",
   "intro": "你好，我是 Ja。这里是我用来归纳学习推导、记录排坑过程、整理顺手 AI 与效率工具的个人笔记本，抽屉里也放着几个自己做的小游戏。写下来既是为了帮自己理清思路，也希望刚好能帮到路过的你。",
   "aboutLead": "平时主要用 VS Code（写代码、Markdown 与 LaTeX 讲义）和 iPad Notability（手写推导与课件批注）学习和做项目。比起包装得很炫的展示页，我更喜欢把真正踩过的坑、跑通的配置和读懂的知识干干净净地记下来。",
+  "motto": {
+    "lines": ["我可以持续变好，", "但不需要什么事情都变得很好，", "能养活自己、吃饱饭有地方住，", "已经很了不起"],
+    "en": "I can keep getting better, without being great at everything",
+    "by": "@Michael大麦哥",
+    "via": "B 站《Vibe知识大赏｜如何面对自己的平庸？》",
+    "note": "/notes/keep-getting-better-not-great-at-everything"
+  },
   "aboutFocus": [
     "课程与算法学习归纳：数学推导、最优化理论、系统编程练习与手写/排版 PDF 讲义",
     "AI 与生产力工具实践：大模型 API / 中转与 CLI 协作配置、终端自动化、写作排版流",

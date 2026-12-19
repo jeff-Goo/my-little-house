@@ -7,124 +7,166 @@
 <meta name="description" content="这里整理了我日常学习和做项目真正在用、觉得顺手的工具与信息源。以后朋友问起「某个工具怎么配」，直接翻这一页就能找到对应说明。">
 <meta name="author" content="Ja">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#FAF7F0" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#151817" media="(prefers-color-scheme: dark)">
-<script>(function(){try{var t=localStorage.getItem('nbj-theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.dataset.theme=t;}catch(e){}})();</script>
+<meta name="theme-color" content="#E7DFCE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14120F" media="(prefers-color-scheme: dark)">
+<script>(function(){var d=document.documentElement;d.className+=' js';try{var t=localStorage.getItem('nbj-theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}d.dataset.theme=t;var p=JSON.parse(localStorage.getItem('nbj-reader')||'{}')||{};['paper','font','size','leading'].forEach(function(k){var v=p[k];if(typeof v==='string'&&/^[a-z]{1,8}$/.test(v))d.dataset[k]=v;});}catch(e){}})();</script>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="application/rss+xml" title="Notebook J" href="/feed.xml">
 <link rel="stylesheet" href="/site/style.css">
 <script src="/site/app.js" defer></script>
 </head>
-<body>
+<body class="page-toolbox">
 <a class="skip-link" href="#main">跳到正文</a>
 <header class="site-header">
-  <div class="header-inner">
-    <a class="brand" href="/" aria-label="Notebook J 首页"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="4" width="56" height="56" rx="14" fill="#1F5A57"/><path d="M16 12v40" stroke="#B5832A" stroke-width="3" stroke-linecap="round"/><path d="M38 19v19a8 8 0 0 1-16 0" fill="none" stroke="#FAF7F0" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="45.5" cy="45.5" r="3" fill="#E2B45A"/></svg><span class="brand-text"><span class="brand-name">Notebook J</span><span class="brand-cn">J 号笔记本</span></span></a>
-    <nav class="site-nav" aria-label="主导航"><a href="/">首页</a><a href="/notes">笔记</a><a href="/toolbox" aria-current="page">工具箱</a><a href="/games">小游戏</a><a href="/about">关于</a></nav>
+  <div class="header-row">
+    <a class="brand" href="/" aria-label="Notebook J 首页"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="9" y="5" width="46" height="54" rx="7" fill="#1F5A57"/><rect x="13.5" y="5" width="4" height="54" fill="#174542"/><path d="M37 17v19a7.5 7.5 0 0 1-15 0" fill="none" stroke="#FBF6EA" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M46.5 5v54" stroke="#E2B45A" stroke-width="3"/><path d="M27 57v6l3.5-2.4L34 63v-6z" fill="#E98B72"/></svg><span class="brand-text"><span class="brand-name">Notebook J</span><span class="brand-cn">J 号笔记本</span></span></a>
     <div class="header-tools">
-      <button type="button" class="search-trigger" data-search-open aria-haspopup="dialog" aria-label="搜索笔记"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span class="label">搜索</span><kbd>⌘K</kbd></button>
-      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色模式" title="切换深浅色模式"><svg class="icon icon-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><svg class="icon icon-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></button>
+      <button type="button" class="tool-btn search-trigger js-only" data-search-open aria-haspopup="dialog" aria-label="搜索笔记"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m13 13 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="label">搜索笔记</span><kbd>/</kbd></button>
+      <button type="button" class="tool-btn icon-btn js-only" data-random-note aria-label="随便翻一篇笔记" title="随便翻一篇（R）"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3.2" y="3.2" width="13.6" height="13.6" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="7" r="1.25" fill="currentColor"/><circle cx="10" cy="10" r="1.25" fill="currentColor"/><circle cx="13" cy="13" r="1.25" fill="currentColor"/></svg></button>
+      <button type="button" class="tool-btn icon-btn js-only" data-reader-toggle aria-controls="reader-panel" aria-expanded="false" aria-label="纸张与字体设置" title="纸张与字体（A）"><span class="aa" aria-hidden="true">Aa</span></button>
+      <button type="button" class="tool-btn icon-btn theme-toggle js-only" data-theme-toggle aria-label="切换夜读模式" title="开关台灯（T）"><svg class="icon icon-lamp" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 17.5h8M7.5 17.5 6 11.2l4.6-4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.6 4.2 16.8 7l-3.9 4.6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path class="lamp-rays" d="M14.6 13.4l1.1 1.8M17 11.7l1.8.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
   </div>
+  <nav class="tabs" aria-label="主导航"><a class="tab hue-4" href="/">首页</a><a class="tab hue-1" href="/notes">笔记</a><a class="tab hue-5" href="/toolbox" aria-current="page">工具箱</a><a class="tab hue-0" href="/games">小游戏</a><a class="tab hue-6" href="/about">关于</a></nav>
 </header>
-<main id="main">
-<div class="container">
-  <header class="page-head">
-    <p class="eyebrow">TOOLBOX</p>
-    <h1>工具箱</h1>
-    <p class="lead">这里整理了我日常学习和做项目真正在用、觉得顺手的工具与信息源。以后朋友问起「某个工具怎么配」，直接翻这一页就能找到对应说明。</p>
-  </header>
-<section class="tool-group" id="ai" aria-labelledby="group-ai">
-  <h2 id="group-ai">AI 协作与开发工作流</h2>
-  <p class="group-desc">把大模型真正融入日常检索、写代码、查错和文档整理</p>
+<div class="reader-panel" id="reader-panel" role="dialog" aria-labelledby="reader-title" hidden>
+  <div class="panel-head"><p class="panel-title" id="reader-title">纸张与字体</p><button type="button" class="panel-close" data-reader-close aria-label="关闭设置">×</button></div>
+  <div class="pref-row"><span class="pref-label" id="pref-paper">纸张</span><div class="seg" role="group" aria-labelledby="pref-paper"><button type="button" class="seg-btn seg-paper-dots" data-pref="paper" data-value="dots" aria-pressed="false"><span class="swatch swatch-dots" aria-hidden="true"></span>点阵</button><button type="button" class="seg-btn seg-paper-grid" data-pref="paper" data-value="grid" aria-pressed="false"><span class="swatch swatch-grid" aria-hidden="true"></span>方格</button><button type="button" class="seg-btn seg-paper-lines" data-pref="paper" data-value="lines" aria-pressed="false"><span class="swatch swatch-lines" aria-hidden="true"></span>横线</button><button type="button" class="seg-btn seg-paper-plain" data-pref="paper" data-value="plain" aria-pressed="false"><span class="swatch swatch-plain" aria-hidden="true"></span>白纸</button></div></div>
+  <div class="pref-row"><span class="pref-label" id="pref-font">正文字体</span><div class="seg" role="group" aria-labelledby="pref-font"><button type="button" class="seg-btn seg-font-sans" data-pref="font" data-value="sans" aria-pressed="false">黑体</button><button type="button" class="seg-btn seg-font-serif" data-pref="font" data-value="serif" aria-pressed="false">宋体</button><button type="button" class="seg-btn seg-font-kai" data-pref="font" data-value="kai" aria-pressed="false">楷体</button></div></div>
+  <div class="pref-row"><span class="pref-label" id="pref-size">字号</span><div class="seg" role="group" aria-labelledby="pref-size"><button type="button" class="seg-btn seg-size-s" data-pref="size" data-value="s" aria-pressed="false">小</button><button type="button" class="seg-btn seg-size-m" data-pref="size" data-value="m" aria-pressed="false">中</button><button type="button" class="seg-btn seg-size-l" data-pref="size" data-value="l" aria-pressed="false">大</button><button type="button" class="seg-btn seg-size-xl" data-pref="size" data-value="xl" aria-pressed="false">特大</button></div></div>
+  <div class="pref-row"><span class="pref-label" id="pref-leading">行距</span><div class="seg" role="group" aria-labelledby="pref-leading"><button type="button" class="seg-btn seg-leading-tight" data-pref="leading" data-value="tight" aria-pressed="false">紧凑</button><button type="button" class="seg-btn seg-leading-normal" data-pref="leading" data-value="normal" aria-pressed="false">适中</button><button type="button" class="seg-btn seg-leading-loose" data-pref="leading" data-value="loose" aria-pressed="false">宽松</button></div></div>
+  <div class="panel-foot"><button type="button" class="link-btn" data-pref-reset>恢复默认</button><span>只保存在这台设备上</span></div>
+</div>
+<div class="sheet">
+<main id="main" class="toolbox">
+<header class="page-head">
+  <p class="eyebrow">Toolbox · 工具箱</p>
+  <h1>挂在墙上的工具</h1>
+  <p class="lead">这里整理了我日常学习和做项目真正在用、觉得顺手的工具与信息源。以后朋友问起「某个工具怎么配」，直接翻这一页就能找到对应说明。</p>
+</header>
+<div class="toolbox-bar">
+  <nav class="group-jump" aria-label="工具分组"><a class="hue-5" href="#ai"><span class="no">01</span>AI 协作与开发工作流<span class="count">2</span></a><a class="hue-1" href="#writing"><span class="no">02</span>学习笔记与数学排版<span class="count">3</span></a><a class="hue-3" href="#system"><span class="no">03</span>Mac 终端与轻量部署<span class="count">2</span></a><a class="hue-6" href="#sources"><span class="no">04</span>常看信息源与课程频道<span class="count">3</span></a></nav>
+  <label class="quick-filter js-only"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m13 13 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="visually-hidden">筛选工具</span><input type="search" data-tool-filter placeholder="找一个工具…" autocomplete="off"></label>
+</div>
+<section class="tool-group hue-5" id="ai" aria-labelledby="group-ai" data-tool-group>
+  <div class="group-head"><span class="group-no" aria-hidden="true">01</span><div><h2 id="group-ai">AI 协作与开发工作流</h2><p class="group-desc">把大模型真正融入日常检索、写代码、查错和文档整理</p></div></div>
   <div class="tool-grid">
-<article class="card tool-card">
-  <div class="tool-top"><h3>命令行 Coding Agent（Claude Code / 多模型协作）</h3><span class="badge">主力编程助手</span></div>
-  <p>直接在终端读写工程文件、跑测试和定位复杂 Bug，适合中大型模块开发与重构。</p>
+<article class="tool-card" data-tool-card data-text="命令行 coding agent（claude code / 多模型协作） 主力编程助手 直接在终端读写工程文件、跑测试和定位复杂 bug，适合中大型模块开发与重构。 ai 协作与开发工作流">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">主力编程助手</p>
+  <h3>命令行 Coding Agent（Claude Code / 多模型协作）</h3>
+  <p class="tool-summary">直接在终端读写工程文件、跑测试和定位复杂 Bug，适合中大型模块开发与重构。</p>
   <div class="tool-links"><a href="/notes/ai-api-workflow-and-key-safety">我的配置笔记 →</a></div>
 </article>
-<article class="card tool-card">
-  <div class="tool-top"><h3>API 环境变量与中转站分层配置</h3><span class="badge">配置习惯</span></div>
-  <p>把日常问答、长上下文推理和代码补全按模型分层，所有密钥统一走本机环境变量隔离，绝不写进代码仓库。</p>
+<article class="tool-card" data-tool-card data-text="api 环境变量与中转站分层配置 配置习惯 把日常问答、长上下文推理和代码补全按模型分层，所有密钥统一走本机环境变量隔离，绝不写进代码仓库。 ai 协作与开发工作流">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">配置习惯</p>
+  <h3>API 环境变量与中转站分层配置</h3>
+  <p class="tool-summary">把日常问答、长上下文推理和代码补全按模型分层，所有密钥统一走本机环境变量隔离，绝不写进代码仓库。</p>
   <div class="tool-links"><a href="/notes/ai-api-workflow-and-key-safety">我的配置笔记 →</a></div>
 </article>
   </div>
 </section>
-<section class="tool-group" id="writing" aria-labelledby="group-writing">
-  <h2 id="group-writing">学习笔记与数学排版</h2>
-  <p class="group-desc">不同场景用不同轻重的工具，既保留手写推导自由度，又不让写教程变成负担</p>
+<section class="tool-group hue-1" id="writing" aria-labelledby="group-writing" data-tool-group>
+  <div class="group-head"><span class="group-no" aria-hidden="true">02</span><div><h2 id="group-writing">学习笔记与数学排版</h2><p class="group-desc">不同场景用不同轻重的工具，既保留手写推导自由度，又不让写教程变成负担</p></div></div>
   <div class="tool-grid">
-<article class="card tool-card">
-  <div class="tool-top"><h3>VS Code + Markdown</h3><span class="badge">教程 / 排坑主力</span></div>
-  <p>写工具配置、排坑记录和读书总结最轻快的方式，代码块好复制，还能直接内嵌 LaTeX 公式生成本站网页。</p>
+<article class="tool-card" data-tool-card data-text="vs code + markdown 教程 / 排坑主力 写工具配置、排坑记录和读书总结最轻快的方式，代码块好复制，还能直接内嵌 latex 公式生成本站网页。 学习笔记与数学排版">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">教程 / 排坑主力</p>
+  <h3>VS Code + Markdown</h3>
+  <p class="tool-summary">写工具配置、排坑记录和读书总结最轻快的方式，代码块好复制，还能直接内嵌 LaTeX 公式生成本站网页。</p>
   <div class="tool-links"><a href="https://code.visualstudio.com/" target="_blank" rel="noopener noreferrer">官网 ↗</a><a href="/notes/note-workflow-markdown-latex-notability">我的配置笔记 →</a></div>
 </article>
-<article class="card tool-card">
-  <div class="tool-top"><h3>VS Code + LaTeX / Typst</h3><span class="badge">课程讲义 / 冲刺卷</span></div>
-  <p>整理最优化、线性代数等严肃公式推导与期末复习讲义时输出高质量 PDF；日常短讲义也很推荐试试毫秒级预览的 Typst。</p>
+<article class="tool-card" data-tool-card data-text="vs code + latex / typst 课程讲义 / 冲刺卷 整理最优化、线性代数等严肃公式推导与期末复习讲义时输出高质量 pdf；日常短讲义也很推荐试试毫秒级预览的 typst。 学习笔记与数学排版">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">课程讲义 / 冲刺卷</p>
+  <h3>VS Code + LaTeX / Typst</h3>
+  <p class="tool-summary">整理最优化、线性代数等严肃公式推导与期末复习讲义时输出高质量 PDF；日常短讲义也很推荐试试毫秒级预览的 Typst。</p>
   <div class="tool-links"><a href="https://typst.app/" target="_blank" rel="noopener noreferrer">官网 ↗</a><a href="/notes/note-workflow-markdown-latex-notability">我的配置笔记 →</a></div>
 </article>
-<article class="card tool-card">
-  <div class="tool-top"><h3>Notability (iPad)</h3><span class="badge">手写推导 / 批注</span></div>
-  <p>上课批注课件和草稿纸自由推公式不可替代，写完直接导出 PDF 放进笔记本即可在线翻阅。</p>
+<article class="tool-card" data-tool-card data-text="notability (ipad) 手写推导 / 批注 上课批注课件和草稿纸自由推公式不可替代，写完直接导出 pdf 放进笔记本即可在线翻阅。 学习笔记与数学排版">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">手写推导 / 批注</p>
+  <h3>Notability (iPad)</h3>
+  <p class="tool-summary">上课批注课件和草稿纸自由推公式不可替代，写完直接导出 PDF 放进笔记本即可在线翻阅。</p>
   <div class="tool-links"><a href="/notes/note-workflow-markdown-latex-notability">我的配置笔记 →</a></div>
 </article>
   </div>
 </section>
-<section class="tool-group" id="system" aria-labelledby="group-system">
-  <h2 id="group-system">Mac 终端与轻量部署</h2>
-  <p class="group-desc">尽量少引外部复杂依赖，好迁移、好备份、出问题一眼能定位</p>
+<section class="tool-group hue-3" id="system" aria-labelledby="group-system" data-tool-group>
+  <div class="group-head"><span class="group-no" aria-hidden="true">03</span><div><h2 id="group-system">Mac 终端与轻量部署</h2><p class="group-desc">尽量少引外部复杂依赖，好迁移、好备份、出问题一眼能定位</p></div></div>
   <div class="tool-grid">
-<article class="card tool-card">
-  <div class="tool-top"><h3>Caddy Server</h3><span class="badge">自动 HTTPS 反代</span></div>
-  <p>几行配置搞定域名反代与 Let&#39;s Encrypt 证书自动续期，个人服务器省心首选。</p>
+<article class="tool-card" data-tool-card data-text="caddy server 自动 https 反代 几行配置搞定域名反代与 let&#39;s encrypt 证书自动续期，个人服务器省心首选。 mac 终端与轻量部署">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">自动 HTTPS 反代</p>
+  <h3>Caddy Server</h3>
+  <p class="tool-summary">几行配置搞定域名反代与 Let&#39;s Encrypt 证书自动续期，个人服务器省心首选。</p>
   <div class="tool-links"><a href="https://caddyserver.com/" target="_blank" rel="noopener noreferrer">官网 ↗</a></div>
 </article>
-<article class="card tool-card">
-  <div class="tool-top"><h3>tar + SSH 增量同步与隐私扫描门禁</h3><span class="badge">部署流</span></div>
-  <p>无需重型 CI 容器，本机静态构建后先跑隐私正则门禁，再一行命令推送到轻量服务器。</p>
+<article class="tool-card" data-tool-card data-text="tar + ssh 增量同步与隐私扫描门禁 部署流 无需重型 ci 容器，本机静态构建后先跑隐私正则门禁，再一行命令推送到轻量服务器。 mac 终端与轻量部署">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">部署流</p>
+  <h3>tar + SSH 增量同步与隐私扫描门禁</h3>
+  <p class="tool-summary">无需重型 CI 容器，本机静态构建后先跑隐私正则门禁，再一行命令推送到轻量服务器。</p>
   <div class="tool-links"><a href="/notes/macos-ssh-tar-sync-pitfalls">我的配置笔记 →</a></div>
 </article>
   </div>
 </section>
-<section class="tool-group" id="sources" aria-labelledby="group-sources">
-  <h2 id="group-sources">常看信息源与课程频道</h2>
-  <p class="group-desc">比起刷碎片资讯，更推荐反复看能建立直觉的一手好内容</p>
+<section class="tool-group hue-6" id="sources" aria-labelledby="group-sources" data-tool-group>
+  <div class="group-head"><span class="group-no" aria-hidden="true">04</span><div><h2 id="group-sources">常看信息源与课程频道</h2><p class="group-desc">比起刷碎片资讯，更推荐反复看能建立直觉的一手好内容</p></div></div>
   <div class="tool-grid">
-<article class="card tool-card">
-  <div class="tool-top"><h3>3Blue1Brown</h3><span class="badge">YouTube · 数学直觉</span></div>
-  <p>把线性代数、微积分、傅里叶变换和神经网络讲出几何美感，适合学完公式后回头建立直觉。</p>
+<article class="tool-card" data-tool-card data-text="3blue1brown youtube · 数学直觉 把线性代数、微积分、傅里叶变换和神经网络讲出几何美感，适合学完公式后回头建立直觉。 常看信息源与课程频道">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">YouTube · 数学直觉</p>
+  <h3>3Blue1Brown</h3>
+  <p class="tool-summary">把线性代数、微积分、傅里叶变换和神经网络讲出几何美感，适合学完公式后回头建立直觉。</p>
   <div class="tool-links"><a href="https://www.youtube.com/@3blue1brown" target="_blank" rel="noopener noreferrer">官网 ↗</a><a href="/notes/youtube-reading-digest-method">我的配置笔记 →</a></div>
 </article>
-<article class="card tool-card">
-  <div class="tool-top"><h3>MIT OpenCourseWare</h3><span class="badge">公开课 · 基础硬核</span></div>
-  <p>查漏补缺数学与计算机基础课的宝库，配合课后作业自己推一遍收获最大。</p>
+<article class="tool-card" data-tool-card data-text="mit opencourseware 公开课 · 基础硬核 查漏补缺数学与计算机基础课的宝库，配合课后作业自己推一遍收获最大。 常看信息源与课程频道">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">公开课 · 基础硬核</p>
+  <h3>MIT OpenCourseWare</h3>
+  <p class="tool-summary">查漏补缺数学与计算机基础课的宝库，配合课后作业自己推一遍收获最大。</p>
   <div class="tool-links"><a href="https://ocw.mit.edu/" target="_blank" rel="noopener noreferrer">官网 ↗</a><a href="/notes/youtube-reading-digest-method">我的配置笔记 →</a></div>
 </article>
-<article class="card tool-card">
-  <div class="tool-top"><h3>Andrej Karpathy</h3><span class="badge">YouTube · 深度学习</span></div>
-  <p>从零手写反向传播与 Transformer，代码干净不绕弯子，极适合动手跟练。</p>
+<article class="tool-card" data-tool-card data-text="andrej karpathy youtube · 深度学习 从零手写反向传播与 transformer，代码干净不绕弯子，极适合动手跟练。 常看信息源与课程频道">
+  <span class="tool-hole" aria-hidden="true"></span>
+  <p class="tool-tag">YouTube · 深度学习</p>
+  <h3>Andrej Karpathy</h3>
+  <p class="tool-summary">从零手写反向传播与 Transformer，代码干净不绕弯子，极适合动手跟练。</p>
   <div class="tool-links"><a href="https://www.youtube.com/@AndrejKarpathy" target="_blank" rel="noopener noreferrer">官网 ↗</a><a href="/notes/youtube-reading-digest-method">我的配置笔记 →</a></div>
 </article>
   </div>
 </section>
-</div>
+<div class="filter-empty" data-tool-empty hidden><p>墙上暂时没有挂这个工具。</p></div>
 </main>
+</div>
 <footer class="site-footer">
   <div class="footer-inner">
-    <p>© 2026 Ja · Notebook J（J 号笔记本）</p>
-    <nav class="footer-links" aria-label="页脚链接"><a href="/notes">全部笔记</a><a href="/feed.xml">RSS 订阅</a><a href="/house">我的小屋</a><a href="/about">联系方式</a></nav>
+    <p class="footer-sign"><span class="hand">合上本子之前——</span>谢谢你翻到这里。</p>
+    <p class="footer-motto" lang="en">I can keep getting better, without being great at everything.</p>
+    <nav class="footer-links" aria-label="页脚链接"><a href="/notes">全部笔记</a><a href="/feed.xml">RSS 订阅</a><a href="/house">我的小屋</a><a href="/about">联系方式</a><button type="button" class="link-btn js-only" data-keys-open>快捷键 <kbd>?</kbd></button></nav>
+    <p class="footer-copy">© 2026 Ja · Notebook J（J 号笔记本）· 全站零外部请求，系统字体直出</p>
   </div>
 </footer>
+<button type="button" class="to-top js-only" data-to-top aria-label="回到顶部" title="回到顶部"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.5M5 9.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+<p class="toast" data-toast role="status" aria-live="polite"></p>
 <dialog id="search-dialog" class="search-dialog" aria-label="搜索笔记">
   <div class="search-box">
-    <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m13 13 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <label class="visually-hidden" for="search-input">搜索笔记</label>
     <input id="search-input" type="search" placeholder="搜索标题、标签、正文…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list">
     <button type="button" class="search-close" data-search-close aria-label="关闭搜索"><kbd>Esc</kbd></button>
   </div>
   <ul id="search-results" class="search-results" role="listbox" aria-label="搜索结果"></ul>
-  <p class="search-hint"><kbd>↑</kbd> <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭</p>
+  <p class="search-hint"><kbd>↑</kbd> <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭 · 没有想找的？按 <kbd>R</kbd> 随便翻一篇</p>
+</dialog>
+<dialog id="keys-dialog" class="keys-dialog" aria-labelledby="keys-title">
+  <div class="dialog-head"><h2 id="keys-title">键盘快捷键</h2><button type="button" class="dialog-close" data-dialog-close aria-label="关闭">×</button></div>
+  <dl class="keys-list"><div><dt><kbd>/</kbd> 或 <kbd>⌘</kbd><kbd>K</kbd></dt><dd>搜索全部笔记</dd></div><div><dt><kbd>R</kbd></dt><dd>随便翻一篇</dd></div><div><dt><kbd>T</kbd></dt><dd>开关夜读台灯</dd></div><div><dt><kbd>A</kbd></dt><dd>纸张与字体设置</dd></div><div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>在笔记里：上一篇 / 下一篇</dd></div><div><dt><kbd>Esc</kbd></dt><dd>关闭弹窗</dd></div><div><dt><kbd>?</kbd></dt><dd>打开这张小卡片</dd></div></dl>
+</dialog>
+<dialog id="lightbox" class="lightbox" aria-label="查看图片">
+  <figure><img data-lightbox-img alt=""><figcaption><span data-lightbox-caption></span><button type="button" class="dialog-close" data-dialog-close aria-label="关闭图片">×</button></figcaption></figure>
 </dialog>
 </body>
 </html>

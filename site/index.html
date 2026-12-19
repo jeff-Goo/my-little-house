@@ -7,121 +7,216 @@
 <meta name="description" content="你好，我是 Ja。这里是我用来归纳学习推导、记录排坑过程、整理顺手 AI 与效率工具的个人笔记本，抽屉里也放着几个自己做的小游戏。写下来既是为了帮自己理清思路，也希望刚好能帮到路过的你。">
 <meta name="author" content="Ja">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#FAF7F0" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#151817" media="(prefers-color-scheme: dark)">
-<script>(function(){try{var t=localStorage.getItem('nbj-theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.dataset.theme=t;}catch(e){}})();</script>
+<meta name="theme-color" content="#E7DFCE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14120F" media="(prefers-color-scheme: dark)">
+<script>(function(){var d=document.documentElement;d.className+=' js';try{var t=localStorage.getItem('nbj-theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}d.dataset.theme=t;var p=JSON.parse(localStorage.getItem('nbj-reader')||'{}')||{};['paper','font','size','leading'].forEach(function(k){var v=p[k];if(typeof v==='string'&&/^[a-z]{1,8}$/.test(v))d.dataset[k]=v;});}catch(e){}})();</script>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="application/rss+xml" title="Notebook J" href="/feed.xml">
 <link rel="stylesheet" href="/site/style.css">
 <script src="/site/app.js" defer></script>
 </head>
-<body>
+<body class="page-home">
 <a class="skip-link" href="#main">跳到正文</a>
 <header class="site-header">
-  <div class="header-inner">
-    <a class="brand" href="/" aria-label="Notebook J 首页"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="4" width="56" height="56" rx="14" fill="#1F5A57"/><path d="M16 12v40" stroke="#B5832A" stroke-width="3" stroke-linecap="round"/><path d="M38 19v19a8 8 0 0 1-16 0" fill="none" stroke="#FAF7F0" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="45.5" cy="45.5" r="3" fill="#E2B45A"/></svg><span class="brand-text"><span class="brand-name">Notebook J</span><span class="brand-cn">J 号笔记本</span></span></a>
-    <nav class="site-nav" aria-label="主导航"><a href="/" aria-current="page">首页</a><a href="/notes">笔记</a><a href="/toolbox">工具箱</a><a href="/games">小游戏</a><a href="/about">关于</a></nav>
+  <div class="header-row">
+    <a class="brand" href="/" aria-label="Notebook J 首页"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="9" y="5" width="46" height="54" rx="7" fill="#1F5A57"/><rect x="13.5" y="5" width="4" height="54" fill="#174542"/><path d="M37 17v19a7.5 7.5 0 0 1-15 0" fill="none" stroke="#FBF6EA" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M46.5 5v54" stroke="#E2B45A" stroke-width="3"/><path d="M27 57v6l3.5-2.4L34 63v-6z" fill="#E98B72"/></svg><span class="brand-text"><span class="brand-name">Notebook J</span><span class="brand-cn">J 号笔记本</span></span></a>
     <div class="header-tools">
-      <button type="button" class="search-trigger" data-search-open aria-haspopup="dialog" aria-label="搜索笔记"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span class="label">搜索</span><kbd>⌘K</kbd></button>
-      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色模式" title="切换深浅色模式"><svg class="icon icon-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><svg class="icon icon-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></button>
+      <button type="button" class="tool-btn search-trigger js-only" data-search-open aria-haspopup="dialog" aria-label="搜索笔记"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m13 13 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="label">搜索笔记</span><kbd>/</kbd></button>
+      <button type="button" class="tool-btn icon-btn js-only" data-random-note aria-label="随便翻一篇笔记" title="随便翻一篇（R）"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3.2" y="3.2" width="13.6" height="13.6" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="7" r="1.25" fill="currentColor"/><circle cx="10" cy="10" r="1.25" fill="currentColor"/><circle cx="13" cy="13" r="1.25" fill="currentColor"/></svg></button>
+      <button type="button" class="tool-btn icon-btn js-only" data-reader-toggle aria-controls="reader-panel" aria-expanded="false" aria-label="纸张与字体设置" title="纸张与字体（A）"><span class="aa" aria-hidden="true">Aa</span></button>
+      <button type="button" class="tool-btn icon-btn theme-toggle js-only" data-theme-toggle aria-label="切换夜读模式" title="开关台灯（T）"><svg class="icon icon-lamp" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 17.5h8M7.5 17.5 6 11.2l4.6-4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.6 4.2 16.8 7l-3.9 4.6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path class="lamp-rays" d="M14.6 13.4l1.1 1.8M17 11.7l1.8.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
   </div>
+  <nav class="tabs" aria-label="主导航"><a class="tab hue-4" href="/" aria-current="page">首页</a><a class="tab hue-1" href="/notes">笔记</a><a class="tab hue-5" href="/toolbox">工具箱</a><a class="tab hue-0" href="/games">小游戏</a><a class="tab hue-6" href="/about">关于</a></nav>
 </header>
-<main id="main">
-<section class="hero">
-  <div class="container hero-grid">
-    <div>
-      <p class="eyebrow">学习归纳 · 工具实践 · 生活记录</p>
-      <h1>Notebook J</h1>
-      <p class="hero-cn">J 号笔记本</p>
-      <p class="hero-intro">你好，我是 Ja。这里是我用来归纳学习推导、记录排坑过程、整理顺手 AI 与效率工具的个人笔记本，抽屉里也放着几个自己做的小游戏。写下来既是为了帮自己理清思路，也希望刚好能帮到路过的你。</p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="/notes">浏览全部笔记</a>
-        <a class="btn btn-ghost" href="/toolbox">看看工具箱</a>
-        <button type="button" class="btn btn-ghost" data-search-open><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>搜索 <kbd>/</kbd></button>
-      </div>
+<div class="reader-panel" id="reader-panel" role="dialog" aria-labelledby="reader-title" hidden>
+  <div class="panel-head"><p class="panel-title" id="reader-title">纸张与字体</p><button type="button" class="panel-close" data-reader-close aria-label="关闭设置">×</button></div>
+  <div class="pref-row"><span class="pref-label" id="pref-paper">纸张</span><div class="seg" role="group" aria-labelledby="pref-paper"><button type="button" class="seg-btn seg-paper-dots" data-pref="paper" data-value="dots" aria-pressed="false"><span class="swatch swatch-dots" aria-hidden="true"></span>点阵</button><button type="button" class="seg-btn seg-paper-grid" data-pref="paper" data-value="grid" aria-pressed="false"><span class="swatch swatch-grid" aria-hidden="true"></span>方格</button><button type="button" class="seg-btn seg-paper-lines" data-pref="paper" data-value="lines" aria-pressed="false"><span class="swatch swatch-lines" aria-hidden="true"></span>横线</button><button type="button" class="seg-btn seg-paper-plain" data-pref="paper" data-value="plain" aria-pressed="false"><span class="swatch swatch-plain" aria-hidden="true"></span>白纸</button></div></div>
+  <div class="pref-row"><span class="pref-label" id="pref-font">正文字体</span><div class="seg" role="group" aria-labelledby="pref-font"><button type="button" class="seg-btn seg-font-sans" data-pref="font" data-value="sans" aria-pressed="false">黑体</button><button type="button" class="seg-btn seg-font-serif" data-pref="font" data-value="serif" aria-pressed="false">宋体</button><button type="button" class="seg-btn seg-font-kai" data-pref="font" data-value="kai" aria-pressed="false">楷体</button></div></div>
+  <div class="pref-row"><span class="pref-label" id="pref-size">字号</span><div class="seg" role="group" aria-labelledby="pref-size"><button type="button" class="seg-btn seg-size-s" data-pref="size" data-value="s" aria-pressed="false">小</button><button type="button" class="seg-btn seg-size-m" data-pref="size" data-value="m" aria-pressed="false">中</button><button type="button" class="seg-btn seg-size-l" data-pref="size" data-value="l" aria-pressed="false">大</button><button type="button" class="seg-btn seg-size-xl" data-pref="size" data-value="xl" aria-pressed="false">特大</button></div></div>
+  <div class="pref-row"><span class="pref-label" id="pref-leading">行距</span><div class="seg" role="group" aria-labelledby="pref-leading"><button type="button" class="seg-btn seg-leading-tight" data-pref="leading" data-value="tight" aria-pressed="false">紧凑</button><button type="button" class="seg-btn seg-leading-normal" data-pref="leading" data-value="normal" aria-pressed="false">适中</button><button type="button" class="seg-btn seg-leading-loose" data-pref="leading" data-value="loose" aria-pressed="false">宽松</button></div></div>
+  <div class="panel-foot"><button type="button" class="link-btn" data-pref-reset>恢复默认</button><span>只保存在这台设备上</span></div>
+</div>
+<div class="sheet">
+<main id="main" class="home">
+<section class="cover" aria-labelledby="cover-title">
+  <div class="cover-main">
+    <div class="label-card">
+      <p class="label-no">No. J · 活页笔记</p>
+      <h1 id="cover-title"><span class="cn">J 号笔记本</span><span class="en">Notebook J</span></h1>
+      <dl class="label-fields">
+        <div><dt>主人</dt><dd>Ja</dd></div>
+        <div><dt>记些什么</dt><dd>学习归纳 · 工具实践 · 生活记录</dd></div>
+        <div><dt>启用于</dt><dd>2026-12-15</dd></div>
+        <div><dt>最近落笔</dt><dd>2026-12-19</dd></div>
+      </dl>
     </div>
-    <aside class="hero-paper" aria-label="最近写下">
-      <h2>最近写下</h2>
-      <ul><li><strong>12-19</strong> · <a href="/notes/ai-api-workflow-and-key-safety">个人 AI 工具链与 API 中转配置实践（附密钥隔离习惯）</a></li><li><strong>12-18</strong> · <a href="/notes/note-workflow-markdown-latex-notability">我的三层记笔记工作流：Markdown、LaTeX/Typst 与 Notability 手写 PDF</a></li><li><strong>12-17</strong> · <a href="/notes/macos-ssh-tar-sync-pitfalls">实践排坑：macOS 向 Ubuntu 服务器 tar 同步文件时的扩展属性刷屏与目录权限坑</a></li><li><strong>12-16</strong> · <a href="/notes/snake-auto-pathfinding-pdf">贪吃蛇自动寻路策略整理：最短路、安全追尾与哈密顿回路（附 PDF 讲义）</a></li><li><strong>12-15</strong> · <a href="/notes/youtube-reading-digest-method">如何把看过的干货 YouTube 视频与长文真正消化掉：我的三步摘记模板</a></li></ul>
-    </aside>
+    <p class="cover-hello">你好，我是 Ja。这里是我用来归纳学习推导、记录排坑过程、整理顺手 AI 与效率工具的个人笔记本，抽屉里也放着几个自己做的小游戏。写下来既是为了帮自己理清思路，也希望刚好能帮到路过的你。<span class="sign">—— Ja</span></p>
+    <div class="cover-actions">
+      <a class="btn btn-ink" href="/notes">翻开笔记 →</a>
+      <button type="button" class="btn btn-paper js-only" data-random-note><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3.2" y="3.2" width="13.6" height="13.6" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="7" r="1.25" fill="currentColor"/><circle cx="10" cy="10" r="1.25" fill="currentColor"/><circle cx="13" cy="13" r="1.25" fill="currentColor"/></svg>随便翻一篇</button>
+      <button type="button" class="btn btn-paper js-only" data-search-open><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m13 13 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>搜索 <kbd>/</kbd></button>
+    </div>
+    <ul class="cover-stats" aria-label="本子里有什么"><li><b>6</b> 篇笔记</li><li><b>1</b> 份 PDF 讲义</li><li><b>10</b> 件常用工具</li><li><b>4</b> 个小游戏</li></ul>
   </div>
+  <nav class="contents" aria-labelledby="contents-title">
+    <h2 class="contents-title" id="contents-title">目录<span>CONTENTS</span></h2>
+    <ol class="contents-list">
+<li class="hue-5"><a href="/notes?category=guides"><span class="toc-no">01</span><span class="toc-name">工具与配置</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">1 篇</span><span class="toc-desc">AI 工作流、中转与开发环境配置、生产力软件实操（持续更新）</span></a></li>
+<li class="hue-0"><a href="/notes?category=fixes"><span class="toc-no">02</span><span class="toc-name">实践排坑</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">1 篇</span><span class="toc-desc">遇到什么报错或怪现象、怎么定位根因、最终怎么稳妥解决</span></a></li>
+<li class="hue-3"><a href="/notes?category=study"><span class="toc-no">03</span><span class="toc-name">学习与讲义</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">2 篇</span><span class="toc-desc">课程推导、学习方法心得，以及 LaTeX / Notability 手写 PDF 资料</span></a></li>
+<li class="hue-1"><a href="/notes?category=digest"><span class="toc-no">04</span><span class="toc-name">输入消化</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">2 篇</span><span class="toc-desc">读书、YouTube 深度视频与技术好文的核心观点提炼和个人思考</span></a></li>
+<li class="hue-6"><a href="/notes?category=life"><span class="toc-no">05</span><span class="toc-name">生活归纳</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">待落笔</span><span class="toc-desc">阶段性的学习生活复盘与日常随笔</span></a></li>
+    </ol>
+    <ol class="contents-list appendix">
+<li><a href="/toolbox"><span class="toc-no">附录 A</span><span class="toc-name">工具箱</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">10 件</span></a></li>
+<li><a href="/games"><span class="toc-no">附录 B</span><span class="toc-name">小游戏</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">4 个</span></a></li>
+<li><a href="/about"><span class="toc-no">附录 C</span><span class="toc-name">关于与来信</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">写信</span></a></li>
+    </ol>
+  </nav>
 </section>
-<section class="section">
-  <div class="container">
-    <div class="section-head"><h2>按分类浏览</h2><a class="more" href="/notes">全部笔记 →</a></div>
-    <div class="cat-grid">
-<a class="card cat-card" href="/notes?category=guides"><span class="cat-name"><span>工具与配置</span><span class="cat-count">1</span></span><p class="cat-desc">AI 工作流、中转与开发环境配置、生产力软件实操（持续更新）</p></a>
-<a class="card cat-card" href="/notes?category=fixes"><span class="cat-name"><span>实践排坑</span><span class="cat-count">1</span></span><p class="cat-desc">遇到什么报错或怪现象、怎么定位根因、最终怎么稳妥解决</p></a>
-<a class="card cat-card" href="/notes?category=study"><span class="cat-name"><span>学习与讲义</span><span class="cat-count">2</span></span><p class="cat-desc">课程推导、学习方法心得，以及 LaTeX / Notability 手写 PDF 资料</p></a>
-<a class="card cat-card" href="/notes?category=digest"><span class="cat-name"><span>输入消化</span><span class="cat-count">1</span></span><p class="cat-desc">读书、YouTube 深度视频与技术好文的核心观点提炼和个人思考</p></a>
-<a class="card cat-card" href="/notes?category=life"><span class="cat-name"><span>生活归纳</span><span class="cat-count">0</span></span><p class="cat-desc">阶段性的学习生活复盘与日常随笔</p></a>
-    </div>
-  </div>
+<section class="motto" aria-labelledby="motto-title">
+  <h2 class="motto-label" id="motto-title">扉页题词</h2>
+  <blockquote class="motto-quote">
+    <p class="motto-cn">「我可以持续变好，<br>但不需要什么事情都变得很好，<br>能养活自己、吃饱饭有地方住，<br><mark>已经很了不起</mark>」</p>
+    <p class="motto-en" lang="en">I can keep getting better, without being great at everything</p>
+  </blockquote>
+  <p class="motto-credit">—— @Michael大麦哥 <span class="motto-via">摘自 B 站《Vibe知识大赏｜如何面对自己的平庸？》</span><a class="motto-more" href="/notes/keep-getting-better-not-great-at-everything">读我的摘记 →</a></p>
 </section>
-<section class="section">
-  <div class="container home-cols">
-    <div>
-      <div class="section-head"><h2>置顶笔记</h2></div>
-      <ul class="note-list">
-<li class="card note-card" data-note-card data-category="guides" data-tags="AI 工具|API 配置|环境变量|密钥安全|终端">
-  <div class="card-badges"><span class="badge badge-cat">工具配置</span><span class="badge badge-pin">置顶</span></div>
-  <h3><a href="/notes/ai-api-workflow-and-key-safety">个人 AI 工具链与 API 中转配置实践（附密钥隔离习惯）</a></h3>
-  <p class="card-summary">把终端 Coding Agent 和日常对话模型按用途分层；所有 Base URL 与密钥集中放进一个 chmod 600 的环境文件，再用提交前扫描兜底，让密钥永远进不了 Git。</p>
-  <div class="card-meta"><time datetime="2026-12-19">2026-12-19</time><span class="tags"><span class="tag">AI 工具</span><span class="tag">API 配置</span><span class="tag">环境变量</span><span class="tag">密钥安全</span><span class="tag">终端</span></span></div>
-</li>
-<li class="card note-card" data-note-card data-category="study" data-tags="学习方法|Markdown|LaTeX|Typst|Notability|最优化">
-  <div class="card-badges"><span class="badge badge-cat">学习讲义</span><span class="badge badge-pin">置顶</span></div>
-  <h3><a href="/notes/note-workflow-markdown-latex-notability">我的三层记笔记工作流：Markdown、LaTeX/Typst 与 Notability 手写 PDF</a></h3>
-  <p class="card-summary">教程和排坑用 Markdown，严肃推导和复习讲义用 LaTeX / Typst，上课批注和草稿推导用 Notability 手写。按场景选工具，写笔记就不会变成负担。附一段凸二次规划与 KKT 条件的公式排版示例。</p>
-  <div class="card-meta"><time datetime="2026-12-18">2026-12-18</time><span class="tags"><span class="tag">学习方法</span><span class="tag">Markdown</span><span class="tag">LaTeX</span><span class="tag">Typst</span><span class="tag">Notability</span><span class="tag">最优化</span></span></div>
-</li>
-<li class="card note-card" data-note-card data-category="fixes" data-tags="macOS|Linux|tar|SSH|部署|文件权限">
-  <div class="card-badges"><span class="badge badge-cat">实践排坑</span><span class="badge badge-pin">置顶</span></div>
-  <h3><a href="/notes/macos-ssh-tar-sync-pitfalls">实践排坑：macOS 向 Ubuntu 服务器 tar 同步文件时的扩展属性刷屏与目录权限坑</a></h3>
-  <p class="card-summary">用 tar + ssh 把静态站点从 Mac 推到 Ubuntu 时，解包刷出一屏 LIBARCHIVE.xattr 警告、多出一堆 ._ 文件，网页还有部分 403。根因是 bsdtar 默认打包扩展属性与 AppleDouble，加上文件权限不对。最终用 COPYFILE_DISABLE=1 + --no-xattrs + chmod -R a+rX 一次解决。</p>
-  <div class="card-meta"><time datetime="2026-12-17">2026-12-17</time><span class="tags"><span class="tag">macOS</span><span class="tag">Linux</span><span class="tag">tar</span><span class="tag">SSH</span><span class="tag">部署</span><span class="tag">文件权限</span></span></div>
-</li>
-      </ul>
-      <div class="section-head spaced"><h2>最近更新</h2><a class="more" href="/notes">查看全部 →</a></div>
-      <ul class="note-list">
-<li class="card note-card" data-note-card data-category="study" data-tags="算法|BFS|图搜索|贪吃蛇|小游戏">
-  <div class="card-badges"><span class="badge badge-cat">学习讲义</span><span class="badge badge-pdf">PDF</span></div>
-  <h3><a href="/notes/snake-auto-pathfinding-pdf">贪吃蛇自动寻路策略整理：最短路、安全追尾与哈密顿回路（附 PDF 讲义）</a></h3>
-  <p class="card-summary">一份关于贪吃蛇 AI 自动模式的讲义导读：BFS 求最短路、用「虚拟蛇」预演检查吃完后还能不能追到尾巴、无路可走时的追尾与最大空间兜底，以及哈密顿回路这一「保证不死但很慢」的思路。读完可以直接去小游戏里看 AI 实战。</p>
-  <div class="card-meta"><time datetime="2026-12-16">2026-12-16</time><span class="tags"><span class="tag">算法</span><span class="tag">BFS</span><span class="tag">图搜索</span><span class="tag">贪吃蛇</span><span class="tag">小游戏</span></span></div>
-</li>
-<li class="card note-card" data-note-card data-category="digest" data-tags="学习方法|输入消化|YouTube|读书|模板">
-  <div class="card-badges"><span class="badge badge-cat">输入消化</span></div>
-  <h3><a href="/notes/youtube-reading-digest-method">如何把看过的干货 YouTube 视频与长文真正消化掉：我的三步摘记模板</a></h3>
-  <p class="card-summary">看完一个好视频当时很激动，一周后几乎什么都不记得。我现在用三步来消化：关掉视频凭记忆写三句话、只记改变认知的推论或图表、绑定一个本周能执行的小动作。文末附可以直接复制的 Markdown 模板。</p>
-  <div class="card-meta"><time datetime="2026-12-15">2026-12-15</time><span class="tags"><span class="tag">学习方法</span><span class="tag">输入消化</span><span class="tag">YouTube</span><span class="tag">读书</span><span class="tag">模板</span></span></div>
-</li>
-      </ul>
-    </div>
-    <aside class="side-stack" aria-label="更多入口">
-      <div class="card side-card"><h3>工具箱</h3><p>这里整理了我日常学习和做项目真正在用、觉得顺手的工具与信息源。以后朋友问起「某个工具怎么配」，直接翻这一页就能找到对应说明。</p><a href="/toolbox">打开工具箱 →</a></div>
-      <div class="card side-card"><h3>小游戏</h3><p>学习之余做的几个浏览器小游戏和可视化小实验，点开就能玩。</p><a href="/games">去玩一会儿 →</a></div>
-      <div class="card side-card"><h3>订阅与联系</h3><p>可以用 RSS 阅读器订阅更新，也欢迎写邮件交流笔记里的问题。</p><a href="/feed.xml">RSS 订阅</a> · <a href="/about">联系方式</a></div>
-    </aside>
+<section class="home-block" aria-labelledby="recent-title">
+  <div class="block-head"><h2 id="recent-title">最近落笔</h2><p class="hand">新写的、刚改过的，都夹在这几页</p><a class="more" href="/notes">全部 6 篇 →</a></div>
+  <ol class="entry-list">
+<li class="entry hue-5 is-pinned" data-note-card data-slug="ai-api-workflow-and-key-safety" data-category="guides" data-tags="AI 工具|API 配置|环境变量|密钥安全|终端" data-text="个人 ai 工具链与 api 中转配置实践（附密钥隔离习惯） 把终端 coding agent 和日常对话模型按用途分层；所有 base url 与密钥集中放进一个 chmod 600 的环境文件，再用提交前扫描兜底，让密钥永远进不了 git。 ai 工具 api 配置 环境变量 密钥安全 终端 工具与配置">
+  <div class="entry-date" aria-hidden="true"><span class="d">19</span><span class="m">12 月</span><span class="w">周六</span></div>
+  <div class="entry-body">
+    <p class="entry-kicker"><span class="cat-label">工具与配置</span><time class="visually-hidden" datetime="2026-12-19">2026-12-19</time></p>
+    <h3 class="entry-title"><a href="/notes/ai-api-workflow-and-key-safety">个人 AI 工具链与 API 中转配置实践（附密钥隔离习惯）</a></h3>
+    <p class="entry-summary">把终端 Coding Agent 和日常对话模型按用途分层；所有 Base URL 与密钥集中放进一个 chmod 600 的环境文件，再用提交前扫描兜底，让密钥永远进不了 Git。</p>
+    <p class="entry-meta"><span class="mins">约 6 分钟</span><span class="flag flag-pin">置顶</span><span class="flag flag-code" title="含代码块">&lt;/&gt; 代码</span><span class="tags"><span class="tag">AI 工具</span><span class="tag">API 配置</span><span class="tag">环境变量</span><span class="tag">密钥安全</span></span></p>
   </div>
+  <span class="entry-stamp" aria-hidden="true"></span>
+  <span class="entry-progress" aria-hidden="true"><i></i></span>
+</li>
+<li class="entry hue-1 is-pinned" data-note-card data-slug="keep-getting-better-not-great-at-everything" data-category="digest" data-tags="成长|心态|学习方法|输入消化|B 站" data-text="我可以持续变好，但不需要什么事情都变得很好——《如何面对自己的平庸？》摘记 b 站「vibe知识大赏」里讲「如何面对自己的平庸」的一期，结尾引用的那句话我很喜欢：我可以持续变好，但不需要什么事情都变得很好。按三步摘记模板消化了一遍：三句话收获、六个「先做到」的小台阶，以及为什么把这句话放在了这本笔记本的扉页上。 成长 心态 学习方法 输入消化 b 站 输入消化">
+  <div class="entry-date" aria-hidden="true"><span class="d">19</span><span class="m">12 月</span><span class="w">周六</span></div>
+  <div class="entry-body">
+    <p class="entry-kicker"><span class="cat-label">输入消化</span><time class="visually-hidden" datetime="2026-12-19">2026-12-19</time></p>
+    <h3 class="entry-title"><a href="/notes/keep-getting-better-not-great-at-everything">我可以持续变好，但不需要什么事情都变得很好——《如何面对自己的平庸？》摘记</a></h3>
+    <p class="entry-summary">B 站「Vibe知识大赏」里讲「如何面对自己的平庸」的一期，结尾引用的那句话我很喜欢：我可以持续变好，但不需要什么事情都变得很好。按三步摘记模板消化了一遍：三句话收获、六个「先做到」的小台阶，以及为什么把这句话放在了这本笔记本的扉页上。</p>
+    <p class="entry-meta"><span class="mins">约 2 分钟</span><span class="flag flag-pin">置顶</span><span class="tags"><span class="tag">成长</span><span class="tag">心态</span><span class="tag">学习方法</span><span class="tag">输入消化</span></span></p>
+  </div>
+  <span class="entry-stamp" aria-hidden="true"></span>
+  <span class="entry-progress" aria-hidden="true"><i></i></span>
+</li>
+<li class="entry hue-3 is-pinned" data-note-card data-slug="note-workflow-markdown-latex-notability" data-category="study" data-tags="学习方法|Markdown|LaTeX|Typst|Notability|最优化" data-text="我的三层记笔记工作流：markdown、latex/typst 与 notability 手写 pdf 教程和排坑用 markdown，严肃推导和复习讲义用 latex / typst，上课批注和草稿推导用 notability 手写。按场景选工具，写笔记就不会变成负担。附一段凸二次规划与 kkt 条件的公式排版示例。 学习方法 markdown latex typst notability 最优化 学习与讲义">
+  <div class="entry-date" aria-hidden="true"><span class="d">18</span><span class="m">12 月</span><span class="w">周五</span></div>
+  <div class="entry-body">
+    <p class="entry-kicker"><span class="cat-label">学习与讲义</span><time class="visually-hidden" datetime="2026-12-18">2026-12-18</time></p>
+    <h3 class="entry-title"><a href="/notes/note-workflow-markdown-latex-notability">我的三层记笔记工作流：Markdown、LaTeX/Typst 与 Notability 手写 PDF</a></h3>
+    <p class="entry-summary">教程和排坑用 Markdown，严肃推导和复习讲义用 LaTeX / Typst，上课批注和草稿推导用 Notability 手写。按场景选工具，写笔记就不会变成负担。附一段凸二次规划与 KKT 条件的公式排版示例。</p>
+    <p class="entry-meta"><span class="mins">约 4 分钟</span><span class="flag flag-pin">置顶</span><span class="flag flag-math" title="含数学公式">∑ 公式</span><span class="flag flag-code" title="含代码块">&lt;/&gt; 代码</span><span class="tags"><span class="tag">学习方法</span><span class="tag">Markdown</span><span class="tag">LaTeX</span><span class="tag">Typst</span></span></p>
+  </div>
+  <span class="entry-stamp" aria-hidden="true"></span>
+  <span class="entry-progress" aria-hidden="true"><i></i></span>
+</li>
+<li class="entry hue-0 is-pinned" data-note-card data-slug="macos-ssh-tar-sync-pitfalls" data-category="fixes" data-tags="macOS|Linux|tar|SSH|部署|文件权限" data-text="实践排坑：macos 向 ubuntu 服务器 tar 同步文件时的扩展属性刷屏与目录权限坑 用 tar + ssh 把静态站点从 mac 推到 ubuntu 时，解包刷出一屏 libarchive.xattr 警告、多出一堆 ._ 文件，网页还有部分 403。根因是 bsdtar 默认打包扩展属性与 appledouble，加上文件权限不对。最终用 copyfile_disable=1 + --no-xattrs + chmod -r a+rx 一次解决。 macos linux tar ssh 部署 文件权限 实践排坑">
+  <div class="entry-date" aria-hidden="true"><span class="d">17</span><span class="m">12 月</span><span class="w">周四</span></div>
+  <div class="entry-body">
+    <p class="entry-kicker"><span class="cat-label">实践排坑</span><time class="visually-hidden" datetime="2026-12-17">2026-12-17</time></p>
+    <h3 class="entry-title"><a href="/notes/macos-ssh-tar-sync-pitfalls">实践排坑：macOS 向 Ubuntu 服务器 tar 同步文件时的扩展属性刷屏与目录权限坑</a></h3>
+    <p class="entry-summary">用 tar + ssh 把静态站点从 Mac 推到 Ubuntu 时，解包刷出一屏 LIBARCHIVE.xattr 警告、多出一堆 ._ 文件，网页还有部分 403。根因是 bsdtar 默认打包扩展属性与 AppleDouble，加上文件权限不对。最终用 COPYFILE_DISABLE=1 + --no-xattrs + chmod -R a+rX 一次解决。</p>
+    <p class="entry-meta"><span class="mins">约 5 分钟</span><span class="flag flag-pin">置顶</span><span class="flag flag-code" title="含代码块">&lt;/&gt; 代码</span><span class="tags"><span class="tag">macOS</span><span class="tag">Linux</span><span class="tag">tar</span><span class="tag">SSH</span></span></p>
+  </div>
+  <span class="entry-stamp" aria-hidden="true"></span>
+  <span class="entry-progress" aria-hidden="true"><i></i></span>
+</li>
+<li class="entry hue-3" data-note-card data-slug="snake-auto-pathfinding-pdf" data-category="study" data-tags="算法|BFS|图搜索|贪吃蛇|小游戏" data-text="贪吃蛇自动寻路策略整理：最短路、安全追尾与哈密顿回路（附 pdf 讲义） 一份关于贪吃蛇 ai 自动模式的讲义导读：bfs 求最短路、用「虚拟蛇」预演检查吃完后还能不能追到尾巴、无路可走时的追尾与最大空间兜底，以及哈密顿回路这一「保证不死但很慢」的思路。读完可以直接去小游戏里看 ai 实战。 算法 bfs 图搜索 贪吃蛇 小游戏 学习与讲义">
+  <div class="entry-date" aria-hidden="true"><span class="d">16</span><span class="m">12 月</span><span class="w">周三</span></div>
+  <div class="entry-body">
+    <p class="entry-kicker"><span class="cat-label">学习与讲义</span><time class="visually-hidden" datetime="2026-12-16">2026-12-16</time></p>
+    <h3 class="entry-title"><a href="/notes/snake-auto-pathfinding-pdf">贪吃蛇自动寻路策略整理：最短路、安全追尾与哈密顿回路（附 PDF 讲义）</a></h3>
+    <p class="entry-summary">一份关于贪吃蛇 AI 自动模式的讲义导读：BFS 求最短路、用「虚拟蛇」预演检查吃完后还能不能追到尾巴、无路可走时的追尾与最大空间兜底，以及哈密顿回路这一「保证不死但很慢」的思路。读完可以直接去小游戏里看 AI 实战。</p>
+    <p class="entry-meta"><span class="mins">约 3 分钟</span><span class="flag flag-pdf">PDF 讲义</span><span class="flag flag-math" title="含数学公式">∑ 公式</span><span class="tags"><span class="tag">算法</span><span class="tag">BFS</span><span class="tag">图搜索</span><span class="tag">贪吃蛇</span></span></p>
+  </div>
+  <span class="entry-stamp" aria-hidden="true"></span>
+  <span class="entry-progress" aria-hidden="true"><i></i></span>
+</li>
+<li class="entry hue-1" data-note-card data-slug="youtube-reading-digest-method" data-category="digest" data-tags="学习方法|输入消化|YouTube|读书|模板" data-text="如何把看过的干货 youtube 视频与长文真正消化掉：我的三步摘记模板 看完一个好视频当时很激动，一周后几乎什么都不记得。我现在用三步来消化：关掉视频凭记忆写三句话、只记改变认知的推论或图表、绑定一个本周能执行的小动作。文末附可以直接复制的 markdown 模板。 学习方法 输入消化 youtube 读书 模板 输入消化">
+  <div class="entry-date" aria-hidden="true"><span class="d">15</span><span class="m">12 月</span><span class="w">周二</span></div>
+  <div class="entry-body">
+    <p class="entry-kicker"><span class="cat-label">输入消化</span><time class="visually-hidden" datetime="2026-12-15">2026-12-15</time></p>
+    <h3 class="entry-title"><a href="/notes/youtube-reading-digest-method">如何把看过的干货 YouTube 视频与长文真正消化掉：我的三步摘记模板</a></h3>
+    <p class="entry-summary">看完一个好视频当时很激动，一周后几乎什么都不记得。我现在用三步来消化：关掉视频凭记忆写三句话、只记改变认知的推论或图表、绑定一个本周能执行的小动作。文末附可以直接复制的 Markdown 模板。</p>
+    <p class="entry-meta"><span class="mins">约 2 分钟</span><span class="flag flag-code" title="含代码块">&lt;/&gt; 代码</span><span class="tags"><span class="tag">学习方法</span><span class="tag">输入消化</span><span class="tag">YouTube</span><span class="tag">读书</span></span></p>
+  </div>
+  <span class="entry-stamp" aria-hidden="true"></span>
+  <span class="entry-progress" aria-hidden="true"><i></i></span>
+</li>
+  </ol>
+</section>
+<section class="home-block" aria-labelledby="games-title">
+  <div class="block-head"><h2 id="games-title">抽屉里的小玩意</h2><p class="hand">学累了，就拉开抽屉玩一会儿</p><a class="more" href="/games">小游戏 →</a></div>
+  <ul class="mini-games">
+<li><a class="mini-game hue-4" href="/arcade/"><span class="mini-art"><img class="art-photo" src="/site/assets/hall.jpg" width="1280" height="850" loading="lazy" decoding="async" alt="「我的小屋」实机截图：阳光从彩绘玻璃天窗照进双层挑空的七色光庭"></span><span class="mini-text"><span class="mini-title">我的小屋 · 七扇门</span><span class="mini-badge">3D 绘本空间 · 支持好友联机</span></span></a></li>
+<li><a class="mini-game hue-3" href="/games/snake/"><span class="mini-art"><svg class="art" viewBox="0 0 160 90" aria-hidden="true">
+<path d="M10 0V90M20 0V90M30 0V90M40 0V90M50 0V90M60 0V90M70 0V90M80 0V90M90 0V90M100 0V90M110 0V90M120 0V90M130 0V90M140 0V90M150 0V90M0 10H160M0 20H160M0 30H160M0 40H160M0 50H160M0 60H160M0 70H160M0 80H160" fill="none" stroke="currentColor" stroke-opacity=".13"/>
+<path class="art-march" d="M101 35H129" fill="none" stroke="#E2553F" stroke-width="2.4" stroke-dasharray="3 5" stroke-linecap="round"/>
+<path d="M25 75H65V45H95V36" fill="none" stroke="#2E7246" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M25 75H65V45H95V36" fill="none" stroke="#86CC92" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="95" cy="34" r="6.4" fill="#2E7246"/><circle cx="92.6" cy="32.4" r="1.4" fill="#FFFCF4"/><circle cx="97.4" cy="32.4" r="1.4" fill="#FFFCF4"/>
+<circle cx="135" cy="35" r="5.6" fill="#E2553F"/><path d="M135 29.6c.6-2.4 2.2-3.6 4.4-3.8" fill="none" stroke="#2E7246" stroke-width="1.6" stroke-linecap="round"/>
+</svg></span><span class="mini-text"><span class="mini-title">Snake + Auto AI</span><span class="mini-badge">经典街机 · 自动寻路实验</span></span></a></li>
+<li><a class="mini-game hue-0" href="/games/mario/"><span class="mini-art"><svg class="art" viewBox="0 0 160 90" aria-hidden="true">
+<g fill="#D89A5B" stroke="#8A5A2B" stroke-width="1"><rect x="0" y="76" width="16" height="14"/><rect x="16" y="76" width="16" height="14"/><rect x="32" y="76" width="16" height="14"/><rect x="48" y="76" width="16" height="14"/><rect x="64" y="76" width="16" height="14"/><rect x="80" y="76" width="16" height="14"/><rect x="96" y="76" width="16" height="14"/><rect x="112" y="76" width="16" height="14"/><rect x="128" y="76" width="16" height="14"/><rect x="144" y="76" width="16" height="14"/></g>
+<g fill="#F2C46A" stroke="#9A6410" stroke-width="1"><rect x="56" y="50" width="16" height="10" rx="1.5"/><rect x="72" y="50" width="16" height="10" rx="1.5"/><rect x="88" y="50" width="16" height="10" rx="1.5"/></g>
+<g transform="translate(30 50)"><rect x="1" y="10" width="12" height="16" rx="2" fill="#2D5C8C"/><rect x="2" y="1" width="10" height="10" rx="2.5" fill="#F4D1AE"/><rect x="8" y="4.5" width="2" height="2.4" fill="#22262A"/><path d="M1 12.5H-7l3 3.4" fill="none" stroke="#E2553F" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<path d="M50 40c6-14 22-20 36-14" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1.6" stroke-dasharray="2 4" stroke-linecap="round"/>
+<circle cx="124" cy="30" r="14" fill="#FFFCF4" stroke="#3B2618" stroke-width="2.4"/>
+<path d="M124 19.5v2M124 38.5v2M113.5 30h2M132.5 30h2" stroke="#3B2618" stroke-width="1.6" stroke-linecap="round"/>
+<path class="art-spin" d="M124 30V20.5" stroke="#E2553F" stroke-width="2" stroke-linecap="round"/>
+<path d="M124 30h6" stroke="#3B2618" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M104 15a24 24 0 0 1 12-9" fill="none" stroke="#9A6410" stroke-width="1.8" stroke-linecap="round"/><path d="m114 3.6 2.4 2.6-3.2 1.6" fill="none" stroke="#9A6410" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M146 58l1.4 3.2 3.2 1.4-3.2 1.4-1.4 3.2-1.4-3.2-3.2-1.4 3.2-1.4z" fill="#F2C46A"/>
+</svg></span><span class="mini-text"><span class="mini-title">Mario: Time Twist</span><span class="mini-badge">像素平台跳跃</span></span></a></li>
+<li><a class="mini-game hue-5" href="/games/gc/"><span class="mini-art"><svg class="art" viewBox="0 0 160 90" aria-hidden="true">
+<g fill="none" stroke="currentColor" stroke-opacity=".55" stroke-width="1.6"><path d="M28 45 52 24M28 45l24 21M66 24h26M66 66l28-38M106 24l24 14"/></g>
+<path d="M112 70h22" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1.6" stroke-dasharray="3 3"/>
+<rect x="8" y="36" width="20" height="18" rx="4" fill="#22262A"/><path d="M14 45h8M18 41v8" stroke="#FFFCF4" stroke-width="1.8" stroke-linecap="round"/>
+<g fill="#1D6A65"><circle class="art-pulse" cx="59" cy="24" r="8"/><circle class="art-pulse" cx="59" cy="66" r="8"/><circle class="art-pulse" cx="99" cy="24" r="8"/><circle class="art-pulse" cx="137" cy="42" r="8"/></g>
+<g fill="none" stroke="#FFFCF4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m55.6 24 2.4 2.4 4.4-4.6M55.6 66l2.4 2.4 4.4-4.6M95.6 24l2.4 2.4 4.4-4.6M133.6 42l2.4 2.4 4.4-4.6"/></g>
+<g fill="none" stroke="#B4472F" stroke-width="1.6" stroke-dasharray="3 2.6"><circle cx="104" cy="70" r="8"/><circle cx="142" cy="70" r="8"/></g>
+<path d="M100.6 66.6l6.8 6.8M107.4 66.6l-6.8 6.8M138.6 66.6l6.8 6.8M145.4 66.6l-6.8 6.8" stroke="#B4472F" stroke-width="1.6" stroke-linecap="round"/>
+</svg></span><span class="mini-text"><span class="mini-title">Garbage Collector 内存回收可视化</span><span class="mini-badge">系统编程小实验</span></span></a></li>
+  </ul>
 </section>
 </main>
+</div>
 <footer class="site-footer">
   <div class="footer-inner">
-    <p>© 2026 Ja · Notebook J（J 号笔记本）</p>
-    <nav class="footer-links" aria-label="页脚链接"><a href="/notes">全部笔记</a><a href="/feed.xml">RSS 订阅</a><a href="/house">我的小屋</a><a href="/about">联系方式</a></nav>
+    <p class="footer-sign"><span class="hand">合上本子之前——</span>谢谢你翻到这里。</p>
+    <p class="footer-motto" lang="en">I can keep getting better, without being great at everything.</p>
+    <nav class="footer-links" aria-label="页脚链接"><a href="/notes">全部笔记</a><a href="/feed.xml">RSS 订阅</a><a href="/house">我的小屋</a><a href="/about">联系方式</a><button type="button" class="link-btn js-only" data-keys-open>快捷键 <kbd>?</kbd></button></nav>
+    <p class="footer-copy">© 2026 Ja · Notebook J（J 号笔记本）· 全站零外部请求，系统字体直出</p>
   </div>
 </footer>
+<button type="button" class="to-top js-only" data-to-top aria-label="回到顶部" title="回到顶部"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.5M5 9.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+<p class="toast" data-toast role="status" aria-live="polite"></p>
 <dialog id="search-dialog" class="search-dialog" aria-label="搜索笔记">
   <div class="search-box">
-    <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m13 13 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <label class="visually-hidden" for="search-input">搜索笔记</label>
     <input id="search-input" type="search" placeholder="搜索标题、标签、正文…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list">
     <button type="button" class="search-close" data-search-close aria-label="关闭搜索"><kbd>Esc</kbd></button>
   </div>
   <ul id="search-results" class="search-results" role="listbox" aria-label="搜索结果"></ul>
-  <p class="search-hint"><kbd>↑</kbd> <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭</p>
+  <p class="search-hint"><kbd>↑</kbd> <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭 · 没有想找的？按 <kbd>R</kbd> 随便翻一篇</p>
+</dialog>
+<dialog id="keys-dialog" class="keys-dialog" aria-labelledby="keys-title">
+  <div class="dialog-head"><h2 id="keys-title">键盘快捷键</h2><button type="button" class="dialog-close" data-dialog-close aria-label="关闭">×</button></div>
+  <dl class="keys-list"><div><dt><kbd>/</kbd> 或 <kbd>⌘</kbd><kbd>K</kbd></dt><dd>搜索全部笔记</dd></div><div><dt><kbd>R</kbd></dt><dd>随便翻一篇</dd></div><div><dt><kbd>T</kbd></dt><dd>开关夜读台灯</dd></div><div><dt><kbd>A</kbd></dt><dd>纸张与字体设置</dd></div><div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>在笔记里：上一篇 / 下一篇</dd></div><div><dt><kbd>Esc</kbd></dt><dd>关闭弹窗</dd></div><div><dt><kbd>?</kbd></dt><dd>打开这张小卡片</dd></div></dl>
+</dialog>
+<dialog id="lightbox" class="lightbox" aria-label="查看图片">
+  <figure><img data-lightbox-img alt=""><figcaption><span data-lightbox-caption></span><button type="button" class="dialog-close" data-dialog-close aria-label="关闭图片">×</button></figcaption></figure>
 </dialog>
 </body>
 </html>

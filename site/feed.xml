@@ -15,6 +15,14 @@
       <description>把终端 Coding Agent 和日常对话模型按用途分层；所有 Base URL 与密钥集中放进一个 chmod 600 的环境文件，再用提交前扫描兜底，让密钥永远进不了 Git。</description>
     </item>
     <item>
+      <title>我可以持续变好，但不需要什么事情都变得很好——《如何面对自己的平庸？》摘记</title>
+      <link>/notes/keep-getting-better-not-great-at-everything</link>
+      <guid isPermaLink="false">notebook-j:keep-getting-better-not-great-at-everything</guid>
+      <pubDate>Sat, 19 Dec 2026 00:00:00 GMT</pubDate>
+      <category>输入消化</category>
+      <description>B 站「Vibe知识大赏」里讲「如何面对自己的平庸」的一期，结尾引用的那句话我很喜欢：我可以持续变好，但不需要什么事情都变得很好。按三步摘记模板消化了一遍：三句话收获、六个「先做到」的小台阶，以及为什么把这句话放在了这本笔记本的扉页上。</description>
+    </item>
+    <item>
       <title>我的三层记笔记工作流：Markdown、LaTeX/Typst 与 Notability 手写 PDF</title>
       <link>/notes/note-workflow-markdown-latex-notability</link>
       <guid isPermaLink="false">notebook-j:note-workflow-markdown-latex-notability</guid>
