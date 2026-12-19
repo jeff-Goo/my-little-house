@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
-const CATEGORIES = ['school', 'ai', 'sources', 'college', 'life'];
+export const CATEGORIES = ['school', 'ai', 'sources', 'college', 'life'];
 
 // 每个分类的默认小标题：[标题, 占位内容, 标题, 占位内容, …]
 export const TEMPLATES = {

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notebook J</title>
+  <link rel="stylesheet" href="/site/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./pixels.js" defer></script>
+  <script src="./sound.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div id="screen">
+
+    <!-- 开机 -->
+    <section id="boot" class="boot" aria-label="开机">
+      <div class="boot-stack">
+        <div id="bootIcon" class="boot-icon"></div>
+        <div class="dialog">
+          <div class="dialog-inner">
+            <div>
+              <h1>Welcome to Notebook J</h1>
+              <p>J 号笔记本 · 写笔记 · 放照片和 PDF · 一键发布</p>
+              <button id="bootBtn" class="btn default" type="button">开机 ▸</button>
+              <div class="boot-hint">按 Return 也可以 · 开机会有一声「当——」</div>
+              <div id="bootProgress" class="boot-progress" hidden>
+                <div class="bar"><i id="bootBar"></i></div>
+                <span id="bootMsg">正在翻开笔记本…</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 菜单栏（由 app.js 填充） -->
+    <header id="menubar" class="menubar" role="menubar"></header>
+
+    <!-- 桌面 -->
+    <main id="desktop" class="desktop">
+      <section id="mainWin" class="win active" aria-label="Notebook J">
+        <div class="titlebar">
+          <button class="closebox" id="mainClose" type="button" title="关上（双击右边的硬盘图标再打开）"></button>
+          <span class="wtitle" id="mainTitle">Notebook J</span>
+        </div>
+        <div class="win-body main-body">
+          <nav id="rail" class="rail" aria-label="视图"></nav>
+          <div id="content" class="content"></div>
+        </div>
+      </section>
+
+      <section id="tapeWin" class="win tape" aria-label="命令小抄">
+        <div class="titlebar">
+          <button class="closebox" id="tapeClose" type="button" title="收起 / 展开"></button>
+          <span class="wtitle">Worksheet · 命令小抄</span>
+          <span class="t-extra" id="learnedCount"></span>
+        </div>
+        <div class="tape-body">
+          <div class="tape-live">
+            <span class="lbl" id="liveLabel">此刻等价于</span>
+            <code id="liveCmd">node tools/studio-server.mjs</code>
+            <button class="btn small" id="liveCopy" type="button">复制</button>
+          </div>
+          <div class="tape-list" id="tapeList"></div>
+        </div>
+      </section>
+
+      <aside class="desk-icons" aria-label="桌面">
+        <button class="desk-icon" id="iconDisk" type="button" title="双击：打开主窗口"></button>
+        <button class="desk-icon" id="iconRepo" type="button" title="双击：在 Finder 中显示仓库"></button>
+        <button class="desk-icon" id="iconTerm" type="button" title="双击：打开终端"></button>
+        <div class="spacer"></div>
+        <button class="desk-icon" id="iconTrash" type="button" title="把笔记拖到这里删除"></button>
+      </aside>
+    </main>
+
+    <div id="zoomLayer"></div>
+    <div id="overlay"></div>
+    <div id="toasts" aria-live="polite"></div>
+
+    <input type="file" id="pickImage" accept="image/*" multiple hidden>
+    <input type="file" id="pickPdf" accept="application/pdf,.pdf" hidden>
+  </div>
+</body>
+</html>

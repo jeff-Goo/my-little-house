@@ -732,6 +732,14 @@ export function listPdfs(contentDir) {
     .sort();
 }
 
+export function listImages(contentDir) {
+  const dir = path.join(contentDir, 'images');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter(name => /\.(?:png|jpe?g|gif|webp|avif|svg)$/i.test(name) && !name.startsWith('.') && fs.statSync(path.join(dir, name)).isFile())
+    .sort();
+}
+
 function pdfSlug(name, taken) {
   const base = name.replace(/\.pdf$/i, '');
   let slug = base.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -1563,6 +1571,13 @@ export async function buildSite({
   // 文件
   fs.mkdirSync(path.join(siteDir, 'files'), { recursive: true });
   for (const name of pdfNames) fs.copyFileSync(path.join(pdfDir, name), path.join(siteDir, 'files', name));
+  const imageNames = listImages(contentDir);
+  if (imageNames.length) {
+    const imgSrcDir = path.join(contentDir, 'images');
+    const imgDstDir = path.join(siteDir, 'files', 'images');
+    fs.mkdirSync(imgDstDir, { recursive: true });
+    for (const name of imageNames) fs.copyFileSync(path.join(imgSrcDir, name), path.join(imgDstDir, name));
+  }
   const gamesCopied = copyGames(gamesRoot, siteDir, quiet);
 
   // 搜索索引、RSS、robots

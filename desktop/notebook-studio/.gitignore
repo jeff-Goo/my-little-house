@@ -1,0 +1,2 @@
+# Built app bundle + module cache. Info.plist inside stamps this machine's repo and node paths.
+.build/
