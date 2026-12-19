@@ -1,11 +1,11 @@
 ---
-title: 我可以持续变好，但不需要什么事情都变得很好——《如何面对自己的平庸？》摘记
+title: 我可以持续变好，但不必样样都好
 slug: keep-getting-better-not-great-at-everything
 date: 2026-12-19
-category: digest
-tags: [成长, 心态, 学习方法, 输入消化, B 站]
-summary: B 站「Vibe知识大赏」里讲「如何面对自己的平庸」的一期，结尾引用的那句话我很喜欢：我可以持续变好，但不需要什么事情都变得很好。按三步摘记模板消化了一遍：三句话收获、六个「先做到」的小台阶，以及为什么把这句话放在了这本笔记本的扉页上。
-pinned: true
+category: life
+tags: [成长, 心态]
+summary: 《如何面对自己的平庸？》摘记：不是认命，是一点一点变好。
+pinned: false
 draft: false
 ---
 

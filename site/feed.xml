@@ -3,56 +3,56 @@
   <channel>
     <title>Notebook J · J 号笔记本</title>
     <link>/</link>
-    <description>学习归纳 · 工具实践 · 生活记录</description>
+    <description>学习 · 工具 · 生活</description>
     <language>zh-CN</language>
     <lastBuildDate>Sat, 19 Dec 2026 00:00:00 GMT</lastBuildDate>
     <item>
-      <title>个人 AI 工具链与 API 中转配置实践（附密钥隔离习惯）</title>
+      <title>AI 工具链与 API 中转配置（附密钥隔离）</title>
       <link>/notes/ai-api-workflow-and-key-safety</link>
       <guid isPermaLink="false">notebook-j:ai-api-workflow-and-key-safety</guid>
       <pubDate>Sat, 19 Dec 2026 00:00:00 GMT</pubDate>
-      <category>工具与配置</category>
-      <description>把终端 Coding Agent 和日常对话模型按用途分层；所有 Base URL 与密钥集中放进一个 chmod 600 的环境文件，再用提交前扫描兜底，让密钥永远进不了 Git。</description>
+      <category>AI 工具</category>
+      <description>按用途给模型分层，密钥只放在一个 600 权限的环境文件里。</description>
     </item>
     <item>
-      <title>我可以持续变好，但不需要什么事情都变得很好——《如何面对自己的平庸？》摘记</title>
+      <title>我可以持续变好，但不必样样都好</title>
       <link>/notes/keep-getting-better-not-great-at-everything</link>
       <guid isPermaLink="false">notebook-j:keep-getting-better-not-great-at-everything</guid>
       <pubDate>Sat, 19 Dec 2026 00:00:00 GMT</pubDate>
-      <category>输入消化</category>
-      <description>B 站「Vibe知识大赏」里讲「如何面对自己的平庸」的一期，结尾引用的那句话我很喜欢：我可以持续变好，但不需要什么事情都变得很好。按三步摘记模板消化了一遍：三句话收获、六个「先做到」的小台阶，以及为什么把这句话放在了这本笔记本的扉页上。</description>
+      <category>生活随笔</category>
+      <description>《如何面对自己的平庸？》摘记：不是认命，是一点一点变好。</description>
     </item>
     <item>
-      <title>我的三层记笔记工作流：Markdown、LaTeX/Typst 与 Notability 手写 PDF</title>
+      <title>三层记笔记法：Markdown、LaTeX 与手写 PDF</title>
       <link>/notes/note-workflow-markdown-latex-notability</link>
       <guid isPermaLink="false">notebook-j:note-workflow-markdown-latex-notability</guid>
       <pubDate>Fri, 18 Dec 2026 00:00:00 GMT</pubDate>
-      <category>学习与讲义</category>
-      <description>教程和排坑用 Markdown，严肃推导和复习讲义用 LaTeX / Typst，上课批注和草稿推导用 Notability 手写。按场景选工具，写笔记就不会变成负担。附一段凸二次规划与 KKT 条件的公式排版示例。</description>
+      <category>大学课程</category>
+      <description>网页笔记、排版讲义、手写推导，按内容轻重各用一层。附 KKT 条件示例。</description>
     </item>
     <item>
-      <title>实践排坑：macOS 向 Ubuntu 服务器 tar 同步文件时的扩展属性刷屏与目录权限坑</title>
+      <title>Mac 用 tar 同步到 Ubuntu：扩展属性刷屏与 403</title>
       <link>/notes/macos-ssh-tar-sync-pitfalls</link>
       <guid isPermaLink="false">notebook-j:macos-ssh-tar-sync-pitfalls</guid>
       <pubDate>Thu, 17 Dec 2026 00:00:00 GMT</pubDate>
-      <category>实践排坑</category>
-      <description>用 tar + ssh 把静态站点从 Mac 推到 Ubuntu 时，解包刷出一屏 LIBARCHIVE.xattr 警告、多出一堆 ._ 文件，网页还有部分 403。根因是 bsdtar 默认打包扩展属性与 AppleDouble，加上文件权限不对。最终用 COPYFILE_DISABLE=1 + --no-xattrs + chmod -R a+rX 一次解决。</description>
+      <category>AI 工具</category>
+      <description>一行命令同时解决解包警告、多余的 ._ 文件和权限 403。</description>
     </item>
     <item>
-      <title>贪吃蛇自动寻路策略整理：最短路、安全追尾与哈密顿回路（附 PDF 讲义）</title>
+      <title>贪吃蛇自动寻路：BFS、追尾与哈密顿回路</title>
       <link>/notes/snake-auto-pathfinding-pdf</link>
       <guid isPermaLink="false">notebook-j:snake-auto-pathfinding-pdf</guid>
       <pubDate>Wed, 16 Dec 2026 00:00:00 GMT</pubDate>
-      <category>学习与讲义</category>
-      <description>一份关于贪吃蛇 AI 自动模式的讲义导读：BFS 求最短路、用「虚拟蛇」预演检查吃完后还能不能追到尾巴、无路可走时的追尾与最大空间兜底，以及哈密顿回路这一「保证不死但很慢」的思路。读完可以直接去小游戏里看 AI 实战。</description>
+      <category>大学课程</category>
+      <description>BFS 找食物，虚拟蛇预演保命，无路可走时追尾兜底。附 PDF 讲义。</description>
     </item>
     <item>
-      <title>如何把看过的干货 YouTube 视频与长文真正消化掉：我的三步摘记模板</title>
+      <title>把好视频真正消化掉：三步摘记法</title>
       <link>/notes/youtube-reading-digest-method</link>
       <guid isPermaLink="false">notebook-j:youtube-reading-digest-method</guid>
       <pubDate>Tue, 15 Dec 2026 00:00:00 GMT</pubDate>
-      <category>输入消化</category>
-      <description>看完一个好视频当时很激动，一周后几乎什么都不记得。我现在用三步来消化：关掉视频凭记忆写三句话、只记改变认知的推论或图表、绑定一个本周能执行的小动作。文末附可以直接复制的 Markdown 模板。</description>
+      <category>开源与信息渠道</category>
+      <description>凭记忆写三句话，只记改变认知的点，再绑定一个小动作。</description>
     </item>
   </channel>
 </rss>

@@ -1,44 +1,44 @@
 {
-  "intro": "学习与写笔记之余做的一些互动小游戏和可视化小实验。浏览器点开就能直接玩，以后有新点子也会陆续摆上这个架子。",
+  "intro": "学习之余做的小游戏，点开就能玩。",
   "items": [
     {
       "id": "my-little-house",
       "title": "我的小屋 · 七扇门",
-      "badge": "3D 绘本空间 · 支持好友联机",
-      "summary": "一座可以推门走进去的双层七色光庭：能散步、在胡桃木黑胶台听歌、用真 3D 魔法窗看空间照片，也能发一个链接请朋友来做客看片。",
-      "tech": ["WebGL 2", "WebRTC 联机", "零外部依赖", "macOS 客户端"],
-      "primaryLabel": "网页直接游玩 →",
+      "badge": "3D 小屋 · 可联机",
+      "summary": "能散步、听黑胶、看照片，也能发链接请朋友来做客。",
+      "tech": ["WebGL 2", "WebRTC", "macOS 客户端"],
+      "primaryLabel": "网页游玩 →",
       "primaryUrl": "/arcade/",
-      "secondaryLabel": "详情与 Mac 版下载",
+      "secondaryLabel": "详情与下载",
       "secondaryUrl": "/house"
     },
     {
       "id": "snake-ai",
       "title": "Snake + Auto AI",
-      "badge": "经典街机 · 自动寻路实验",
-      "summary": "支持方向键手动操作，也可以一键切换 AI 自动接管模式，观察贪吃蛇在盘面变满时如何结合最短路与追尾策略存活。",
-      "tech": ["HTML5 Canvas", "BFS / 寻路策略", "键盘直玩"],
-      "primaryLabel": "在线试玩 →",
+      "badge": "自动寻路",
+      "summary": "方向键手动玩，或按 C 让 AI 接管。",
+      "tech": ["Canvas", "BFS"],
+      "primaryLabel": "试玩 →",
       "primaryUrl": "/games/snake/",
-      "secondaryLabel": "阅读寻路算法 PDF",
+      "secondaryLabel": "寻路讲义",
       "secondaryUrl": "/notes/snake-auto-pathfinding-pdf"
     },
     {
       "id": "mario-time-twist",
       "title": "Mario: Time Twist",
-      "badge": "像素平台跳跃",
-      "summary": "用原生 Canvas 写的轻量像素横版跳跃小练习，打开即玩。",
-      "tech": ["HTML5 Canvas", "像素物理", "零依赖"],
-      "primaryLabel": "在线试玩 →",
+      "badge": "像素跳跃",
+      "summary": "原生 Canvas 写的横版跳跃小练习。",
+      "tech": ["Canvas", "像素物理"],
+      "primaryLabel": "试玩 →",
       "primaryUrl": "/games/mario/"
     },
     {
       "id": "gc-visualizer",
-      "title": "Garbage Collector 内存回收可视化",
-      "badge": "系统编程小实验",
-      "summary": "把堆内存对象引用图与「标记—清除（Mark & Sweep）」垃圾回收过程做成直观的网页交互演示，辅助理解底层内存管理。",
-      "tech": ["内存管理", "交互可视化", "单文件 HTML"],
-      "primaryLabel": "打开交互演示 →",
+      "title": "Garbage Collector",
+      "badge": "内存回收可视化",
+      "summary": "看「标记—清除」垃圾回收是怎么一步步进行的。",
+      "tech": ["内存管理", "可视化"],
+      "primaryLabel": "打开 →",
       "primaryUrl": "/games/gc/"
     }
   ]

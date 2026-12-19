@@ -1,11 +1,11 @@
 ---
-title: 实践排坑：macOS 向 Ubuntu 服务器 tar 同步文件时的扩展属性刷屏与目录权限坑
+title: Mac 用 tar 同步到 Ubuntu：扩展属性刷屏与 403
 slug: macos-ssh-tar-sync-pitfalls
 date: 2026-12-17
-category: fixes
-tags: [macOS, Linux, tar, SSH, 部署, 文件权限]
-summary: 用 tar + ssh 把静态站点从 Mac 推到 Ubuntu 时，解包刷出一屏 LIBARCHIVE.xattr 警告、多出一堆 ._ 文件，网页还有部分 403。根因是 bsdtar 默认打包扩展属性与 AppleDouble，加上文件权限不对。最终用 COPYFILE_DISABLE=1 + --no-xattrs + chmod -R a+rX 一次解决。
-pinned: true
+category: ai
+tags: [macOS, SSH, 部署]
+summary: 一行命令同时解决解包警告、多余的 ._ 文件和权限 403。
+pinned: false
 draft: false
 ---
 

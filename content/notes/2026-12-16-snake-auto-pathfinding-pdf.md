@@ -1,10 +1,10 @@
 ---
-title: 贪吃蛇自动寻路策略整理：最短路、安全追尾与哈密顿回路（附 PDF 讲义）
+title: 贪吃蛇自动寻路：BFS、追尾与哈密顿回路
 slug: snake-auto-pathfinding-pdf
 date: 2026-12-16
-category: study
-tags: [算法, BFS, 图搜索, 贪吃蛇, 小游戏]
-summary: 一份关于贪吃蛇 AI 自动模式的讲义导读：BFS 求最短路、用「虚拟蛇」预演检查吃完后还能不能追到尾巴、无路可走时的追尾与最大空间兜底，以及哈密顿回路这一「保证不死但很慢」的思路。读完可以直接去小游戏里看 AI 实战。
+category: college
+tags: [算法, BFS, 小游戏]
+summary: BFS 找食物，虚拟蛇预演保命，无路可走时追尾兜底。附 PDF 讲义。
 pinned: false
 pdf: snake-auto-mode-algorithms.pdf
 draft: false

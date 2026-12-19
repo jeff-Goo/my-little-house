@@ -805,7 +805,7 @@ a.tag:hover { color: var(--accent); }
   color: var(--ink-2);
   font-size: .93rem;
   line-height: 1.75;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
 }
 .entry-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; color: var(--ink-3); font-size: .8rem; }
@@ -861,70 +861,99 @@ a.tag:hover { color: var(--accent); }
 .entry.is-started .entry-progress { display: block; }
 
 /* ================================================================
- * 8. 笔记列表：筛选与按月分组
+ * 8. 笔记：分类抽屉 → 分类页；下面一份全部标题
  * ================================================================ */
-.filter-bar {
+.drawer-grid {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
-  margin: 0 0 12px;
-  padding: 18px 20px;
-  border: 1.5px dashed var(--line-strong);
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--paper-2) 88%, transparent);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.filter-row-2 { gap: 14px 24px; align-items: flex-start; }
-.cat-chip {
+.drawer a {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "no name" "no desc" "no count";
+  column-gap: 14px;
+  height: 100%;
+  padding: 18px 18px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 6px 14px 14px 6px;
+  background: var(--paper);
+  box-shadow: inset 0 5px 0 var(--cat), var(--shadow-card);
+  color: var(--ink);
+  transition: transform .2s, box-shadow .2s, border-color .2s;
+}
+.drawer a:hover {
+  color: var(--ink);
+  transform: translateY(-3px) rotate(-.4deg);
+  border-color: color-mix(in srgb, var(--cat) 70%, var(--line));
+  box-shadow: inset 0 5px 0 var(--cat), var(--shadow-lift);
+}
+.drawer-no { grid-area: no; color: var(--cat-ink); font: 900 2rem/1 var(--font-serif); }
+.drawer-name { grid-area: name; font-weight: 800; font-size: 1.12rem; line-height: 1.4; }
+.drawer-desc { grid-area: desc; margin-top: 4px; color: var(--ink-3); font-size: .86rem; line-height: 1.6; }
+.drawer-count { grid-area: count; margin-top: 10px; color: var(--cat-ink); font: 700 .8rem var(--font-mono); }
+.drawer.is-empty a { box-shadow: inset 0 5px 0 var(--line-strong), var(--shadow-card); }
+.drawer.is-empty .drawer-count { color: var(--ink-3); font-weight: 400; }
+
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 48px 0 12px;
+  color: var(--ink-2);
+  font: 800 1.05rem/1.4 var(--font-serif);
+  letter-spacing: .06em;
+}
+.section-title::after { content: ""; flex: 1; height: 1.5px; background: var(--line-strong); }
+.title-list { margin: 0; padding: 0; list-style: none; }
+.title-list a {
+  display: grid;
+  grid-template-columns: 3.4em minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 14px;
+  padding: 9px 8px;
+  border-bottom: 1px dashed var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+}
+.title-list a:hover { color: var(--ink); background: color-mix(in srgb, var(--cat) 16%, transparent); }
+.title-list time { color: var(--ink-3); font: 600 .8rem var(--font-mono); }
+.tl-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.tl-cat { display: inline-flex; align-items: center; gap: 6px; color: var(--cat-ink); font-size: .8rem; white-space: nowrap; }
+.tl-cat::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--cat); rotate: 45deg; }
+.title-list li.is-done .tl-title::after { content: " ✓"; color: var(--stamp); font-weight: 400; }
+
+/* 分类页 */
+.cat-head { display: flex; align-items: flex-start; gap: 18px; }
+.cat-no { color: var(--cat-ink); font: 900 3rem/1 var(--font-serif); }
+.cat-head h1 { margin-top: 0; }
+.cat-switch { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 26px; }
+.cat-switch a {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 38px;
+  gap: 7px;
+  min-height: 34px;
   padding: 0 14px;
   border: 1.5px solid var(--line-strong);
   border-radius: 999px;
   background: var(--paper);
   color: var(--ink-2);
-  font-size: .92rem;
+  font-size: .88rem;
   font-weight: 600;
-  cursor: pointer;
-  transition: background-color .15s, border-color .15s, color .15s, transform .15s;
 }
-.cat-chip::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--cat); }
-.cat-chip.cat-all::before { background: conic-gradient(var(--hue-0), var(--hue-1), var(--hue-2), var(--hue-3), var(--hue-4), var(--hue-5), var(--hue-6), var(--hue-0)); }
-.cat-chip:hover { color: var(--ink); border-color: var(--ink-3); }
-.cat-chip[aria-pressed="true"] { border-color: var(--ink); background: color-mix(in srgb, var(--cat) 34%, var(--paper)); color: var(--ink); }
-.cat-chip.cat-all[aria-pressed="true"] { background: var(--paper-3); }
-.cat-chip .count, .tag-chip .count { font: 600 .74rem var(--font-mono); opacity: .7; }
-.tag-cloud { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 240px; }
-.tag-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: .84rem;
-  cursor: pointer;
+.cat-switch a::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--cat); }
+.cat-switch a:hover { color: var(--ink); border-color: var(--ink-3); }
+.cat-switch a[aria-current="page"] { border-color: var(--ink); background: color-mix(in srgb, var(--cat) 34%, var(--paper)); color: var(--ink); }
+.category-page .blank-page { padding: 40px 0; color: var(--ink-3); font-family: var(--font-kai); font-size: 1.1rem; text-align: center; }
+@media (max-width: 560px) {
+  .title-list a { grid-template-columns: 3.2em minmax(0, 1fr); }
+  .tl-cat { display: none; }
+  .cat-no { font-size: 2.2rem; }
 }
-.tag-chip::before { content: "#"; opacity: .55; }
-.tag-chip:hover { border-color: var(--line-strong); background: var(--paper); color: var(--ink); }
-.tag-chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
-.filter-status { margin: 0 0 4px; color: var(--ink-3); font-size: .88rem; }
-
-.month { margin-top: 30px; }
-.month-head {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin: 0 0 16px;
-}
-.month-head .m { font: 900 1.65rem/1.2 var(--font-serif); letter-spacing: .04em; }
-.month-head .y { color: var(--ink-3); font: 600 .88rem var(--font-mono); }
-.month-head::after { content: ""; flex: 1; order: 3; height: 1.5px; align-self: center; background: var(--line-strong); }
-.month-head .n { order: 4; color: var(--ink-3); font-size: .85rem; font-weight: 400; }
 
 /* ================================================================
  * 9. 文章页
@@ -981,18 +1010,21 @@ a.tag:hover { color: var(--accent); }
   letter-spacing: .01em;
 }
 .note-summary {
-  margin: 0 0 18px;
-  padding: 12px 16px 12px 18px;
+  margin: 0 0 14px;
+  padding-left: 14px;
   border-left: 3px solid var(--cat);
-  border-radius: 3px 12px 12px 3px;
-  background: color-mix(in srgb, var(--cat) 14%, var(--paper));
   color: var(--ink-2);
   font-size: 1rem;
-  line-height: 1.85;
+  line-height: 1.8;
 }
 .hand-label { margin-right: 10px; color: var(--cat-ink); font: 700 1.02rem var(--font-kai); }
-.note-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; color: var(--ink-3); font-size: .88rem; }
+.note-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 0; margin: 0; color: var(--ink-3); font-size: .88rem; }
 .note-meta > * + *::before { content: "·"; margin: 0 10px; opacity: .6; }
+.note-meta > .pill-jump { margin: 0 0 0 auto; }
+.note-meta > .pill-jump::before { content: none; }
+.crumb-cat { color: var(--cat-ink) !important; font-weight: 650; }
+.the-end a { display: block; margin-top: 6px; color: var(--ink-3); font-family: var(--font-sans); font-size: .84rem; letter-spacing: 0; }
+.the-end a:hover { color: var(--accent); }
 .note-tags { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 8px; }
 .pill-jump {
   display: inline-flex;

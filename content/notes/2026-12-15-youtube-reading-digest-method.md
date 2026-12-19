@@ -1,10 +1,10 @@
 ---
-title: 如何把看过的干货 YouTube 视频与长文真正消化掉：我的三步摘记模板
+title: 把好视频真正消化掉：三步摘记法
 slug: youtube-reading-digest-method
 date: 2026-12-15
-category: digest
-tags: [学习方法, 输入消化, YouTube, 读书, 模板]
-summary: 看完一个好视频当时很激动，一周后几乎什么都不记得。我现在用三步来消化：关掉视频凭记忆写三句话、只记改变认知的推论或图表、绑定一个本周能执行的小动作。文末附可以直接复制的 Markdown 模板。
+category: sources
+tags: [学习方法, YouTube]
+summary: 凭记忆写三句话，只记改变认知的点，再绑定一个小动作。
 pinned: false
 draft: false
 ---
@@ -72,6 +72,6 @@ draft: false
 ```
 
 > [!NOTE]
-> 这个模板也是本站「输入消化」分类的固定结构。用 `new-note.mjs` 新建 digest 类笔记时，会自动带上对应的小标题。
+> 用 `node tools/new-note.mjs sources "标题"` 新建「开源与信息渠道」笔记时，会自动带上这套小标题。
 
 坚持一段时间后，我发现自己看视频的方式也变了：会下意识地边看边想「这里能不能成为那三句话之一」。这种带着问题去看的状态，本身就是收获最大的部分。

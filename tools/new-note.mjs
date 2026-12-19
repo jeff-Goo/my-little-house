@@ -2,7 +2,7 @@
 /**
  * 新建一篇 Notebook J 笔记
  *
- *   node tools/new-note.mjs <guides|fixes|study|digest|life> "文章标题" [--slug custom-slug] [--pdf file.pdf] [--draft]
+ *   node tools/new-note.mjs <school|ai|sources|college|life> "文章标题" [--slug custom-slug] [--pdf file.pdf] [--draft]
  *
  * 会生成 content/notes/YYYY-MM-DD-<slug>.md，并按分类预填好小标题。已存在的文件绝不覆盖。
  */
@@ -12,19 +12,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
-const CATEGORIES = ['guides', 'fixes', 'study', 'digest', 'life'];
+const CATEGORIES = ['school', 'ai', 'sources', 'college', 'life'];
 
+// 每个分类的默认小标题：[标题, 占位内容, 标题, 占位内容, …]
 export const TEMPLATES = {
-  guides: ['## 适用场景与环境', '- 系统 / 版本：\n- 适合谁：', '## 配置步骤', '1. ', '## 验证是否生效', '', '## 常见坑点', '- '],
-  fixes: ['## 问题现象', '报错信息或异常表现：\n\n```text\n\n```', '## 排查过程与根因', '', '## 解决步骤', '1. ', '## 以后怎么避免', '- '],
-  study: ['## 核心结论与公式', '- ', '## 推导与理解', '', '## 例题或代码验证', '', '## 还没想通的地方', '- '],
-  digest: ['## 来源信息', '- 标题：\n- 作者 / 频道：\n- 链接：\n- 消化日期：', '## 三句话核心收获', '1. \n2. \n3. ', '## 重点摘记', '- ', '## 个人思考与行动', '- [ ] 本周小动作：'],
-  life: ['## 这段时间做了什么', '- ', '## 收获与感受', '', '## 接下来想做的', '- '],
+  school: ['## 知识点', '- ', '## 例题', '', '## 易错点', '- '],
+  ai: ['## 环境', '- 系统 / 版本：', '## 步骤', '1. ', '## 坑点', '- '],
+  sources: ['## 来源', '- 名称：\n- 链接：', '## 要点', '1. ', '## 我的看法', ''],
+  college: ['## 结论', '- ', '## 推导', '', '## 验证', ''],
+  life: ['## 发生了什么', '', '## 想法', ''],
 };
 
 function usage(message) {
   if (message) console.error(`错误：${message}\n`);
-  console.error('用法：node tools/new-note.mjs <guides|fixes|study|digest|life> "文章标题" [--slug custom-slug] [--pdf file.pdf] [--draft]');
+  console.error(`用法：node tools/new-note.mjs <${CATEGORIES.join('|')}> "文章标题" [--slug custom-slug] [--pdf file.pdf] [--draft]`);
   process.exitCode = 2;
 }
 
@@ -69,8 +70,8 @@ export function noteSource({ category, title, slug, date, pdf = '', draft = fals
   const sections = [];
   for (let i = 0; i < parts.length; i += 2) sections.push(`${parts[i]}\n\n${parts[i + 1]}`.trimEnd());
   const intro = pdf
-    ? '一两句话说明这份 PDF 讲了什么、适合什么时候翻。下方会自动嵌入 PDF 阅读器。'
-    : '一两句话说明这篇笔记要解决什么问题。';
+    ? '一句话说明这份 PDF 讲什么。下方会自动嵌入阅读器。'
+    : '一句话说明这篇讲什么。';
   return `${front}\n\n${intro}\n\n${sections.join('\n\n')}\n`;
 }
 
@@ -101,6 +102,7 @@ export function createNote({ root = REPO_ROOT, category, title, slug = '', pdf =
   if (!title || !String(title).trim()) throw new Error('需要文章标题');
   const finalSlug = slug || makeSlug(title);
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(finalSlug)) throw new Error(`slug「${finalSlug}」只能包含小写字母、数字和连字符`);
+  if (finalSlug === 'category') throw new Error('slug「category」留给分类页，请换一个');
   const pdfName = pdf ? path.basename(pdf) : '';
   if (pdfName && !/\.pdf$/i.test(pdfName)) throw new Error('--pdf 需要是 .pdf 文件名');
 

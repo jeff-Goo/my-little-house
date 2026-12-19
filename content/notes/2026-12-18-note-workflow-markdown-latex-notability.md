@@ -1,12 +1,12 @@
 ---
-title: 我的三层记笔记工作流：Markdown、LaTeX/Typst 与 Notability 手写 PDF
+title: 三层记笔记法：Markdown、LaTeX 与手写 PDF
 slug: note-workflow-markdown-latex-notability
 date: 2026-12-18
 updated: 2026-12-18
-category: study
-tags: [学习方法, Markdown, LaTeX, Typst, Notability, 最优化]
-summary: 教程和排坑用 Markdown，严肃推导和复习讲义用 LaTeX / Typst，上课批注和草稿推导用 Notability 手写。按场景选工具，写笔记就不会变成负担。附一段凸二次规划与 KKT 条件的公式排版示例。
-pinned: true
+category: college
+tags: [学习方法, LaTeX, 最优化]
+summary: 网页笔记、排版讲义、手写推导，按内容轻重各用一层。附 KKT 条件示例。
+pinned: false
 draft: false
 ---
 

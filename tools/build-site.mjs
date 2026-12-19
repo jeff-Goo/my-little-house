@@ -744,12 +744,12 @@ function pdfSlug(name, taken) {
 }
 
 /**
- * 找出 content/pdfs/ 里没有被任何已发布笔记引用的 PDF，为它们合成一篇 study 笔记。
+ * 找出 content/pdfs/ 里没有被任何已发布笔记引用的 PDF，为它们合成一篇笔记（默认放进「大学课程」）。
  * @param {string[]} pdfNames  PDF 文件名
  * @param {object[]} notes     已发布笔记
- * @param {{ dates?: Record<string,string> }} [opts]  文件名 → YYYY-MM-DD（通常取文件修改日期）
+ * @param {{ dates?: Record<string,string>, category?: string }} [opts]  dates：文件名 → YYYY-MM-DD（通常取文件修改日期）
  */
-export function discoverOrphanPdfs(pdfNames, notes, { dates = {} } = {}) {
+export function discoverOrphanPdfs(pdfNames, notes, { dates = {}, category = 'college' } = {}) {
   const referenced = new Set(notes.map(n => n.pdf).filter(Boolean));
   const taken = new Set(notes.map(n => n.slug));
   const orphans = [];
@@ -763,13 +763,13 @@ export function discoverOrphanPdfs(pdfNames, notes, { dates = {} } = {}) {
       title,
       date,
       updated: '',
-      category: 'study',
+      category,
       tags: ['PDF 讲义'],
-      summary: `PDF 讲义「${title}」，可以直接在网页里翻阅，也可以下载原件。`,
+      summary: 'PDF 讲义，可在线翻阅或下载。',
       pinned: false,
       draft: false,
       pdf: name,
-      body: '这份 PDF 是直接放进笔记本的讲义，暂时还没有配套的文字导读。可以在下方直接翻阅，或者下载原件慢慢看。\n',
+      body: '这份讲义暂时还没有文字导读，可以直接在下方翻阅。\n',
       auto: true,
     });
   }
@@ -839,13 +839,12 @@ ${rows}
 }
 
 const KEYS_HELP = [
-  ['<kbd>/</kbd> 或 <kbd>⌘</kbd><kbd>K</kbd>', '搜索全部笔记'],
+  ['<kbd>/</kbd> <kbd>⌘</kbd><kbd>K</kbd>', '搜索'],
   ['<kbd>R</kbd>', '随便翻一篇'],
-  ['<kbd>T</kbd>', '开关夜读台灯'],
-  ['<kbd>A</kbd>', '纸张与字体设置'],
-  ['<kbd>[</kbd> <kbd>]</kbd>', '在笔记里：上一篇 / 下一篇'],
-  ['<kbd>Esc</kbd>', '关闭弹窗'],
-  ['<kbd>?</kbd>', '打开这张小卡片'],
+  ['<kbd>T</kbd>', '夜读台灯'],
+  ['<kbd>A</kbd>', '纸张与字体'],
+  ['<kbd>[</kbd> <kbd>]</kbd>', '上一篇 / 下一篇'],
+  ['<kbd>?</kbd>', '快捷键'],
 ];
 
 function layout(site, { title, description, active, body, hasMath = false, footerYear, bodyAttrs = '' }) {
@@ -874,7 +873,7 @@ ${hasMath ? '<link rel="stylesheet" href="/site/vendor/katex/katex.min.css">\n' 
   <div class="header-row">
     <a class="brand" href="/" aria-label="${escapeHtml(site.title)} 首页">${ICONS.brand}<span class="brand-text"><span class="brand-name">${escapeHtml(site.title)}</span><span class="brand-cn">${escapeHtml(site.cnSubtitle)}</span></span></a>
     <div class="header-tools">
-      <button type="button" class="tool-btn search-trigger js-only" data-search-open aria-haspopup="dialog" aria-label="搜索笔记">${ICONS.search}<span class="label">搜索笔记</span><kbd>/</kbd></button>
+      <button type="button" class="tool-btn search-trigger js-only" data-search-open aria-haspopup="dialog" aria-label="搜索笔记">${ICONS.search}<span class="label">搜索</span><kbd>/</kbd></button>
       <button type="button" class="tool-btn icon-btn js-only" data-random-note aria-label="随便翻一篇笔记" title="随便翻一篇（R）">${ICONS.dice}</button>
       <button type="button" class="tool-btn icon-btn js-only" data-reader-toggle aria-controls="reader-panel" aria-expanded="false" aria-label="纸张与字体设置" title="纸张与字体（A）"><span class="aa" aria-hidden="true">Aa</span></button>
       <button type="button" class="tool-btn icon-btn theme-toggle js-only" data-theme-toggle aria-label="切换夜读模式" title="开关台灯（T）">${ICONS.lamp}</button>
@@ -888,10 +887,9 @@ ${body}
 </div>
 <footer class="site-footer">
   <div class="footer-inner">
-    <p class="footer-sign"><span class="hand">合上本子之前——</span>谢谢你翻到这里。</p>
     ${site.motto && site.motto.en ? `<p class="footer-motto" lang="en">${escapeHtml(site.motto.en)}.</p>` : ''}
-    <nav class="footer-links" aria-label="页脚链接"><a href="/notes">全部笔记</a><a href="/feed.xml">RSS 订阅</a><a href="/house">我的小屋</a><a href="/about">联系方式</a><button type="button" class="link-btn js-only" data-keys-open>快捷键 <kbd>?</kbd></button></nav>
-    <p class="footer-copy">© ${escapeHtml(footerYear)} ${escapeHtml(site.author)} · ${escapeHtml(site.title)}（${escapeHtml(site.cnSubtitle)}）· 全站零外部请求，系统字体直出</p>
+    <nav class="footer-links" aria-label="页脚链接"><a href="/feed.xml">RSS</a><a href="/house">我的小屋</a><a href="/about">联系</a><button type="button" class="link-btn js-only" data-keys-open>快捷键 <kbd>?</kbd></button></nav>
+    <p class="footer-copy">© ${escapeHtml(footerYear)} ${escapeHtml(site.author)} · ${escapeHtml(site.title)}</p>
   </div>
 </footer>
 <button type="button" class="to-top js-only" data-to-top aria-label="回到顶部" title="回到顶部">${ICONS.up}</button>
@@ -900,11 +898,11 @@ ${body}
   <div class="search-box">
     ${ICONS.search}
     <label class="visually-hidden" for="search-input">搜索笔记</label>
-    <input id="search-input" type="search" placeholder="搜索标题、标签、正文…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list">
+    <input id="search-input" type="search" placeholder="搜索笔记…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list">
     <button type="button" class="search-close" data-search-close aria-label="关闭搜索"><kbd>Esc</kbd></button>
   </div>
   <ul id="search-results" class="search-results" role="listbox" aria-label="搜索结果"></ul>
-  <p class="search-hint"><kbd>↑</kbd> <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭 · 没有想找的？按 <kbd>R</kbd> 随便翻一篇</p>
+  <p class="search-hint"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开</p>
 </dialog>
 <dialog id="keys-dialog" class="keys-dialog" aria-labelledby="keys-title">
   <div class="dialog-head"><h2 id="keys-title">键盘快捷键</h2><button type="button" class="dialog-close" data-dialog-close aria-label="关闭">×</button></div>
@@ -938,30 +936,32 @@ function dateParts(date) {
   return { y, m, d, week };
 }
 
+function categoryUrl(id) {
+  return `/notes/category/${id}`;
+}
+
 function noteFlags(note) {
   const flags = [];
-  if (note.pinned) flags.push('<span class="flag flag-pin">置顶</span>');
-  if (note.pdf) flags.push('<span class="flag flag-pdf">PDF 讲义</span>');
-  if (note.rendered.hasMath) flags.push('<span class="flag flag-math" title="含数学公式">∑ 公式</span>');
-  if (note.rendered.hasCode) flags.push('<span class="flag flag-code" title="含代码块">&lt;/&gt; 代码</span>');
+  if (note.pdf) flags.push('<span class="flag flag-pdf">PDF</span>');
+  if (note.rendered.hasMath) flags.push('<span class="flag flag-math" title="含公式">∑</span>');
   return flags.join('');
 }
 
-/** 一张「日记条目」卡片：左边是日期戳，右边是标题、摘要与小标记；阅读进度由前端补上。 */
-function entryCard(note, catMap, { headingTag = 'h3' } = {}) {
+/**
+ * 一张笔记卡片：日期戳 · 标题 · 一行摘要 · 阅读时长。
+ * showCat：在混合列表里标出分类；分类页里就不重复了。
+ */
+function entryCard(note, catMap, { showCat = true } = {}) {
   const cat = catMap.get(note.category);
   const touched = lastTouched(note);
   const p = dateParts(touched);
-  const text = [note.title, note.summary, note.tags.join(' '), cat.name].join(' ').toLowerCase();
-  const tags = note.tags.slice(0, 4).map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('');
-  const revised = note.updated && note.updated > note.date ? '<span class="revised">修订过</span>' : '';
-  return `<li class="entry hue-${cat.hue}${note.pinned ? ' is-pinned' : ''}" data-note-card data-slug="${escapeHtml(note.slug)}" data-category="${escapeHtml(note.category)}" data-tags="${escapeHtml(note.tags.join('|'))}" data-text="${escapeHtml(text)}">
-  <div class="entry-date" aria-hidden="true"><span class="d">${p.d}</span><span class="m">${p.m} 月</span><span class="w">${p.week}</span></div>
+  return `<li class="entry hue-${cat.hue}" data-note-card data-slug="${escapeHtml(note.slug)}" data-category="${escapeHtml(note.category)}">
+  <div class="entry-date" aria-hidden="true"><span class="d">${p.d}</span><span class="m">${p.m} 月</span></div>
   <div class="entry-body">
-    <p class="entry-kicker"><span class="cat-label">${escapeHtml(cat.name)}</span><time class="visually-hidden" datetime="${escapeHtml(touched)}">${escapeHtml(touched)}</time>${revised}</p>
-    <${headingTag} class="entry-title"><a href="${noteUrl(note)}">${escapeHtml(note.title)}</a></${headingTag}>
-    <p class="entry-summary">${escapeHtml(note.summary)}</p>
-    <p class="entry-meta"><span class="mins">约 ${note.minutes} 分钟</span>${noteFlags(note)}${tags ? `<span class="tags">${tags}</span>` : ''}</p>
+    ${showCat ? `<p class="entry-kicker"><span class="cat-label">${escapeHtml(cat.name)}</span></p>` : ''}
+    <h3 class="entry-title"><a href="${noteUrl(note)}">${escapeHtml(note.title)}</a></h3>
+    ${note.summary ? `<p class="entry-summary">${escapeHtml(note.summary)}</p>` : ''}
+    <p class="entry-meta"><time datetime="${escapeHtml(touched)}" class="visually-hidden">${escapeHtml(touched)}</time><span class="mins">${note.minutes} 分钟</span>${noteFlags(note)}</p>
   </div>
   <span class="entry-stamp" aria-hidden="true"></span>
   <span class="entry-progress" aria-hidden="true"><i></i></span>
@@ -983,14 +983,14 @@ function pdfReaderHtml(note, sizeLabel) {
   const href = pdfUrl(note.pdf);
   return `<section class="pdf-reader" id="pdf-reader" aria-label="PDF 阅读器">
   <div class="pdf-bar">
-    <div class="pdf-file"><span class="pdf-icon" aria-hidden="true">PDF</span><span><span class="pdf-name">${escapeHtml(note.pdf)}</span><span class="pdf-size">${escapeHtml(sizeLabel)} · PDF 讲义</span></span></div>
+    <div class="pdf-file"><span class="pdf-icon" aria-hidden="true">PDF</span><span><span class="pdf-name">${escapeHtml(note.pdf)}</span><span class="pdf-size">${escapeHtml(sizeLabel)}</span></span></div>
     <div class="pdf-actions">
-      <a class="btn btn-line btn-sm" href="${href}" target="_blank" rel="noopener">在新标签页全屏阅读 ↗</a>
-      <a class="btn btn-brass btn-sm" href="${href}" download="${escapeHtml(note.pdf)}">下载 PDF 原件 ↓</a>
+      <a class="btn btn-line btn-sm" href="${href}" target="_blank" rel="noopener">全屏阅读 ↗</a>
+      <a class="btn btn-brass btn-sm" href="${href}" download="${escapeHtml(note.pdf)}">下载 ↓</a>
     </div>
   </div>
   <iframe class="pdf-frame" src="${href}#view=FitH" title="PDF 讲义：${escapeHtml(note.title)}" loading="lazy"></iframe>
-  <p class="pdf-fallback">如果在手机或 iPad 上只显示了第一页、或者没有显示内容，请点上方「在新标签页全屏阅读」，或直接下载原件用系统自带的阅读器打开。</p>
+  <p class="pdf-fallback">手机上显示不全时，点「全屏阅读」或下载原件。</p>
 </section>`;
 }
 
@@ -998,49 +998,40 @@ function renderNotePage(site, note, ctx) {
   const { catMap, prev, next, footerYear, pdfSizes } = ctx;
   const cat = catMap.get(note.category);
   const r = note.rendered;
-  const badges = [`<a class="badge badge-cat" href="/notes?category=${escapeHtml(note.category)}">${escapeHtml(cat.name)}</a>`];
-  if (note.pinned) badges.push('<span class="badge badge-pin">置顶</span>');
-  if (note.updated) badges.push(`<span class="badge badge-updated">最近更新：${escapeHtml(note.updated)}</span>`);
-  if (note.pdf) badges.push('<span class="badge badge-pdf">附 PDF</span>');
-  if (r.hasMath) badges.push('<span class="badge badge-math">∑ 含公式</span>');
-  const tags = note.tags.map(t => `<a class="tag" href="/notes?tag=${encodeURIComponent(t)}">${escapeHtml(t)}</a>`).join('');
+  const touched = lastTouched(note);
+  const dateLabel = touched !== note.date ? `更新于 ${escapeHtml(touched)}` : escapeHtml(note.date);
   const hasToc = r.toc.length > 0;
   const toc = hasToc ? tocHtml(r.toc) : '';
   const navLinks = [
-    prev ? `<a class="prev" href="${noteUrl(prev)}" data-nav-prev><span class="dir">← 上一篇 · 更早写的</span><span class="t">${escapeHtml(prev.title)}</span></a>` : '',
-    next ? `<a class="next" href="${noteUrl(next)}" data-nav-next><span class="dir">下一篇 · 更新写的 →</span><span class="t">${escapeHtml(next.title)}</span></a>` : '',
+    prev ? `<a class="prev" href="${noteUrl(prev)}" data-nav-prev><span class="dir">← 上一篇</span><span class="t">${escapeHtml(prev.title)}</span></a>` : '',
+    next ? `<a class="next" href="${noteUrl(next)}" data-nav-next><span class="dir">下一篇 →</span><span class="t">${escapeHtml(next.title)}</span></a>` : '',
   ].join('');
   const related = (note.related || []).map(n => {
     const c = catMap.get(n.category);
     return `<li class="hue-${c.hue}"><a href="${noteUrl(n)}"><span class="cat-label">${escapeHtml(c.name)}</span><span class="t">${escapeHtml(n.title)}</span></a></li>`;
   }).join('');
-  const revised = note.updated && note.updated !== note.date ? `，最后修改于 ${escapeHtml(note.updated)}` : '';
   const body = `<main id="main" class="note-main hue-${cat.hue}">
 <div class="read-progress" aria-hidden="true"><span data-read-bar></span></div>
 <div class="note-layout${hasToc ? '' : ' no-toc'}">
   <article class="note">
-    <nav class="crumbs" aria-label="位置"><a href="/notes">笔记</a><span class="sep" aria-hidden="true">/</span><a href="/notes?category=${escapeHtml(note.category)}">${escapeHtml(cat.name)}</a></nav>
+    <nav class="crumbs" aria-label="位置"><a href="/notes">笔记</a><span class="sep" aria-hidden="true">/</span><a class="crumb-cat" href="${categoryUrl(note.category)}">${escapeHtml(cat.name)}</a></nav>
     <header class="note-header">
-      <div class="note-badges">${badges.join('')}</div>
       <h1>${escapeHtml(note.title)}</h1>
-      ${note.summary ? `<p class="note-summary"><span class="hand-label">导读</span>${escapeHtml(note.summary)}</p>` : ''}
-      <div class="note-meta"><time datetime="${escapeHtml(note.date)}">落笔于 ${escapeHtml(note.date)}</time><span>约 ${note.words} 字</span><span>读完约 ${note.minutes} 分钟</span></div>
-      ${tags ? `<div class="note-tags">${tags}</div>` : ''}
-      ${note.pdf ? '<a class="pill-jump" href="#pdf-reader">跳到 PDF 阅读器 ↓</a>' : ''}
+      ${note.summary ? `<p class="note-summary">${escapeHtml(note.summary)}</p>` : ''}
+      <p class="note-meta"><time datetime="${escapeHtml(touched)}">${dateLabel}</time><span>${note.minutes} 分钟读完</span>${note.pdf ? '<a class="pill-jump" href="#pdf-reader">跳到 PDF 阅读器 ↓</a>' : ''}</p>
     </header>
-    ${hasToc ? `<details class="toc-mobile"><summary>本页目录</summary><nav aria-label="文章目录">${toc}</nav></details>` : ''}
+    ${hasToc ? `<details class="toc-mobile"><summary>目录</summary><nav aria-label="文章目录">${toc}</nav></details>` : ''}
     <div class="prose">
 ${r.html}
     </div>
     ${note.pdf ? pdfReaderHtml(note, pdfSizes.get(note.pdf) || '') : ''}
     <footer class="note-footer">
-      <p class="the-end" aria-hidden="true">— 完 —</p>
-      <p class="note-colophon">写于 ${escapeHtml(note.date)}${revised}。如果发现写错的地方，或者照着做遇到了不一样的问题，欢迎<a href="/about">写信告诉我</a>。</p>
-      ${related ? `<section class="related" aria-labelledby="related-title"><h2 id="related-title" class="related-title">顺着读下去</h2><ul class="related-list">${related}</ul></section>` : ''}
+      <p class="the-end">— 完 —<a href="/about">发现错误？写信告诉我</a></p>
+      ${related ? `<section class="related" aria-labelledby="related-title"><h2 id="related-title" class="related-title">相关笔记</h2><ul class="related-list">${related}</ul></section>` : ''}
       ${navLinks ? `<nav class="note-nav" aria-label="相邻笔记">${navLinks}</nav>` : ''}
     </footer>
   </article>
-  ${hasToc ? `<aside class="toc-side"><nav class="toc" aria-label="文章目录"><p class="toc-title"><span>本页目录</span><span class="toc-pct" data-read-pct>0%</span></p><div class="toc-meter" aria-hidden="true"><span data-read-meter></span></div>${toc}</nav></aside>` : ''}
+  ${hasToc ? `<aside class="toc-side"><nav class="toc" aria-label="文章目录"><p class="toc-title"><span>目录</span><span class="toc-pct" data-read-pct>0%</span></p><div class="toc-meter" aria-hidden="true"><span data-read-meter></span></div>${toc}</nav></aside>` : ''}
 </div>
 </main>`;
   return layout(site, {
@@ -1115,10 +1106,10 @@ function mottoHtml(site) {
   const lines = m && Array.isArray(m.lines) ? m.lines.map(l => String(l)).filter(Boolean) : [];
   if (!lines.length) return '';
   const body = lines.map((line, i) => (i === lines.length - 1 ? `<mark>${escapeHtml(line)}</mark>` : escapeHtml(line))).join('<br>');
-  const credit = [m.by ? `—— ${escapeHtml(m.by)}` : '', m.via ? `<span class="motto-via">摘自 ${escapeHtml(m.via)}</span>` : ''].filter(Boolean).join(' ');
-  const more = isSafeHref(m.note) ? `<a class="motto-more" href="${escapeHtml(m.note)}">读我的摘记 →</a>` : '';
+  const credit = m.by ? `<span>—— ${escapeHtml(m.by)}</span>` : '';
+  const more = isSafeHref(m.note) ? `<a class="motto-more" href="${escapeHtml(m.note)}">摘记 →</a>` : '';
   return `<section class="motto" aria-labelledby="motto-title">
-  <h2 class="motto-label" id="motto-title">扉页题词</h2>
+  <h2 class="motto-label" id="motto-title">题词</h2>
   <blockquote class="motto-quote">
     <p class="motto-cn">「${body}」</p>
     ${m.en ? `<p class="motto-en" lang="en">${escapeHtml(m.en)}</p>` : ''}
@@ -1128,51 +1119,41 @@ function mottoHtml(site) {
 }
 
 function renderHome(site, notes, ctx) {
-  const { catMap, counts, toolbox, games, footerYear, earliest, pdfCount } = ctx;
+  const { catMap, counts, toolbox, games, footerYear } = ctx;
   const cats = [...catMap.values()];
   const contents = cats.map((c, i) => {
     const n = counts.get(c.id) || 0;
-    return `<li class="hue-${c.hue}"><a href="/notes?category=${escapeHtml(c.id)}"><span class="toc-no">${String(i + 1).padStart(2, '0')}</span><span class="toc-name">${escapeHtml(c.name)}</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">${n ? `${n} 篇` : '待落笔'}</span><span class="toc-desc">${escapeHtml(c.desc)}</span></a></li>`;
+    return `<li class="hue-${c.hue}"><a href="${categoryUrl(c.id)}"><span class="toc-no">${String(i + 1).padStart(2, '0')}</span><span class="toc-name">${escapeHtml(c.name)}</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">${n ? `${n} 篇` : '—'}</span></a></li>`;
   }).join('\n');
   const toolCount = (toolbox.groups || []).reduce((sum, g) => sum + (g.items || []).length, 0);
   const gameItems = games.items || [];
   const appendix = [
-    ['/toolbox', '附录 A', '工具箱', `${toolCount} 件`],
-    ['/games', '附录 B', '小游戏', `${gameItems.length} 个`],
-    ['/about', '附录 C', '关于与来信', '写信'],
+    ['/toolbox', '附', '工具箱', `${toolCount} 件`],
+    ['/games', '附', '小游戏', `${gameItems.length} 个`],
   ].map(([href, no, name, page]) => `<li><a href="${href}"><span class="toc-no">${no}</span><span class="toc-name">${name}</span><span class="toc-dots" aria-hidden="true"></span><span class="toc-page">${page}</span></a></li>`).join('\n');
-  const recent = [...notes.filter(n => n.pinned), ...notes.filter(n => !n.pinned)].slice(0, 6);
+  const recent = notes.slice(0, 4);
   const latest = notes.length ? lastTouched(notes[0]) : '';
-  const minis = gameItems.map((g, i) => `<li><a class="mini-game hue-${hueAt(GAME_HUES, i)}" href="${escapeHtml(gameHref(g))}"><span class="mini-art">${gameArt(g)}</span><span class="mini-text"><span class="mini-title">${escapeHtml(g.title)}</span>${g.badge ? `<span class="mini-badge">${escapeHtml(g.badge)}</span>` : ''}</span></a></li>`).join('\n');
-  const stats = [
-    `<li><b>${notes.length}</b> 篇笔记</li>`,
-    pdfCount ? `<li><b>${pdfCount}</b> 份 PDF 讲义</li>` : '',
-    `<li><b>${toolCount}</b> 件常用工具</li>`,
-    `<li><b>${gameItems.length}</b> 个小游戏</li>`,
-  ].join('');
+  const minis = gameItems.map((g, i) => `<li><a class="mini-game hue-${hueAt(GAME_HUES, i)}" href="${escapeHtml(gameHref(g))}"><span class="mini-art">${gameArt(g)}</span><span class="mini-text"><span class="mini-title">${escapeHtml(g.title)}</span></span></a></li>`).join('\n');
   const body = `<main id="main" class="home">
 <section class="cover" aria-labelledby="cover-title">
   <div class="cover-main">
     <div class="label-card">
-      <p class="label-no">No. J · 活页笔记</p>
+      <p class="label-no">No. J</p>
       <h1 id="cover-title"><span class="cn">${escapeHtml(site.cnSubtitle)}</span><span class="en">${escapeHtml(site.title)}</span></h1>
       <dl class="label-fields">
         <div><dt>主人</dt><dd>${escapeHtml(site.author)}</dd></div>
-        <div><dt>记些什么</dt><dd>${escapeHtml(site.tagline)}</dd></div>
-        ${earliest ? `<div><dt>启用于</dt><dd>${escapeHtml(earliest)}</dd></div>` : ''}
+        <div><dt>内容</dt><dd>${escapeHtml(site.tagline)}</dd></div>
         ${latest ? `<div><dt>最近落笔</dt><dd>${escapeHtml(latest)}</dd></div>` : ''}
       </dl>
     </div>
-    <p class="cover-hello">${escapeHtml(site.intro)}<span class="sign">—— ${escapeHtml(site.author)}</span></p>
+    <p class="cover-hello">${escapeHtml(site.intro)}</p>
     <div class="cover-actions">
       <a class="btn btn-ink" href="/notes">翻开笔记 →</a>
       <button type="button" class="btn btn-paper js-only" data-random-note>${ICONS.dice}随便翻一篇</button>
-      <button type="button" class="btn btn-paper js-only" data-search-open>${ICONS.search}搜索 <kbd>/</kbd></button>
     </div>
-    <ul class="cover-stats" aria-label="本子里有什么">${stats}</ul>
   </div>
   <nav class="contents" aria-labelledby="contents-title">
-    <h2 class="contents-title" id="contents-title">目录<span>CONTENTS</span></h2>
+    <h2 class="contents-title" id="contents-title">目录</h2>
     <ol class="contents-list">
 ${contents}
     </ol>
@@ -1183,13 +1164,13 @@ ${appendix}
 </section>
 ${mottoHtml(site)}
 <section class="home-block" aria-labelledby="recent-title">
-  <div class="block-head"><h2 id="recent-title">最近落笔</h2><p class="hand">新写的、刚改过的，都夹在这几页</p><a class="more" href="/notes">全部 ${notes.length} 篇 →</a></div>
+  <div class="block-head"><h2 id="recent-title">最近更新</h2><a class="more" href="/notes">全部 ${notes.length} 篇 →</a></div>
   ${recent.length ? `<ol class="entry-list">
 ${recent.map(n => entryCard(n, catMap)).join('\n')}
-  </ol>` : '<p class="blank-page">这一页还是空白的，第一篇笔记正在路上。</p>'}
+  </ol>` : '<p class="blank-page">还没有笔记。</p>'}
 </section>
 ${minis ? `<section class="home-block" aria-labelledby="games-title">
-  <div class="block-head"><h2 id="games-title">抽屉里的小玩意</h2><p class="hand">学累了，就拉开抽屉玩一会儿</p><a class="more" href="/games">小游戏 →</a></div>
+  <div class="block-head"><h2 id="games-title">小游戏</h2><a class="more" href="/games">全部 →</a></div>
   <ul class="mini-games">
 ${minis}
   </ul>
@@ -1206,49 +1187,63 @@ ${minis}
 
 function renderNotesIndex(site, notes, ctx) {
   const { catMap, counts, footerYear } = ctx;
-  const tagCounts = new Map();
-  for (const n of notes) for (const t of n.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
-  const tags = [...tagCounts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
-  const catChips = [...catMap.values()]
-    .filter(c => counts.get(c.id))
-    .map(c => `<button type="button" class="cat-chip hue-${c.hue}" data-filter-cat="${escapeHtml(c.id)}" data-label="${escapeHtml(c.name)}" aria-pressed="false">${escapeHtml(c.name)}<span class="count">${counts.get(c.id)}</span></button>`)
-    .join('');
-  const tagChips = tags.map(([t, n]) => `<button type="button" class="tag-chip" data-filter-tag="${escapeHtml(t)}" aria-pressed="false">${escapeHtml(t)}<span class="count">${n}</span></button>`).join('');
-  const months = new Map();
-  for (const n of notes) {
-    const key = lastTouched(n).slice(0, 7);
-    if (!months.has(key)) months.set(key, []);
-    months.get(key).push(n);
-  }
-  const monthSections = [...months].map(([key, list]) => {
-    const [y, m] = key.split('-');
-    return `<section class="month" data-month aria-label="${escapeHtml(`${y} 年 ${Number(m)} 月`)}">
-  <h2 class="month-head"><span class="m">${Number(m)} 月</span><span class="y">${escapeHtml(y)}</span><span class="n"><span data-month-count>${list.length}</span> 篇</span></h2>
-  <ol class="entry-list">
-${list.map(n => entryCard(n, catMap)).join('\n')}
-  </ol>
-</section>`;
+  const drawers = [...catMap.values()].map((c, i) => {
+    const n = counts.get(c.id) || 0;
+    return `<li class="drawer hue-${c.hue}${n ? '' : ' is-empty'}"><a href="${categoryUrl(c.id)}">
+  <span class="drawer-no" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span>
+  <span class="drawer-name">${escapeHtml(c.name)}</span>
+  <span class="drawer-desc">${escapeHtml(c.desc || '')}</span>
+  <span class="drawer-count">${n ? `${n} 篇` : '还空着'}</span>
+</a></li>`;
+  }).join('\n');
+  const titles = notes.map(n => {
+    const c = catMap.get(n.category);
+    return `<li class="hue-${c.hue}" data-note-card data-slug="${escapeHtml(n.slug)}"><a href="${noteUrl(n)}"><time datetime="${escapeHtml(lastTouched(n))}">${escapeHtml(lastTouched(n).slice(5))}</time><span class="tl-title">${escapeHtml(n.title)}</span><span class="tl-cat">${escapeHtml(c.name)}</span></a></li>`;
   }).join('\n');
   const body = `<main id="main" class="notes-index">
 <header class="page-head">
-  <p class="eyebrow">Notes · 全部笔记</p>
-  <h1>一页一页翻</h1>
-  <p class="lead">学习推导、工具配置、排坑记录和输入消化，按落笔时间从新到旧排好。可以按分类或标签筛一筛，或者按 <kbd>/</kbd> 搜全文。</p>
+  <h1>笔记</h1>
+  <p class="lead">先选一个分类，或按 <kbd>/</kbd> 搜索。</p>
 </header>
-<div class="filter-bar" data-filter-bar hidden>
-  <div class="filter-row" role="group" aria-label="按分类筛选"><button type="button" class="cat-chip cat-all" data-filter-reset aria-pressed="true">全部<span class="count">${notes.length}</span></button>${catChips}</div>
-  <div class="filter-row filter-row-2">
-    <label class="quick-filter">${ICONS.search}<span class="visually-hidden">在本页筛选笔记</span><input type="search" data-filter-text placeholder="在本页筛选标题、摘要、标签…" autocomplete="off"></label>
-    ${tagChips ? `<div class="tag-cloud" role="group" aria-label="按标签筛选">${tagChips}</div>` : ''}
-  </div>
-</div>
-<p class="filter-status" data-filter-status aria-live="polite">共 ${notes.length} 篇笔记</p>
-${monthSections || '<p class="blank-page">这本子还是空白的，第一篇笔记正在路上。</p>'}
-<div class="filter-empty" data-filter-empty hidden><p>这个筛选条件下还没有笔记。</p><button type="button" class="btn btn-paper btn-sm" data-filter-reset>清除筛选</button></div>
+<ul class="drawer-grid">
+${drawers}
+</ul>
+${titles ? `<section class="all-notes" aria-labelledby="all-title">
+  <h2 class="section-title" id="all-title">全部 ${notes.length} 篇</h2>
+  <ol class="title-list">
+${titles}
+  </ol>
+</section>` : ''}
 </main>`;
   return layout(site, {
-    title: `全部笔记 · ${site.title}`,
-    description: `${site.title} 的全部笔记：${site.categories.map(c => c.name).join('、')}`,
+    title: `笔记 · ${site.title}`,
+    description: `${site.title} 的笔记：${site.categories.map(c => c.name).join('、')}`,
+    active: 'notes',
+    body,
+    footerYear,
+  });
+}
+
+/** 分类页：/notes/category/<id> */
+function renderCategoryPage(site, cat, notes, ctx) {
+  const { catMap, footerYear } = ctx;
+  const list = notes.filter(n => n.category === cat.id);
+  const index = [...catMap.keys()].indexOf(cat.id);
+  const switcher = [...catMap.values()].map(c => `<a class="hue-${c.hue}" href="${categoryUrl(c.id)}"${c.id === cat.id ? ' aria-current="page"' : ''}>${escapeHtml(c.name)}</a>`).join('');
+  const body = `<main id="main" class="category-page hue-${cat.hue}">
+<nav class="crumbs" aria-label="位置"><a href="/notes">笔记</a><span class="sep" aria-hidden="true">/</span></nav>
+<header class="page-head cat-head">
+  <span class="cat-no" aria-hidden="true">${String(index + 1).padStart(2, '0')}</span>
+  <div><h1>${escapeHtml(cat.name)}</h1><p class="lead">${escapeHtml(cat.desc || '')}${cat.desc ? ' · ' : ''}${list.length} 篇</p></div>
+</header>
+<nav class="cat-switch" aria-label="切换分类">${switcher}</nav>
+${list.length ? `<ol class="entry-list">
+${list.map(n => entryCard(n, catMap, { showCat: false })).join('\n')}
+</ol>` : '<p class="blank-page">这里还空着，之后会慢慢写。</p>'}
+</main>`;
+  return layout(site, {
+    title: `${cat.name} · ${site.title}`,
+    description: cat.desc || cat.name,
     active: 'notes',
     body,
     footerYear,
@@ -1285,8 +1280,8 @@ ${items}
   }).join('\n');
   const body = `<main id="main" class="toolbox">
 <header class="page-head">
-  <p class="eyebrow">Toolbox · 工具箱</p>
-  <h1>挂在墙上的工具</h1>
+  <p class="eyebrow">Toolbox</p>
+  <h1>工具箱</h1>
   <p class="lead">${escapeHtml(toolbox.intro || '')}</p>
 </header>
 <div class="toolbox-bar">
@@ -1294,7 +1289,7 @@ ${items}
   <label class="quick-filter js-only">${ICONS.search}<span class="visually-hidden">筛选工具</span><input type="search" data-tool-filter placeholder="找一个工具…" autocomplete="off"></label>
 </div>
 ${groups}
-<div class="filter-empty" data-tool-empty hidden><p>墙上暂时没有挂这个工具。</p></div>
+<div class="filter-empty" data-tool-empty hidden><p>没有找到这个工具。</p></div>
 </main>`;
   return layout(site, {
     title: `工具箱 · ${site.title}`,
@@ -1329,14 +1324,13 @@ function renderGames(site, games, ctx) {
   }).join('\n');
   const body = `<main id="main" class="games">
 <header class="page-head">
-  <p class="eyebrow">Games · 小游戏</p>
-  <h1>抽屉里的小游戏</h1>
+  <p class="eyebrow">Games</p>
+  <h1>小游戏</h1>
   <p class="lead">${escapeHtml(games.intro || '')}</p>
 </header>
 <div class="game-shelf">
 ${cards}
 </div>
-<p class="shelf-note"><span class="hand">抽屉还没塞满，以后有新点子会陆续放进来。</span></p>
 </main>`;
   return layout(site, {
     title: `小游戏 · ${site.title}`,
@@ -1353,53 +1347,41 @@ function renderAbout(site, ctx) {
   <span class="stamp" aria-hidden="true"><span>J</span></span>
   <div class="contact-top"><h3>${escapeHtml(e.label)}</h3>${e.badge ? `<span class="badge">${escapeHtml(e.badge)}</span>` : ''}</div>
   <span class="email-addr" data-email-out>邮箱地址加载中…</span>
-  <noscript><p class="muted">邮箱地址需要开启 JavaScript 才会显示，这是为了避免被自动程序抓取。</p></noscript>
+  <noscript><p class="muted">开启 JavaScript 后显示邮箱。</p></noscript>
   <div class="email-actions"><button type="button" class="btn btn-ink btn-sm" data-email-copy disabled>复制邮箱</button><button type="button" class="btn btn-paper btn-sm" data-email-write disabled>写邮件</button></div>
 </div>`).join('\n');
   const socials = (site.socials || []).map(s => {
     const active = s.active && isSafeHref(s.url);
     return `<div class="contact-card${active ? '' : ' inactive'}">
   <div class="contact-top"><h3>${escapeHtml(s.label)}</h3><span class="badge">${escapeHtml(s.handle)}</span></div>
-  <p class="muted">${escapeHtml(s.note || '')}</p>
-  ${active ? `<div class="email-actions"><a class="btn btn-paper btn-sm" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer me">访问 ${escapeHtml(s.label)} 主页 ↗</a></div>` : ''}
+  ${s.note ? `<p class="muted">${escapeHtml(s.note)}</p>` : ''}
+  ${active ? `<div class="email-actions"><a class="btn btn-paper btn-sm" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer me">打开 ↗</a></div>` : ''}
 </div>`;
   }).join('\n');
   const body = `<main id="main" class="about">
 <header class="page-head">
-  <p class="eyebrow">About · 关于</p>
-  <h1>关于 ${escapeHtml(site.author)} 与这本笔记本</h1>
+  <p class="eyebrow">About</p>
+  <h1>关于</h1>
   <p class="lead">${escapeHtml(site.aboutLead)}</p>
 </header>
 <div class="about-grid">
   <div class="about-text">
-    <p class="about-intro">${escapeHtml(site.intro)}</p>
-    <h2>这本子里主要记这些</h2>
+    <h2>写些什么</h2>
     <ol class="focus-list">${focus}</ol>
-    <h2>它是怎么做出来的</h2>
+    <h2>怎么做的</h2>
     <dl class="colophon">
-      <div><dt>写作</dt><dd>VS Code 写 Markdown 与 LaTeX，iPad Notability 手写推导后导出 PDF</dd></div>
-      <div><dt>生成</dt><dd>一个不依赖第三方包的 Node 小脚本，把笔记和讲义静态生成成网页</dd></div>
-      <div><dt>公式</dt><dd>KaTeX 在构建时就排好版，打开页面不再运行任何公式脚本</dd></div>
-      <div><dt>字体</dt><dd>只用系统自带的苹方、宋体、楷体与等宽字体，不下载网络字体</dd></div>
-      <div><dt>外部请求</dt><dd>0 个：样式、脚本、图标全部来自本站，国内外打开一样快</dd></div>
+      <div><dt>写作</dt><dd>Markdown + LaTeX，手写推导导出 PDF</dd></div>
+      <div><dt>生成</dt><dd>无依赖的 Node 脚本，公式构建时排好</dd></div>
+      <div><dt>外部请求</dt><dd>0 个</dd></div>
     </dl>
-    <h2>翻阅小贴士</h2>
-    <ul class="tips">
-      <li>右上角的 <span class="aa-inline">Aa</span> 可以换纸张（点阵 / 方格 / 横线 / 白纸）、正文字体、字号和行距。</li>
-      <li>笔记会记住你读到哪里，下次打开时可以一键接着读；读完的笔记在目录里会盖上「读完」小章。</li>
-      <li>独立公式右上角可以直接「复制 LaTeX」，代码块可以一键复制。</li>
-      <li>按 <kbd>?</kbd> 查看全部键盘快捷键，按 <kbd>R</kbd> 随便翻一篇。</li>
-    </ul>
-    <p>如果笔记里有写错的地方，或者你照着做遇到了不一样的问题，非常欢迎写邮件告诉我。</p>
   </div>
   <aside class="contact-stack" aria-labelledby="contact-title">
-    <h2 id="contact-title" class="stack-title">写信给我<span class="hand">回信可能慢一点，但一定会看</span></h2>
+    <h2 id="contact-title" class="stack-title">联系</h2>
 ${emails}
 ${socials}
     <div class="contact-card">
-      <div class="contact-top"><h3>RSS 订阅</h3><span class="badge">feed.xml</span></div>
-      <p class="muted">用任意 RSS 阅读器订阅，有新笔记时会收到更新。</p>
-      <div class="email-actions"><a class="btn btn-paper btn-sm" href="/feed.xml">打开订阅地址</a></div>
+      <div class="contact-top"><h3>RSS</h3><span class="badge">feed.xml</span></div>
+      <div class="email-actions"><a class="btn btn-paper btn-sm" href="/feed.xml">订阅</a></div>
     </div>
   </aside>
 </div>
@@ -1499,10 +1481,13 @@ export async function buildSite({
     }
   }
 
+  for (const c of site.categories || []) {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(String(c.id))) throw new Error(`site.json 分类 id 只能用小写字母、数字和连字符：${c.id}`);
+  }
   const catMap = new Map(site.categories.map((c, i) => [c.id, { ...c, hue: hueAt(CAT_HUES, i) }]));
   const { notes: published, drafts } = loadNotes(contentDir, new Set(catMap.keys()));
 
-  // PDF：全部复制；没有被笔记引用的自动生成 study 笔记
+  // PDF：全部复制；没有被笔记引用的自动生成笔记（分类见 site.pdfCategory）
   const pdfDir = path.join(contentDir, 'pdfs');
   const pdfNames = listPdfs(contentDir);
   const pdfSizes = new Map();
@@ -1515,8 +1500,13 @@ export async function buildSite({
   for (const note of published) {
     if (note.pdf && !pdfSizes.has(note.pdf)) throw new Error(`${note.file}: 找不到 content/pdfs/${note.pdf}`);
   }
-  const orphans = discoverOrphanPdfs(pdfNames, published, { dates });
+  const pdfCategory = catMap.has(site.pdfCategory) ? site.pdfCategory : site.categories[0].id;
+  const orphans = discoverOrphanPdfs(pdfNames, published, { dates, category: pdfCategory });
   const notes = [...published, ...orphans];
+  // /notes/category/<id> 留给分类页
+  for (const note of notes) {
+    if (note.slug === 'category') throw new Error(`${note.file || note.pdf}: slug "category" 已被分类页占用，请换一个`);
+  }
 
   // 渲染正文
   for (const note of notes) {
@@ -1558,6 +1548,9 @@ export async function buildSite({
   // 页面
   writeFile(path.join(siteDir, 'index.html'), renderHome(site, notes, ctx));
   writeFile(path.join(siteDir, 'notes', 'index.html'), renderNotesIndex(site, notes, ctx));
+  for (const cat of catMap.values()) {
+    writeFile(path.join(siteDir, 'notes', 'category', cat.id, 'index.html'), renderCategoryPage(site, cat, notes, ctx));
+  }
   // 上一篇 = 更早的一篇，下一篇 = 更新的一篇
   notes.forEach((note, n) => {
     const html = renderNotePage(site, note, { ...ctx, prev: notes[n + 1] || null, next: notes[n - 1] || null });

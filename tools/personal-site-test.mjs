@@ -97,13 +97,31 @@ describe('五篇起始笔记', () => {
     for (const slug of STARTER_SLUGS) assert.ok(index.includes(`href="/notes/${slug}"`));
   });
 
+  test('笔记首页先列五个分类，每个分类有自己的页面', () => {
+    const site = JSON.parse(fs.readFileSync(path.join(ROOT, 'content/site.json'), 'utf8'));
+    const index = read('notes/index.html');
+    assert.match(index, /class="drawer-grid"/);
+    assert.ok(index.indexOf('drawer-grid') < index.indexOf('title-list'), '分类应排在全部标题之前');
+    assert.doesNotMatch(index, /tag-chip|data-filter-bar/);
+    const ids = site.categories.map(c => c.id);
+    assert.deepEqual(ids, ['school', 'ai', 'sources', 'college', 'life']);
+    for (const id of ids) {
+      assert.ok(index.includes(`href="/notes/category/${id}"`), `缺少分类入口 ${id}`);
+      const page = read(`notes/category/${id}/index.html`);
+      assert.match(page, /class="cat-switch"/);
+      assert.match(page, /aria-current="page"/);
+    }
+    assert.ok(read('notes/category/college/index.html').includes('href="/notes/snake-auto-pathfinding-pdf"'));
+    assert.ok(!read('notes/category/college/index.html').includes('href="/notes/ai-api-workflow-and-key-safety"'));
+  });
+
   test('KaTeX 在构建时渲染，页面没有残留的 $$', () => {
     const html = read('notes/note-workflow-markdown-latex-notability/index.html');
     assert.match(html, /class="katex"/);
     assert.match(html, /class="katex-display"/);
     assert.match(html, /\/site\/vendor\/katex\/katex\.min\.css/);
     assert.ok(!html.includes('$$'), '不应出现未渲染的 $$');
-    assert.match(html, /最近更新：2026-12-18/);
+    assert.match(html, /<time datetime="2026-12-18">/);
   });
 
   test('代码块里的 $ 不会被当成公式', () => {
@@ -204,7 +222,8 @@ describe('孤立 PDF 自动收录与草稿排除', () => {
     const orphans = discoverOrphanPdfs(['used.pdf', 'Linear_Algebra-ch1.pdf', '手写笔记.pdf'], notes, { dates: { 'Linear_Algebra-ch1.pdf': '2026-03-04' } });
     assert.deepEqual(orphans.map(o => o.pdf), ['Linear_Algebra-ch1.pdf', '手写笔记.pdf']);
     assert.equal(orphans[0].slug, 'linear-algebra-ch1');
-    assert.equal(orphans[0].category, 'study');
+    assert.equal(orphans[0].category, 'college');
+    assert.equal(discoverOrphanPdfs(['x-y-z.pdf'], [], { category: 'school' })[0].category, 'school');
     assert.equal(orphans[0].date, '2026-03-04');
     assert.match(orphans[1].slug, /^pdf-[0-9a-f]{8}$/);
   });
@@ -246,7 +265,7 @@ describe('孤立 PDF 自动收录与草稿排除', () => {
       assert.ok(fs.existsSync(path.join(siteDir, 'files/Orphan_Lecture-01.pdf')));
       assert.ok(fs.existsSync(path.join(siteDir, 'files/used.pdf')));
       const index = JSON.parse(fs.readFileSync(path.join(siteDir, 'search-index.json'), 'utf8'));
-      assert.equal(index.find(i => i.slug === 'orphan-lecture-01').category, 'study');
+      assert.equal(index.find(i => i.slug === 'orphan-lecture-01').category, 'college');
       assert.ok(!index.some(i => i.slug === 'secret'));
 
       assert.equal(fs.readFileSync(path.join(siteDir, 'house/index.html'), 'utf8'), 'keep me');
@@ -337,7 +356,7 @@ describe('relay 静态路由', () => {
   });
 
   test('各个栏目', async () => {
-    for (const p of ['/notes', '/notes/', '/notes/note-workflow-markdown-latex-notability', '/toolbox', '/games', '/about']) {
+    for (const p of ['/notes', '/notes/', '/notes/category/ai', '/notes/note-workflow-markdown-latex-notability', '/toolbox', '/games', '/about']) {
       const r = await get(p);
       assert.equal(r.status, 200, `${p} 应返回 200`);
       assert.match(r.body, /Notebook J/);

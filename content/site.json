@@ -1,67 +1,62 @@
 {
   "title": "Notebook J",
   "cnSubtitle": "J 号笔记本",
-  "tagline": "学习归纳 · 工具实践 · 生活记录",
+  "tagline": "学习 · 工具 · 生活",
   "author": "Ja",
-  "intro": "你好，我是 Ja。这里是我用来归纳学习推导、记录排坑过程、整理顺手 AI 与效率工具的个人笔记本，抽屉里也放着几个自己做的小游戏。写下来既是为了帮自己理清思路，也希望刚好能帮到路过的你。",
-  "aboutLead": "平时主要用 VS Code（写代码、Markdown 与 LaTeX 讲义）和 iPad Notability（手写推导与课件批注）学习和做项目。比起包装得很炫的展示页，我更喜欢把真正踩过的坑、跑通的配置和读懂的知识干干净净地记下来。",
+  "intro": "你好，我是 Ja。这里记我的学习笔记、AI 工具和生活随笔，也放了几个自己做的小游戏。",
+  "aboutLead": "平时用 VS Code 写代码和讲义，用 iPad Notability 手写推导。只记真正踩过的坑和弄懂的东西。",
   "motto": {
     "lines": ["我可以持续变好，", "但不需要什么事情都变得很好，", "能养活自己、吃饱饭有地方住，", "已经很了不起"],
     "en": "I can keep getting better, without being great at everything",
     "by": "@Michael大麦哥",
-    "via": "B 站《Vibe知识大赏｜如何面对自己的平庸？》",
     "note": "/notes/keep-getting-better-not-great-at-everything"
   },
   "aboutFocus": [
-    "课程与算法学习归纳：数学推导、最优化理论、系统编程练习与手写/排版 PDF 讲义",
-    "AI 与生产力工具实践：大模型 API / 中转与 CLI 协作配置、终端自动化、写作排版流",
-    "问题排坑备忘：把折腾环境、部署服务器和写代码时遇到的真问题记成「现象 → 根因 → 解法」",
-    "输入消化与生活小结：读书、优质 YouTube 视频的提炼笔记，以及偶尔做出来和朋友玩的小游戏"
+    "初高中与大学课程的学习笔记、讲义",
+    "AI 工具、代理与开发环境配置",
+    "值得收藏的开源项目与信息渠道",
+    "成长、心态与生活随笔"
   ],
+  "pdfCategory": "college",
   "categories": [
     {
-      "id": "guides",
-      "name": "工具与配置",
-      "short": "工具配置",
-      "desc": "AI 工作流、中转与开发环境配置、生产力软件实操（持续更新）"
+      "id": "school",
+      "name": "初高中学习",
+      "desc": "知识点、错题与学习方法"
     },
     {
-      "id": "fixes",
-      "name": "实践排坑",
-      "short": "实践排坑",
-      "desc": "遇到什么报错或怪现象、怎么定位根因、最终怎么稳妥解决"
+      "id": "ai",
+      "name": "AI 工具",
+      "desc": "常用 AI 工具、代理与环境配置"
     },
     {
-      "id": "study",
-      "name": "学习与讲义",
-      "short": "学习讲义",
-      "desc": "课程推导、学习方法心得，以及 LaTeX / Notability 手写 PDF 资料"
+      "id": "sources",
+      "name": "开源与信息渠道",
+      "desc": "好用的开源项目、课程与频道"
     },
     {
-      "id": "digest",
-      "name": "输入消化",
-      "short": "输入消化",
-      "desc": "读书、YouTube 深度视频与技术好文的核心观点提炼和个人思考"
+      "id": "college",
+      "name": "大学课程",
+      "desc": "课程推导、讲义与 PDF"
     },
     {
       "id": "life",
-      "name": "生活归纳",
-      "short": "生活归纳",
-      "desc": "阶段性的学习生活复盘与日常随笔"
+      "name": "生活随笔",
+      "desc": "成长、心态与日常"
     }
   ],
   "emails": [
     {
       "id": "outlook",
       "label": "Outlook 邮箱",
-      "badge": "主力常用",
+      "badge": "常用",
       "user": "goujiafan",
       "domain": "outlook.com"
     },
     {
       "id": "gmail",
       "label": "Gmail 邮箱",
-      "badge": "备用联系",
+      "badge": "备用",
       "user": "goujiafan3",
       "domain": "gmail.com"
     }
@@ -73,7 +68,7 @@
       "handle": "jeff-Goo",
       "url": "https://github.com/jeff-Goo",
       "active": true,
-      "note": "代码仓库与日常项目练习"
+      "note": "代码与项目练习"
     },
     {
       "id": "bilibili",
@@ -81,7 +76,7 @@
       "handle": "暂未运营",
       "url": "",
       "active": false,
-      "note": "后续有视频或实操录屏时再开启"
+      "note": "以后有录屏再开"
     }
   ]
 }

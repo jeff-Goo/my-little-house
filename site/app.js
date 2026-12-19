@@ -1,5 +1,5 @@
 /* Notebook J · 客户端交互
-   夜读台灯 · 纸张与字体 · ⌘K 搜索 · 随便翻一篇 · 笔记 / 工具筛选 · 阅读进度与续读
+   夜读台灯 · 纸张与字体 · ⌘K 搜索 · 随便翻一篇 · 旧链接兼容 · 工具筛选 · 阅读进度与续读
    代码与公式复制 · 看大图 · 键盘快捷键 · 邮箱组装 · 目录高亮 · 联机状态
    全部使用安全的 DOM API（createElement / textContent），从不拼接 HTML 字符串。 */
 'use strict';
@@ -179,17 +179,18 @@
     return score;
   }
 
+  // 只有关键词出现在正文里（而不在标题里）时才给一小段原文
   function snippetFor(item, terms) {
     const source = String(item.text || '');
     const lower = source.toLowerCase();
     for (const term of terms) {
       const at = lower.indexOf(term);
-      if (at >= 0 && !item._title.includes(term) && !item._summary.includes(term)) {
-        const start = Math.max(0, at - 24);
-        return (start > 0 ? '…' : '') + source.slice(start, at + term.length + 60).replace(/\s+/g, ' ') + '…';
+      if (at >= 0 && !item._title.includes(term)) {
+        const start = Math.max(0, at - 16);
+        return (start > 0 ? '…' : '') + source.slice(start, at + term.length + 36).replace(/\s+/g, ' ') + '…';
       }
     }
-    return String(item.summary || '');
+    return '';
   }
 
   function highlightInto(node, text, terms) {
@@ -229,7 +230,7 @@
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const data = index || [];
     if (!terms.length) {
-      results = data.slice(0, 8);
+      results = data.slice(0, 5);
     } else {
       results = data
         .map(item => ({ item, score: scoreItem(item, terms) }))
@@ -241,28 +242,26 @@
     list.replaceChildren();
     input.removeAttribute('aria-activedescendant');
     if (!results.length) {
-      list.append(el('li', { className: 'search-empty', role: 'presentation', text: terms.length ? '没有找到相关笔记，换个关键词试试。' : '索引加载中…' }));
+      list.append(el('li', { className: 'search-empty', role: 'presentation', text: terms.length ? '没有找到。' : '加载中…' }));
       active = -1;
       return;
     }
-    if (!terms.length) list.append(el('li', { className: 'search-empty is-label', role: 'presentation', text: '最近写的' }));
+    if (!terms.length) list.append(el('li', { className: 'search-empty is-label', role: 'presentation', text: '最近' }));
     results.forEach((item, n) => {
       const hue = Number.isInteger(item.hue) ? item.hue : 4;
       const title = el('span', { className: 'r-title' });
       highlightInto(title, String(item.title || ''), terms);
-      const metaBits = [
-        item.categoryName,
-        item.updated ? '更新于 ' + item.updated : item.date,
-        item.minutes ? '约 ' + item.minutes + ' 分钟' : '',
-        item.hasPdf ? 'PDF' : '',
-        item.hasMath ? '含公式' : '',
-      ].filter(Boolean);
-      const snippet = el('span', { className: 'r-snippet' });
-      highlightInto(snippet, snippetFor(item, terms), terms);
+      const meta = [item.categoryName, item.updated || item.date].filter(Boolean).join(' · ');
+      const snip = snippetFor(item, terms);
+      let snippet = null;
+      if (snip) {
+        snippet = el('span', { className: 'r-snippet' });
+        highlightInto(snippet, snip, terms);
+      }
       const link = el('a', { href: item.url, tabindex: '-1', className: 'hue-' + hue }, [
         el('span', { className: 'r-dot', 'aria-hidden': 'true' }),
         title,
-        el('span', { className: 'r-meta', text: metaBits.join(' · ') }),
+        el('span', { className: 'r-meta', text: meta }),
         snippet,
       ]);
       const li = el('li', { role: 'option', id: 'search-opt-' + n, 'aria-selected': 'false' }, [link]);
@@ -369,75 +368,19 @@
     });
   }
 
-  /* ---------- 笔记列表筛选 ---------- */
-  const filterBar = $('[data-filter-bar]');
-  if (filterBar) {
-    const cards = $$('[data-note-card]');
-    const months = $$('[data-month]');
-    const status = $('[data-filter-status]');
-    const empty = $('[data-filter-empty]');
-    const textInput = $('[data-filter-text]', filterBar);
-    const catButtons = $$('[data-filter-cat]', filterBar);
-    const tagButtons = $$('[data-filter-tag]', filterBar);
-    const allButton = $('.cat-all', filterBar);
+  /* ---------- 旧链接兼容：/notes?category=x → 分类页；?tag=x → 打开搜索 ---------- */
+  if (/^\/notes\/?$/.test(location.pathname)) {
     const params = new URLSearchParams(location.search);
-    const state = { category: params.get('category') || '', tag: params.get('tag') || '', text: '' };
-    if (!state.category && !state.tag && location.hash.startsWith('#cat-')) state.category = decodeURIComponent(location.hash.slice(5));
-    filterBar.hidden = false;
-
-    const apply = () => {
-      const words = state.text.toLowerCase().split(/\s+/).filter(Boolean);
-      let shown = 0;
-      for (const card of cards) {
-        const tags = (card.dataset.tags || '').split('|');
-        const hay = card.dataset.text || '';
-        const ok = (!state.category || card.dataset.category === state.category)
-          && (!state.tag || tags.includes(state.tag))
-          && words.every(w => hay.includes(w));
-        card.hidden = !ok;
-        if (ok) shown++;
-      }
-      for (const month of months) {
-        const visible = $$('[data-note-card]', month).filter(card => !card.hidden).length;
-        month.hidden = visible === 0;
-        const count = $('[data-month-count]', month);
-        if (count) count.textContent = String(visible);
-      }
-      for (const btn of catButtons) btn.setAttribute('aria-pressed', String(btn.dataset.filterCat === state.category));
-      if (allButton) allButton.setAttribute('aria-pressed', String(!state.category && !state.tag));
-      for (const btn of tagButtons) btn.setAttribute('aria-pressed', String(btn.dataset.filterTag === state.tag));
-      if (empty) empty.hidden = shown !== 0;
-      if (status) {
-        const parts = [];
-        const catBtn = catButtons.find(b => state.category && b.dataset.filterCat === state.category);
-        if (catBtn) parts.push('分类「' + (catBtn.dataset.label || state.category) + '」');
-        if (state.tag) parts.push('标签「#' + state.tag + '」');
-        if (words.length) parts.push('关键词「' + state.text.trim() + '」');
-        status.textContent = parts.length ? '筛选 ' + parts.join(' + ') + '：共 ' + shown + ' 篇' : '共 ' + shown + ' 篇笔记';
-      }
-      const next = new URLSearchParams();
-      if (state.category) next.set('category', state.category);
-      if (state.tag) next.set('tag', state.tag);
-      const qs = next.toString();
-      history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
-    };
-    for (const btn of catButtons) {
-      btn.addEventListener('click', () => { state.category = btn.dataset.filterCat === state.category ? '' : btn.dataset.filterCat; apply(); });
+    let cat = params.get('category') || '';
+    if (!cat && location.hash.startsWith('#cat-')) cat = decodeURIComponent(location.hash.slice(5));
+    const tag = params.get('tag') || '';
+    if (/^[a-z0-9][a-z0-9-]*$/.test(cat) && $('a[href="/notes/category/' + cat + '"]')) {
+      location.replace('/notes/category/' + cat);
+    } else if (tag && input) {
+      history.replaceState(null, '', location.pathname);
+      input.value = tag;
+      openSearch();
     }
-    for (const btn of tagButtons) {
-      btn.addEventListener('click', () => { state.tag = btn.dataset.filterTag === state.tag ? '' : btn.dataset.filterTag; apply(); });
-    }
-    for (const btn of $$('[data-filter-reset]')) {
-      btn.addEventListener('click', () => {
-        state.category = '';
-        state.tag = '';
-        state.text = '';
-        if (textInput) textInput.value = '';
-        apply();
-      });
-    }
-    if (textInput) textInput.addEventListener('input', () => { state.text = textInput.value; apply(); });
-    apply();
   }
 
   /* ---------- 工具箱筛选 ---------- */

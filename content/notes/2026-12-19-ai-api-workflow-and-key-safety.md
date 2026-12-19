@@ -1,12 +1,12 @@
 ---
-title: 个人 AI 工具链与 API 中转配置实践（附密钥隔离习惯）
+title: AI 工具链与 API 中转配置（附密钥隔离）
 slug: ai-api-workflow-and-key-safety
 date: 2026-12-19
 updated: 2026-12-19
-category: guides
-tags: [AI 工具, API 配置, 环境变量, 密钥安全, 终端]
-summary: 把终端 Coding Agent 和日常对话模型按用途分层；所有 Base URL 与密钥集中放进一个 chmod 600 的环境文件，再用提交前扫描兜底，让密钥永远进不了 Git。
-pinned: true
+category: ai
+tags: [AI 工具, API, 密钥安全]
+summary: 按用途给模型分层，密钥只放在一个 600 权限的环境文件里。
+pinned: false
 draft: false
 ---
 
