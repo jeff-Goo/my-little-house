@@ -1,0 +1,563 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<</Type /Catalog /Pages 2 0 R>>
+endobj
+2 0 obj
+<</Type /Pages /Count 7 /Kids [8 0 R 10 0 R 12 0 R 14 0 R 19 0 R 29 0 R 31 0 R]>>
+endobj
+3 0 obj
+<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>
+endobj
+4 0 obj
+<</Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding>>
+endobj
+5 0 obj
+<</Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding>>
+endobj
+6 0 obj
+<</Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding>>
+endobj
+7 0 obj
+<</Length 6013>>
+stream
+BT /F2 8.50 Tf 0.851 0.467 0.341 rg 1 0 0 1 56.00 755.89 Tm (ALGORITHM NOTES) Tj ET
+BT /F2 24.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 725.89 Tm (Auto-Play Snake:) Tj ET
+BT /F2 24.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 697.89 Tm (How the Bot Thinks) Tj ET
+0.851 0.467 0.341 RG 1.60 w 56.00 677.89 m 539.28 677.89 l S
+BT /F1 11.50 Tf 0.300 0.300 0.340 rg 1 0 0 1 56.00 643.89 Tm (The Claude mode of games/snake.py: what it does, why it does it, and where to study the) Tj ET
+BT /F1 11.50 Tf 0.300 0.300 0.340 rg 1 0 0 1 56.00 627.89 Tm (ideas further.) Tj ET
+0.945 0.945 0.955 rg 56.00 592.69 483.28 19.20 re f
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 600.76 Tm (File) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 137.32 600.76 Tm (games/snake_ai.py - pure logic, no pygame, fully testable) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 592.69 m 539.28 592.69 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 581.56 Tm (Game) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 137.32 581.56 Tm (games/snake.py - press C to toggle Claude mode) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 573.49 m 539.28 573.49 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 562.36 Tm (Board) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 137.32 562.36 Tm (30 x 20 cells; the game speeds up as the score rises) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 554.29 m 539.28 554.29 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 543.16 Tm (Tests) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 137.32 543.16 Tm (games/test_snake_ai.py - rules, space safety, full seeded games) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 535.09 m 539.28 535.09 l S
+BT /F1 9.00 Tf 0.420 0.420 0.460 rg 1 0 0 1 56.00 513.09 Tm (Abstract) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 496.59 Tm (Claude mode hands the arrow keys to a function that sees the snake, the food and the board, and returns) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 482.09 Tm (one direction. The problem looks like pathfinding, but the real difficulty is that the snake is a wall that grows) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 467.59 Tm (every time it eats. A route that is one step shorter but folds the free space into a pocket is a losing route. This) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 453.09 Tm (report explains the three layers the current bot uses - breadth-first search, doorway-aware space) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 438.59 Tm (measurement, and a virtual-snake lookahead - with the measured failure that motivated each one, the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 424.09 Tm (alternatives that were tested and rejected, and a reading list for going deeper.) Tj ET
+BT /F2 15.50 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 400.09 Tm (1. The game and the decision problem) Tj ET
+0.851 0.467 0.341 RG 1.40 w 56.00 392.09 m 539.28 392.09 l S
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 369.89 Tm (snake.py is a plain grid game: 30 by 20 cells, one food cell, and a snake stored as a list of cells. Every tick) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 355.69 Tm (the head moves one cell in one of four directions. The tick ends the game if the new head leaves the board) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 341.49 Tm (or lands on any cell the snake occupies - the tail included, because the tail has not moved yet when the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 327.29 Tm (collision is tested. Eating food grows the snake by one cell and spawns a new food cell at random among the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 313.09 Tm (free cells.) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 289.89 Tm (Claude mode replaces the keyboard with choose_direction\(snake, direction, food, cols, rows\). That signature) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 275.69 Tm (is the entire interface: the bot sees the current body, the current heading, the food and the board size, and) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 261.49 Tm (returns a direction. It has no memory between ticks and no access to pygame, which is what makes it) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 247.29 Tm (possible to replay thousands of games headlessly in the test suite.) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 224.09 Tm (The tempting formulation - move along the shortest path to the food - is wrong in a way that only shows up) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 209.89 Tm (once the snake is long. Food is not the only thing that changes: every meal adds a wall, and the body is) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 195.69 Tm (already a moving wall. The question at each tick is not only 'how do I reach the food' but 'what does the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 181.49 Tm (board look like when I get there'.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 158.69 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 158.69 Tm (A legal move is one that is not a U-turn, stays inside the board, and does not land on the body - with the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 144.89 Tm (tail still counted as body for that tick.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 128.09 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 128.09 Tm (State is the body list \(head first\), the heading, the food cell, and the board size. Nothing else is carried) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 114.29 Tm (over.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 97.49 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 97.49 Tm (The objective is survival first and score second: a dead snake scores no more food.) Tj ET
+BT /F1 8 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 40 Tm (1 / 7) Tj ET
+0.82 0.82 0.85 RG 0.6 w 56 54 m 539.28 54 l S
+endstream
+endobj
+8 0 obj
+<</Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources <</Font <</F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R>>>> /Contents 7 0 R>>
+endobj
+9 0 obj
+<</Length 6739>>
+stream
+BT /F2 15.50 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 763.89 Tm (2. The failure that motivated this work) Tj ET
+0.851 0.467 0.341 RG 1.40 w 56.00 755.89 m 539.28 755.89 l S
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 733.89 Tm (2.1 What the old bot did) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 712.69 Tm (The first version \(preserved as backups/snake_ai_2026-12-04.py\) did four things per move: breadth-first) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 698.49 Tm (search to the food, a flood-fill 'room' count from the new head cell, a preference for moves where room was) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 684.29 Tm (at least the snake's length, and a fallback that maximised room. It is a reasonable first design, and it played) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 670.09 Tm (well enough to look correct.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 647.09 Tm (2.2 Symptom) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 625.89 Tm (Eight seeded games scored 66 to 125, average 98. Six of the eight deaths were wall deaths: the snake ran) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 611.69 Tm (out of board rather than crashing into itself. Board dumps showed the same picture every time - the body) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 597.49 Tm (packed into a dense serpentine in a few columns while the rest of the board sat sealed behind it, then the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 583.29 Tm (head crawled into a corner with nowhere to go.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 560.29 Tm (2.3 Root cause: the room count measures the wrong thing) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 539.09 Tm (Flood fill from the new head answers 'how many free cells can I reach right now'. That is not the same) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 524.89 Tm (question as 'how many can I keep'. When the head lands in a doorway - a single free cell joining two open) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 510.69 Tm (regions - the flood reaches both regions and returns their sum. On the next tick the head leaves the doorway) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 496.49 Tm (and one of those regions is sealed behind the body. The move that closes the door is therefore measured as) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 482.29 Tm (the roomiest move on the board.) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 459.09 Tm (A real state from a game, length 21, head at \(26,18\), food at \(15,19\). Moving down into the doorway splits the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 444.89 Tm (578 free cells into 502 and 76, yet the flood from the head cell reports 578. The old rule took that move for a) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 430.69 Tm (tie on distance and lost 76 cells. Three such states were captured from real games and are now regression) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 416.49 Tm (tests.) Tj ET
+0.955 0.955 0.965 rg 56.00 228.69 483.28 180.80 re f
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 393.69 Tm (columns 22-29, rows 6-19        legend:  @ head   o body   . free) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 382.89 Tm () Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 372.09 Tm (  6 ..o.....) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 361.29 Tm (  7 ..o.....) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 350.49 Tm (  8 ..ooo...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 339.69 Tm (  9 ....o...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 328.89 Tm ( 10 ....o...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 318.09 Tm ( 11 ....o...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 307.29 Tm ( 12 ....o...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 296.49 Tm ( 13 ....o...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 285.69 Tm ( 14 ....o...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 274.89 Tm ( 15 ....o...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 264.09 Tm ( 16 ....o...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 253.29 Tm ( 17 ....o...) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 242.49 Tm ( 18 ....@...   <- moving down into the doorway closes the pocket on the right) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 231.69 Tm ( 19 ........) Tj ET
+0.945 0.945 0.955 rg 56.00 203.49 483.28 19.20 re f
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 211.56 Tm (Captured state) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 211.56 Tm (Old choice) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 282.31 211.56 Tm (Free space after) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 398.30 211.56 Tm (Safe alternative) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 203.49 m 539.28 203.49 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 192.36 Tm (seed 3, length 21) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 192.36 Tm (down) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 282.31 192.36 Tm (502 + 76) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 398.30 192.36 Tm (left, same distance) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 184.29 m 539.28 184.29 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 173.16 Tm (seed 0, length 51) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 173.16 Tm (up) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 282.31 173.16 Tm (473 + 75) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 398.30 173.16 Tm (left, same distance) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 165.09 m 539.28 165.09 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 153.96 Tm (seed 2, length 52) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 153.96 Tm (up) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 282.31 153.96 Tm (473 + 74) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 398.30 153.96 Tm (left, same distance) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 145.89 m 539.28 145.89 l S
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 121.69 Tm (In all three states a legal move kept the whole free area connected at no extra distance. The bot was not) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 107.49 Tm (choosing between risk and reward at all; it simply could not see the cost.) Tj ET
+BT /F1 7.5 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 812 Tm (Auto-play Snake - algorithm notes) Tj ET
+BT /F1 8 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 40 Tm (2 / 7) Tj ET
+0.82 0.82 0.85 RG 0.6 w 56 54 m 539.28 54 l S
+endstream
+endobj
+10 0 obj
+<</Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources <</Font <</F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R>>>> /Contents 9 0 R>>
+endobj
+11 0 obj
+<</Length 6683>>
+stream
+BT /F2 15.50 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 763.89 Tm (3. The current algorithm) Tj ET
+0.851 0.467 0.341 RG 1.40 w 56.00 755.89 m 539.28 755.89 l S
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 733.89 Tm (3.1 One tick, step by step) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 713.09 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 713.09 Tm (Enumerate legal moves: not a U-turn, inside the board, target cell not on the body.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 696.29 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 696.29 Tm (For each move, compute three things: BFS distance to the food, the space the move leaves usable, and) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 682.49 Tm (whether the tail remains reachable afterwards.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 665.69 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 665.69 Tm (Filter: the food must be reachable, usable space must fit the snake after it eats, and a virtual snake) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 651.89 Tm (following the whole path must still reach its tail once it has eaten.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 635.09 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 635.09 Tm (Rank the survivors by distance, with a penalty for every cell of space the move would strand, and take the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 621.29 Tm (best one.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 604.49 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 604.49 Tm (If nothing survives the filters, play the most survivable move instead of the most promising one.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 583.49 Tm (3.2 Layer 1 - breadth-first search) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 562.29 Tm (A BFS over free cells gives the step count from each candidate cell to the food. A* is deliberately not used:) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 548.09 Tm (on a four-neighbour grid every step costs one, so an admissible heuristic only changes the order in which the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 533.89 Tm (same cells are visited. With at most 600 cells, BFS is simple, allocation-light and exact, and the same search) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 519.69 Tm (can be asked for the first step of the path, which the lookahead reuses. Section 5 returns to this point.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 496.69 Tm (3.3 Layer 2 - doorway-aware space) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 475.49 Tm (After a move the body plus the new head cell is treated as blocked. The free cells are split into connected) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 461.29 Tm (regions. The head can only remain in one of them, so the measure that matters is the largest region touching) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 447.09 Tm (the new head - not the sum of everything the flood can touch.) Tj ET
+0.955 0.955 0.965 rg 56.00 378.09 483.28 62.00 re f
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 424.29 Tm (blocked   = body | {next_head}) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 413.49 Tm (exits     = neighbours of next_head) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 402.69 Tm (adjacent  = [len\(r\) for r in free_regions\(blocked\) if r & exits]) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 391.89 Tm (usable    = max\(adjacent\) if adjacent else 0) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 381.09 Tm (stranded  = \(cols * rows - len\(blocked\)\) - usable) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 357.89 Tm (usable is what the snake can still use; stranded is what it is giving up. This single change is what turns the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 343.69 Tm (doorway from an invisible trap into a line item the ranking can act on: the captured states above now score) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 329.49 Tm (76, 75 and 74 stranded cells respectively, and a move that keeps the board connected scores zero.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 306.49 Tm (3.4 Layer 3 - the virtual snake) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 285.29 Tm (The shortest path is replayed on a copy of the snake - the 'virtual snake' or ghost. The ghost follows the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 271.09 Tm (greedy path to the food, eats, and then its head must still be able to reach its own tail. If it cannot, the real) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 256.89 Tm (snake would be tying a knot it has no slack to untie: it can still move, but every move either tightens the knot) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 242.69 Tm (or shortens the distance to the trap.) Tj ET
+0.955 0.955 0.965 rg 56.00 173.69 483.28 62.00 re f
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 219.89 Tm (ghost = list\(snake\); ghost.insert\(0, next_head\)) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 209.09 Tm (# follow the BFS path until the ghost eats the food) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 198.29 Tm (tail = ghost[-1]) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 187.49 Tm (after = set\(ghost\) - {tail}          # the tail cell frees up next tick) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 176.69 Tm (ok = tail == ghost[0] or bfs\(ghost[0], tail, after\) is not None) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 153.49 Tm (Two details matter. First, the tail check is applied to the state after eating, not before: checking before the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 139.29 Tm (meal rejects ordinary meals taken across the snake's own wall, which are legal and often correct. Second,) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 125.09 Tm (the replay has a horizon of 30 steps; a path longer than that is treated as unverified and therefore unsafe.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 102.09 Tm (3.5 Ranking) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 80.89 Tm (Moves that pass all three filters are ranked by a single cost:) Tj ET
+BT /F1 7.5 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 812 Tm (Auto-play Snake - algorithm notes) Tj ET
+BT /F1 8 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 40 Tm (3 / 7) Tj ET
+0.82 0.82 0.85 RG 0.6 w 56 54 m 539.28 54 l S
+endstream
+endobj
+12 0 obj
+<</Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources <</Font <</F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R>>>> /Contents 11 0 R>>
+endobj
+13 0 obj
+<</Length 9609>>
+stream
+0.955 0.955 0.965 rg 56.00 765.09 483.28 18.80 re f
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 768.09 Tm (cost = distance_to_food + 0.5 * stranded_cells) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 744.89 Tm (The weight of 0.5 is a measured compromise: the bot will detour a few steps to avoid stranding a region, and) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 730.69 Tm (will not detour dozens. Ties are broken by fewer stranded cells, then by more usable space. The effect is that) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 716.49 Tm (a one-step shortcut through a doorway never beats a slightly longer route that keeps the board in one piece.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 693.49 Tm (3.6 When nothing is safe) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 672.29 Tm (If no move is both reachable and provably safe, the bot stops trying to score and starts trying to breathe: it) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 658.09 Tm (prefers a move from which the tail is still reachable, then the most usable space, then the shortest distance.) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 643.89 Tm (This is a survival move, not a plan, and the test suite treats it as the last line of defence rather than a) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 629.69 Tm (strategy.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 606.69 Tm (3.7 Cost) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 585.49 Tm (A tick runs three BFS searches, three connected-component scans and up to three ghost replays. On a) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 571.29 Tm (length-121 snake in a 30x20 board that measured 4.8 ms per move, against a frame budget of roughly 9 to) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 557.09 Tm (20 ms at the game's top speed \(the loop runs at 8 + score // 3 frames per second\).) Tj ET
+BT /F2 15.50 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 530.09 Tm (4. Measured results) Tj ET
+0.851 0.467 0.341 RG 1.40 w 56.00 522.09 m 539.28 522.09 l S
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 499.89 Tm (Eight fixed seeds, 3000 ticks each, identical food sequences before and after. Scores are foods eaten before) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 485.69 Tm (the snake died or the tick budget ran out.) Tj ET
+0.945 0.945 0.955 rg 56.00 457.49 483.28 19.20 re f
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 465.56 Tm (Seed) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 146.99 465.56 Tm (0) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 180.82 465.56 Tm (1) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 214.65 465.56 Tm (2) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 248.48 465.56 Tm (3) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 282.31 465.56 Tm (4) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 316.14 465.56 Tm (5) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 349.97 465.56 Tm (6) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 383.80 465.56 Tm (7) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 417.63 465.56 Tm (Average) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 485.29 465.56 Tm (Worst) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 457.49 m 539.28 457.49 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 446.36 Tm (Old bot) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 146.99 446.36 Tm (99) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 180.82 446.36 Tm (125) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 214.65 446.36 Tm (73) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 248.48 446.36 Tm (66) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 282.31 446.36 Tm (116) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 316.14 446.36 Tm (103) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 349.97 446.36 Tm (108) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 383.80 446.36 Tm (94) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 417.63 446.36 Tm (98.0) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 485.29 446.36 Tm (66) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 438.29 m 539.28 438.29 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 427.16 Tm (New bot) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 146.99 427.16 Tm (115) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 180.82 427.16 Tm (109) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 214.65 427.16 Tm (121) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 248.48 427.16 Tm (123) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 282.31 427.16 Tm (121) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 316.14 427.16 Tm (116) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 349.97 427.16 Tm (121) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 383.80 427.16 Tm (121) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 417.63 427.16 Tm (118.4) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 485.29 427.16 Tm (109) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 419.09 m 539.28 419.09 l S
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 394.89 Tm (The worst case rises from 66 to 109 and the average from 98 to 118. More important than the average: the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 380.69 Tm (three captured doorway states are now avoided at zero distance cost, so the specific death described in) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 366.49 Tm (section 2 no longer occurs in the seeded games. The bot still dies eventually - the board is finite - but in the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 352.29 Tm (seeded games the deaths now come far later.) Tj ET
+BT /F2 15.50 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 325.29 Tm (5. Alternatives considered) Tj ET
+0.851 0.467 0.341 RG 1.40 w 56.00 317.29 m 539.28 317.29 l S
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 295.09 Tm (The design space for snake bots is well explored, and the interesting part is why each approach was) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 280.89 Tm (accepted or rejected here.) Tj ET
+0.945 0.945 0.955 rg 56.00 252.69 483.28 19.20 re f
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 260.76 Tm (Approach) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 260.76 Tm (Guarantee) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 320.97 260.76 Tm (Measured) Tj ET
+BT /F2 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 260.76 Tm (Verdict) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 252.69 m 539.28 252.69 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 241.56 Tm (Greedy BFS + room count) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 241.56 Tm (none) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 320.97 241.56 Tm (avg 98, worst 66) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 241.56 Tm (the original; replaced) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 233.49 m 539.28 233.49 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 222.36 Tm (Follow the tail) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 222.36 Tm (avoids immediate traps) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 320.97 222.36 Tm (avg 112, worst 72) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 222.36 Tm (good fallback, weak) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 211.16 Tm (alone) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 203.09 m 539.28 203.09 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 191.96 Tm (Virtual snake only) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 191.96 Tm (rejects unsafe meals) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 320.97 191.96 Tm (avg 97, worst 89) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 191.96 Tm (raises the floor, not the) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 180.76 Tm (ceiling) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 172.69 m 539.28 172.69 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 161.56 Tm (BFS + doorway space + ghost) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 161.56 Tm (strong heuristic) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 320.97 161.56 Tm (avg 118, worst 109) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 161.56 Tm (shipped) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 153.49 m 539.28 153.49 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 142.36 Tm (Hamiltonian cycle) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 142.36 Tm (never dies) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 320.97 142.36 Tm (~14 foods / 4000 ticks) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 142.36 Tm (too slow; rejected) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 134.29 m 539.28 134.29 l S
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 60.00 123.16 Tm (Reinforcement learning) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 204.98 123.16 Tm (none) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 320.97 123.16 Tm (not measured) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 123.16 Tm (nondeterministic, hard) Tj ET
+BT /F1 8.70 Tf 0.100 0.100 0.120 rg 1 0 0 1 446.62 111.96 Tm (to test) Tj ET
+0.820 0.820 0.850 RG 0.50 w 56.00 103.89 m 539.28 103.89 l S
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 79.69 Tm (The Hamiltonian cycle deserves its paragraph because it is the only approach here with a proof. A cycle is a) Tj ET
+BT /F1 7.5 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 812 Tm (Auto-play Snake - algorithm notes) Tj ET
+BT /F1 8 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 40 Tm (4 / 7) Tj ET
+0.82 0.82 0.85 RG 0.6 w 56 54 m 539.28 54 l S
+endstream
+endobj
+14 0 obj
+<</Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources <</Font <</F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R>>>> /Contents 13 0 R>>
+endobj
+15 0 obj
+<</Length 6148>>
+stream
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 767.69 Tm (closed tour that visits every cell once; if the snake always steps forward along the cycle, its body always) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 753.49 Tm (stays behind its head in cycle order, the head can never meet the tail, and death is impossible. A 30x20) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 739.29 Tm (board admits such a cycle, and the construction is a boustrophedon with a return lane along the top row.) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 716.09 Tm (It was still rejected. Moving one cycle cell per tick costs hundreds of ticks per food - 200 to 800 across the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 701.89 Tm (three seeds measured, against roughly 24 for the greedy bot - because food behind the head can require) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 687.69 Tm (most of a lap. Shortcuts fix the pace but give up the guarantee that made the cycle interesting. There is also) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 673.49 Tm (a game-level problem: if the snake ever fills the board, new_food loops forever looking for a free cell, so a) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 659.29 Tm (perfect player would freeze the window. Neither issue is relevant to the heuristic bot.) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 636.09 Tm (A* was not used for a smaller reason: with uniform step costs it degenerates into BFS. It would be the right) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 621.89 Tm (tool if terrain had different costs - for example, weighting cells near the body as expensive - which is a) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 607.69 Tm (plausible next experiment, not a current need.) Tj ET
+BT /F2 15.50 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 580.69 Tm (6. Reproducing and tuning) Tj ET
+0.851 0.467 0.341 RG 1.40 w 56.00 572.69 m 539.28 572.69 l S
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 550.49 Tm (Run the suite from the project directory:) Tj ET
+0.955 0.955 0.965 rg 56.00 513.89 483.28 29.60 re f
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 527.69 Tm (cd ~/project/games   ) Tj ET
+BT /F3 8.30 Tf 0.160 0.160 0.200 rg 1 0 0 1 62.00 516.89 Tm (./venv/bin/python test_snake_ai.py) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 493.69 Tm (The full run takes about two and a half minutes, almost all of it in the seeded full-game simulations. Four) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 479.49 Tm (tests cover the important behaviour: the basic movement rules, the refusal to cut off the board on the three) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 465.29 Tm (captured states, a per-tick invariant that no needless large cut is made during play, and a score floor of 100) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 451.09 Tm (over eight seeds.) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 427.89 Tm (Two constants define the personality of the bot, both at the top of snake_ai.py. _SPLIT_PENALTY \(0.5\)) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 413.69 Tm (prices one step of distance against stranded cells; raise it to make the bot conservative, lower it to make it) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 399.49 Tm (greedy. _LOOKAHEAD \(30\) is how much of the food path the ghost verifies; fewer steps is cheaper and) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 385.29 Tm (slightly riskier, more steps is safer and slower. Changing either invalidates the numbers in section 4, so) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 371.09 Tm (re-run the suite afterwards.) Tj ET
+BT /F2 15.50 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 344.09 Tm (7. Study references) Tj ET
+0.851 0.467 0.341 RG 1.40 w 56.00 336.09 m 539.28 336.09 l S
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 313.89 Tm (A reading order for an afternoon: the Code Bullet video for the shape of the problem, the Red Blob Games) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 299.69 Tm (chapter for the search, the stevennl repository for the ghost-snake idea, then this document again.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 276.69 Tm (Videos) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 262.69 Tm (I Created a PERFECT SNAKE A.I. - Code Bullet \(YouTube\)) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 250.29 Tm (https://www.youtube.com/watch?v=tjQIO1rqTBE) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 248.69 m 246.68 248.69 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 227.29 Tm (The best single overview of the design space: a Q-learning attempt fails, then A*, reverse A*, and finally a Hamiltonian cycle) Tj ET
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 216.29 Tm (with shortcuts. Watch for why each rewrite was needed, not for the code.) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 198.29 Tm (A* Pathfinding \(E01: algorithm explanation\) - Sebastian Lague) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 185.89 Tm (https://www.youtube.com/watch?v=-L-WgKMFuhE) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 184.29 m 254.59 184.29 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 162.89 Tm (Frontier, g/h/f scores and admissible heuristics, explained visually. Useful for seeing exactly when A* collapses into BFS.) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 144.89 Tm (Path Planning - A* \(A-Star\) - javidx9) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 132.49 Tm (https://www.youtube.com/watch?v=icZj67PTFhc) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 130.89 m 245.69 130.89 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 109.49 Tm (A hand-worked example followed by code; a good companion if the pseudocode in section 3.2 feels abstract.) Tj ET
+BT /F1 7.5 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 812 Tm (Auto-play Snake - algorithm notes) Tj ET
+BT /F1 8 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 40 Tm (5 / 7) Tj ET
+0.82 0.82 0.85 RG 0.6 w 56 54 m 539.28 54 l S
+endstream
+endobj
+16 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 247.29 248.68 258.79] /A <</S /URI /URI (https://www.youtube.com/watch?v=tjQIO1rqTBE)>> >>
+endobj
+17 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 182.89 256.59 194.39] /A <</S /URI /URI (https://www.youtube.com/watch?v=-L-WgKMFuhE)>> >>
+endobj
+18 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 129.49 247.69 140.99] /A <</S /URI /URI (https://www.youtube.com/watch?v=icZj67PTFhc)>> >>
+endobj
+19 0 obj
+<</Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources <</Font <</F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R>>>> /Contents 15 0 R /Annots [16 0 R 17 0 R 18 0 R]>>
+endobj
+20 0 obj
+<</Length 6536>>
+stream
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 767.89 Tm (Articles and interactive explanations) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 753.89 Tm (Introduction to the A* Algorithm - Red Blob Games) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 741.49 Tm (https://www.redblobgames.com/pathfinding/a-star/introduction.html) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 739.89 m 319.15 739.89 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 718.49 Tm (Interactive diagrams of BFS flood fill, greedy best-first and A*. The BFS section is the clearest explanation of the distance) Tj ET
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 707.49 Tm (map used in layer 1.) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 689.49 Tm (Breadth-first search - Wikipedia) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 677.09 Tm (https://en.wikipedia.org/wiki/Breadth-first_search) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 675.49 m 246.92 675.49 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 654.09 Tm (Formal definition, complexity and the queue-based algorithm.) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 636.09 Tm (Flood fill - Wikipedia) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 623.69 Tm (https://en.wikipedia.org/wiki/Flood_fill) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 622.09 m 202.41 622.09 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 600.69 Tm (The same two-pass scan used to find connected regions in layer 2; the four-neighbour variant is exactly what the code does.) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 582.69 Tm (Hamiltonian path - Wikipedia) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 570.29 Tm (https://en.wikipedia.org/wiki/Hamiltonian_path) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 568.69 m 236.05 568.69 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 547.29 Tm (Background for the cycle strategy in section 5. The parity conditions explain why a 30x20 board admits a cycle while 31x21) Tj ET
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 536.29 Tm (does not.) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 518.29 Tm (PathFinding.js visualiser) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 505.89 Tm (https://qiao.github.io/PathFinding.js/visual/) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 504.29 m 222.22 504.29 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 482.89 Tm (Compare BFS, Dijkstra and A* on the same maze in the browser; good for building intuition about frontiers.) Tj ET
+BT /F2 11.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 457.89 Tm (Code and papers) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 443.89 Tm (chuyangliu/snake - GitHub) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 431.49 Tm (https://github.com/chuyangliu/snake) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 429.89 m 197.48 429.89 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 408.49 Tm (Python implementation with greedy, Hamiltonian and DQN agents side by side; the README summarises the trade-offs) Tj ET
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 397.49 Tm (between them.) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 379.49 Tm (stevennl/Snake - GitHub) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 367.09 Tm (https://github.com/stevennl/Snake) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 365.49 m 189.57 365.49 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 344.09 Tm (C++ implementation of the virtual-snake lookahead: follow the shortest path on a copy, then check the longest path to the) Tj ET
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 333.09 Tm (tail. Same idea as layer 3.) Tj ET
+BT /F2 9.60 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 315.09 Tm (Perturbed Hamiltonian-Cycle-Based Algorithms to Solve Snake Game \(NTU FYP\)) Tj ET
+BT /F1 8.90 Tf 0.050 0.300 0.660 rg 1 0 0 1 56.00 302.69 Tm (https://hdl.handle.net/10356/166541) Tj ET
+0.050 0.300 0.660 RG 0.50 w 56.00 301.09 m 198.01 301.09 l S
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 279.69 Tm (Academic treatment of shortcutting a Hamiltonian cycle while keeping its safety argument; the natural next step if you want) Tj ET
+BT /F1 8.60 Tf 0.420 0.420 0.460 rg 1 0 0 1 64.00 268.69 Tm (the cycle's guarantee at the heuristic bot's speed.) Tj ET
+BT /F2 15.50 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 239.69 Tm (8. Glossary) Tj ET
+0.851 0.467 0.341 RG 1.40 w 56.00 231.69 m 539.28 231.69 l S
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 209.89 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 209.89 Tm (BFS \(breadth-first search\): explores cells in rings of increasing distance; on an unweighted grid it yields) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 196.09 Tm (exact shortest paths.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 179.29 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 179.29 Tm (Flood fill / connected components: group free cells that touch each other into regions. 'usable' and) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 165.49 Tm ('stranded' are built on this.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 148.69 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 148.69 Tm (Doorway: a single free cell joining two regions. It is a door while it is free and a wall once the head) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 134.89 Tm (occupies it.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 118.09 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 118.09 Tm (Stranded cells: free cells the head cannot remain connected to after a move. They are not lost forever,) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 104.29 Tm (but the snake must re-open the door to use them, which is often impossible once its body fills the gap.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 87.49 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 87.49 Tm (Usable space: the largest region the head can stay inside after a move.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 70.69 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 70.69 Tm (Tail reachability: whether the head can reach its own tail. No slack means no good options; it is the) Tj ET
+BT /F1 7.5 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 812 Tm (Auto-play Snake - algorithm notes) Tj ET
+BT /F1 8 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 40 Tm (6 / 7) Tj ET
+0.82 0.82 0.85 RG 0.6 w 56 54 m 539.28 54 l S
+endstream
+endobj
+21 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 738.49 321.15 749.99] /A <</S /URI /URI (https://www.redblobgames.com/pathfinding/a-star/introduction.html)>> >>
+endobj
+22 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 674.09 248.92 685.59] /A <</S /URI /URI (https://en.wikipedia.org/wiki/Breadth-first_search)>> >>
+endobj
+23 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 620.69 204.41 632.19] /A <</S /URI /URI (https://en.wikipedia.org/wiki/Flood_fill)>> >>
+endobj
+24 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 567.29 238.05 578.79] /A <</S /URI /URI (https://en.wikipedia.org/wiki/Hamiltonian_path)>> >>
+endobj
+25 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 502.89 224.22 514.39] /A <</S /URI /URI (https://qiao.github.io/PathFinding.js/visual/)>> >>
+endobj
+26 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 428.49 199.48 439.99] /A <</S /URI /URI (https://github.com/chuyangliu/snake)>> >>
+endobj
+27 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 364.09 191.57 375.59] /A <</S /URI /URI (https://github.com/stevennl/Snake)>> >>
+endobj
+28 0 obj
+<</Type /Annot /Subtype /Link /Border [0 0 0] /Rect [54.00 299.69 200.01 311.19] /A <</S /URI /URI (https://hdl.handle.net/10356/166541)>> >>
+endobj
+29 0 obj
+<</Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources <</Font <</F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R>>>> /Contents 20 0 R /Annots [21 0 R 22 0 R 23 0 R 24 0 R 25 0 R 26 0 R 27 0 R 28 0 R]>>
+endobj
+30 0 obj
+<</Length 3870>>
+stream
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 768.09 Tm (cheapest proxy for 'am I about to die'.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 751.29 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 751.29 Tm (Virtual snake \(ghost\): a copy of the snake used to replay a candidate path without touching the real game) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 737.49 Tm (state.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 720.69 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 720.69 Tm (Horizon: how many steps of a path are replayed before the lookahead gives up and calls it unsafe.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 703.89 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 703.89 Tm (Hamiltonian cycle: a closed tour visiting every cell once; following it strictly makes death impossible, at) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 690.09 Tm (the cost of speed.) Tj ET
+BT /F2 15.50 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 665.09 Tm (9. Next experiments) Tj ET
+0.851 0.467 0.341 RG 1.40 w 56.00 657.09 m 539.28 657.09 l S
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 634.89 Tm (The bot is a heuristic, not a proof. These are the changes most likely to move the numbers, in the order I) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 620.69 Tm (would try them.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 597.89 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 597.89 Tm (Sweep the two constants. Run 20 seeds at _SPLIT_PENALTY 0.0, 0.5 and 1.0, and at _LOOKAHEAD) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 584.09 Tm (10, 30 and 60, and compare mean and worst-case score. The shipped values were picked on eight) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 570.29 Tm (seeds; a wider sweep may find a better corner.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 553.49 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 553.49 Tm (Price cells next to the body. Give A* a non-uniform cost that charges extra for free cells touching the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 539.69 Tm (snake. This is the one case where A* genuinely beats BFS on this board, because it can prefer the) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 525.89 Tm (middle of a corridor over its edge.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 509.09 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 509.09 Tm (Handle the full-board case. new_food in snake.py loops until it finds a free cell, so a perfect player would) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 495.29 Tm (freeze the window on the last cell. Returning None and drawing a win state would close that hole.) Tj ET
+BT /F1 10.00 Tf 0.851 0.467 0.341 rg 1 0 0 1 58.00 478.49 Tm (-) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 478.49 Tm (Try the perturbed-Hamiltonian scheme from the NTU paper in section 7: keep the cycle as a safety net,) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 464.69 Tm (but allow shortcut detours that pass the tail check. That is the route to near-perfect scores without giving) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 70.00 450.89 Tm (up the survival argument.) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 429.69 Tm (Whatever changes next, keep the three captured doorway states in the test suite. They are the cheapest) Tj ET
+BT /F1 10.00 Tf 0.100 0.100 0.120 rg 1 0 0 1 56.00 415.49 Tm (guard against quietly re-introducing the original bug.) Tj ET
+BT /F1 7.5 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 812 Tm (Auto-play Snake - algorithm notes) Tj ET
+BT /F1 8 Tf 0.45 0.45 0.49 rg 1 0 0 1 56 40 Tm (7 / 7) Tj ET
+0.82 0.82 0.85 RG 0.6 w 56 54 m 539.28 54 l S
+endstream
+endobj
+31 0 obj
+<</Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources <</Font <</F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R>>>> /Contents 30 0 R>>
+endobj
+xref
+0 32
+0000000000 65535 f 
+0000000015 00000 n 
+0000000062 00000 n 
+0000000159 00000 n 
+0000000254 00000 n 
+0000000354 00000 n 
+0000000447 00000 n 
+0000000550 00000 n 
+0000006613 00000 n 
+0000006769 00000 n 
+0000013558 00000 n 
+0000013715 00000 n 
+0000020449 00000 n 
+0000020607 00000 n 
+0000030267 00000 n 
+0000030425 00000 n 
+0000036624 00000 n 
+0000036790 00000 n 
+0000036956 00000 n 
+0000037122 00000 n 
+0000037311 00000 n 
+0000043898 00000 n 
+0000044086 00000 n 
+0000044259 00000 n 
+0000044422 00000 n 
+0000044591 00000 n 
+0000044759 00000 n 
+0000044917 00000 n 
+0000045073 00000 n 
+0000045231 00000 n 
+0000045455 00000 n 
+0000049376 00000 n 
+trailer
+<</Size 32 /Root 1 0 R>>
+startxref
+49534
+%%EOF

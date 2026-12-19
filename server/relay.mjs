@@ -37,7 +37,14 @@ const MIME_TYPES = new Map([
   ['.wav', 'audio/wav'],
   ['.mp4', 'video/mp4'],
   ['.webm', 'video/webm'],
+  ['.pdf', 'application/pdf'],
+  ['.xml', 'application/xml; charset=utf-8'],
+  ['.txt', 'text/plain; charset=utf-8'],
+  ['.ttf', 'font/ttf'],
 ]);
+
+const SITE_ROOT_FILES = new Set(['feed.xml', 'search-index.json', 'robots.txt', 'favicon.svg']);
+const SITE_SECTIONS = new Set(['notes', 'toolbox', 'games', 'house', 'about', 'files']);
 
 const DOWNLOAD_MIME = new Map([
   ['.dmg', 'application/octet-stream'],
@@ -90,8 +97,9 @@ async function serveStatic(req, res, arcadeDir, siteDir = defaultSiteDir, downlo
 
   const question = req.url.indexOf('?');
   const pathname = question < 0 ? req.url : req.url.slice(0, question);
+  const query = question < 0 ? '' : req.url.slice(question + 1);
   if (pathname === '/') {
-    if (question >= 0 && req.url.length > question + 1) {
+    if (/(?:^|&)(?:room|invite)=/.test(query)) {
       return empty(res, 302, { Location: '/arcade/' + req.url.slice(question) });
     }
     return sendSafeFile(req, res, siteDir, 'index.html', MIME_TYPES);
@@ -101,10 +109,32 @@ async function serveStatic(req, res, arcadeDir, siteDir = defaultSiteDir, downlo
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
     return res.end(req.method === 'HEAD' ? undefined : body);
   }
+  if (pathname.length > 1 && SITE_ROOT_FILES.has(pathname.slice(1))) {
+    return sendSafeFile(req, res, siteDir, pathname.slice(1), MIME_TYPES);
+  }
   if (pathname.startsWith('/site/')) {
     let relative;
-    try { relative = decodeURIComponent(pathname.slice('/site/'.length)) || 'index.html'; }
+    try { relative = decodeURIComponent(pathname.slice('/site/'.length)).replace(/\/+$/, '') || 'index.html'; }
     catch { return empty(res, 404); }
+    const lastSeg = relative.slice(relative.lastIndexOf('/') + 1);
+    if (!path.extname(lastSeg)) relative += '/index.html';
+    return sendSafeFile(req, res, siteDir, relative, MIME_TYPES);
+  }
+  const trimmed = pathname.slice(1);
+  const firstSlash = trimmed.indexOf('/');
+  const firstSeg = firstSlash < 0 ? trimmed : trimmed.slice(0, firstSlash);
+  if (SITE_SECTIONS.has(firstSeg)) {
+    let relative;
+    try { relative = decodeURIComponent(trimmed).replace(/\/+$/, ''); }
+    catch { return empty(res, 404); }
+    if (!relative) return empty(res, 404);
+    const lastSeg = relative.slice(relative.lastIndexOf('/') + 1);
+    if (!path.extname(lastSeg)) {
+      if (firstSeg === 'games' && firstSlash > 0 && !pathname.endsWith('/')) {
+        return empty(res, 302, { Location: pathname + '/' + (question < 0 ? '' : req.url.slice(question)) });
+      }
+      relative += '/index.html';
+    }
     return sendSafeFile(req, res, siteDir, relative, MIME_TYPES);
   }
   if (pathname.startsWith('/downloads/')) {

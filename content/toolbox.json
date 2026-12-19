@@ -1,0 +1,98 @@
+{
+  "intro": "这里整理了我日常学习和做项目真正在用、觉得顺手的工具与信息源。以后朋友问起「某个工具怎么配」，直接翻这一页就能找到对应说明。",
+  "groups": [
+    {
+      "id": "ai",
+      "title": "AI 协作与开发工作流",
+      "desc": "把大模型真正融入日常检索、写代码、查错和文档整理",
+      "items": [
+        {
+          "name": "命令行 Coding Agent（Claude Code / 多模型协作）",
+          "tag": "主力编程助手",
+          "summary": "直接在终端读写工程文件、跑测试和定位复杂 Bug，适合中大型模块开发与重构。",
+          "guide": "/notes/ai-api-workflow-and-key-safety"
+        },
+        {
+          "name": "API 环境变量与中转站分层配置",
+          "tag": "配置习惯",
+          "summary": "把日常问答、长上下文推理和代码补全按模型分层，所有密钥统一走本机环境变量隔离，绝不写进代码仓库。",
+          "guide": "/notes/ai-api-workflow-and-key-safety"
+        }
+      ]
+    },
+    {
+      "id": "writing",
+      "title": "学习笔记与数学排版",
+      "desc": "不同场景用不同轻重的工具，既保留手写推导自由度，又不让写教程变成负担",
+      "items": [
+        {
+          "name": "VS Code + Markdown",
+          "tag": "教程 / 排坑主力",
+          "summary": "写工具配置、排坑记录和读书总结最轻快的方式，代码块好复制，还能直接内嵌 LaTeX 公式生成本站网页。",
+          "url": "https://code.visualstudio.com/",
+          "guide": "/notes/note-workflow-markdown-latex-notability"
+        },
+        {
+          "name": "VS Code + LaTeX / Typst",
+          "tag": "课程讲义 / 冲刺卷",
+          "summary": "整理最优化、线性代数等严肃公式推导与期末复习讲义时输出高质量 PDF；日常短讲义也很推荐试试毫秒级预览的 Typst。",
+          "url": "https://typst.app/",
+          "guide": "/notes/note-workflow-markdown-latex-notability"
+        },
+        {
+          "name": "Notability (iPad)",
+          "tag": "手写推导 / 批注",
+          "summary": "上课批注课件和草稿纸自由推公式不可替代，写完直接导出 PDF 放进笔记本即可在线翻阅。",
+          "guide": "/notes/note-workflow-markdown-latex-notability"
+        }
+      ]
+    },
+    {
+      "id": "system",
+      "title": "Mac 终端与轻量部署",
+      "desc": "尽量少引外部复杂依赖，好迁移、好备份、出问题一眼能定位",
+      "items": [
+        {
+          "name": "Caddy Server",
+          "tag": "自动 HTTPS 反代",
+          "summary": "几行配置搞定域名反代与 Let's Encrypt 证书自动续期，个人服务器省心首选。",
+          "url": "https://caddyserver.com/"
+        },
+        {
+          "name": "tar + SSH 增量同步与隐私扫描门禁",
+          "tag": "部署流",
+          "summary": "无需重型 CI 容器，本机静态构建后先跑隐私正则门禁，再一行命令推送到轻量服务器。",
+          "guide": "/notes/macos-ssh-tar-sync-pitfalls"
+        }
+      ]
+    },
+    {
+      "id": "sources",
+      "title": "常看信息源与课程频道",
+      "desc": "比起刷碎片资讯，更推荐反复看能建立直觉的一手好内容",
+      "items": [
+        {
+          "name": "3Blue1Brown",
+          "tag": "YouTube · 数学直觉",
+          "summary": "把线性代数、微积分、傅里叶变换和神经网络讲出几何美感，适合学完公式后回头建立直觉。",
+          "url": "https://www.youtube.com/@3blue1brown",
+          "guide": "/notes/youtube-reading-digest-method"
+        },
+        {
+          "name": "MIT OpenCourseWare",
+          "tag": "公开课 · 基础硬核",
+          "summary": "查漏补缺数学与计算机基础课的宝库，配合课后作业自己推一遍收获最大。",
+          "url": "https://ocw.mit.edu/",
+          "guide": "/notes/youtube-reading-digest-method"
+        },
+        {
+          "name": "Andrej Karpathy",
+          "tag": "YouTube · 深度学习",
+          "summary": "从零手写反向传播与 Transformer，代码干净不绕弯子，极适合动手跟练。",
+          "url": "https://www.youtube.com/@AndrejKarpathy",
+          "guide": "/notes/youtube-reading-digest-method"
+        }
+      ]
+    }
+  ]
+}

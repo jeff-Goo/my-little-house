@@ -41,3 +41,6 @@ node_modules/
 # Generated review PDFs, audio and plotter exports
 /output/
 /downloads/
+
+# Private unpublished personal notes
+/content/private/

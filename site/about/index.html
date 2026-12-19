@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>关于 · Notebook J</title>
+<meta name="description" content="平时主要用 VS Code（写代码、Markdown 与 LaTeX 讲义）和 iPad Notability（手写推导与课件批注）学习和做项目。比起包装得很炫的展示页，我更喜欢把真正踩过的坑、跑通的配置和读懂的知识干干净净地记下来。">
+<meta name="author" content="Ja">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FAF7F0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151817" media="(prefers-color-scheme: dark)">
+<script>(function(){try{var t=localStorage.getItem('nbj-theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.dataset.theme=t;}catch(e){}})();</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/rss+xml" title="Notebook J" href="/feed.xml">
+<link rel="stylesheet" href="/site/style.css">
+<script src="/site/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="/" aria-label="Notebook J 首页"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="4" width="56" height="56" rx="14" fill="#1F5A57"/><path d="M16 12v40" stroke="#B5832A" stroke-width="3" stroke-linecap="round"/><path d="M38 19v19a8 8 0 0 1-16 0" fill="none" stroke="#FAF7F0" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="45.5" cy="45.5" r="3" fill="#E2B45A"/></svg><span class="brand-text"><span class="brand-name">Notebook J</span><span class="brand-cn">J 号笔记本</span></span></a>
+    <nav class="site-nav" aria-label="主导航"><a href="/">首页</a><a href="/notes">笔记</a><a href="/toolbox">工具箱</a><a href="/games">小游戏</a><a href="/about" aria-current="page">关于</a></nav>
+    <div class="header-tools">
+      <button type="button" class="search-trigger" data-search-open aria-haspopup="dialog" aria-label="搜索笔记"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span class="label">搜索</span><kbd>⌘K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色模式" title="切换深浅色模式"><svg class="icon icon-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><svg class="icon icon-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></button>
+    </div>
+  </div>
+</header>
+<main id="main">
+<div class="container">
+  <header class="page-head">
+    <p class="eyebrow">ABOUT</p>
+    <h1>关于 Ja 与这本笔记本</h1>
+    <p class="lead">平时主要用 VS Code（写代码、Markdown 与 LaTeX 讲义）和 iPad Notability（手写推导与课件批注）学习和做项目。比起包装得很炫的展示页，我更喜欢把真正踩过的坑、跑通的配置和读懂的知识干干净净地记下来。</p>
+  </header>
+  <div class="about-grid">
+    <div class="about-text">
+      <p>你好，我是 Ja。这里是我用来归纳学习推导、记录排坑过程、整理顺手 AI 与效率工具的个人笔记本，抽屉里也放着几个自己做的小游戏。写下来既是为了帮自己理清思路，也希望刚好能帮到路过的你。</p>
+      <h2>主要记录这些内容</h2>
+      <ol class="focus-list"><li>课程与算法学习归纳：数学推导、最优化理论、系统编程练习与手写/排版 PDF 讲义</li><li>AI 与生产力工具实践：大模型 API / 中转与 CLI 协作配置、终端自动化、写作排版流</li><li>问题排坑备忘：把折腾环境、部署服务器和写代码时遇到的真问题记成「现象 → 根因 → 解法」</li><li>输入消化与生活小结：读书、优质 YouTube 视频的提炼笔记，以及偶尔做出来和朋友玩的小游戏</li></ol>
+      <h2>这本笔记本是怎么做的</h2>
+      <p>全站由一个不依赖第三方包的小脚本，从 Markdown 笔记和 PDF 讲义静态生成：公式在构建时就渲染好，字体、样式和脚本都从本站加载，不请求任何外部 CDN，所以在国内外打开速度都比较稳定。</p>
+      <p>如果笔记里有写错的地方，或者你照着做遇到了不一样的问题，非常欢迎写邮件告诉我。</p>
+    </div>
+    <aside class="contact-stack" aria-labelledby="contact-title">
+      <h2 id="contact-title" class="visually-hidden">联系方式</h2>
+<div class="card contact-card" data-email-user="goujiafan" data-email-domain="outlook.com">
+  <div class="contact-top"><h3>Outlook 邮箱</h3><span class="badge badge-cat">主力常用</span></div>
+  <span class="email-addr" data-email-out>邮箱地址加载中…</span>
+  <noscript><p class="muted">邮箱地址需要开启 JavaScript 才会显示，这是为了避免被自动程序抓取。</p></noscript>
+  <div class="email-actions"><button type="button" class="btn btn-primary btn-sm" data-email-copy disabled>复制邮箱</button><button type="button" class="btn btn-ghost btn-sm" data-email-write disabled>写邮件</button></div>
+</div>
+<div class="card contact-card" data-email-user="goujiafan3" data-email-domain="gmail.com">
+  <div class="contact-top"><h3>Gmail 邮箱</h3><span class="badge badge-cat">备用联系</span></div>
+  <span class="email-addr" data-email-out>邮箱地址加载中…</span>
+  <noscript><p class="muted">邮箱地址需要开启 JavaScript 才会显示，这是为了避免被自动程序抓取。</p></noscript>
+  <div class="email-actions"><button type="button" class="btn btn-primary btn-sm" data-email-copy disabled>复制邮箱</button><button type="button" class="btn btn-ghost btn-sm" data-email-write disabled>写邮件</button></div>
+</div>
+<div class="card contact-card">
+  <div class="contact-top"><h3>GitHub</h3><span class="badge">jeff-Goo</span></div>
+  <p class="muted">代码仓库与日常项目练习</p>
+  <div class="email-actions" style="margin-top:12px"><a class="btn btn-ghost btn-sm" href="https://github.com/jeff-Goo" target="_blank" rel="noopener noreferrer me">访问 GitHub 主页 ↗</a></div>
+</div>
+<div class="card contact-card inactive">
+  <div class="contact-top"><h3>Bilibili</h3><span class="badge">暂未运营</span></div>
+  <p class="muted">后续有视频或实操录屏时再开启</p>
+  
+</div>
+      <div class="card contact-card">
+        <div class="contact-top"><h3>RSS 订阅</h3><span class="badge">feed.xml</span></div>
+        <p class="muted">用任意 RSS 阅读器订阅，有新笔记时会收到更新。</p>
+        <div class="email-actions" style="margin-top:12px"><a class="btn btn-ghost btn-sm" href="/feed.xml">打开订阅地址</a></div>
+      </div>
+    </aside>
+  </div>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <p>© 2026 Ja · Notebook J（J 号笔记本）</p>
+    <nav class="footer-links" aria-label="页脚链接"><a href="/notes">全部笔记</a><a href="/feed.xml">RSS 订阅</a><a href="/house">我的小屋</a><a href="/about">联系方式</a></nav>
+  </div>
+</footer>
+<dialog id="search-dialog" class="search-dialog" aria-label="搜索笔记">
+  <div class="search-box">
+    <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <label class="visually-hidden" for="search-input">搜索笔记</label>
+    <input id="search-input" type="search" placeholder="搜索标题、标签、正文…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list">
+    <button type="button" class="search-close" data-search-close aria-label="关闭搜索"><kbd>Esc</kbd></button>
+  </div>
+  <ul id="search-results" class="search-results" role="listbox" aria-label="搜索结果"></ul>
+  <p class="search-hint"><kbd>↑</kbd> <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭</p>
+</dialog>
+</body>
+</html>

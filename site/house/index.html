@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>我的小屋 · 七扇门 — 可以走进去的 3D 绘本小屋</title>
+  <meta name="description" content="在七色光庭里散步、听黑胶、翻看老照片，邀请朋友来做客。打开浏览器就能玩，也有 Mac 客户端。">
+  <meta name="theme-color" content="#f7f1e3">
+  <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA+UlEQVR42mNgQALyUeHyQNwPxOeB+D+V8Xmo2fIM2ABQIh6I39PAYnQMsiMem+X/6YzjkYP9/QA44D04OqDx8n+AcD8DjRIc0QmTgVzNgaUx/2/vywFjEJtcc8hyQFZT/P8XR3NRMEiMLg6YOzcVw3IYBsnRzAE6iRH/t63KwGk5DIPUgNRS1QGuedH/D23MJGg5DIPUgvRQxQGwxEas5TBMbOJkIDWxkYoJJU4GchIbqRhf4mQgN7GRinElToJpoHvZ3P/fPz4mC4P0UpwIRx2AywHWahIoeNQBow4YdQDNHEBrPCgapQPeLB/YjsmAd80GRed0ILvnAFEWcu0nPMhhAAAAAElFTkSuQmCC">
+  <link rel="stylesheet" href="/site/house/house.css">
+  <script src="/site/house/house.js" defer></script>
+</head>
+<body>
+
+  <!-- 图标库：全部内联，不请求外部资源 -->
+  <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+    <symbol id="i-house" viewBox="0 0 32 32">
+      <path d="M16 1.5v3.2" fill="none" stroke="#c9a24a" stroke-width="2" stroke-linecap="round"/>
+      <path d="M3.5 15.5 16 4.5l12.5 11z" fill="#3b2618"/>
+      <path d="M6.5 15.5h19V28a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 28z" fill="#1f5a57"/>
+      <path class="lamp" d="M12 29.5V22a4 4 0 0 1 8 0v7.5z" fill="#e8c56d"/>
+      <path d="M16 18v11.5M12 23.5h8" stroke="#3b2618" stroke-width="1.1"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 20 20">
+      <path d="m4 10.6 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-zoom" viewBox="0 0 20 20">
+      <path d="M12 3h5v5M8 17H3v-5M17 3l-6 6M3 17l6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 20 20">
+      <path d="M10 3v9.5m-4-4 4 4 4-4M3.5 16.5h13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-rosette" viewBox="-100 -100 200 200">
+      <g stroke="#e8c56d" stroke-width="1.4">
+        <path d="M0-22C26-42 24-74 0-94-24-74-26-42 0-22z" fill="#e98b72"/>
+        <path d="M0-22C26-42 24-74 0-94-24-74-26-42 0-22z" fill="#f0b254" transform="rotate(51.43)"/>
+        <path d="M0-22C26-42 24-74 0-94-24-74-26-42 0-22z" fill="#f3dc7a" transform="rotate(102.86)"/>
+        <path d="M0-22C26-42 24-74 0-94-24-74-26-42 0-22z" fill="#93c98b" transform="rotate(154.29)"/>
+        <path d="M0-22C26-42 24-74 0-94-24-74-26-42 0-22z" fill="#6cc3bd" transform="rotate(205.71)"/>
+        <path d="M0-22C26-42 24-74 0-94-24-74-26-42 0-22z" fill="#8fbfe6" transform="rotate(257.14)"/>
+        <path d="M0-22C26-42 24-74 0-94-24-74-26-42 0-22z" fill="#b9a3e0" transform="rotate(308.57)"/>
+        <circle r="97" fill="none"/>
+        <circle r="14" fill="#e8c56d"/>
+      </g>
+    </symbol>
+  </svg>
+
+  <a class="skip" href="#main">跳到正文</a>
+
+  <header class="nav">
+    <div class="wrap nav__row">
+      <a class="brand" href="#top">
+        <svg width="30" height="30" aria-hidden="true"><use href="#i-house"/></svg>
+        <span>我的小屋 · 七扇门</span>
+      </a>
+      <nav class="nav__links" aria-label="页面导航">
+        <a href="/">← Notebook J</a>
+        <a href="#features">亮点</a>
+        <a href="#compare">版本对比</a>
+        <a href="#download">下载安装</a>
+        <a href="#changelog">更新日志</a>
+      </nav>
+      <span class="relay" id="relay" role="status" data-state="checking">
+        <span class="relay__dot" aria-hidden="true"></span>
+        <span id="relay-text">正在检测</span>
+      </span>
+      <a class="btn btn--walnut btn--small nav__cta" href="/arcade/">网页游玩</a>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <section class="hero" id="top">
+      <div class="hero__light" aria-hidden="true"></div>
+      <div class="wrap hero__grid">
+        <div class="hero__copy">
+          <p class="badge">v3.3.3 · 纯前端零依赖 · 3D 绘本空间</p>
+          <h1><span>把回忆、音乐与朋友，</span><span>装进一座七色光庭</span></h1>
+          <p class="hero__lead"><span>推开门就能散步、听黑胶、翻看老照片；</span> <span>发一个邀请链接，朋友就能来做客。</span></p>
+          <div class="hero__actions">
+            <a class="btn btn--brass" href="/arcade/">立即在网页游玩 →</a>
+            <a class="btn btn--line" href="/downloads/%E6%88%91%E7%9A%84%E5%B0%8F%E5%B1%8B-macOS.dmg" data-dmg>下载 Mac 客户端 (v3.3.3)</a>
+          </div>
+          <p class="dmg-note" data-dmg-note role="status"></p>
+          <p class="hero__meta">Apple Silicon (M1–M4) · 1.3 MB · 无需注册登录 · 隐私数据不上传</p>
+        </div>
+
+        <figure class="frame hero__frame">
+          <a class="shot" href="/site/assets/hall.jpg" data-lightbox
+             data-caption="七色光庭：彩绘玻璃天窗、双侧橡木楼梯与顶部 3D 音乐巨幕"
+             aria-label="放大查看：七色光庭实机截图">
+            <img src="/site/assets/hall.jpg" width="1280" height="850" fetchpriority="high"
+                 alt="阳光照进双层挑空大厅，顶上是彩绘玻璃天窗，两侧挂着「光之庭」竖旗，正中是音乐巨幕和花瓣地毯">
+          </a>
+          <figcaption class="pill">
+            <svg width="14" height="14" aria-hidden="true"><use href="#i-zoom"/></svg>
+            七色光庭 · 实机截图
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <div class="tiles" aria-hidden="true"></div>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="heading">
+          <span class="banner" aria-hidden="true">亮点</span>
+          <div>
+            <h2>推开门，先看看这四处</h2>
+            <p>截图都来自游戏里的实际画面，点一下可以放大。</p>
+          </div>
+        </div>
+
+        <div class="features">
+          <article class="card card--wide">
+            <div class="frame">
+              <a class="shot" href="/site/assets/hall.jpg" data-lightbox
+                 data-caption="挑空光庭：橡木黄铜牛腿拱廊与两侧垂挂的竖旗"
+                 aria-label="放大查看：挑空光庭截图">
+                <img src="/site/assets/hall.jpg" width="1280" height="850" loading="lazy"
+                     alt="双层回廊环绕的中央大厅，橡木栏杆下垂挂着「光之庭」与「花之厅」竖旗">
+              </a>
+            </div>
+            <div class="card__text">
+              <h3>挑空光庭与绘本小镇</h3>
+              <p>双层「七色光庭 · 回廊」把每扇门连在一起：橡木黄铜牛腿撑起拱廊，两侧垂挂竖旗。</p>
+              <p>走到室外，可以漫步绘本小镇，去团子的许愿灯树下挂一盏灯。</p>
+            </div>
+          </article>
+
+          <article class="card card--wide card--flip card--walnut">
+            <div class="frame">
+              <a class="shot shot--deck" href="/site/assets/deck.jpg" data-lightbox
+                 data-caption="黑胶听音台：旋转唱盘、4 张唱片封套与房主同步卡片"
+                 aria-label="放大查看：黑胶听音台截图">
+                <img src="/site/assets/deck.jpg" width="1280" height="850" loading="lazy"
+                     alt="胡桃木黄铜听音台，左边是黑胶唱盘和琥珀色音量条，右边是四张唱片封套和房主正在播放的歌曲">
+              </a>
+            </div>
+            <div class="card__text">
+              <svg class="notes" viewBox="0 0 90 48" width="90" height="48" aria-hidden="true">
+                <g fill="#e8c56d">
+                  <path class="note" d="M14 34V14l13-3v19a5 4 0 1 1-2.4-3.4V16.6l-8.2 1.9V34a5 4 0 1 1-2.4-3.4z"/>
+                  <path class="note note--2" d="M50 30V10h2.4c.6 4 6 4.5 5 11-1.2-3-3-4-5-4.2V30a5 4 0 1 1-2.4-3.4z"/>
+                  <path class="note note--3" d="M78 38V22h2.2c.5 3 4.6 3.5 3.8 8.6-.9-2.3-2.2-3-3.8-3.2V38a4 3.2 0 1 1-2.2-2.8z"/>
+                </g>
+              </svg>
+              <h3>黑胶听音台与顶部 3D 巨幕</h3>
+              <p>复古胡桃木黄铜唱片柜，4 张可点的唱片封套，放歌时会飘起 3D 金色音符。</p>
+              <p>两台 Mac 可以实时跟随网易云：切歌、暂停、进度纠偏都会同步。也可以只放小屋氛围 BGM。</p>
+            </div>
+          </article>
+
+          <article class="card">
+            <svg class="card__art" viewBox="0 0 120 84" width="120" height="84" aria-hidden="true">
+              <rect x="27" y="5" width="66" height="60" rx="3" fill="#5a3922"/>
+              <rect x="32" y="10" width="56" height="50" fill="#bfe0ee" stroke="#c9a24a" stroke-width="1.5"/>
+              <path d="M32 60V46l14-12 11 9 13-16 18 17v16z" fill="#1f5a57"/>
+              <circle cx="73" cy="21" r="5" fill="#f0b254"/>
+              <g fill="#f7f1e3">
+                <circle cx="40" cy="48" r="1.3"/><circle cx="47" cy="42" r="1.3"/><circle cx="52" cy="50" r="1.3"/>
+                <circle cx="60" cy="45" r="1.3"/><circle cx="66" cy="38" r="1.3"/><circle cx="71" cy="46" r="1.3"/>
+                <circle cx="78" cy="42" r="1.3"/><circle cx="82" cy="52" r="1.3"/><circle cx="62" cy="54" r="1.3"/>
+              </g>
+              <path d="M8 80h104M8 72h104M14 72v8m13-8v8m13-8v8m13-8v8m13-8v8m13-8v8m13-8v8m13-8v8" fill="none" stroke="#c9a24a" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <h3>真 3D 魔法窗相框</h3>
+            <p>相框里是真的空间，换个角度看，画面也跟着变。由 WebGL 2 模板门户引擎绘制，可直接导入 <code>.ply</code> / <code>.spz</code> 点云与 3DGS。</p>
+            <p>相框按美术馆的 7.6 m 舒适间距排开，一次只激活一扇，减少眩晕；观景护栏让画面不露黑边。</p>
+          </article>
+
+          <article class="card">
+            <svg class="card__art" viewBox="0 0 120 84" width="120" height="84" aria-hidden="true">
+              <path d="M22 80V32a18 18 0 0 1 36 0v48z" fill="#e8c56d" stroke="#5a3922" stroke-width="4"/>
+              <path d="M26 78V32a14 14 0 0 1 10-13.4V72z" fill="#1f5a57"/>
+              <circle cx="32.5" cy="50" r="1.8" fill="#e8c56d"/>
+              <path d="M66 80V32a18 18 0 0 1 36 0v48z" fill="#5a3922" stroke="#3b2618" stroke-width="4"/>
+              <path d="M84 16v62" stroke="#3b2618" stroke-width="1.5"/>
+              <path d="M78 47v-4a6 6 0 0 1 12 0v4" fill="none" stroke="#e8c56d" stroke-width="2.4"/>
+              <rect x="75" y="47" width="18" height="14" rx="2.5" fill="#c9a24a"/>
+              <circle cx="84" cy="54" r="2" fill="#3b2618"/>
+              <path d="M6 81h108" stroke="#c9a24a" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <h3>隐私优先联机做客</h3>
+            <p>大厅、影院、游戏室、花园、网络房、音乐室，以及 P2P 照片厅和回忆馆，都可以请朋友进来。</p>
+            <p>日记室与编程室永不分享。语音默认关麦，按住 <kbd>T</kbd> 才说话；照片只在你和朋友之间点对点直传，不经服务器。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--compare" id="compare">
+      <div class="wrap">
+        <div class="heading">
+          <span class="banner" aria-hidden="true">对比</span>
+          <div>
+            <h2>网页版和 Mac 客户端，选哪个？</h2>
+            <p>想马上进门，用网页版。想在巨幕上和朋友一起听歌、看片，装 Mac 客户端。</p>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <table>
+            <caption class="sr-only">网页版与 Mac 客户端功能对比</caption>
+            <thead>
+              <tr>
+                <th scope="col">功能</th>
+                <th scope="col">网页版</th>
+                <th scope="col" class="is-mac">Mac 客户端</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="group"><th scope="rowgroup" colspan="3">两个版本都有</th></tr>
+              <tr>
+                <th scope="row">3D 小屋漫步 / 许愿灯树 / 游戏室 / 音乐室</th>
+                <td><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg></td>
+                <td class="is-mac"><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg></td>
+              </tr>
+              <tr>
+                <th scope="row">联机做客 / 语音聊天 / 撸团子 / P2P 照片厅</th>
+                <td><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg></td>
+                <td class="is-mac"><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg></td>
+              </tr>
+              <tr>
+                <th scope="row">零晃动第一人称 / 空格跳跃 / 鼠标锁视角</th>
+                <td><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg></td>
+                <td class="is-mac"><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg></td>
+              </tr>
+              <tr>
+                <th scope="row">顶部 3D 巨幕显示歌名、歌词与联机同步进度</th>
+                <td><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg></td>
+                <td class="is-mac"><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg></td>
+              </tr>
+            </tbody>
+            <tbody>
+              <tr class="group"><th scope="rowgroup" colspan="3">Mac 客户端更完整</th></tr>
+              <tr>
+                <th scope="row">游戏内原生嵌入网易云 / B站 / YouTube / 抖音 3D 巨幕</th>
+                <td>新标签页打开，部分支持</td>
+                <td class="is-mac"><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg><span>原生内嵌 + 呈现同步抗抖</span></td>
+              </tr>
+              <tr>
+                <th scope="row">共享电视直播<small>挑片或任意网页，实时投给朋友</small></th>
+                <td>需用 Chrome 投标签页</td>
+                <td class="is-mac"><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg><span>原生 720p 共享电视</span></td>
+              </tr>
+              <tr>
+                <th scope="row">双 Mac 网易云自动切歌 / 暂停 / 进度跟随</th>
+                <td>新标签页打开同款</td>
+                <td class="is-mac"><svg class="check" role="img" aria-label="支持"><use href="#i-check"/></svg><span>一键跟随同步收听</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <div class="tiles" aria-hidden="true"></div>
+
+    <section class="section section--carpet" id="download">
+      <svg class="medallion" aria-hidden="true"><use href="#i-rosette"/></svg>
+      <div class="wrap">
+        <div class="heading">
+          <span class="banner" aria-hidden="true">下载</span>
+          <div>
+            <h2>下载与首次打开</h2>
+            <p>三步就能进门。第一次打开时，macOS 可能会多问一句，按第 2 步处理就好。</p>
+          </div>
+        </div>
+
+        <div class="download">
+          <div class="ticket">
+            <h3>我的小屋 for Mac</h3>
+            <dl class="specs">
+              <div><dt>版本</dt><dd>v3.3.3</dd></div>
+              <div><dt>架构</dt><dd>Apple Silicon (arm64, M1–M4)</dd></div>
+              <div><dt>大小</dt><dd>1.3 MB</dd></div>
+            </dl>
+            <a class="btn btn--brass btn--full" href="/downloads/%E6%88%91%E7%9A%84%E5%B0%8F%E5%B1%8B-macOS.dmg" data-dmg>
+              <svg width="18" height="18" aria-hidden="true"><use href="#i-download"/></svg>
+              下载 .dmg 安装包
+            </a>
+            <p class="dmg-note" data-dmg-note></p>
+            <p class="ticket__label" id="sha-label">SHA-256 校验值</p>
+            <div class="copybox">
+              <code id="sha">b500b96fb99f0f7d2a2f6817b229378e551fc966a7525cfffd8341f4a0cd977e</code>
+              <button type="button" class="copy" data-copy="sha" aria-describedby="sha-label">复制</button>
+            </div>
+            <p class="ticket__note">Intel Mac 或 iPad/iPhone 同学可直接点击「<a href="/arcade/">立即在网页游玩</a>」使用浏览器版。</p>
+          </div>
+
+          <ol class="steps">
+            <li>
+              <h3>拖进应用程序</h3>
+              <p>下载 <code>.dmg</code> 并双击打开，把「我的小屋」拖进 <code>Applications（应用程序）</code>。</p>
+            </li>
+            <li>
+              <h3>允许首次打开</h3>
+              <p>若提示「无法验证开发者 / 已损坏」：打开「系统设置 → 隐私与安全性」，拉到底部点「仍要打开」。或者在终端运行这一行：</p>
+              <div class="copybox">
+                <code id="xattr">xattr -dr com.apple.quarantine "/Applications/我的小屋.app"</code>
+                <button type="button" class="copy" data-copy="xattr" aria-label="复制终端命令">复制</button>
+              </div>
+            </li>
+            <li>
+              <h3>进朋友的家</h3>
+              <p>打开 App，点右上角「🌐 联机」，在「去朋友家做客」框粘贴房主发来的邀请链接，即可敲门进入。</p>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <div class="tiles" aria-hidden="true"></div>
+
+    <section class="section" id="changelog">
+      <div class="wrap">
+        <div class="heading">
+          <span class="banner" aria-hidden="true">更新</span>
+          <div>
+            <h2>更新日志</h2>
+            <p><strong>v3.3.3</strong> · <time datetime="2026-12-17">2026-12-17</time></p>
+          </div>
+        </div>
+
+        <ul class="timeline">
+          <li>打开「光之庭 / 花之厅」中央挑空横梁，改为橡木黄铜牛腿托架与两侧竖旗</li>
+          <li>Hi-Fi 音响升级为胡桃木黑胶听音台（4 张唱片封套 + 旋转唱盘 + 3D 金色音符）</li>
+          <li>新增双 Mac 网易云实时跟随同步（精确单曲链接、自动切歌/暂停与 &gt;2.5s 进度纠偏）</li>
+          <li>修复漫步模式顶部大屏卡默认页（<code>window.houseStereo</code> 导出）及「小屋 BGM ↔ 网易云」双向切源</li>
+          <li>3D 魔法窗间距扩至 7.6 m，同屏最多激活 1 扇（9 m 内）防头晕</li>
+          <li>将「游戏室」加入联机可选房间</li>
+          <li>合入许愿灯树、零晃动 1P 步态、空格跳跃及 macOS 3D 墙屏呈现同步抗抖</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer__row">
+      <p><a href="/">Notebook J</a> · <a href="/games">小游戏角落</a> · 我的小屋 · 七扇门</p>
+      <a href="/arcade/">进入小屋 →</a>
+    </div>
+  </footer>
+
+  <dialog class="lightbox" id="lightbox" aria-labelledby="lightbox-caption">
+    <figure>
+      <img id="lightbox-img" alt="">
+      <figcaption>
+        <span id="lightbox-caption"></span>
+        <button type="button" class="lightbox__close" id="lightbox-close">关闭 ×</button>
+      </figcaption>
+    </figure>
+  </dialog>
+
+  <p class="sr-only" id="announce" role="status"></p>
+</body>
+</html>

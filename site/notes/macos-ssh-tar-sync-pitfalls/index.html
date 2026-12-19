@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>实践排坑：macOS 向 Ubuntu 服务器 tar 同步文件时的扩展属性刷屏与目录权限坑 · Notebook J</title>
+<meta name="description" content="用 tar + ssh 把静态站点从 Mac 推到 Ubuntu 时，解包刷出一屏 LIBARCHIVE.xattr 警告、多出一堆 ._ 文件，网页还有部分 403。根因是 bsdtar 默认打包扩展属性与 AppleDouble，加上文件权限不对。最终用 COPYFILE_DISABLE=1 + --no-xattrs + chmod -R a+rX 一次解决。">
+<meta name="author" content="Ja">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FAF7F0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151817" media="(prefers-color-scheme: dark)">
+<script>(function(){try{var t=localStorage.getItem('nbj-theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.dataset.theme=t;}catch(e){}})();</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/rss+xml" title="Notebook J" href="/feed.xml">
+<link rel="stylesheet" href="/site/style.css">
+<script src="/site/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="/" aria-label="Notebook J 首页"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="4" width="56" height="56" rx="14" fill="#1F5A57"/><path d="M16 12v40" stroke="#B5832A" stroke-width="3" stroke-linecap="round"/><path d="M38 19v19a8 8 0 0 1-16 0" fill="none" stroke="#FAF7F0" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="45.5" cy="45.5" r="3" fill="#E2B45A"/></svg><span class="brand-text"><span class="brand-name">Notebook J</span><span class="brand-cn">J 号笔记本</span></span></a>
+    <nav class="site-nav" aria-label="主导航"><a href="/">首页</a><a href="/notes" aria-current="page">笔记</a><a href="/toolbox">工具箱</a><a href="/games">小游戏</a><a href="/about">关于</a></nav>
+    <div class="header-tools">
+      <button type="button" class="search-trigger" data-search-open aria-haspopup="dialog" aria-label="搜索笔记"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span class="label">搜索</span><kbd>⌘K</kbd></button>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深浅色模式" title="切换深浅色模式"><svg class="icon icon-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><svg class="icon icon-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></button>
+    </div>
+  </div>
+</header>
+<main id="main">
+<div class="note-layout">
+  <article class="note">
+    <nav class="crumbs" aria-label="位置"><a href="/notes">笔记</a><span class="sep">/</span><a href="/notes?category=fixes">实践排坑</a></nav>
+    <header class="note-header">
+      <div class="note-badges"><a class="badge badge-cat" href="/notes?category=fixes">实践排坑</a><span class="badge badge-pin">置顶</span></div>
+      <h1>实践排坑：macOS 向 Ubuntu 服务器 tar 同步文件时的扩展属性刷屏与目录权限坑</h1>
+      <p class="note-summary">用 tar + ssh 把静态站点从 Mac 推到 Ubuntu 时，解包刷出一屏 LIBARCHIVE.xattr 警告、多出一堆 ._ 文件，网页还有部分 403。根因是 bsdtar 默认打包扩展属性与 AppleDouble，加上文件权限不对。最终用 COPYFILE_DISABLE=1 + --no-xattrs + chmod -R a+rX 一次解决。</p>
+      <div class="note-meta"><time datetime="2026-12-17">发布于 2026-12-17</time><span>约 5 分钟读完</span><span class="tags"><a class="tag" href="/notes?tag=macOS">macOS</a><a class="tag" href="/notes?tag=Linux">Linux</a><a class="tag" href="/notes?tag=tar">tar</a><a class="tag" href="/notes?tag=SSH">SSH</a><a class="tag" href="/notes?tag=%E9%83%A8%E7%BD%B2">部署</a><a class="tag" href="/notes?tag=%E6%96%87%E4%BB%B6%E6%9D%83%E9%99%90">文件权限</a></span></div>
+      
+    </header>
+    <details class="toc-mobile"><summary>目录</summary><nav aria-label="文章目录"><ol><li><a href="#问题现象">问题现象</a></li><li><a href="#排查与根因">排查与根因</a><ol><li><a href="#1-刷屏警告bsdtar-默认把扩展属性写进了归档">1. 刷屏警告：bsdtar 默认把扩展属性写进了归档</a></li><li><a href="#2-文件appledouble-元数据">2. . 文件：AppleDouble 元数据</a></li><li><a href="#3-cp-a-报错与-403目标目录与权限">3. cp -a 报错与 403：目标目录与权限</a></li></ol></li><li><a href="#最终稳妥解法">最终稳妥解法</a></li><li><a href="#顺手封装脚本">顺手封装脚本</a></li></ol></nav></details>
+    <div class="prose">
+<p>给个人服务器部署静态网页时，我不想引入重型的 CI 或同步工具，就用最朴素的一行 <code>tar | ssh</code> 管道。结果第一次就踩了三个坑，这里按「现象 → 根因 → 解法」完整记下来。</p>
+<aside class="callout callout-note" role="note"><p class="callout-title"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v4M8 4.9v.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>说明</span></p>
+<p>环境：本机 macOS（系统自带 <code>tar</code>），服务器 Ubuntu 22.04 / 24.04（GNU <code>tar</code>），Web 服务器以普通用户身份读取站点目录。文中服务器统一用 SSH 别名 <code>myvps</code> 表示。</p>
+</aside>
+<h2 id="问题现象">问题现象<a class="heading-anchor" href="#问题现象" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>最初的同步命令是这样的：</p>
+<figure class="code-block" data-lang="bash"><div class="code-head"><span class="code-lang">Bash</span><button type="button" class="code-copy">复制代码</button></div><pre><code class="language-bash"><span class="tok-builtin">tar</span> <span class="tok-attr">-czf</span> - site | <span class="tok-builtin">ssh</span> myvps <span class="tok-string">&#39;tar -xzf - -C /srv/notebook&#39;</span></code></pre></figure>
+<p>执行后出现了三类问题：</p>
+<ol>
+<li><strong>解包时刷屏警告</strong>，每个文件都来一两行：</li>
+</ol>
+<figure class="code-block" data-lang="text"><div class="code-head"><span class="code-lang">Text</span><button type="button" class="code-copy">复制代码</button></div><pre><code class="language-text">tar: Ignoring unknown extended header keyword &#39;LIBARCHIVE.xattr.com.apple.provenance&#39;
+tar: Ignoring unknown extended header keyword &#39;LIBARCHIVE.xattr.com.apple.quarantine&#39;</code></pre></figure>
+<ol start="2">
+<li><strong>服务器上多出一堆 <code>._</code> 开头的文件</strong>，比如 <code>site/._index.html</code>、<code>site/notes/._index.html</code>。</li>
+<li>后来改成先传到临时目录再 <code>cp -a</code> 过去，又遇到 <code>cp</code> 报错，并且网页上<strong>部分文件返回 403</strong>。</li>
+</ol>
+<h2 id="排查与根因">排查与根因<a class="heading-anchor" href="#排查与根因" aria-hidden="true" tabindex="-1">#</a></h2>
+<h3 id="1-刷屏警告bsdtar-默认把扩展属性写进了归档">1. 刷屏警告：bsdtar 默认把扩展属性写进了归档<a class="heading-anchor" href="#1-刷屏警告bsdtar-默认把扩展属性写进了归档" aria-hidden="true" tabindex="-1">#</a></h3>
+<p>macOS 自带的 <code>tar</code> 是 <strong>bsdtar（libarchive）</strong>，它默认会把文件的扩展属性（xattr）以 <code>LIBARCHIVE.xattr.*</code> 的 pax 扩展头写进归档。Ubuntu 上的 <strong>GNU tar</strong> 不认识这些扩展头，于是每遇到一个就打印一行警告。</p>
+<p>用 <code>xattr</code> 看一眼就明白了：</p>
+<figure class="code-block" data-lang="bash"><div class="code-head"><span class="code-lang">Bash</span><button type="button" class="code-copy">复制代码</button></div><pre><code class="language-bash"><span class="tok-builtin">xattr</span> <span class="tok-attr">-l</span> site/index.html
+<span class="tok-comment"># com.apple.provenance: ...</span></code></pre></figure>
+<p><code>com.apple.provenance</code> 是较新版本的 macOS 给文件打上的「来源」标记，很多由应用生成或从网上下载的文件都会带上，而且不太好彻底清除。所以与其清理属性，不如<strong>打包时就不带它们</strong>。</p>
+<h3 id="2-文件appledouble-元数据">2. <code>._</code> 文件：AppleDouble 元数据<a class="heading-anchor" href="#2-文件appledouble-元数据" aria-hidden="true" tabindex="-1">#</a></h3>
+<p>当文件带有扩展属性或资源分支时，macOS 的复制机制（copyfile）会额外生成一个 <code>._文件名</code> 的 AppleDouble 文件来保存这些元数据。bsdtar 打包时同样会这么做，解包到 Linux 上，它们就变成了一个个真实存在的垃圾文件。</p>
+<p>可以在打包后直接确认：</p>
+<figure class="code-block" data-lang="bash"><div class="code-head"><span class="code-lang">Bash</span><button type="button" class="code-copy">复制代码</button></div><pre><code class="language-bash"><span class="tok-builtin">tar</span> <span class="tok-attr">-tzf</span> site.tgz | <span class="tok-builtin">grep</span> <span class="tok-string">&#39;/\._&#39;</span></code></pre></figure>
+<p>这个行为由环境变量 <code>COPYFILE_DISABLE</code> 控制，设置为 <code>1</code> 就不会再生成。</p>
+<h3 id="3-cp-a-报错与-403目标目录与权限">3. <code>cp -a</code> 报错与 403：目标目录与权限<a class="heading-anchor" href="#3-cp-a-报错与-403目标目录与权限" aria-hidden="true" tabindex="-1">#</a></h3>
+<ul>
+<li><strong>目标子目录不存在</strong>：<code>cp -a /tmp/upload/site/notes /srv/notebook/site/</code> 这种写法，要求 <code>/srv/notebook/site/</code> 已经存在；如果上一级还没创建，就会报 <code>No such file or directory</code>。</li>
+<li><strong>权限被原样带了过去</strong>：本机某些文件是 <code>600</code>、某些目录缺少 <code>x</code> 位（例如由设置了严格 umask 的工具生成），解包后 Web 服务器的用户读不到文件、进不去目录，表现就是 403。</li>
+</ul>
+<p>用下面的命令能很快找到「别人读不到」的文件和目录：</p>
+<figure class="code-block" data-lang="bash"><div class="code-head"><span class="code-lang">Bash</span><button type="button" class="code-copy">复制代码</button></div><pre><code class="language-bash"><span class="tok-builtin">find</span> /srv/notebook/site ! <span class="tok-attr">-perm</span> <span class="tok-attr">-o</span>+r <span class="tok-attr">-print</span> | <span class="tok-builtin">head</span>
+<span class="tok-builtin">find</span> /srv/notebook/site <span class="tok-attr">-type</span> d ! <span class="tok-attr">-perm</span> <span class="tok-attr">-o</span>+x <span class="tok-attr">-print</span> | <span class="tok-builtin">head</span></code></pre></figure>
+<h2 id="最终稳妥解法">最终稳妥解法<a class="heading-anchor" href="#最终稳妥解法" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>一行命令把三个问题同时解决：</p>
+<figure class="code-block" data-lang="bash"><div class="code-head"><span class="code-lang">Bash</span><button type="button" class="code-copy">复制代码</button></div><pre><code class="language-bash">COPYFILE_DISABLE=<span class="tok-number">1</span> <span class="tok-builtin">tar</span> <span class="tok-attr">--no-xattrs</span> <span class="tok-attr">-czf</span> - site \
+  | <span class="tok-builtin">ssh</span> myvps <span class="tok-string">&#39;set -e
+      mkdir -p /srv/notebook
+      tar -xzf - -C /srv/notebook --no-same-owner
+      chmod -R a+rX /srv/notebook/site&#39;</span></code></pre></figure>
+<p>逐项解释：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>参数</th><th>作用</th></tr></thead>
+<tbody>
+<tr><td><code>COPYFILE_DISABLE=1</code></td><td>不生成 <code>._</code> AppleDouble 文件</td></tr>
+<tr><td><code>--no-xattrs</code></td><td>不把扩展属性写进归档，服务器端不再刷屏警告</td></tr>
+<tr><td><code>mkdir -p</code></td><td>目标目录不存在时先创建，避免路径报错</td></tr>
+<tr><td><code>--no-same-owner</code></td><td>解包后的文件归属当前登录用户，而不是本机的用户 ID</td></tr>
+<tr><td><code>chmod -R a+rX</code></td><td>所有人可读；大写 <code>X</code> 只给<strong>目录</strong>（和本来就可执行的文件）加执行位</td></tr>
+</tbody>
+</table></div>
+<aside class="callout callout-tip" role="note"><p class="callout-title"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.6 10.4A4.6 4.6 0 1 1 10.4 10.4c-.5.4-.8 1-.8 1.6H6.4c0-.6-.3-1.2-.8-1.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.4 14h3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>小提示</span></p>
+<p>大写 <code>X</code> 是这条命令的精髓：如果写成小写 <code>a+rx</code>，会给所有普通文件也加上可执行权限，这不是我们想要的。</p>
+</aside>
+<h2 id="顺手封装脚本">顺手封装脚本<a class="heading-anchor" href="#顺手封装脚本" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>每次手敲太容易漏参数，我把它封装成了一个小脚本，顺便做了「先解包到临时目录、再整体替换」，避免同步到一半时网站处于半新半旧的状态：</p>
+<figure class="code-block" data-lang="bash"><div class="code-head"><span class="code-lang">Bash</span><button type="button" class="code-copy">复制代码</button></div><pre><code class="language-bash"><span class="tok-comment">#!/usr/bin/env bash</span>
+<span class="tok-comment"># sync-site.sh —— 用法：REMOTE=myvps ./sync-site.sh</span>
+<span class="tok-builtin">set</span> <span class="tok-attr">-euo</span> pipefail
+
+REMOTE=<span class="tok-string">&quot;<span class="tok-var">${REMOTE:?请先设置 REMOTE，例如 REMOTE=myvps}</span>&quot;</span>
+DEST=<span class="tok-string">&quot;<span class="tok-var">${DEST:-/srv/notebook}</span>&quot;</span>
+SRC_DIR=<span class="tok-string">&quot;<span class="tok-var">${SRC_DIR:-site}</span>&quot;</span>
+
+<span class="tok-keyword">if</span> [ ! <span class="tok-attr">-d</span> <span class="tok-string">&quot;<span class="tok-var">$SRC_DIR</span>&quot;</span> ]; <span class="tok-keyword">then</span>
+  <span class="tok-builtin">echo</span> <span class="tok-string">&quot;找不到目录：<span class="tok-var">$SRC_DIR</span>&quot;</span> &gt;&amp;<span class="tok-number">2</span>
+  <span class="tok-builtin">exit</span> <span class="tok-number">1</span>
+<span class="tok-keyword">fi</span>
+
+COPYFILE_DISABLE=<span class="tok-number">1</span> <span class="tok-builtin">tar</span> <span class="tok-attr">--no-xattrs</span> <span class="tok-attr">-czf</span> - <span class="tok-string">&quot;<span class="tok-var">$SRC_DIR</span>&quot;</span> \
+  | <span class="tok-builtin">ssh</span> <span class="tok-string">&quot;<span class="tok-var">$REMOTE</span>&quot;</span> <span class="tok-string">&quot;set -e
+      mkdir -p &#39;<span class="tok-var">$DEST</span>/.incoming&#39;
+      rm -rf &#39;<span class="tok-var">$DEST</span>/.incoming/<span class="tok-var">$SRC_DIR</span>&#39;
+      tar -xzf - -C &#39;<span class="tok-var">$DEST</span>/.incoming&#39; --no-same-owner
+      chmod -R a+rX &#39;<span class="tok-var">$DEST</span>/.incoming/<span class="tok-var">$SRC_DIR</span>&#39;
+      rm -rf &#39;<span class="tok-var">$DEST</span>/<span class="tok-var">$SRC_DIR</span>.old&#39;
+      if [ -d &#39;<span class="tok-var">$DEST</span>/<span class="tok-var">$SRC_DIR</span>&#39; ]; then mv &#39;<span class="tok-var">$DEST</span>/<span class="tok-var">$SRC_DIR</span>&#39; &#39;<span class="tok-var">$DEST</span>/<span class="tok-var">$SRC_DIR</span>.old&#39;; fi
+      mv &#39;<span class="tok-var">$DEST</span>/.incoming/<span class="tok-var">$SRC_DIR</span>&#39; &#39;<span class="tok-var">$DEST</span>/<span class="tok-var">$SRC_DIR</span>&#39;&quot;</span>
+
+<span class="tok-builtin">echo</span> <span class="tok-string">&quot;已同步到 <span class="tok-var">$REMOTE</span>:<span class="tok-var">$DEST</span>/<span class="tok-var">$SRC_DIR</span>&quot;</span></code></pre></figure>
+<aside class="callout callout-warning" role="note"><p class="callout-title"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 15 14H1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.2v3.6M8 11.7v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>注意</span></p>
+<p>脚本里有 <code>rm -rf</code>，第一次使用前请确认 <code>DEST</code> 指向的确实是网站目录，不要设成 <code>/</code> 或家目录。</p>
+</aside>
+<p>用了这个脚本之后，同步一次网站只需要一条命令，也再没见过那一屏警告。</p>
+    </div>
+    
+    <footer class="note-footer">
+      <nav class="note-nav" aria-label="相邻笔记"><a class="prev" href="/notes/snake-auto-pathfinding-pdf"><span class="dir">← 上一篇</span><span class="t">贪吃蛇自动寻路策略整理：最短路、安全追尾与哈密顿回路（附 PDF 讲义）</span></a><a class="next" href="/notes/note-workflow-markdown-latex-notability"><span class="dir">下一篇 →</span><span class="t">我的三层记笔记工作流：Markdown、LaTeX/Typst 与 Notability 手写 PDF</span></a></nav>
+    </footer>
+  </article>
+  <aside class="toc-side"><nav class="toc" aria-label="文章目录"><p class="toc-title">目录</p><ol><li><a href="#问题现象">问题现象</a></li><li><a href="#排查与根因">排查与根因</a><ol><li><a href="#1-刷屏警告bsdtar-默认把扩展属性写进了归档">1. 刷屏警告：bsdtar 默认把扩展属性写进了归档</a></li><li><a href="#2-文件appledouble-元数据">2. . 文件：AppleDouble 元数据</a></li><li><a href="#3-cp-a-报错与-403目标目录与权限">3. cp -a 报错与 403：目标目录与权限</a></li></ol></li><li><a href="#最终稳妥解法">最终稳妥解法</a></li><li><a href="#顺手封装脚本">顺手封装脚本</a></li></ol></nav></aside>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <p>© 2026 Ja · Notebook J（J 号笔记本）</p>
+    <nav class="footer-links" aria-label="页脚链接"><a href="/notes">全部笔记</a><a href="/feed.xml">RSS 订阅</a><a href="/house">我的小屋</a><a href="/about">联系方式</a></nav>
+  </div>
+</footer>
+<dialog id="search-dialog" class="search-dialog" aria-label="搜索笔记">
+  <div class="search-box">
+    <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <label class="visually-hidden" for="search-input">搜索笔记</label>
+    <input id="search-input" type="search" placeholder="搜索标题、标签、正文…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list">
+    <button type="button" class="search-close" data-search-close aria-label="关闭搜索"><kbd>Esc</kbd></button>
+  </div>
+  <ul id="search-results" class="search-results" role="listbox" aria-label="搜索结果"></ul>
+  <p class="search-hint"><kbd>↑</kbd> <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭</p>
+</dialog>
+</body>
+</html>
