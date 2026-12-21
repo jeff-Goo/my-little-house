@@ -1,23 +1,122 @@
 {
-  "intro": "学习之余做的小游戏，点开就能玩。",
+  "intro": "vibe小游戏，点开就能玩。",
   "items": [
     {
       "id": "my-little-house",
       "title": "我的小屋 · 七扇门",
       "badge": "3D 小屋 · 可联机",
       "summary": "能散步、听黑胶、看照片，也能发链接请朋友来做客。",
-      "tech": ["WebGL 2", "WebRTC", "macOS 客户端"],
+      "tech": [
+        "WebGL 2",
+        "WebRTC",
+        "macOS 客户端"
+      ],
       "primaryLabel": "网页游玩 →",
       "primaryUrl": "/arcade/",
       "secondaryLabel": "详情与下载",
       "secondaryUrl": "/house"
     },
     {
+      "id": "blockshift",
+      "title": "BLOCKSHIFT · 极光方块",
+      "badge": "俄罗斯方块",
+      "summary": "旋转方块，连锁消行，点亮绚丽的极光能量。含 SRS 踢墙、7-bag、暂存与 D Dorian 合成波配乐。",
+      "tech": [
+        "Canvas",
+        "SRS 旋转",
+        "Web Audio"
+      ],
+      "primaryLabel": "试玩 →",
+      "primaryUrl": "/games/blockshift/"
+    },
+    {
+      "id": "voltage-pinball",
+      "title": "VOLTAGE PINBALL · 雷霆弹球",
+      "badge": "三维弹球旗舰",
+      "summary": "弹射钢球，点亮电路，触发疯狂的三球风暴。240Hz 连续碰撞物理与全材质机电合成音效。",
+      "tech": [
+        "Canvas",
+        "240Hz 物理",
+        "机电音效"
+      ],
+      "primaryLabel": "试玩 →",
+      "primaryUrl": "/games/voltage/"
+    },
+    {
+      "id": "sunset-rush",
+      "title": "SUNSET RUSH · 落日狂飙",
+      "badge": "伪 3D 公路赛车",
+      "summary": "沿落日海岸极速漂移，穿越车流，冲向终点。真分段透视投影、三分支结局与 6 挡实时 RPM 引擎音。",
+      "tech": [
+        "伪 3D 投影",
+        "海岸漂移",
+        "实时引擎音"
+      ],
+      "primaryLabel": "试玩 →",
+      "primaryUrl": "/games/sunset/"
+    },
+    {
+      "id": "beat-circuit",
+      "title": "BEAT CIRCUIT · 节拍回路",
+      "badge": "四轨音游旗舰",
+      "summary": "跟随原创电子乐精准敲击，冲击全连与完美评级。3 首原创曲 × 9 张谱面与毫秒级音频调度。",
+      "tech": [
+        "四轨音游",
+        "原创合成乐",
+        "延迟校准"
+      ],
+      "primaryLabel": "试玩 →",
+      "primaryUrl": "/games/beat/"
+    },
+    {
+      "id": "midnight-maze",
+      "title": "MIDNIGHT MAZE · 午夜迷城",
+      "badge": "霓虹吃豆人",
+      "summary": "穿梭霓虹迷宫，躲避四位追兵，收集午夜能量。3 张迷宫、四性格追兵 AI 与捷径闸门。",
+      "tech": [
+        "Canvas",
+        "四鬼 AI",
+        "Web Audio"
+      ],
+      "primaryLabel": "试玩 →",
+      "primaryUrl": "/games/midmaze/"
+    },
+    {
+      "id": "nova-drift",
+      "title": "NOVA DRIFT · 星尘突围",
+      "badge": "矢量太空射击",
+      "summary": "驾驶飞船击碎陨石，在星尘中收集能量核心。120Hz 惯性飞行、环面碰撞与相位冲刺。",
+      "tech": [
+        "矢量美学",
+        "120Hz 惯性",
+        "Web Audio"
+      ],
+      "primaryLabel": "试玩 →",
+      "primaryUrl": "/games/nova/"
+    },
+    {
+      "id": "bubble-rush",
+      "title": "Bubble Rush · 泡泡冲击",
+      "badge": "霓虹街机",
+      "summary": "瞄准、反弹、消除，让缤纷泡泡成片坠落。8 关连消与合成音效。",
+      "tech": [
+        "Canvas",
+        "像素艺术",
+        "Web Audio"
+      ],
+      "primaryLabel": "试玩 →",
+      "primaryUrl": "/games/bubble/"
+    },
+    {
       "id": "snake-ai",
-      "title": "Snake + Auto AI",
-      "badge": "自动寻路",
-      "summary": "方向键手动玩，或按 C 让 AI 接管。",
-      "tech": ["Canvas", "BFS"],
+      "title": "Lotus Loop · 荷塘贪吃蛇",
+      "badge": "荷塘 · 自动寻路",
+      "summary": "月夜漆盘荷塘贪吃蛇：方向键手动游走，或按 C 交由自动寻路 AI 接管。",
+      "tech": [
+        "Canvas",
+        "BFS",
+        "Web Audio"
+      ],
       "primaryLabel": "试玩 →",
       "primaryUrl": "/games/snake/",
       "secondaryLabel": "寻路讲义",
@@ -25,10 +124,14 @@
     },
     {
       "id": "mario-time-twist",
-      "title": "Mario: Time Twist",
-      "badge": "像素跳跃",
-      "summary": "原生 Canvas 写的横版跳跃小练习。",
-      "tech": ["Canvas", "像素物理"],
+      "title": "Ravel Run · 织时快跑",
+      "badge": "原创横版跳跃",
+      "summary": "云端发条织坊横版跳跃：带土狼时间、跳跃缓冲、可变跳高与按 R 倒抽时光。",
+      "tech": [
+        "Canvas",
+        "60Hz 物理",
+        "时光回溯"
+      ],
       "primaryLabel": "试玩 →",
       "primaryUrl": "/games/mario/"
     },
@@ -37,7 +140,10 @@
       "title": "Garbage Collector",
       "badge": "内存回收可视化",
       "summary": "看「标记—清除」垃圾回收是怎么一步步进行的。",
-      "tech": ["内存管理", "可视化"],
+      "tech": [
+        "内存管理",
+        "可视化"
+      ],
       "primaryLabel": "打开 →",
       "primaryUrl": "/games/gc/"
     }

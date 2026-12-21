@@ -135,6 +135,7 @@
     filter: { cat: 'all', q: '' },
     current: null, // { file, box, targetBox, meta, body }
     dirty: false,
+    savedAt: 0,
     touchedUpdated: false,
     metaOpen: false,
     cfg: { site: null, toolbox: null, games: null },
@@ -345,40 +346,68 @@
   const LEARN_KEY = 'nj.learned.v1';
   let tapeItems = [];
   let learned = new Set();
+  const newStampItems = new Set();
+  const stampedOnce = new WeakSet(); // NEW badge already blinked: show it static on later re-renders
+  let lastLearnedCount = -1;
   try { tapeItems = JSON.parse(localStorage.getItem(TAPE_KEY) || '[]'); } catch { tapeItems = []; }
   try { learned = new Set(JSON.parse(localStorage.getItem(LEARN_KEY) || '[]')); } catch { learned = new Set(); }
 
   function tape(command, label, ok = true) {
-    tapeItems.unshift({ command: String(command), label, ok, at: Date.now() });
+    const cmd = String(command);
+    const bases = lessonsFor(cmd).filter(l => l.id).map(l => l.id);
+    const known = bases.length > 0 && bases.every(id => learned.has(id));
+    const item = { command: cmd, label, ok, at: Date.now(), known };
+    tapeItems.unshift(item);
     tapeItems = tapeItems.slice(0, 60);
     const before = learned.size;
-    for (const l of lessonsFor(command)) if (l.id) learned.add(l.id);
+    for (const id of bases) learned.add(id);
     try {
       localStorage.setItem(TAPE_KEY, JSON.stringify(tapeItems));
       localStorage.setItem(LEARN_KEY, JSON.stringify([...learned]));
     } catch { /* 忽略 */ }
+    if (learned.size > before) { newStampItems.add(item); stampedOnce.delete(item); Sound.play('success'); }
     renderTape();
-    if (learned.size > before) toast(`学会新命令！已经会 ${learned.size} 条了`);
     const win = $('#tapeWin');
     if (win.classList.contains('shut')) $('#tapeClose').classList.add('pressed');
   }
 
   function renderTape() {
     const list = $('#tapeList');
-    $('#learnedCount').textContent = `已学会 ${learned.size} 条`;
+    const countEl = $('#learnedCount');
+    countEl.textContent = `已学会 ${learned.size} 条`;
+    if (lastLearnedCount >= 0 && learned.size > lastLearnedCount) {
+      countEl.classList.remove('tick');
+      void countEl.offsetWidth;
+      countEl.classList.add('tick');
+      setTimeout(() => countEl.classList.remove('tick'), 320);
+    }
+    lastLearnedCount = learned.size;
     if (!tapeItems.length) {
-      list.replaceChildren(h('div', { class: 'tape-empty', text: '每做一个动作，这里会记下它背后真正的终端命令，并逐段讲给你听。点「复制」拿去终端里自己跑一遍，就学会了。' }));
+      list.replaceChildren(h('div', { class: 'tape-empty' },
+        h('div', { text: '还没有命令。' }),
+        h('div', { text: '保存、构建、发布时，这里会写下终端里的做法。' }),
+      ));
       return;
     }
-    list.replaceChildren(...tapeItems.map(it => h('div', { class: 'tape-entry' },
-      h('div', { class: 'what' }, (it.ok ? '' : '✗ ') + it.label, h('time', { text: clock(it.at) })),
-      h('div', { class: 'acts' },
-        h('button', { class: 'btn small', type: 'button', onclick: () => copyText(it.command) }, '复制'),
-        h('button', { class: 'btn small', type: 'button', title: '复制命令，并打开终端', onclick: () => { copyText(it.command); openExternal('terminal'); } }, '终端'),
-      ),
-      cmdNode(it.command),
-      h('div', { class: 'lessons' }, lessonsFor(it.command).map(l => h('div', { class: 'lesson' }, h('code', { text: l.code }), h('span', { text: l.text })))),
-    )));
+    const rows = tapeItems.map((it, i) => {
+      const isNew = newStampItems.has(it);
+      const mark = isNew ? h('span', { class: 'tape-new' + (stampedOnce.has(it) ? ' seen' : ''), text: 'NEW' })
+        : it.known ? h('span', { class: 'tape-check', text: '✓', title: '已经学会' }) : null;
+      return h('details', { class: 'tape-entry', open: i === 0 },
+        h('summary', {}, cmdNode(it.command), mark),
+        h('div', { class: 'tape-detail' },
+          h('div', { class: 'what' }, (it.ok ? '' : '✗ ') + it.label, h('time', { text: clock(it.at) })),
+          h('div', { class: 'acts' },
+            h('button', { class: 'btn small', type: 'button', onclick: () => copyText(it.command) }, '复制'),
+            h('button', { class: 'btn small', type: 'button', title: '复制命令，并打开终端', onclick: () => { copyText(it.command); openExternal('terminal'); } }, '终端'),
+          ),
+          h('div', { class: 'lessons' }, lessonsFor(it.command).map(l => h('div', { class: 'lesson' }, h('code', { text: l.code }), h('span', { text: l.text })))),
+        ),
+      );
+    });
+    list.replaceChildren(...rows);
+    // after the first paint a NEW badge has blinked once; later re-renders show it still
+    for (const it of newStampItems) stampedOnce.add(it);
   }
 
   let liveCommand = '';
@@ -717,22 +746,50 @@
       type: 'button', class: S.filter.cat === c.id ? 'on' : '', title: c.desc || '',
       onclick: e => {
         S.filter.cat = c.id;
-        e.target.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === e.target));
+        const btn = e.currentTarget;
+        btn.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn));
         refreshNoteRows();
       },
-    }, shortCat(c))));
+    }, catPattern(c.id), shortCat(c))));
+    const rowsEl = h('div', { class: 'nl-rows', id: 'noteRows' });
+    rowsEl.addEventListener('keydown', onNoteRowsKey);
     return h('div', { class: 'note-list' },
       h('div', { class: 'nl-head' },
         h('div', { class: 'row' }, search, h('button', { class: 'btn small', type: 'button', title: '新笔记（⌘N）', onclick: () => newNoteDialog() }, '＋ 新建')),
         catRow,
       ),
-      h('div', { class: 'nl-rows', id: 'noteRows' }),
+      rowsEl,
     );
+  }
+
+  function onNoteRowsKey(e) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
+    const rows = [...e.currentTarget.querySelectorAll('.note-row')];
+    if (!rows.length) return;
+    const i = rows.indexOf(t.closest('.note-row'));
+    if (i < 0) return;
+    let j = null;
+    if (e.key === 'ArrowDown') j = Math.min(rows.length - 1, i + 1);
+    else if (e.key === 'ArrowUp') j = Math.max(0, i - 1);
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = rows.length - 1;
+    else if (e.key === 'Enter') { e.preventDefault(); rows[i].click(); return; }
+    else return;
+    e.preventDefault();
+    rows[j].focus();
   }
 
   function shortCat(c) {
     const map = { school: '初高中', ai: 'AI', sources: '信息源', college: '大学', life: '生活' };
     return map[c.id] || c.name;
+  }
+
+  const CAT_PATTERN = new Set(['school', 'ai', 'sources', 'college', 'life']);
+  function catPattern(id) {
+    return CAT_PATTERN.has(id) ? h('span', { class: `cat-pat cat-pat-${id}`, 'aria-hidden': 'true' }) : null;
   }
 
   function filteredNotes() {
@@ -742,13 +799,15 @@
       else if (S.filter.cat === 'draft') { if (!n.draft) return false; }
       else if (S.filter.cat !== 'all' && n.category !== S.filter.cat) return false;
       if (!q) return true;
-      return [n.title, n.slug, n.summary, ...(n.tags || [])].some(v => String(v || '').toLowerCase().includes(q));
+      return [n.title, n.slug, n.summary, catName(n.category), ...(n.tags || [])].some(v => String(v || '').toLowerCase().includes(q));
     }).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.date).localeCompare(String(a.date)));
   }
 
   function refreshNoteRows() {
     const rows = $('#noteRows');
     if (!rows) return;
+    const prevRows = [...rows.querySelectorAll('.note-row')];
+    const focusIdx = prevRows.indexOf(document.activeElement);
     const list = filteredNotes();
     if (!list.length) {
       rows.replaceChildren(h('div', { class: 'tape-empty', text: S.notes.length ? '没有符合条件的笔记。' : '还没有笔记。按 ⌘N 写第一篇吧。' }));
@@ -760,6 +819,10 @@
     if (pinned.length) out.push(h('div', { class: 'nl-group', text: '置顶' }), ...pinned.map(noteRow));
     if (others.length) out.push(h('div', { class: 'nl-group', text: pinned.length ? '其余' : `共 ${others.length} 篇` }), ...others.map(noteRow));
     rows.replaceChildren(...out);
+    if (focusIdx >= 0) {
+      const next = rows.querySelectorAll('.note-row')[focusIdx];
+      if (next) next.focus();
+    }
   }
 
   function noteRow(n) {
@@ -775,6 +838,7 @@
       h('span', { class: 't', text: n.title || n.file }),
       h('span', { class: 'm' },
         h('span', { text: n.date || '' }),
+        catPattern(n.category),
         h('span', { text: '· ' + shortCat({ id: n.category, name: catName(n.category) }) }),
         n.pinned ? h('span', { class: 'chip', text: '置顶' }) : null,
         n.draft ? h('span', { class: 'chip dither', text: '草稿' }) : null,
@@ -842,6 +906,7 @@
     };
     S.dirty = false;
     S.touchedUpdated = false;
+    S.savedAt = 0; // just opened: nothing saved this session, so don't fake a save time
     S.cursor = null;
     if (S.view !== 'notes') { S.view = 'notes'; render(); }
     else { refreshNoteRows(); renderNotePane(); updateChrome(); }
@@ -1046,13 +1111,25 @@
     const links = (body.match(/(?<!!)\[[^\]]+\]\([^)]*\)/g) || []).length;
     const maths = (body.match(/\$\$[\s\S]+?\$\$|\$[^$\n]+\$/g) || []).length;
     bar.replaceChildren(
-      h('span', { class: S.dirty ? 'dirty' : '', text: S.dirty ? '未存储' : '已存储' }),
+      h('span', { class: 'save-receipt' + (S.dirty ? ' dirty' : '') },
+        icon('disk', 1),
+        h('span', { text: S.dirty ? '未存储 •' : (S.savedAt ? `已存储 ${clock(S.savedAt)}` : '已存储') })),
       h('span', { text: `${countWords(body)} 字` }),
       h('span', { text: `${body.split('\n').length} 行` }),
       h('span', { text: `照片 ${imgs} · 链接 ${links} · 公式 ${maths}` }),
       h('span', { class: 'grow' }),
       h('span', { text: c.targetBox !== c.box ? `将移到 content/${c.targetBox}/` : (c.box === 'private' ? '🔒 私密箱 · 不发布' : (c.meta.draft ? '草稿 · 不发布' : '公开')) }),
     );
+  }
+
+  function flashSaveDisk() {
+    const svg = $('#statusbar .save-receipt .px');
+    if (!svg) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    svg.classList.add('invert');
+    setTimeout(() => svg.classList.remove('invert'), 70);
+    setTimeout(() => svg.classList.add('invert'), 140);
+    setTimeout(() => svg.classList.remove('invert'), 210);
   }
 
   /* ---------- 实时预览 ---------- */
@@ -1105,8 +1182,11 @@
     try { ok = document.execCommand('insertText', false, text); } catch { ok = false; }
     if (!ok || ta.value.slice(start, start + text.length) !== text) {
       ta.setRangeText(text, start, end, 'end');
+      if (selFrom != null) ta.setSelectionRange(start + selFrom, start + (selTo ?? selFrom));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (selFrom != null) {
+      ta.setSelectionRange(start + selFrom, start + (selTo ?? selFrom));
     }
-    if (selFrom != null) ta.setSelectionRange(start + selFrom, start + (selTo ?? selFrom));
     syncBody();
   }
 
@@ -1154,10 +1234,90 @@
     insertText(prefix);
   }
 
+  const LIST_RE = /^(\s*)([-*+]|\d+[.)]|>)(\s\[[ xX]\])?\s+/;
+
+  function nextMarker(marker, checkbox) {
+    let m = marker;
+    const num = /^(\d+)([.)])$/.exec(marker);
+    if (num) m = `${Number(num[1]) + 1}${num[2]}`;
+    return m + (checkbox ? ' [ ]' : '');
+  }
+
+  function continueList(e) {
+    const ta = S.ta;
+    const v = ta.value;
+    const pos = ta.selectionStart;
+    if (pos !== ta.selectionEnd) return false;
+    const lineStart = v.lastIndexOf('\n', pos - 1) + 1;
+    let lineEnd = v.indexOf('\n', pos);
+    if (lineEnd < 0) lineEnd = v.length;
+    const line = v.slice(lineStart, lineEnd);
+    const m = LIST_RE.exec(line);
+    if (!m) return false;
+    const prefix = m[0];
+    // caret sits inside the marker itself (e.g. column 0 of "- item"): plain newline, no new marker
+    if (pos - lineStart < prefix.length) return false;
+    e.preventDefault();
+    if (!line.slice(prefix.length).trim()) {
+      ta.setSelectionRange(lineStart, pos);
+      const before = ta.value.length;
+      insertText('');
+      if (ta.value.length === before) {
+        ta.setRangeText('', lineStart, pos, 'end');
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      return true;
+    }
+    const cont = '\n' + m[1] + nextMarker(m[2], m[3]) + ' ';
+    insertText(cont);
+    return true;
+  }
+
+  function indentSelection(outdent) {
+    const ta = S.ta;
+    const v = ta.value;
+    const selStart = ta.selectionStart;
+    const selEnd = ta.selectionEnd;
+    const blockStart = v.lastIndexOf('\n', selStart - 1) + 1;
+    let blockEnd = v.indexOf('\n', selEnd);
+    if (blockEnd < 0) blockEnd = v.length;
+    if (selEnd > selStart && v[selEnd - 1] === '\n') blockEnd = selEnd - 1;
+    const lines = v.slice(blockStart, blockEnd).split('\n');
+    let beforeStart = 0;
+    let beforeEnd = 0;
+    const out = lines.map((ln, i) => {
+      const lineStart = blockStart + lines.slice(0, i).reduce((a, l) => a + l.length + 1, 0);
+      let delta = 0;
+      let nl = ln;
+      if (outdent) {
+        const rm = /^ {1,2}/.exec(ln);
+        if (rm) { delta = -rm[0].length; nl = ln.slice(rm[0].length); }
+      } else {
+        delta = 2;
+        nl = '  ' + ln;
+      }
+      if (lineStart < selStart) beforeStart += delta;
+      if (lineStart < selEnd) beforeEnd += delta;
+      return nl;
+    });
+    ta.setSelectionRange(blockStart, blockEnd);
+    const newLen = out.join('\n').length;
+    const clampSel = v => Math.max(0, Math.min(newLen, v));
+    insertText(out.join('\n'), clampSel(selStart - blockStart + beforeStart), clampSel(selEnd - blockStart + beforeEnd));
+  }
+
   function onEditorKey(e) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      if (continueList(e)) return;
+    }
     if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
-      insertText('  ');
+      const ta = S.ta;
+      const multi = ta && ta.value.slice(ta.selectionStart, ta.selectionEnd).includes('\n');
+      if (e.shiftKey) indentSelection(true);
+      else if (multi) indentSelection(false);
+      else insertText('  ');
     }
   }
 
@@ -1425,12 +1585,14 @@
       if (res.slug) c.meta.slug = res.slug;
       S.dirty = false;
       S.touchedUpdated = false;
+      S.savedAt = Date.now();
       const summary = typeof res.buildResult === 'object' && res.buildResult ? (res.buildResult.summary || '') : (res.buildResult || '');
-      toast(summary ? `已存储 · ${summary}` : '已存储 · 网站已重建');
+      if (summary) toast(`已存储 · ${summary}`);
       await loadState().catch(() => {});
       refreshNoteRows();
       renderMeta();
       renderStatus();
+      flashSaveDisk();
       updateChrome();
       return true;
     } catch (e) {
@@ -2065,11 +2227,54 @@
     });
     $('#tapeClose').addEventListener('click', toggleTape);
     $('#liveCopy').addEventListener('click', () => copyText(liveCommand));
+    const liveCmd = $('#liveCmd');
+    liveCmd.title = '点一下复制';
+    liveCmd.addEventListener('click', () => copyText(liveCommand));
+    wireTapeGrip();
+    applyTapeHeight();
+    window.addEventListener('resize', debounce(applyTapeHeight, 120));
   }
 
   function toggleTape() {
     $('#tapeWin').classList.toggle('shut');
     $('#tapeClose').classList.remove('pressed');
+    applyTapeHeight();
+  }
+
+  const TAPE_H_KEY = 'nj.tape.h';
+  function applyTapeHeight() {
+    const win = $('#tapeWin');
+    if (win.classList.contains('shut')) { win.style.height = ''; return; }
+    const saved = parseInt(localStorage.getItem(TAPE_H_KEY) || '', 10);
+    if (saved) win.style.height = `${Math.max(22, Math.min(saved, Math.round(innerHeight * 0.5)))}px`;
+  }
+
+  function wireTapeGrip() {
+    const win = $('#tapeWin');
+    const grip = h('div', { class: 'tape-grip', title: '拖动调整高度' });
+    win.prepend(grip);
+    let startY = 0;
+    let startH = 0;
+    const move = e => {
+      const max = Math.round(innerHeight * 0.5);
+      const next = Math.max(22, Math.min(max, startH - (e.clientY - startY)));
+      win.style.height = `${next}px`;
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      win.classList.remove('dragging');
+      localStorage.setItem(TAPE_H_KEY, String(parseInt(win.style.height, 10) || 168));
+    };
+    grip.addEventListener('mousedown', e => {
+      e.preventDefault();
+      if (win.classList.contains('shut')) return;
+      startY = e.clientY;
+      startH = win.getBoundingClientRect().height;
+      win.classList.add('dragging');
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
   }
 
   function openMainWin() {

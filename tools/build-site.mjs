@@ -27,9 +27,17 @@ export const MANAGED_FILES = ['index.html', 'search-index.json', 'feed.xml', 'ro
 export const PROTECTED_ENTRIES = new Set(['house', 'assets', 'vendor', 'style.css', 'app.js', 'favicon.svg']);
 
 const GAME_COPIES = [
+  { id: 'blockshift', files: [['blockshift/index.html', 'index.html']] },
+  { id: 'bubble', files: [['bubble/index.html', 'index.html']] },
+  { id: 'midmaze', files: [['midmaze/index.html', 'index.html']] },
   { id: 'snake', files: [['snake/index.html', 'index.html'], ['snake/ai.js', 'ai.js']] },
+  { id: 'nova', files: [['nova/index.html', 'index.html']] },
   { id: 'mario', files: [['mario/index.html', 'index.html'], ['mario/game.js', 'game.js'], ['mario/main.js', 'main.js']] },
+  { id: 'voltage', files: [['voltage/index.html', 'index.html']] },
+  { id: 'beat', files: [['beat/index.html', 'index.html']] },
+  { id: 'sunset', files: [['sunset/index.html', 'index.html']] },
   { id: 'gc', files: [['Garbage Collector.html', 'index.html']], transform: stripExternalFonts },
+  { id: 'guess', files: [['guess/index.html', 'index.html']] },
 ];
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -1458,8 +1466,18 @@ function copyGames(gamesRoot, siteDir, quiet) {
     for (const [from, to] of sources) {
       const dest = path.join(siteDir, 'games', game.id, to);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      if (game.transform && to.endsWith('.html')) writeFile(dest, game.transform(fs.readFileSync(from, 'utf8')));
+      const content = (game.transform && to.endsWith('.html')) ? game.transform(fs.readFileSync(from, 'utf8')) : null;
+      if (content !== null) writeFile(dest, content);
       else fs.copyFileSync(from, dest);
+      // Mirror into arcade/games/<id>/ so the 3D House Game Room can open every game
+      // under /arcade/ (both web relay and standalone macOS HouseDesktop.app).
+      const arcadeRoot = path.join(gamesRoot, 'arcade');
+      if (fs.existsSync(arcadeRoot)) {
+        const arcadeDest = path.join(arcadeRoot, 'games', game.id, to);
+        fs.mkdirSync(path.dirname(arcadeDest), { recursive: true });
+        if (content !== null) writeFile(arcadeDest, content);
+        else fs.copyFileSync(from, arcadeDest);
+      }
     }
     copied.push(game.id);
   }

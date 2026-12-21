@@ -2,23 +2,84 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Snake</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lotus Loop · 荷塘贪吃蛇</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #111; display: grid; place-items: center; }
-  canvas { width: min(100vw, 150vh); aspect-ratio: 600 / 400; }
+  html, body { margin: 0; width: 100%; height: 100%; background: #091921; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  canvas { width: min(100vw, 129.92vh); max-width: 100vw; max-height: 100vh; height: auto; aspect-ratio: 660 / 508; display: block; }
 </style>
 </head>
 <body>
-<canvas id="screen" width="600" height="400"></canvas>
+<canvas id="screen"></canvas>
 <script src="ai.js"></script>
 <script>
-// Web version of games/snake.py.
+'use strict';
+// Lotus Loop · 荷塘贪吃蛇 — a moonlit pond inside a lacquer tray.
 const CELL = 20, COLS = 30, ROWS = 20;
-const ctx = document.getElementById('screen').getContext('2d');
+const W = 660, H = 508, BX = 30, BY = 66, BW = COLS * CELL, BH = ROWS * CELL;
+const INK = '#091921', BRASS = '#E7BD73', JADE = '#46D6A4', MINT = '#B6FFE0',
+      CORAL = '#FF705F', CREAM = '#FFF3D6', AMBER = '#E7A93F', OUTLINE = '#06222B';
+const FONT = 'Georgia, "Times New Roman", "Songti SC", "SimSun", serif';
+const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+let dpr = 0, bgCache = null;
+
+function fit() {
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  bgCache = null;
+}
+fit();
+addEventListener('resize', fit);
+
+// ---- audio: unlocked on first gesture, failures never interrupt play ----
+let ac = null, master = null, muted = false;
+function unlockAudio() {
+  try {
+    if (!ac) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      ac = new AC();
+      master = ac.createGain();
+      master.gain.value = muted ? 0 : 1;
+      master.connect(ac.destination);
+    }
+    if (ac.state === 'suspended') ac.resume();
+  } catch (e) { ac = null; }
+}
+function tone(type, f0, f1, delay, dur, vol) {
+  if (!ac || muted) return;
+  try {
+    const t = ac.currentTime + delay;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.05);
+  } catch (e) {}
+}
+const sndEat = () => { tone('sine', 523, 523, 0, 0.12, 0.16); tone('sine', 784, 784, 0.065, 0.14, 0.16); };
+const sndDie = () => tone('triangle', 220, 82, 0, 0.24, 0.22);
+function toggleMute() {
+  muted = !muted;
+  try { if (master) master.gain.setTargetAtTime(muted ? 0 : 1, ac.currentTime, 0.015); } catch (e) {}
+}
+
+// ---- state ----
 const KEYS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
                KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0] };
-let snake, direction, nextDir, food, score, over, claudeMode = false, respawn = null;
-let best = 0, helped = false;            // helped: Claude played part of this round
+let snake, prevSnake, direction, food, score, over, won;
+let autoMode = false, helped = false, best = 0;
+let queue = [], acc = 0, lastTime = null, retryAt = null, deathAt = 0, impact = null;
+let glints = [], popAt = -1e9;
 
 // Inside the game room the best score is kept in the saved world.
 const tell = message => { if (parent !== window) parent.postMessage({ game: 'snake', ...message }, '*'); };
@@ -37,73 +98,497 @@ function newFood() {
 
 function reset() {
   snake = [[COLS / 2, ROWS / 2]];
-  direction = nextDir = [1, 0];
+  prevSnake = snake;
+  direction = [1, 0];
   food = newFood();
   score = 0;
-  over = false;
-  helped = claudeMode;
+  over = false; won = false;
+  helped = autoMode;
+  queue = []; acc = 0; retryAt = null;
+  glints = []; impact = null; popAt = -1e9;
 }
 
-function update() {
-  if (over) {
-    // In Claude mode the snake gets up and tries again by itself.
-    if (claudeMode && Date.now() >= (respawn ??= Date.now() + 1200)) { reset(); respawn = null; }
-    return;
-  }
-  if (claudeMode) nextDir = chooseDirection(snake, direction, food, COLS, ROWS);
-  direction = nextDir;
+function step(now) {
+  if (autoMode) direction = chooseDirection(snake, direction, food, COLS, ROWS);
+  else if (queue.length) direction = queue.shift();
   const head = [snake[0][0] + direction[0], snake[0][1] + direction[1]];
   const hitWall = head[0] < 0 || head[0] >= COLS || head[1] < 0 || head[1] >= ROWS;
-  if (hitWall || snake.some(([x, y]) => x === head[0] && y === head[1])) { over = true; return; }
-  snake.unshift(head);
-  helped ||= claudeMode;
+  // The tail cell stays occupied this tick, exactly as before.
+  if (hitWall || snake.some(([x, y]) => x === head[0] && y === head[1])) {
+    over = true;
+    deathAt = now;
+    impact = [Math.min(COLS - 1, Math.max(0, head[0])) * CELL + CELL / 2,
+              Math.min(ROWS - 1, Math.max(0, head[1])) * CELL + CELL / 2];
+    if (autoMode) retryAt = now + 1200;
+    sndDie();
+    return;
+  }
+  prevSnake = snake;
+  snake = [head, ...snake];
+  helped ||= autoMode;
   if (head[0] === food[0] && head[1] === food[1]) {
     score++;
-    food = newFood();
+    popAt = now;
+    glints.push({ x: food[0] * CELL + CELL / 2, y: food[1] * CELL + CELL / 2, t: now });
+    sndEat();
+    if (snake.length >= COLS * ROWS) {
+      // Board full: victory, no further food position exists.
+      won = true; over = true; deathAt = now;
+      if (autoMode) retryAt = now + 1200;
+    } else {
+      food = newFood();
+    }
     if (!helped && score > best) { best = score; tell({ arcade: 'save', data: { best } }); }
   } else snake.pop();
 }
 
-function draw() {
-  ctx.fillStyle = '#191923';
-  ctx.fillRect(0, 0, 600, 400);
-  ctx.fillStyle = '#e64646';
-  ctx.fillRect(food[0] * CELL, food[1] * CELL, CELL, CELL);
-  ctx.fillStyle = '#50c878';
-  for (const [x, y] of snake) ctx.fillRect(x * CELL + 1, y * CELL + 1, CELL - 2, CELL - 2);
-  ctx.font = '24px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#fff';
-  ctx.fillText(`Score: ${score}   Best: ${best}`, 10, 28);
-  ctx.font = '15px sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillStyle = claudeMode ? '#d97757' : '#78788c';
-  ctx.fillText(claudeMode ? 'CLAUDE MODE: ON  (C)' : 'C: Claude mode', 590, 26);
-  if (over) {
-    ctx.textAlign = 'center';
-    ctx.font = '26px sans-serif';
-    ctx.fillStyle = '#ffdc50';
-    ctx.fillText('Game over! Press SPACE to restart', 300, 200);
+// ---- rendering ----
+function rr(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+const cx = c => BX + c[0] * CELL + CELL / 2;
+const cy = c => BY + c[1] * CELL + CELL / 2;
+
+function lilyPad(g, x, y, r, notch) {
+  g.save(); g.translate(x, y);
+  g.beginPath();
+  g.arc(0, 0, r, notch + 0.30, notch - 0.30 + Math.PI * 2);
+  g.lineTo(0, 0); g.closePath();
+  g.fillStyle = '#175046'; g.fill();
+  g.lineWidth = 1; g.strokeStyle = 'rgba(231,189,115,0.35)'; g.stroke();
+  g.strokeStyle = 'rgba(182,255,224,0.14)';
+  for (let i = 0; i < 5; i++) {
+    const a = notch + 0.65 + i * (Math.PI * 2 - 1.3) / 4;
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * r * 0.8, Math.sin(a) * r * 0.8); g.stroke();
+  }
+  g.restore();
+}
+function foldedFlower(g, x, y, s, rot) {
+  g.save(); g.translate(x, y); g.rotate(rot);
+  for (const a of [-0.55, 0, 0.55]) {
+    g.save(); g.rotate(a);
+    g.beginPath(); g.ellipse(0, -s * 0.55, s * 0.30, s * 0.62, 0, 0, Math.PI * 2);
+    g.fillStyle = a === 0 ? '#FF8A76' : CORAL; g.fill();
+    g.restore();
+  }
+  g.beginPath(); g.arc(0, 0, s * 0.18, 0, Math.PI * 2);
+  g.fillStyle = BRASS; g.fill();
+  g.restore();
+}
+
+function buildBackground() {
+  const c = document.createElement('canvas');
+  c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
+  const g = c.getContext('2d');
+  g.scale(dpr, dpr);
+
+  // Lacquer tray surround.
+  g.fillStyle = INK; g.fillRect(0, 0, W, H);
+  const vg = g.createRadialGradient(W / 2, H / 2, 140, W / 2, H / 2, 470);
+  vg.addColorStop(0, 'rgba(24,66,74,0.20)');
+  vg.addColorStop(1, 'rgba(0,0,0,0.34)');
+  g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  g.strokeStyle = 'rgba(231,189,115,0.22)'; g.lineWidth = 1;
+  rr(g, 4.5, 4.5, W - 9, H - 9, 10); g.stroke();
+
+  // Water, clipped to the board.
+  g.save();
+  g.beginPath(); g.rect(BX, BY, BW, BH); g.clip();
+  const wg = g.createLinearGradient(0, BY, 0, BY + BH);
+  wg.addColorStop(0, '#103B43'); wg.addColorStop(1, '#0C2835');
+  g.fillStyle = wg; g.fillRect(BX, BY, BW, BH);
+
+  // Pinprick grid intersections.
+  g.fillStyle = 'rgba(182,255,224,0.07)';
+  for (let i = 1; i < COLS; i++) for (let j = 1; j < ROWS; j++) {
+    g.beginPath(); g.arc(BX + i * CELL, BY + j * CELL, 0.8, 0, Math.PI * 2); g.fill();
+  }
+
+  // Submerged leaf silhouettes at 6% opacity.
+  g.fillStyle = 'rgba(182,255,224,0.06)';
+  g.strokeStyle = 'rgba(182,255,224,0.06)';
+  for (const [lx, ly, r, rot] of [[120, 150, 46, -0.4], [430, 300, 58, 0.5], [255, 372, 38, 0.15], [520, 122, 32, -0.7]]) {
+    g.save(); g.translate(BX + lx, BY + ly); g.rotate(rot);
+    g.beginPath(); g.ellipse(0, 0, r, r * 0.62, 0, 0, Math.PI * 2); g.fill();
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(-r, 0); g.lineTo(r, 0); g.stroke();
+    g.restore();
+  }
+
+  // Broken moon reflection.
+  const mx = BX + 525;
+  const mg = g.createRadialGradient(mx, BY + 30, 2, mx, BY + 30, 48);
+  mg.addColorStop(0, 'rgba(255,243,214,0.12)');
+  mg.addColorStop(1, 'rgba(255,243,214,0)');
+  g.fillStyle = mg; g.fillRect(mx - 48, BY, 96, 92);
+  g.fillStyle = 'rgba(255,243,214,0.10)';
+  for (let i = 0; i < 15; i++) {
+    const y = BY + 24 + i * 17, half = 20 - i * 0.9 + (i % 3) * 4, off = (i % 2 ? 5 : -4);
+    g.fillRect(mx - half + off, y, half * 2, 2.2);
+  }
+
+  // Inset shadow along the water's edge.
+  const edge = (x0, y0, x1, y1, rx, ry, rw, rh) => {
+    const s = g.createLinearGradient(x0, y0, x1, y1);
+    s.addColorStop(0, 'rgba(3,12,16,0.5)'); s.addColorStop(1, 'rgba(3,12,16,0)');
+    g.fillStyle = s; g.fillRect(rx, ry, rw, rh);
+  };
+  edge(BX, BY, BX, BY + 16, BX, BY, BW, 16);
+  edge(BX, BY + BH, BX, BY + BH - 16, BX, BY + BH - 16, BW, 16);
+  edge(BX, BY, BX + 16, BY, BX, BY, 16, BH);
+  edge(BX + BW, BY, BX + BW - 16, BY, BX + BW - 16, BY, 16, BH);
+  g.restore();
+
+  // Thin brass double border.
+  g.strokeStyle = BRASS; g.lineWidth = 1.5;
+  g.strokeRect(BX - 4.5, BY - 4.5, BW + 9, BH + 9);
+  g.strokeStyle = 'rgba(231,189,115,0.55)'; g.lineWidth = 1;
+  g.strokeRect(BX - 8.5, BY - 8.5, BW + 17, BH + 17);
+
+  // Corner flourishes.
+  g.strokeStyle = BRASS; g.lineWidth = 1.4;
+  for (const [fx, fy, sx, sy] of [[BX - 8.5, BY - 8.5, 1, 1], [BX + BW + 8.5, BY - 8.5, -1, 1],
+                                   [BX - 8.5, BY + BH + 8.5, 1, -1], [BX + BW + 8.5, BY + BH + 8.5, -1, -1]]) {
+    g.beginPath();
+    g.moveTo(fx + sx * 16, fy);
+    g.quadraticCurveTo(fx + sx * 4, fy, fx, fy + sy * 4);
+    g.quadraticCurveTo(fx, fy + sy * 16, fx + sx * 2, fy + sy * 16);
+    g.stroke();
+    g.beginPath(); g.arc(fx + sx * 5, fy + sy * 5, 1.6, 0, Math.PI * 2);
+    g.fillStyle = BRASS; g.fill();
+  }
+
+  // Lily pads and folded flowers framing the outer corners (clear of header/footer text).
+  lilyPad(g, 15, 19, 10, 0.7);  foldedFlower(g, 33, 12, 5.5, 0.4);
+  lilyPad(g, 645, 19, 10, 2.4); foldedFlower(g, 627, 12, 5.5, -0.4);
+  lilyPad(g, 14, 488, 10, -0.6); foldedFlower(g, 13, 468, 5.5, -0.4);
+  lilyPad(g, 646, 488, 10, 3.7); foldedFlower(g, 647, 468, 5.5, 0.4);
+
+  bgCache = c;
+}
+
+function drawFood(now) {
+  const x = cx(food), y = cy(food);
+  const bob = reducedMotion ? 0 : Math.sin(now / 480) * 1.3;
+  if (!reducedMotion) {
+    for (let k = 0; k < 2; k++) {
+      const p = ((now / 1500) + k * 0.5) % 1;
+      ctx.beginPath(); ctx.arc(x, y, 7 + p * 15, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(182,255,224,${(0.30 * (1 - p)).toFixed(3)})`;
+      ctx.lineWidth = 1.2; ctx.stroke();
+    }
+  } else {
+    ctx.beginPath(); ctx.arc(x, y, 13, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(182,255,224,0.16)'; ctx.lineWidth = 1.2; ctx.stroke();
+  }
+  ctx.save(); ctx.translate(x, y + bob);
+  for (let i = 0; i < 5; i++) {
+    ctx.save(); ctx.rotate(i * Math.PI * 2 / 5 - Math.PI / 2);
+    ctx.beginPath(); ctx.ellipse(0, -4.6, 3.1, 5.6, 0, 0, Math.PI * 2);
+    ctx.fillStyle = CORAL; ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-0.7, -5.4, 1.1, 3.2, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,178,158,0.85)'; ctx.fill();
+    ctx.restore();
+  }
+  ctx.beginPath(); ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
+  ctx.fillStyle = BRASS; ctx.fill();
+  ctx.beginPath(); ctx.arc(-0.7, -0.7, 0.9, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFF3D6'; ctx.fill();
+  ctx.restore();
+}
+
+function snakePoints(frac) {
+  const pts = [];
+  for (let i = 0; i < snake.length; i++) {
+    const p = prevSnake[Math.min(i, prevSnake.length - 1)];
+    const c = snake[i];
+    pts.push([cx(p) + (cx(c) - cx(p)) * frac, cy(p) + (cy(c) - cy(p)) * frac]);
+  }
+  return pts;
+}
+function drawSnake(pts, now) {
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const n = pts.length;
+  const dot = (p, r, color) => {
+    ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill();
+  };
+  // Continuous ribbon through all but the final segment, which tapers to a point.
+  const bodyEnd = n - 1;
+  if (bodyEnd >= 2) {
+    const path = () => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < bodyEnd; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    };
+    path(); ctx.strokeStyle = OUTLINE; ctx.lineWidth = 16; ctx.stroke();
+    path(); ctx.strokeStyle = JADE; ctx.lineWidth = 13; ctx.stroke();
+    ctx.save(); ctx.translate(-2, -2.5);
+    path(); ctx.strokeStyle = 'rgba(182,255,224,0.45)'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.restore();
+  } else {
+    dot(pts[0], 8, OUTLINE); dot(pts[0], 6.5, JADE);
+  }
+  if (n > 1) {
+    const a = pts[n - 2], b = pts[n - 1], N = 6;
+    for (let k = 0; k < N; k++) {
+      const t0 = k / N, t1 = (k + 1) / N;
+      const x0 = a[0] + (b[0] - a[0]) * t0, y0 = a[1] + (b[1] - a[1]) * t0;
+      const x1 = a[0] + (b[0] - a[0]) * t1, y1 = a[1] + (b[1] - a[1]) * t1;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+      ctx.strokeStyle = OUTLINE; ctx.lineWidth = 16 - 14 * t1; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+      ctx.strokeStyle = JADE; ctx.lineWidth = 13 - 12 * t1; ctx.stroke();
+    }
+  }
+
+  // Paired scale strokes on alternating cells.
+  ctx.strokeStyle = 'rgba(9,45,44,0.5)'; ctx.lineWidth = 1.4;
+  for (let i = 1; i < pts.length - 1; i += 2) {
+    const p = pts[i], q = pts[i - 1];
+    const dx = p[0] - q[0], dy = p[1] - q[1], len = Math.hypot(dx, dy) || 1;
+    const px = -dy / len, py = dx / len;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(p[0] + px * 4.6 * s - dx / len * 1.5, p[1] + py * 4.6 * s - dy / len * 1.5);
+      ctx.quadraticCurveTo(p[0] + px * 2.2 * s + dx / len * 1.2, p[1] + py * 2.2 * s + dy / len * 1.2,
+                           p[0] + px * 4.6 * s + dx / len * 2.6, p[1] + py * 4.6 * s + dy / len * 2.6);
+      ctx.stroke();
+    }
+  }
+
+  // Head: 18x16 oval, ink eyes with white glints, darting forked tongue.
+  const ang = Math.atan2(direction[1], direction[0]);
+  ctx.save(); ctx.translate(pts[0][0], pts[0][1]); ctx.rotate(ang);
+  if (!over && !reducedMotion) {
+    const c = (now % 1400) / 1400;
+    if (c < 0.18) {
+      const ext = Math.sin(c / 0.18 * Math.PI) * 8;
+      ctx.strokeStyle = CORAL; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(8 + ext, 0);
+      ctx.moveTo(8 + ext, 0); ctx.lineTo(8 + ext + 3, -2.2);
+      ctx.moveTo(8 + ext, 0); ctx.lineTo(8 + ext + 3, 2.2);
+      ctx.stroke();
+    }
+  }
+  ctx.beginPath(); ctx.ellipse(0, 0, 9, 8, 0, 0, Math.PI * 2);
+  ctx.fillStyle = OUTLINE; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0, 0, 7.8, 6.8, 0, 0, Math.PI * 2);
+  ctx.fillStyle = JADE; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-1.5, -2.6, 4.4, 2.2, -0.25, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(182,255,224,0.5)'; ctx.fill();
+  for (const s of [-1, 1]) {
+    ctx.beginPath(); ctx.arc(3.4, 3.6 * s, 2.1, 0, Math.PI * 2);
+    ctx.fillStyle = INK; ctx.fill();
+    ctx.beginPath(); ctx.arc(4.1, 3.6 * s - 0.7, 0.8, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFFFFF'; ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawGlints(now) {
+  glints = glints.filter(g => now - g.t < 260);
+  for (const g of glints) {
+    const p = (now - g.t) / 260;
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4 + 0.35;
+      const d = reducedMotion ? 14 : 5 + p * 17;
+      const x = BX + g.x + Math.cos(a) * d, y = BY + g.y + Math.sin(a) * d;
+      const s = reducedMotion ? 2.2 : 2.6 * (1 - p);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+      ctx.globalAlpha = 1 - p;
+      ctx.fillStyle = i % 2 ? MINT : BRASS;
+      ctx.beginPath();
+      ctx.moveTo(0, -s); ctx.lineTo(s * 0.4, 0); ctx.lineTo(0, s); ctx.lineTo(-s * 0.4, 0);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawDeathRipple(now) {
+  if (!impact) return;
+  const t = now - deathAt;
+  if (t > 700) return;
+  const rings = reducedMotion ? 1 : 3;
+  for (let k = 0; k < rings; k++) {
+    const p = reducedMotion ? t / 560 : (t - k * 110) / 560;
+    if (p < 0 || p > 1) continue;
+    const r = reducedMotion ? 12 : 4 + p * 26;
+    ctx.beginPath(); ctx.arc(BX + impact[0], BY + impact[1], r, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(255,112,95,${(0.5 * (1 - p)).toFixed(3)})`;
+    ctx.lineWidth = 1.6; ctx.stroke();
   }
 }
 
-addEventListener('keydown', e => {
-  if (e.key === 'Escape') parent.postMessage('arcade:exit', '*');
-  const d = KEYS[e.code];
-  if (d || e.code === 'Space') e.preventDefault();
-  if (e.code === 'KeyC') claudeMode = !claudeMode;
-  else if (over && e.code === 'Space') reset();
-  // No turning straight back into your own neck.
-  else if (!claudeMode && d && (d[0] !== -direction[0] || d[1] !== -direction[1])) nextDir = d;
+function drawHUD(now) {
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = CREAM;
+  ctx.font = `italic 22px ${FONT}`;
+  ctx.fillText('Lotus Loop', 30, 42);
+  const wm = ctx.measureText('Lotus Loop').width;
+  ctx.font = `12px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,243,214,0.62)';
+  ctx.fillText('荷塘贪吃蛇', 30 + wm + 10, 41);
+
+  ctx.font = `10px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,243,214,0.66)';
+  ctx.textAlign = 'right';
+  ctx.fillText('SCORE', 476, 28);
+  ctx.fillText('BEST', 630, 28);
+
+  const pop = !reducedMotion && now - popAt < 140 ? 1 + 0.3 * Math.sin((now - popAt) / 140 * Math.PI) : 1;
+  ctx.save();
+  ctx.translate(476, 50); ctx.scale(pop, pop);
+  ctx.font = `20px ${MONO}`; ctx.fillStyle = CREAM; ctx.textAlign = 'right';
+  ctx.fillText(String(score), 0, 0);
+  ctx.restore();
+
+  ctx.font = `20px ${MONO}`; ctx.fillStyle = BRASS; ctx.textAlign = 'right';
+  ctx.fillText(String(best), 630, 50);
+  if (helped) {
+    // Lock glyph: assisted rounds cannot touch the record.
+    const lw = ctx.measureText(String(best)).width;
+    const lx = 630 - lw - 14, ly = 44;
+    ctx.strokeStyle = BRASS; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(lx, ly - 2.4, 2.6, Math.PI, 0); ctx.stroke();
+    ctx.fillStyle = BRASS;
+    rr(ctx, lx - 4, ly - 2.4, 8, 6.6, 1.5); ctx.fill();
+  }
+
+  // Footer baseline y=493.
+  ctx.font = `11px ${FONT}`; ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(255,243,214,0.72)';
+  ctx.fillText('←↑↓→ / WASD MOVE · SPACE RESTART', 30, 493);
+  ctx.fillStyle = muted ? 'rgba(255,112,95,0.9)' : 'rgba(255,243,214,0.72)';
+  ctx.fillText(muted ? 'M SOUND OFF' : 'M SOUND ON', 330, 493);
+
+  const mode = autoMode ? 'AUTO' : 'MANUAL';
+  ctx.font = `bold 11px ${FONT}`;
+  const mw = ctx.measureText(mode).width;
+  const capW = 18, capX = 630 - mw - 8 - capW;
+  if (autoMode) {
+    ctx.fillStyle = AMBER;
+    rr(ctx, capX, 481, capW, 15, 3); ctx.fill();
+    ctx.fillStyle = INK;
+  } else {
+    ctx.strokeStyle = BRASS; ctx.lineWidth = 1.2;
+    rr(ctx, capX, 481, capW, 15, 3); ctx.stroke();
+    ctx.fillStyle = CREAM;
+  }
+  ctx.textAlign = 'center';
+  ctx.fillText('C', capX + capW / 2, 492);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = autoMode ? AMBER : 'rgba(255,243,214,0.72)';
+  ctx.fillText(mode, 630, 493);
+}
+
+function drawPlaque(now) {
+  const a = reducedMotion ? 1 : Math.min(1, (now - deathAt) / 180);
+  const pw = 320, ph = 138, px = BX + BW / 2 - pw / 2, py = BY + BH / 2 - ph / 2;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(5,17,23,0.93)';
+  rr(ctx, px, py, pw, ph, 10); ctx.fill();
+  ctx.strokeStyle = BRASS; ctx.lineWidth = 1.4;
+  rr(ctx, px, py, pw, ph, 10); ctx.stroke();
+  ctx.strokeStyle = 'rgba(231,189,115,0.4)'; ctx.lineWidth = 1;
+  rr(ctx, px + 5, py + 5, pw - 10, ph - 10, 7); ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = won ? BRASS : CORAL;
+  ctx.font = `italic 21px ${FONT}`;
+  ctx.fillText(won ? 'Victory — the pond is full' : 'Game Over', BX + BW / 2, py + 36);
+  ctx.fillStyle = CREAM;
+  ctx.font = `13px ${FONT}`;
+  ctx.fillText('FINAL SCORE', BX + BW / 2, py + 60);
+  ctx.font = `26px ${MONO}`;
+  ctx.fillText(String(score), BX + BW / 2, py + 90);
+  ctx.font = `12px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,243,214,0.8)';
+  if (autoMode && retryAt != null) {
+    const s = Math.max(0, (retryAt - now) / 1000);
+    ctx.fillText(`AUTO RETRY IN ${s.toFixed(1)}s`, BX + BW / 2, py + 116);
+  } else {
+    ctx.fillText('PRESS SPACE TO RESTART', BX + BW / 2, py + 116);
+  }
+  ctx.restore();
+}
+
+function draw(now) {
+  if (!bgCache) buildBackground();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(bgCache, 0, 0, W, H);
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(BX, BY, BW, BH); ctx.clip();
+  drawFood(now);
+  // Freeze the last legal pose once the round ends.
+  const frac = over ? 1 : Math.min(1, acc / (1000 / (8 + Math.floor(score / 3))));
+  drawSnake(snakePoints(frac), now);
+  drawGlints(now);
+  drawDeathRipple(now);
+  ctx.restore();
+
+  drawHUD(now);
+  if (over) drawPlaque(now);
+}
+
+// ---- fixed-step loop ----
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (lastTime == null) lastTime = now;
+  acc += now - lastTime;
+  lastTime = now;
+  if (over && autoMode && retryAt != null && now >= retryAt) reset();
+  while (!over) {
+    const interval = 1000 / (8 + Math.floor(score / 3));
+    if (acc < interval) break;
+    acc -= interval;
+    step(now);
+  }
+  draw(now);
+}
+
+// Discard hidden-tab timing debt.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { acc = 0; lastTime = null; }
 });
 
-function tick() {
-  update();
-  draw();
-  setTimeout(tick, 1000 / (8 + Math.floor(score / 3)));      // speeds up as you score
-}
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') { parent.postMessage('arcade:exit', '*'); return; }
+  unlockAudio();
+  const d = KEYS[e.code];
+  if (d || e.code === 'Space' || e.code === 'KeyC' || e.code === 'KeyM') e.preventDefault();
+  if (e.code === 'KeyM') { if (!e.repeat) toggleMute(); return; }
+  if (e.code === 'KeyC') {
+    if (e.repeat) return;
+    autoMode = !autoMode;
+    if (autoMode) helped = true;
+    queue = [];
+    retryAt = autoMode && over ? performance.now() + 1200 : null;
+    return;
+  }
+  if (over && e.code === 'Space') { reset(); return; }
+  if (!autoMode && !over && d) {
+    // At most two queued perpendicular turns, checked against the last queued heading.
+    const last = queue.length ? queue[queue.length - 1] : direction;
+    if (queue.length < 2 && (d[0] !== last[0] || d[1] !== last[1]) &&
+        (d[0] !== -last[0] || d[1] !== -last[1])) queue.push(d);
+  }
+});
+addEventListener('pointerdown', unlockAudio);
+
 reset();
-tick();
+requestAnimationFrame(frame);
 </script>
 </body>
 </html>

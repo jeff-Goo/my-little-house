@@ -43,20 +43,65 @@
   /* ---------- 小提示条 ---------- */
   const toastNode = $('[data-toast]');
   let toastTimer = 0;
-  function hideToast() { if (toastNode) toastNode.classList.remove('is-on'); }
-  function toast(message, action) {
-    if (!toastNode) return;
-    const parts = [el('span', { text: message })];
-    if (action) {
-      const btn = el('button', { type: 'button', className: 'toast-action', text: action.label });
-      btn.addEventListener('click', () => { hideToast(); action.run(); });
+  let toastGapTimer = 0;
+  let currentToast = null;
+  let persistScroll = null;
+  const toastQueue = [];
+
+  function scrollFraction() {
+    const total = document.documentElement.scrollHeight - window.innerHeight;
+    return total > 0 ? window.scrollY / total : 0;
+  }
+  function stopPersistWatch() {
+    if (persistScroll) { window.removeEventListener('scroll', persistScroll); persistScroll = null; }
+  }
+  function showToast(t) {
+    currentToast = t;
+    stopPersistWatch();
+    const parts = [el('span', { text: t.message })];
+    if (t.action) {
+      const btn = el('button', { type: 'button', className: 'toast-action', text: t.action.label });
+      btn.addEventListener('click', () => { dismissToast(); t.action.run(); });
       parts.push(btn);
     }
     toastNode.replaceChildren(...parts);
-    requestAnimationFrame(() => toastNode.classList.add('is-on'));
+    requestAnimationFrame(() => { if (currentToast === t) toastNode.classList.add('is-on'); });
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(hideToast, action ? 9000 : 2400);
+    toastTimer = setTimeout(dismissToast, t.persist ? 8000 : (t.action ? 9000 : 2400));
+    if (t.persist) {
+      persistScroll = () => { if (scrollFraction() > 0.25) dismissToast(); };
+      window.addEventListener('scroll', persistScroll, { passive: true });
+    }
   }
+  function dismissToast() {
+    if (!currentToast) return;
+    currentToast = null;
+    clearTimeout(toastTimer);
+    toastTimer = 0;
+    stopPersistWatch();
+    toastNode.classList.remove('is-on');
+    if (toastQueue.length) {
+      clearTimeout(toastGapTimer);
+      toastGapTimer = setTimeout(() => {
+        toastGapTimer = 0;
+        const next = toastQueue.shift();
+        if (next && !currentToast) showToast(next);
+      }, 260);
+    }
+  }
+  function toast(message, opts) {
+    if (!toastNode) return;
+    const action = opts && opts.label ? { label: opts.label, run: opts.run } : null;
+    const t = { message, action, persist: Boolean(opts && opts.persist) };
+    if (currentToast && currentToast.persist) {
+      if (toastQueue.length < 2) toastQueue.push(t);
+      return;
+    }
+    clearTimeout(toastGapTimer);
+    toastGapTimer = 0;
+    showToast(t);
+  }
+  if (toastNode) toastNode.addEventListener('click', () => { if (currentToast && currentToast.persist) dismissToast(); });
 
   /* ---------- 复制 ---------- */
   function copyText(text) {
@@ -142,6 +187,40 @@
   let loading = null;
   let results = [];
   let active = -1;
+
+  const tabHue = new Map();
+  for (const tab of $$('.tabs .tab')) {
+    const m = /\bhue-(\d)\b/.exec(tab.className);
+    const href = tab.getAttribute('href');
+    if (!m || !href) continue;
+    const path = new URL(href, location.href).pathname.replace(/\/+$/, '') || '/';
+    tabHue.set(path, 'hue-' + m[1]);
+  }
+  function hueClassFor(item) {
+    const path = String(item.url || '').replace(/\/+$/, '') || '/';
+    return tabHue.get(path)
+      || tabHue.get('/notes/category/' + item.category)
+      || 'hue-' + (Number.isInteger(item.hue) ? item.hue : 4);
+  }
+  function recentItems(data) {
+    const history = storage.json(PROGRESS_KEY);
+    const slugs = Object.keys(history)
+      .filter(k => history[k] && typeof history[k].t === 'number')
+      .sort((a, b) => history[b].t - history[a].t);
+    if (!slugs.length) return data.slice(0, 5);
+    const bySlug = new Map();
+    for (const item of data) {
+      const key = item.slug || String(item.url || '').replace(/\/+$/, '').split('/').pop();
+      if (key && !bySlug.has(key)) bySlug.set(key, item);
+    }
+    const recent = [];
+    for (const slug of slugs) {
+      const item = bySlug.get(slug);
+      if (item) recent.push(item);
+      if (recent.length === 5) break;
+    }
+    return recent.length ? recent : data.slice(0, 5);
+  }
 
   function loadIndex() {
     if (index) return Promise.resolve(index);
@@ -230,7 +309,7 @@
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const data = index || [];
     if (!terms.length) {
-      results = data.slice(0, 5);
+      results = recentItems(data);
     } else {
       results = data
         .map(item => ({ item, score: scoreItem(item, terms) }))
@@ -248,7 +327,7 @@
     }
     if (!terms.length) list.append(el('li', { className: 'search-empty is-label', role: 'presentation', text: '最近' }));
     results.forEach((item, n) => {
-      const hue = Number.isInteger(item.hue) ? item.hue : 4;
+      const hueClass = hueClassFor(item);
       const title = el('span', { className: 'r-title' });
       highlightInto(title, String(item.title || ''), terms);
       const meta = [item.categoryName, item.updated || item.date].filter(Boolean).join(' · ');
@@ -258,13 +337,13 @@
         snippet = el('span', { className: 'r-snippet' });
         highlightInto(snippet, snip, terms);
       }
-      const link = el('a', { href: item.url, tabindex: '-1', className: 'hue-' + hue }, [
+      const link = el('a', { href: item.url, tabindex: '-1', className: hueClass }, [
         el('span', { className: 'r-dot', 'aria-hidden': 'true' }),
         title,
         el('span', { className: 'r-meta', text: meta }),
         snippet,
       ]);
-      const li = el('li', { role: 'option', id: 'search-opt-' + n, 'aria-selected': 'false' }, [link]);
+      const li = el('li', { role: 'option', id: 'search-opt-' + n, 'aria-selected': 'false', className: hueClass }, [link]);
       li.addEventListener('mousemove', () => { if (active !== n) setActive(n); });
       list.append(li);
     });
@@ -565,6 +644,7 @@
       setTimeout(() => {
         if (measure() > resumeAt - 0.04) return;
         toast('上次读到 ' + Math.round(resumeAt * 100) + '%', {
+          persist: true,
           label: '接着读 →',
           run: () => {
             const rect = noteEl.getBoundingClientRect();
@@ -589,6 +669,33 @@
         card.style.setProperty('--read', String(entry.m));
       }
     }
+  }
+
+  /* ---------- 索引签：窄屏时当前签滚入视野，溢出边缘渐隐 ---------- */
+  const tabs = $('.tabs');
+  if (tabs) {
+    let edgeRaf = 0;
+    const paintEdges = () => {
+      edgeRaf = 0;
+      const max = tabs.scrollWidth - tabs.clientWidth;
+      if (max <= 1) {
+        if (tabs.hasAttribute('data-overflow')) tabs.removeAttribute('data-overflow');
+        return;
+      }
+      const next = tabs.scrollLeft <= 1 ? 'end' : tabs.scrollLeft >= max - 1 ? 'start' : 'both';
+      if (tabs.dataset.overflow !== next) tabs.dataset.overflow = next;
+    };
+    const scheduleEdges = () => { if (!edgeRaf) edgeRaf = requestAnimationFrame(paintEdges); };
+    requestAnimationFrame(() => {
+      paintEdges();
+      if (tabs.scrollWidth > tabs.clientWidth + 1) {
+        const currentTab = $('.tab[aria-current="page"]', tabs);
+        if (currentTab) currentTab.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' });
+        paintEdges();
+      }
+    });
+    tabs.addEventListener('scroll', scheduleEdges, { passive: true });
+    window.addEventListener('resize', scheduleEdges, { passive: true });
   }
 
   /* ---------- 回到顶部 ---------- */

@@ -72,8 +72,10 @@ fi
 STAGE_DIR="${HOUSE_VPS_STAGE_DIR:-~/house-src}"
 DEPLOY_DIR="${HOUSE_VPS_DIR:-/opt/house}"
 PAYLOAD=(site)
+RESTART_CMD=""
 if [ "$WITH_SERVER" = "1" ]; then
-  PAYLOAD+=(server)
+  PAYLOAD+=(server arcade)
+  RESTART_CMD="sudo systemctl restart house-relay && systemctl is-active house-relay"
 fi
 
 echo "③ 同步 ${PAYLOAD[*]} 到 $HOUSE_VPS_HOST ($DEPLOY_DIR) …"
@@ -85,10 +87,11 @@ COPYFILE_DISABLE=1 tar --no-xattrs -czf - "${PAYLOAD[@]}" \
         sudo mkdir -p $DEPLOY_DIR/\$dir
         sudo cp -R $STAGE_DIR/\$dir/. $DEPLOY_DIR/\$dir/
         sudo chmod -R a+rX $DEPLOY_DIR/\$dir
-      done"
+      done
+      $RESTART_CMD"
 
 echo
 echo "✅ 已同步到 $HOUSE_VPS_HOST。"
 if [ "$WITH_SERVER" = "1" ]; then
-  echo "   服务端代码有更新，记得在服务器上重启 relay 服务。"
+  echo "   已同步 server/ 与 arcade/ 并重启 house-relay 服务。"
 fi

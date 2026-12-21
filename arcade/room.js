@@ -664,26 +664,390 @@ function label(x, w, h, lines, bg) {
 
 // ---------------------------------------------------------------- the room
 
-const SPACING = 4, PER_ROW = 5;
-const slots = [...GAMES, null];                  // null = the "coming soon" spot
-const cols = Math.min(slots.length, PER_ROW);
-const rows = Math.ceil(slots.length / PER_ROW);
-const HALF_W = Math.max(9, cols * SPACING / 2 + 2);
-const BACK = -6 - (rows - 1) * 5, FRONT_Z = 6;
+const HALF_W = 12, BACK = -11, FRONT_Z = 6;
 
-const machines = slots.map((game, i) => {
-  const row = Math.floor(i / PER_ROW);
-  const inRow = Math.min(PER_ROW, slots.length - row * PER_ROW);
-  const x = (i % PER_ROW - (inRow - 1) / 2) * SPACING;
-  const z = -3.5 - row * 5;
-  const color = game ? game.color : '#777788';
-  const title = game ? game.title : 'Coming soon';
+// Classic Arcade 12-cabinet 5-4-3 floor plan facing +z (Codex Director's Build Order).
+// Pinball and Rhythm flank the central aisle; Sunset Rush welcomes on approach; back row alternates new & existing.
+const MACHINE_SPOTS = {
+  // Back row (5)
+  blockshift: { x: -6.6, z: -9.6 },
+  bubble:     { x: -2.2, z: -9.6 },
+  midmaze:    { x:  2.2, z: -9.6 },
+  snake:      { x:  6.6, z: -9.6 },
+  nova:       { x: 11.0, z: -9.6 },
+  // Middle row (4)
+  hop:        { x: -8.2, z: -5.0 },
+  voltage:    { x: -4.2, z: -5.0 },
+  beat:       { x:  4.2, z: -5.0 },
+  starcatch:  { x:  8.2, z: -5.0 },
+  // Front row (3)
+  guess:      { x: -11.0, z: -0.4 },
+  sunset:     { x:  -6.6, z: -0.4 },
+  gc:         { x:   6.6, z: -0.4 },
+};
+
+const CAB_INK = '#201F38', CAB_WALNUT = '#803F35', CAB_CREAM = '#FFF1CF';
+const CAB_GOLD = '#FFD27A', CAB_BRASS = '#E7BD73';
+const CAB_FONT = '"Trebuchet MS", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+
+// Mix a hex colour toward white (t > 0) or black (t < 0), as a CSS string.
+function cabTint(hex, t) {
+  const f = v => Math.round(255 * (t >= 0 ? v + (1 - v) * t : v * (1 + t)));
+  const [r, g, b] = rgb(hex).map(f);
+  return `rgb(${r},${g},${b})`;
+}
+function cabRR(x, a, b, w, h, r) {
+  x.beginPath();
+  x.moveTo(a + r, b);
+  x.arcTo(a + w, b, a + w, b + h, r);
+  x.arcTo(a + w, b + h, a, b + h, r);
+  x.arcTo(a, b + h, a, b, r);
+  x.arcTo(a, b, a + w, b, r);
+  x.closePath();
+}
+function cabStar(x, cx, cy, r) {
+  x.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? r * 0.45 : r;
+    x[i ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
+  }
+  x.closePath();
+}
+function cabFitText(x, text, size, min, maxW) {
+  x.font = `bold ${size}px ${CAB_FONT}`;
+  while (x.measureText(text).width > maxW && size > min) {
+    size -= 2;
+    x.font = `bold ${size}px ${CAB_FONT}`;
+  }
+}
+
+// ---- screen illustrations: painted once into the 512x384 display, no emoji.
+// The scene area is x 18..494, y 18..318; the subtitle strip owns the bottom.
+
+// Garbage GC: a robot claw lifting a linked cube out of the heap grid.
+function sceneGC(x, col, acc) {
+  x.strokeStyle = 'rgba(255,210,122,0.08)'; x.lineWidth = 1;
+  for (let i = 0; i <= 8; i++) { x.beginPath(); x.moveTo(46 + i * 52, 24); x.lineTo(46 + i * 52, 312); x.stroke(); }
+  for (let j = 0; j <= 5; j++) { x.beginPath(); x.moveTo(24, 40 + j * 52); x.lineTo(488, 40 + j * 52); x.stroke(); }
+  x.fillStyle = '#3A3952'; x.fillRect(56, 30, 400, 16);
+  x.fillStyle = acc; x.fillRect(56, 44, 400, 3);
+  x.fillStyle = '#55536E'; cabRR(x, 224, 46, 64, 24, 5); x.fill();
+  x.fillStyle = '#8B89A6'; x.fillRect(248, 70, 16, 50);
+  x.fillStyle = '#55536E'; cabRR(x, 220, 116, 72, 20, 6); x.fill();
+  x.strokeStyle = '#A7A5C0'; x.lineWidth = 13; x.lineCap = 'round';
+  x.beginPath(); x.moveTo(232, 132); x.quadraticCurveTo(192, 170, 206, 210); x.stroke();
+  x.beginPath(); x.moveTo(280, 132); x.quadraticCurveTo(320, 170, 306, 210); x.stroke();
+  x.fillStyle = cabTint(col, 0.25);
+  x.beginPath(); x.moveTo(216, 182); x.lineTo(238, 160); x.lineTo(318, 160); x.lineTo(296, 182); x.closePath(); x.fill();
+  x.fillStyle = cabTint(col, -0.3);
+  x.beginPath(); x.moveTo(296, 182); x.lineTo(318, 160); x.lineTo(318, 240); x.lineTo(296, 262); x.closePath(); x.fill();
+  x.fillStyle = col; x.fillRect(216, 182, 80, 80);
+  x.strokeStyle = acc; x.lineWidth = 3; x.strokeRect(216, 182, 80, 80);
+  x.lineWidth = 6; x.strokeStyle = CAB_CREAM;
+  cabRR(x, 230, 204, 32, 18, 9); x.stroke();
+  cabRR(x, 250, 220, 32, 18, 9); x.stroke();
+  x.strokeStyle = acc; x.lineWidth = 4;
+  x.beginPath(); x.moveTo(222, 262); x.lineTo(196, 278); x.lineTo(170, 290); x.lineTo(144, 300); x.stroke();
+  for (const [bx, by] of [[196, 278], [170, 290], [144, 300]]) {
+    x.fillStyle = cabTint(col, 0.1); cabRR(x, bx - 9, by - 9, 18, 18, 4); x.fill();
+    x.strokeStyle = acc; x.lineWidth = 2; x.stroke();
+  }
+  x.strokeStyle = 'rgba(255,241,207,0.6)'; x.lineWidth = 3;
+  for (const ty of [196, 216, 236]) { x.beginPath(); x.moveTo(338, ty); x.lineTo(354, ty); x.stroke(); }
+}
+
+// Lotus Loop: a curled jade snake coiled around a coral lotus on dark water.
+function sceneSnake(x, col, acc) {
+  const g = x.createLinearGradient(0, 18, 0, 318);
+  g.addColorStop(0, '#103B43'); g.addColorStop(1, '#0C2835');
+  x.fillStyle = g; x.fillRect(18, 18, 476, 300);
+  x.fillStyle = 'rgba(255,243,214,0.16)';
+  for (const [my, mw] of [[58, 62], [74, 40], [90, 52]]) { cabRR(x, 256 - mw / 2, my, mw, 6, 3); x.fill(); }
+  x.strokeStyle = 'rgba(182,255,224,0.14)'; x.lineWidth = 2;
+  for (const r of [78, 112, 146]) { x.beginPath(); x.ellipse(256, 196, r, r * 0.4, 0, 0, Math.PI * 2); x.stroke(); }
+  const cx = 256, cy = 190;
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + i * Math.PI * 2 / 5;
+    x.save(); x.translate(cx + Math.cos(a) * 20, cy + Math.sin(a) * 20); x.rotate(a + Math.PI / 2);
+    x.fillStyle = acc; x.beginPath(); x.ellipse(0, 0, 12, 24, 0, 0, Math.PI * 2); x.fill();
+    x.fillStyle = 'rgba(255,255,255,0.25)'; x.beginPath(); x.ellipse(0, -6, 5, 12, 0, 0, Math.PI * 2); x.fill();
+    x.restore();
+  }
+  x.fillStyle = CAB_GOLD; x.beginPath(); x.arc(cx, cy, 9, 0, Math.PI * 2); x.fill();
+  const pt = t => {
+    const a = 0.9 + t * Math.PI * 3.8, r = 54 + t * 86;
+    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.62];
+  };
+  const coil = (t0, t1, w, style) => {
+    x.strokeStyle = style; x.lineWidth = w; x.lineCap = 'round'; x.beginPath();
+    for (let i = 0; i <= 64; i++) {
+      const [px, py] = pt(t0 + (t1 - t0) * i / 64);
+      x[i ? 'lineTo' : 'moveTo'](px, py);
+    }
+    x.stroke();
+  };
+  coil(0, 1, 25, '#08222B');
+  coil(0, 0.14, 12, col);
+  coil(0.14, 1, 18, col);
+  x.save(); x.translate(-2, -3); coil(0.18, 0.97, 4, 'rgba(182,255,224,0.5)'); x.restore();
+  const [hx, hy] = pt(1), [tx, ty] = pt(0.97);
+  x.save(); x.translate(hx, hy); x.rotate(Math.atan2(hy - ty, hx - tx));
+  x.fillStyle = '#08222B'; x.beginPath(); x.ellipse(0, 0, 17, 13, 0, 0, Math.PI * 2); x.fill();
+  x.fillStyle = col; x.beginPath(); x.ellipse(0, 0, 14, 10, 0, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#091921';
+  x.beginPath(); x.arc(6, -4, 2.6, 0, Math.PI * 2); x.fill();
+  x.beginPath(); x.arc(6, 4, 2.6, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#fff';
+  x.beginPath(); x.arc(6.8, -4.8, 1, 0, Math.PI * 2); x.fill();
+  x.beginPath(); x.arc(6.8, 3.2, 1, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = acc; x.lineWidth = 2;
+  x.beginPath(); x.moveTo(14, 0); x.lineTo(22, 0); x.moveTo(22, 0); x.lineTo(26, -3); x.moveTo(22, 0); x.lineTo(26, 3); x.stroke();
+  x.restore();
+}
+
+// Starcatch: a cat on a cushion reaching for a falling star.
+function sceneStarcatch(x, col, acc) {
+  const g = x.createLinearGradient(0, 18, 0, 318);
+  g.addColorStop(0, '#251A47'); g.addColorStop(1, '#120C24');
+  x.fillStyle = g; x.fillRect(18, 18, 476, 300);
+  x.fillStyle = 'rgba(255,241,207,0.75)';
+  for (const [sx, sy, r] of [[62, 52, 2], [128, 96, 1.5], [420, 58, 2], [458, 142, 1.5], [86, 178, 1.5], [404, 236, 2], [168, 40, 1.5], [330, 44, 1.5]]) {
+    x.beginPath(); x.arc(sx, sy, r, 0, Math.PI * 2); x.fill();
+  }
+  x.strokeStyle = 'rgba(255,218,118,0.55)'; x.lineWidth = 3; x.setLineDash([5, 9]);
+  x.beginPath(); x.moveTo(446, 30); x.quadraticCurveTo(410, 44, 382, 68); x.stroke(); x.setLineDash([]);
+  cabStar(x, 360, 92, 30); x.fillStyle = acc; x.fill();
+  x.strokeStyle = 'rgba(255,255,255,0.6)'; x.lineWidth = 2; x.stroke();
+  x.fillStyle = cabTint(col, -0.45); x.beginPath(); x.ellipse(176, 288, 108, 24, 0, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = col; x.lineWidth = 16; x.lineCap = 'round';
+  x.beginPath(); x.moveTo(116, 262); x.quadraticCurveTo(66, 240, 78, 196); x.stroke();
+  x.fillStyle = col; x.beginPath(); x.ellipse(176, 244, 72, 50, 0, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = col; x.lineWidth = 18;
+  x.beginPath(); x.moveTo(214, 226); x.quadraticCurveTo(268, 190, 302, 148); x.stroke();
+  x.fillStyle = cabTint(col, 0.3); x.beginPath(); x.arc(304, 144, 12, 0, Math.PI * 2); x.fill();
+  x.fillStyle = col; x.beginPath(); x.arc(218, 192, 40, 0, Math.PI * 2); x.fill();
+  x.beginPath(); x.moveTo(188, 166); x.lineTo(194, 138); x.lineTo(212, 160); x.closePath(); x.fill();
+  x.beginPath(); x.moveTo(232, 158); x.lineTo(248, 136); x.lineTo(252, 166); x.closePath(); x.fill();
+  x.fillStyle = cabTint(acc, 0.2);
+  x.beginPath(); x.moveTo(193, 162); x.lineTo(197, 146); x.lineTo(207, 159); x.closePath(); x.fill();
+  x.beginPath(); x.moveTo(236, 157); x.lineTo(245, 144); x.lineTo(247, 162); x.closePath(); x.fill();
+  x.fillStyle = CAB_CREAM;
+  x.beginPath(); x.arc(206, 190, 5, 0, Math.PI * 2); x.fill();
+  x.beginPath(); x.arc(232, 190, 5, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#16121C';
+  x.beginPath(); x.arc(207, 191, 2.4, 0, Math.PI * 2); x.fill();
+  x.beginPath(); x.arc(233, 191, 2.4, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#16121C'; x.lineWidth = 2;
+  x.beginPath(); x.moveTo(214, 200); x.lineTo(219, 205); x.lineTo(224, 200); x.stroke();
+  x.strokeStyle = 'rgba(255,241,207,0.7)'; x.lineWidth = 1.5;
+  for (const dy of [-2, 4]) {
+    x.beginPath(); x.moveTo(196, 200 + dy); x.lineTo(176, 196 + dy * 2); x.stroke();
+    x.beginPath(); x.moveTo(240, 200 + dy); x.lineTo(260, 196 + dy * 2); x.stroke();
+  }
+}
+
+// Bubble Rush: a glossy orb cluster, a dotted bank shot and the cannon.
+function sceneBubble(x, col, acc) {
+  const g = x.createLinearGradient(0, 18, 0, 318);
+  g.addColorStop(0, '#2B1024'); g.addColorStop(1, '#150A1C');
+  x.fillStyle = g; x.fillRect(18, 18, 476, 300);
+  x.fillStyle = 'rgba(98,245,255,0.3)'; x.fillRect(34, 22, 6, 292); x.fillRect(472, 22, 6, 292);
+  const cols = [col, acc, CAB_CREAM, '#FF87BC', '#8CF7FF'];
+  const orb = (ox, oy, r, c) => {
+    x.fillStyle = c; x.beginPath(); x.arc(ox, oy, r, 0, Math.PI * 2); x.fill();
+    x.fillStyle = 'rgba(255,255,255,0.55)'; x.beginPath(); x.arc(ox - r * 0.35, oy - r * 0.4, r * 0.28, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = 'rgba(0,0,0,0.25)'; x.lineWidth = 2; x.beginPath(); x.arc(ox, oy, r, 0, Math.PI * 2); x.stroke();
+  };
+  for (let i = 0; i < 8; i++) orb(88 + i * 46, 56, 21, cols[i % 5]);
+  for (let i = 0; i < 7; i++) orb(111 + i * 46, 95, 21, cols[(i + 2) % 5]);
+  for (let i = 0; i < 6; i++) orb(134 + i * 46, 134, 21, cols[(i + 4) % 5]);
+  x.strokeStyle = acc; x.lineWidth = 5; x.lineCap = 'round'; x.setLineDash([1, 12]);
+  x.beginPath(); x.moveTo(212, 252); x.lineTo(52, 162); x.lineTo(140, 108); x.stroke(); x.setLineDash([]);
+  x.strokeStyle = 'rgba(98,245,255,0.8)'; x.lineWidth = 3;
+  x.beginPath(); x.arc(52, 162, 10, 0, Math.PI * 2); x.stroke();
+  x.save(); x.translate(256, 280); x.rotate(Math.atan2(162 - 280, 52 - 256));
+  x.fillStyle = '#4A3350'; cabRR(x, -6, -10, 58, 20, 8); x.fill();
+  x.fillStyle = acc; x.fillRect(44, -10, 8, 20);
+  x.restore();
+  x.fillStyle = '#3A2A44'; x.beginPath(); x.arc(256, 288, 30, Math.PI, 0); x.fill();
+  x.strokeStyle = col; x.lineWidth = 4; x.beginPath(); x.arc(256, 288, 30, Math.PI, 0); x.stroke();
+  x.fillStyle = col; x.beginPath(); x.arc(256, 280, 10, 0, Math.PI * 2); x.fill();
+}
+
+// Ravel Run: Pip the spool leaping a broken stitch between felt platforms.
+function sceneHop(x, col, acc) {
+  const g = x.createLinearGradient(0, 18, 0, 318);
+  g.addColorStop(0, '#392953'); g.addColorStop(1, '#241933');
+  x.fillStyle = g; x.fillRect(18, 18, 476, 300);
+  x.fillStyle = 'rgba(255,240,206,0.12)';
+  for (const [cx, cy, s] of [[86, 268, 1], [402, 282, 1.3], [250, 298, 0.9]]) {
+    x.beginPath(); x.ellipse(cx, cy, 46 * s, 14 * s, 0, 0, Math.PI * 2); x.fill();
+    x.beginPath(); x.ellipse(cx - 20 * s, cy - 8 * s, 24 * s, 12 * s, 0, 0, Math.PI * 2); x.fill();
+  }
+  const plat = (x0, x1) => {
+    x.fillStyle = '#43304F'; x.fillRect(x0, 250, x1 - x0, 62);
+    x.fillStyle = '#57406A'; x.fillRect(x0, 250, x1 - x0, 8);
+    x.strokeStyle = CAB_CREAM; x.lineWidth = 3; x.setLineDash([10, 8]);
+    x.beginPath(); x.moveTo(x0 + 4, 254); x.lineTo(x1 - 4, 254); x.stroke(); x.setLineDash([]);
+  };
+  plat(30, 202); plat(310, 482);
+  x.strokeStyle = col; x.lineWidth = 3; x.lineCap = 'round';
+  x.beginPath(); x.moveTo(202, 254); x.quadraticCurveTo(222, 258, 226, 276); x.stroke();
+  x.beginPath(); x.moveTo(310, 254); x.quadraticCurveTo(292, 260, 288, 278); x.stroke();
+  x.strokeStyle = '#FFC458'; x.lineWidth = 6;
+  x.beginPath(); x.arc(330, 128, 13, 0, Math.PI * 2); x.stroke();
+  x.strokeStyle = 'rgba(255,255,255,0.6)'; x.lineWidth = 2;
+  x.beginPath(); x.arc(330, 128, 13, -2.4, -1.2); x.stroke();
+  const px = 252, py = 176;
+  x.strokeStyle = col; x.lineWidth = 4;
+  x.beginPath(); x.moveTo(px - 20, py - 4); x.bezierCurveTo(px - 60, py - 26, px - 84, py + 16, px - 112, py - 6); x.stroke();
+  x.strokeStyle = '#FFC458'; x.lineWidth = 6; x.lineCap = 'round';
+  x.beginPath(); x.moveTo(px - 8, py + 26); x.lineTo(px - 16, py + 44); x.stroke();
+  x.beginPath(); x.moveTo(px + 8, py + 26); x.lineTo(px + 20, py + 40); x.stroke();
+  x.fillStyle = col; cabRR(x, px - 20, py - 24, 40, 50, 8); x.fill();
+  x.strokeStyle = cabTint(col, -0.3); x.lineWidth = 2;
+  for (let i = 1; i < 6; i++) { x.beginPath(); x.moveTo(px - 18, py - 24 + i * 8); x.lineTo(px + 18, py - 24 + i * 8); x.stroke(); }
+  x.fillStyle = '#FFF0CE';
+  cabRR(x, px - 27, py - 34, 54, 12, 5); x.fill();
+  cabRR(x, px - 27, py + 24, 54, 12, 5); x.fill();
+  x.fillStyle = '#241933'; cabRR(x, px - 15, py - 16, 32, 14, 6); x.fill();
+  x.fillStyle = acc;
+  x.beginPath(); x.arc(px - 5, py - 9, 3.4, 0, Math.PI * 2); x.fill();
+  x.beginPath(); x.arc(px + 8, py - 9, 3.4, 0, Math.PI * 2); x.fill();
+}
+
+// Guess It: a split-flap 42 between up and down arrows.
+function sceneGuess(x, col, acc) {
+  const g = x.createLinearGradient(0, 18, 0, 318);
+  g.addColorStop(0, '#2E2110'); g.addColorStop(1, '#161009');
+  x.fillStyle = g; x.fillRect(18, 18, 476, 300);
+  const flap = (fx, fy, fw, fh, text, size, dim) => {
+    x.fillStyle = dim ? '#221D17' : '#2B251E'; cabRR(x, fx, fy, fw, fh, 10); x.fill();
+    x.strokeStyle = dim ? 'rgba(224,155,45,0.35)' : col; x.lineWidth = 3; x.stroke();
+    x.fillStyle = dim ? 'rgba(255,241,207,0.35)' : CAB_CREAM;
+    x.font = `bold ${size}px ${CAB_FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(text, fx + fw / 2, fy + fh / 2);
+    x.strokeStyle = 'rgba(0,0,0,0.65)'; x.lineWidth = 3;
+    x.beginPath(); x.moveTo(fx, fy + fh / 2); x.lineTo(fx + fw, fy + fh / 2); x.stroke();
+  };
+  flap(74, 138, 78, 104, '41', 52, true);
+  flap(360, 138, 78, 104, '43', 52, true);
+  flap(178, 116, 156, 148, '42', 92, false);
+  x.fillStyle = col;
+  x.fillRect(172, 184, 10, 12); x.fillRect(330, 184, 10, 12);
+  x.fillStyle = acc;
+  x.beginPath(); x.moveTo(256, 44); x.lineTo(284, 84); x.lineTo(228, 84); x.closePath(); x.fill();
+  x.beginPath(); x.moveTo(256, 306); x.lineTo(228, 266); x.lineTo(284, 266); x.closePath(); x.fill();
+}
+
+const CAB_SCENES = Object.assign(
+  { gc: sceneGC, snake: sceneSnake, starcatch: sceneStarcatch, bubble: sceneBubble, hop: sceneHop, guess: sceneGuess },
+  typeof EXTRA_CABINET_ART !== 'undefined' && EXTRA_CABINET_ART.scenes ? EXTRA_CABINET_ART.scenes : {}
+);
+
+// ---- cached cabinet paint (built once per machine, never per frame)
+
+function pedestalPaint(game) {
+  return paint(512, 312, (x, w, h) => {
+    const g = x.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, cabTint(game.color, 0.14)); g.addColorStop(1, cabTint(game.color, -0.2));
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
+    x.strokeStyle = CAB_CREAM; x.lineWidth = 26;
+    x.beginPath(); x.moveTo(-20, 210); x.bezierCurveTo(150, 202, 250, 92, 540, 70); x.stroke();
+    x.strokeStyle = game.accent; x.lineWidth = 14;
+    x.beginPath(); x.moveTo(-20, 244); x.bezierCurveTo(150, 236, 250, 126, 540, 104); x.stroke();
+    x.fillStyle = 'rgba(14,13,28,0.85)';
+    for (let i = 0; i < 5; i++) { cabRR(x, 44, 56 + i * 21, 100, 9, 4.5); x.fill(); }
+    x.fillStyle = CAB_BRASS; cabRR(x, 352, 150, 118, 58, 10); x.fill();
+    x.fillStyle = 'rgba(255,255,255,0.35)'; cabRR(x, 356, 154, 110, 12, 6); x.fill();
+    x.fillStyle = CAB_INK; cabRR(x, 372, 172, 78, 20, 6); x.fill();
+    x.fillStyle = cabTint(CAB_BRASS, -0.35);
+    x.beginPath(); x.arc(364, 198, 4, 0, Math.PI * 2); x.fill();
+    x.beginPath(); x.arc(458, 198, 4, 0, Math.PI * 2); x.fill();
+    x.fillStyle = CAB_INK; x.fillRect(0, h - 56, w, 56);
+    x.fillStyle = CAB_BRASS; x.fillRect(0, h - 58, w, 3);
+    x.fillStyle = 'rgba(255,255,255,0.1)'; x.fillRect(0, 0, w, 5);
+  });
+}
+
+// The racing stripes keep their height ratios around the side panels.
+function sidePaint(game) {
+  return paint(288, 264, (x, w, h) => {
+    const g = x.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, cabTint(game.color, 0.08)); g.addColorStop(1, cabTint(game.color, -0.26));
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
+    x.strokeStyle = CAB_CREAM; x.lineWidth = 22;
+    x.beginPath(); x.moveTo(-10, 178); x.bezierCurveTo(90, 170, 170, 96, 300, 60); x.stroke();
+    x.strokeStyle = game.accent; x.lineWidth = 12;
+    x.beginPath(); x.moveTo(-10, 206); x.bezierCurveTo(90, 198, 170, 124, 300, 88); x.stroke();
+    x.fillStyle = 'rgba(14,13,28,0.7)';
+    for (let i = 0; i < 4; i++) { cabRR(x, 190, 150 + i * 18, 60, 8, 4); x.fill(); }
+    x.fillStyle = CAB_INK; x.fillRect(0, h - 47, w, 47);
+    x.fillStyle = CAB_BRASS; x.fillRect(0, h - 49, w, 3);
+  });
+}
+
+function marqueePaint(game) {
+  return paint(512, 128, (x, w, h) => {
+    const g = x.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#141327'); g.addColorStop(0.5, CAB_INK); g.addColorStop(1, '#0E0D1C');
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
+    x.strokeStyle = 'rgba(0,0,0,0.55)'; x.lineWidth = 12; x.strokeRect(6, 6, w - 12, h - 12);
+    x.strokeStyle = game.color; x.lineWidth = 4; x.strokeRect(16, 16, w - 32, h - 32);
+    x.strokeStyle = game.accent; x.lineWidth = 1.5; x.strokeRect(22, 22, w - 44, h - 44);
+    const emblem = typeof EXTRA_CABINET_ART !== 'undefined' && EXTRA_CABINET_ART.emblems ? EXTRA_CABINET_ART.emblems[game.id] : null;
+    if (emblem) {
+      x.save();
+      emblem(x, 62, h / 2, 20, game.color, game.accent);
+      x.restore();
+    }
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    const textCx = emblem ? w / 2 + 22 : w / 2;
+    cabFitText(x, game.title, 64, 22, emblem ? w - 156 : w - 96);
+    x.fillStyle = 'rgba(0,0,0,0.6)'; x.fillText(game.title, textCx + 2, h / 2 + 3);
+    x.fillStyle = CAB_CREAM; x.fillText(game.title, textCx, h / 2);
+    for (const [rx, ry] of [[30, 30], [w - 30, 30], [30, h - 30], [w - 30, h - 30]]) {
+      x.fillStyle = CAB_BRASS; x.beginPath(); x.arc(rx, ry, 6, 0, Math.PI * 2); x.fill();
+      x.fillStyle = 'rgba(255,255,255,0.7)'; x.beginPath(); x.arc(rx - 2, ry - 2, 2, 0, Math.PI * 2); x.fill();
+    }
+  });
+}
+
+function displayPaint(game, scene) {
+  return paint(512, 384, (x, w, h) => {
+    x.fillStyle = '#0A0916'; x.fillRect(0, 0, w, h);
+    const g = x.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, cabTint(game.color, -0.72)); g.addColorStop(1, '#0B0A18');
+    x.fillStyle = g; x.fillRect(14, 14, w - 28, h - 28);
+    x.strokeStyle = cabTint(game.color, -0.35); x.lineWidth = 3; x.strokeRect(14, 14, w - 28, h - 28);
+    x.strokeStyle = 'rgba(255,255,255,0.18)'; x.lineWidth = 2;
+    x.beginPath(); x.moveTo(16, h - 16); x.lineTo(16, 16); x.lineTo(w - 16, 16); x.stroke();
+    x.strokeStyle = 'rgba(0,0,0,0.5)';
+    x.beginPath(); x.moveTo(w - 16, 16); x.lineTo(w - 16, h - 16); x.lineTo(16, h - 16); x.stroke();
+    x.save(); x.beginPath(); x.rect(18, 18, w - 36, 300); x.clip();
+    scene(x, game.color, game.accent);
+    x.fillStyle = 'rgba(255,255,255,0.05)';
+    x.beginPath(); x.moveTo(70, 18); x.lineTo(210, 18); x.lineTo(-30, 318); x.lineTo(-170, 318); x.closePath(); x.fill();
+    x.fillStyle = 'rgba(255,255,255,0.04)';
+    x.beginPath(); x.moveTo(250, 18); x.lineTo(300, 18); x.lineTo(60, 318); x.lineTo(10, 318); x.closePath(); x.fill();
+    x.restore();
+    x.fillStyle = 'rgba(8,7,18,0.88)'; x.fillRect(14, 322, w - 28, 48);
+    x.strokeStyle = cabTint(game.color, -0.3); x.lineWidth = 2;
+    x.beginPath(); x.moveTo(14, 322); x.lineTo(w - 14, 322); x.stroke();
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    cabFitText(x, game.subtitle, 28, 14, w - 60);
+    x.fillStyle = CAB_CREAM; x.fillText(game.subtitle, w / 2, 347);
+  });
+}
+
+const machines = GAMES.map(game => {
+  const spot = MACHINE_SPOTS[game.id];
   return {
-    game, x, z, color,
-    sign: paint(512, 128, (c, w, h) => label(c, w, h, [[title, 60, h / 2 + 3]], color)),
-    screen: paint(256, 256, (c, w, h) => label(c, w, h,
-      [[game ? game.icon : '?', 100, 82], [game ? game.subtitle : 'new game here', 28, 168]],
-      game ? '#12122a' : '#2a2a36')),
+    game, x: spot.x, z: spot.z, color: game.color,
+    pedestal: pedestalPaint(game),
+    side: sidePaint(game),
+    sign: marqueePaint(game),
+    screen: displayPaint(game, CAB_SCENES[game.id]),
   };
 });
 
@@ -717,18 +1081,33 @@ function drawRoom() {
 
 function drawMachine(m) {
   const active = m === near;
-  box(m.x, 0.06, m.z + 1.4, 2.2, 0.1, 1.2, active ? '#fff27a' : m.color, active ? 1 : 0);
+  // 1 Hz gold pulse; steady when reduced motion is requested.
+  const pulse = reducedMotion() ? 1 : 0.85 + 0.15 * Math.sin(clock * Math.PI * 2);
+  // Flat corner marks around the 1.6 x .8 standing area at (x, z + 1.4).
+  const mark = active ? CAB_GOLD : CAB_INK;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const cx = m.x + sx * 0.8, cz = m.z + 1.4 + sz * 0.4;
+    box(cx - sx * 0.15, 0.012, cz, 0.3, 0.02, 0.06, mark, active ? pulse : 0);
+    box(cx, 0.012, cz - sz * 0.15, 0.06, 0.02, 0.3, mark, active ? pulse : 0);
+  }
+  // The four collider volumes, as outer shells.
   box(m.x, 0.55, m.z, 1.8, 1.1, 1.2, m.color);
-  box(m.x, 1.75, m.z - 0.15, 1.8, 1.3, 0.9, '#22222c');
-  draw(QUAD, mul(translate(m.x, 1.75, m.z + 0.32), scale(1.4, 1.1, 1)), null, m.screen, 1);
-  box(m.x, 1.12, m.z + 0.55, 1.8, 0.12, 0.5, '#333340');
-  box(m.x - 0.35, 1.3, m.z + 0.6, 0.08, 0.28, 0.08, '#cccccc');
-  box(m.x - 0.35, 1.46, m.z + 0.6, 0.18, 0.18, 0.18, '#e52521');
-  box(m.x + 0.25, 1.21, m.z + 0.6, 0.18, 0.08, 0.18, '#ffd23f', 1);
-  box(m.x + 0.55, 1.21, m.z + 0.6, 0.18, 0.08, 0.18, '#2fd0ff', 1);
-  box(m.x, 2.75, m.z - 0.15, 2.1, 0.7, 1, m.color);
-  const lift = active ? Math.sin(clock * 6) * 0.06 : 0;
-  draw(QUAD, mul(translate(m.x, 2.75 + lift, m.z + 0.37), scale(2, 0.55, 1)), null, m.sign, 1);
+  box(m.x, 1.75, m.z - 0.15, 1.8, 1.3, 0.9, CAB_INK);
+  box(m.x, 1.12, m.z + 0.55, 1.8, 0.12, 0.5, CAB_WALNUT);
+  box(m.x, 2.75, m.z - 0.15, 2.1, 0.7, 1, CAB_CREAM);
+  // Painted panels, layered just proud of their shell faces.
+  draw(QUAD, mul(translate(m.x, 0.55, m.z + 0.61), scale(1.8, 1.1, 1)), null, m.pedestal, 0);
+  draw(QUAD, mul(translate(m.x - 0.91, 0.55, m.z), rotY(Math.PI / 2), scale(1.2, 1.1, 1)), null, m.side, 0);
+  draw(QUAD, mul(translate(m.x + 0.91, 0.55, m.z), rotY(-Math.PI / 2), scale(1.2, 1.1, 1)), null, m.side, 0);
+  draw(QUAD, mul(translate(m.x, 1.75, m.z + 0.31), scale(1.52, 1.14, 1)), null, m.screen, 1);
+  // Chrome stick, enamel knob and two lit buttons on the walnut deck.
+  box(m.x - 0.42, 1.27, m.z + 0.60, 0.07, 0.24, 0.07, '#C9CEDA');
+  box(m.x - 0.42, 1.38, m.z + 0.60, 0.18, 0.18, 0.18, m.color);
+  box(m.x + 0.22, 1.22, m.z + 0.60, 0.16, 0.08, 0.16, m.game.accent, 1);
+  box(m.x + 0.52, 1.22, m.z + 0.60, 0.16, 0.08, 0.16, m.game.accent, 1);
+  // Only the selected machine trims its marquee in gold.
+  if (active) draw(QUAD, mul(translate(m.x, 2.75, m.z + 0.355), scale(2.1, 0.6, 1)), rgb(CAB_GOLD), null, pulse);
+  draw(QUAD, mul(translate(m.x, 2.75, m.z + 0.36), scale(2, 0.5, 1)), null, m.sign, 1);
 }
 
 // The kid is a stack of boxes; arms and legs swing from their top ends.
@@ -754,26 +1133,8 @@ function jumpCeiling() {
   if (scene === '大厅' && kid.level === 0 && (Math.abs(kid.x) > 4.2 || kid.z < -18 || kid.z > 17.5)) return 2.8;
   return 2.6;
 }
-// Soft muffled footstep tick: audio is created only after the first user gesture.
-let stepCtx = null, stepGesture = false, stepSide = 0;
-if (typeof addEventListener === 'function') {
-  for (const t of ['pointerdown', 'keydown', 'touchstart']) addEventListener(t, () => { stepGesture = true; }, { capture: true, passive: true });
-}
-function footstep() {
-  if (!stepGesture) return;
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    stepCtx ||= new AC();
-    if (stepCtx.state === 'suspended') { stepCtx.resume(); return; }
-    const t = stepCtx.currentTime, o = stepCtx.createOscillator(), g = stepCtx.createGain(), f = stepCtx.createBiquadFilter();
-    stepSide ^= 1;
-    o.type = 'triangle'; o.frequency.setValueAtTime(stepSide ? 92 : 80, t); o.frequency.exponentialRampToValueAtTime(46, t + 0.08);
-    f.type = 'lowpass'; f.frequency.value = 260;
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.035, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
-    o.connect(f); f.connect(g); g.connect(stepCtx.destination); o.start(t); o.stop(t + 0.12);
-  } catch {}
-}
+// Footstep audio intentionally silenced per user preference.
+function footstep() {}
 let lastStride = 0, lastWalkSeen = 0;
 // Outside the glass door the hall prompt names the storybook town instead.
 function outdoorPrompt() {
@@ -829,6 +1190,7 @@ function open(machine) {
     return;
   }
   playing = true;
+  if (typeof EXTRA_CABINET_ART !== 'undefined' && EXTRA_CABINET_ART.attract) EXTRA_CABINET_ART.attract(null, true, clock);
   clearKeys();
   document.getElementById('name').textContent = machine.game.title;
   player.hidden = false;
@@ -1034,14 +1396,25 @@ function update(dt) {
     if (oldX === kid.x && oldZ === kid.z) { destination = null; kid.vx = kid.vz = 0; }
     if (kid.moving && !scene && kid.x>WALL) galleryStep(dz / Math.hypot(dx, dz));
   }
-  if (scene) { scenePrompt(); outdoorPrompt(); return; }
-  // The closest machine in front of the kid lights up.
+  if (scene) {
+    if (typeof EXTRA_CABINET_ART !== 'undefined' && EXTRA_CABINET_ART.attract) EXTRA_CABINET_ART.attract(null, false, clock);
+    scenePrompt(); outdoorPrompt(); return;
+  }
+  // Filter eligible machines first, then pick the nearest of those.
   const dist = m => Math.hypot(kid.x - m.x, kid.z - m.z - 1.4);
-  const closest = machines.reduce((a, b) => dist(b) < dist(a) ? b : a);
-  near = kid.z > closest.z && dist(closest) < 2.3 && inSight(closest.x, closest.z) ? closest : null;
+  const candidates = machines.filter(m =>
+    kid.z > m.z &&
+    dist(m) < 1.75 &&
+    inSight(m.x, m.z)
+  );
+  near = candidates.reduce((a, b) => !a || dist(b) < dist(a) ? b : a, null);
+  if (typeof EXTRA_CABINET_ART !== 'undefined' && EXTRA_CABINET_ART.attract) {
+    const nearId = near && EXTRA_CABINET_ART.scenes && EXTRA_CABINET_ART.scenes[near.game.id] ? near.game.id : null;
+    EXTRA_CABINET_ART.attract(nearId, playing, clock);
+  }
   const msg = galleryPrompt() ??
     (!near ? 'Arrows or WASD to walk. Play a game, or press H for the map'
-    : near.game ? `Press ENTER to play ${near.game.title}` : 'A new game will go here soon!');
+    : `Press ENTER to play ${near.game.title}`);
   if (prompt_.textContent !== msg) prompt_.textContent = msg;
 }
 

@@ -95,9 +95,9 @@ function level3() {
 }
 
 const LEVELS = [
-  { name: 'Green Hills', theme: 'day', make: level1 },
-  { name: 'Hollow Cave', theme: 'cave', make: level2 },
-  { name: 'Sky Islands', theme: 'dusk', make: level3 },
+  { name: 'Flax Wharf', theme: 'day', make: level1 },
+  { name: 'Dye Vault', theme: 'cave', make: level2 },
+  { name: 'Kite Loft', theme: 'dusk', make: level3 },
 ];
 
 // ---------------------------------------------------------------- state
@@ -111,8 +111,8 @@ function loadLevel(g, index) {
   g.ents = b.spawns.map(spawnEntity);
   g.p = {
     x: 3 * TILE, y: 13 * TILE - 14, w: 12, h: 14, vx: 0, vy: 0,
-    big: false, onGround: false, coyote: 0, buffer: 0, jumpHeld: false,
-    face: 1, inv: 0, star: 0, anim: 0, ride: -1,
+    big: false, onGround: false, coyote: 7, buffer: 0, jumpHeld: false,
+    face: 1, inv: 0, star: 0, anim: 0, ride: -1, land: 0,
   };
   g.camX = 0;
   g.time = 300 * FPS;
@@ -197,7 +197,7 @@ function addCoin(g, x, y) {
   g.coins++;
   g.score += 200;
   g.energy = Math.min(REWIND_FRAMES, g.energy + 20);
-  if (g.coins % 50 === 0) { g.lives++; popup(g, x, y, '1UP'); g.events.push('power'); }
+  if (g.coins % 50 === 0) { g.lives++; popup(g, x, y, '+1 LIFE'); g.events.push('power'); }
   g.events.push('coin');
 }
 
@@ -213,13 +213,13 @@ function bump(g, tx, ty) {
     if (e.alive && e.type !== 'lift' && Math.abs(e.y + e.h - y) < 2 &&
         e.x < x + TILE && e.x + e.w > x) { e.alive = false; g.score += 100; popup(g, x, y - 16, '100'); }
   }
-  if (t === '?') { setTile(g, tx, ty, 'U'); addCoin(g, x, y); popup(g, x, y - 8, '+COIN'); }
+  if (t === '?') { setTile(g, tx, ty, 'U'); addCoin(g, x, y); popup(g, x, y - 8, '+EYELET'); }
   else if (t === 'M') {
     setTile(g, tx, ty, 'U'); grow(g); g.score += 1000;
-    popup(g, x, y - 8, 'SUPER!'); g.events.push('power');
+    popup(g, x, y - 8, 'POWER UP!'); g.events.push('power');
   } else if (t === 'S') {
     setTile(g, tx, ty, 'U'); g.p.star = 8 * FPS;
-    popup(g, x, y - 8, 'STAR!'); g.events.push('power');
+    popup(g, x, y - 8, 'SURGE!'); g.events.push('power');
   } else if (t === 'B' && g.p.big) { setTile(g, tx, ty, ' '); g.score += 50; g.events.push('break'); }
   else g.events.push('bump');
 }
@@ -240,30 +240,42 @@ function hurt(g) {
 function stepPlayer(g, input) {
   const p = g.p;
   const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  const max = input.run ? 3 : 1.8;
+  const max = input.run ? 3.3 : 2.2;
   if (dir) {
     p.face = dir;
-    p.vx += dir * (p.vx * dir < 0 ? 0.35 : 0.14);
-  } else if (p.onGround) {
-    p.vx = Math.abs(p.vx) < 0.15 ? 0 : p.vx - Math.sign(p.vx) * 0.15;
+    const target = dir * max;
+    const accel = p.vx * dir < 0
+      ? (p.onGround ? 0.70 : 0.48)
+      : (p.onGround ? 0.40 : 0.24);
+    const d = target - p.vx;
+    p.vx += Math.sign(d) * Math.min(accel, Math.abs(d));
+  } else {
+    const brake = p.onGround ? 0.50 : 0.10;
+    p.vx = Math.abs(p.vx) <= brake ? 0 : p.vx - Math.sign(p.vx) * brake;
   }
-  if (Math.abs(p.vx) > max) p.vx -= Math.sign(p.vx) * Math.min(0.2, Math.abs(p.vx) - max);
 
   // Coyote time and jump buffering make the jump forgiving.
-  p.coyote = p.onGround ? 6 : Math.max(0, p.coyote - 1);
-  if (input.jump && !p.jumpHeld) p.buffer = 8; else p.buffer = Math.max(0, p.buffer - 1);
+  // Eligibility is tested before either counter decrements.
+  if (p.onGround) p.coyote = 7;
+  if (input.jump && !p.jumpHeld) p.buffer = 8;
   p.jumpHeld = !!input.jump;
-  if (p.buffer && p.coyote) {
-    p.vy = -6.9 - Math.abs(p.vx) * 0.15;
+  if (p.buffer > 0 && p.coyote > 0) {
+    p.vy = -7.2;
     p.buffer = p.coyote = 0;
     p.ride = -1;
     g.events.push('jump');
   }
-  p.vy = Math.min(7, p.vy + (input.jump && p.vy < 0 ? 0.32 : 0.7));
+  if (!p.onGround) p.coyote = Math.max(0, p.coyote - 1);
+  p.buffer = Math.max(0, p.buffer - 1);
+
+  if (!input.jump && p.vy < 0) p.vy = Math.max(p.vy, -4.4);
+  p.vy = Math.min(7.5, p.vy + (p.vy < 0 ? 0.32 : 0.48));
 
   if (p.ride >= 0) { const l = g.ents[p.ride]; p.x += l.dx; p.y = l.y - p.h; }
   if (moveX(g, p)) p.vx = 0;
   if (p.x < g.camX) { p.x = g.camX; p.vx = 0; }
+  const wasGround = p.onGround;
+  const fallSpeed = p.vy;
   const prevBottom = p.y + p.h;
   moveY(g, p, (tx, ty) => bump(g, tx, ty));
 
@@ -275,6 +287,9 @@ function stepPlayer(g, input) {
       p.y = l.y - p.h; p.vy = 0; p.onGround = true; p.ride = i;
     }
   });
+
+  if (p.onGround && !wasGround && fallSpeed > 2) p.land = 8;
+  if (p.land > 0) p.land--;
 
   p.anim += Math.abs(p.vx);
   if (p.inv) p.inv--;

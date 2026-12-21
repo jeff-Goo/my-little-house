@@ -51,8 +51,13 @@ const DOWNLOAD_MIME = new Map([
   ['.zip', 'application/zip'],
 ]);
 
+const ASSET_CACHE_EXTS = new Set(['.css', '.js', '.mjs', '.svg', '.ico', '.woff', '.woff2', '.ttf', '.png', '.jpg', '.jpeg', '.webp', '.avif', '.gif']);
+
 function empty(res, status, headers) {
-  res.writeHead(status, headers);
+  const out = status >= 400
+    ? { 'Content-Type': 'text/plain; charset=utf-8', ...(headers || {}) }
+    : headers;
+  res.writeHead(status, out);
   res.end();
 }
 
@@ -76,7 +81,11 @@ async function sendSafeFile(req, res, baseDir, relative, mimeMap, attachmentName
     file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = await file.stat();
     if (!stat.isFile()) return empty(res, 404);
+    const ext = path.extname(target).toLowerCase();
     const headers = { 'Content-Type': mime, 'Content-Length': stat.size };
+    if (ASSET_CACHE_EXTS.has(ext) && !attachmentName) {
+      headers['Cache-Control'] = 'public, max-age=60';
+    }
     if (attachmentName) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(attachmentName)}`;
     res.writeHead(200, headers);
     if (req.method === 'HEAD') return res.end();

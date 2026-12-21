@@ -16,10 +16,11 @@ Model IDs evolve over time—keep concrete strings in `config.example.json` (or 
 
 ### Pre-Dispatch Model Selection Rule (Antigravity Coordinator Checklist)
 
-Before invoking any peer CLI or API, pick the **lowest sufficient tier**:
-1. Does the task truly require bespoke artistic taste, deep cross-file architecture invention, or resolving a blocker a lighter model failed on? If **no**, do **NOT** use `opus` — dispatch `sonnet` or `deepseek-chat`.
-2. Is the prompt packet **>10,000 tokens** (e.g., full candidate file + diffs for blind review)? If **yes**, use `deepseek-chat` (or `sonnet`), **NOT** `deepseek-reasoner` (which can exhaust output tokens in `reasoning_content`).
-3. Always state `(model: <id>, reason: <short cost/fit rationale>)` in the monitor dispatch summary.
+Before invoking any peer CLI or API, pick the **lowest sufficient tier** and verify the brief:
+1. **Role boundary & Technical Pre-Digest check**: Have YOU (Antigravity) already pre-read the relevant files and distilled a compact **Technical Context Packet** (existing DOM IDs, CSS tokens, exported hooks, coordinate bounds, exact line ranges, minimal excerpts) so the peer does NOT burn quota reading whole 50KB–100KB files? And have you stripped out any self-invented color palettes, themes, character concepts, or layout prescriptions? (Pre-digest technical facts; leave aesthetics 100% open.)
+2. **Tier check**: Does the task truly require bespoke artistic taste, deep cross-file architecture invention, or resolving a blocker a lighter model failed on? If **no**, do **NOT** use `opus` — dispatch `sonnet` or `deepseek-chat`.
+3. **Packet size & cache check**: Is the prompt packet **>10,000 tokens** (e.g., full candidate file + diffs for blind review)? If **yes**, use `deepseek-chat` (or `sonnet`), **NOT** `deepseek-reasoner` (which can exhaust output tokens in `reasoning_content`). Point peers to exact line ranges on large files (>30KB) and avoid unnecessary cold `--no-session-persistence` re-reads on sequential work by the same peer (keep cold sessions strictly for independent blind review).
+4. Always state `(model: <id>, reason: <short cost/fit rationale>)` in the monitor dispatch summary.
 
 ### Quota Exhaustion & Handoff Protocol
 
