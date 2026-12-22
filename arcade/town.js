@@ -37,7 +37,7 @@ const houseTown = (() => {
   const ENTRY = Object.freeze({ x: 0, z: 21, half: 2, height: 3.1, fanY: 3.25, fanR: 1.6 });
   const OCULUS = Object.freeze({ x: 0, y: ENTRY.fanY, z: 21, r: ENTRY.fanR });   // kept name: the fanlight
   const RAMP = Object.freeze({ z0: 21.2, z1: 23.9, half: 2, steps: 9 });
-  const WINDMILL = Object.freeze({ x: 0, z: 52, hubY: 8.6, hubZ: 50.55, sail: 4.6 });
+  const WINDMILL = Object.freeze({ x: 0, z: 52, hubY: 8.6, hubZ: 49.35, sail: 4.6 });
   const BELL = Object.freeze({ x: -24, z: 62 });
   // Lane centre line: leaves the steps straight, swings east round the tree, back to x 0.
   const laneX = z => z < 24 ? 0 : 2.1 * Math.sin((z - 24) / 22 * Math.PI) * (z < 46 ? 1 : 0);
@@ -233,7 +233,7 @@ const houseTown = (() => {
       add('roof', x, y + .8, z - .1, 3.5, 1.6, 4.1, { type: 'roof' });
       add('roof', x, y + .8, z - .1, 3.5, 1.6, 3.5, { type: 'roof', ry: Math.PI / 2 });
       add('trim', x, y + 1.72, z - .1, .16, .3, .16);
-      add('wood', x, WINDMILL.hubY, WINDMILL.hubZ + .55, .3, .3, 1.1);       // axle out of the cap
+      add('wood', x, WINDMILL.hubY, WINDMILL.hubZ + .95, .32, .32, 1.9);       // axle out of the cap (clears roof & tower)
       // A balcony ring round the middle.
       add('wood', x, G + 3.35, z, 4.1, .12, 4.1);
     }

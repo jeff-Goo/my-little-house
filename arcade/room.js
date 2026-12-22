@@ -42,18 +42,174 @@ const VS = `
 attribute vec3 pos, normal; attribute vec2 uv;
 uniform mat4 viewProj, model;
 varying vec3 n; varying vec2 t;
+varying vec3 vWorld;
 void main() {
   n = mat3(model) * normal; t = uv;
+  vWorld = (model * vec4(pos, 1.0)).xyz;
   gl_Position = viewProj * model * vec4(pos, 1.0);
 }`;
 const FS = `
 precision mediump float;
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+#define HP highp
+#else
+#define HP mediump
+#endif
 uniform vec3 color; uniform sampler2D tex; uniform float useTex, glow;
+uniform vec3 skyTint, glowWarmth;
+uniform float uOutdoor, uMat, uNight, uFogDensity;
+uniform HP float uTime;
+uniform HP vec3 uCamPos;
+uniform vec3 uSunDir, uSunCol, uSkyCol, uGroundCol, uFogCol;
+uniform HP vec2 uFogRange;
 varying vec3 n; varying vec2 t;
+varying HP vec3 vWorld;
+
+float oHash(HP vec2 p) {
+  HP vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+float oNoise(HP vec2 p) {
+  HP vec2 i = floor(p);
+  HP vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = oHash(i);
+  float b = oHash(i + vec2(1.0, 0.0));
+  float c = oHash(i + vec2(0.0, 1.0));
+  float d = oHash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float oCell(HP vec2 p, vec2 w) {
+  HP vec2 f = fract(p);
+  HP vec2 e = min(f, 1.0 - f);
+  return smoothstep(0.0, w.x, e.x) * smoothstep(0.0, w.y, e.y);
+}
+
+vec3 outdoorShade(vec3 c, vec3 glowCol) {
+  HP vec3 w = vWorld;
+  HP vec3 toCam = uCamPos - w;
+  HP float dist = length(toCam);
+  vec3 V = toCam / max(dist, 0.001);
+  vec3 N = normalize(n);
+  vec3 aN = abs(N);
+  float up = smoothstep(0.5, 0.9, N.y);
+  float fine = 1.0 - smoothstep(12.0, 34.0, dist);
+  float mid = 1.0 - smoothstep(30.0, 80.0, dist);
+  HP vec2 p = aN.y > 0.6 ? w.xz : (aN.x > aN.z ? w.zy : w.xy);
+  float reflectivity = 0.0;
+  float wrap = 0.0;
+  vec3 extra = vec3(0.0);
+
+  float m = floor(uMat + 0.5);
+  bool sloped = N.y > 0.15 && N.y < 0.97;
+  if (m > 5.5 && m < 6.5 && sloped) m = 5.0;
+
+  if (m < 0.5) {
+    c *= 1.0;
+  } else if (m < 1.5) {
+    float broad = oNoise(w.xz * 0.21);
+    float patch1 = oNoise(w.xz * 1.15 + 7.3);
+    float blades = oNoise(vec2(w.x * 11.0 + w.z * 2.0, w.z * 4.0 + w.y * 6.0));
+    c *= 0.87 + 0.24 * broad;
+    c = mix(c, c * vec3(1.13, 1.06, 0.78), 0.55 * mid * smoothstep(0.52, 0.86, patch1));
+    c *= 1.0 + (blades - 0.5) * 0.26 * fine;
+    c *= 1.0 + 0.035 * mid * sin(w.x * 0.35 + w.z * 0.22 - uTime * 0.8);
+    wrap = 0.15;
+  } else if (m < 2.5) {
+    HP vec2 g = p * vec2(1.9, 2.5);
+    g.x += 0.5 * mod(floor(g.y), 2.0);
+    float stone = oHash(floor(g) + 3.0);
+    float inside = oCell(g, vec2(0.12, 0.15));
+    vec3 paved = mix(c * 0.68, c * (0.92 + 0.22 * stone), inside);
+    c = mix(c * 0.96, paved, mid * (0.35 + 0.65 * fine));
+  } else if (m < 3.5) {
+    float grain = oNoise(p * 9.0);
+    float stain = oNoise(p * 0.55 + 11.0);
+    c *= mix(vec3(0.94, 0.915, 0.87), vec3(1.03, 1.02, 1.0), stain);
+    c *= 1.0 + (grain - 0.5) * 0.10 * fine;
+  } else if (m < 4.5) {
+    HP float plank = p.x * 3.2;
+    float tone = oHash(vec2(floor(plank), 5.0));
+    HP float e = fract(plank);
+    float seam = smoothstep(0.0, 0.07, min(e, 1.0 - e));
+    float grain = oNoise(vec2(p.x * 26.0, p.y * 1.7 + tone * 19.0));
+    vec3 wood = c * (0.90 + 0.18 * tone) * (1.0 + (grain - 0.5) * 0.22 * fine);
+    c = mix(c * 0.98, wood * mix(0.70, 1.0, seam), mid * (0.3 + 0.7 * fine));
+  } else if (m < 5.5) {
+    HP float across = aN.x > aN.z ? w.z : w.x;
+    HP vec2 g = sloped ? vec2(across * 2.6, w.y * 3.4) : p * vec2(2.6, 3.0);
+    g.x += 0.5 * mod(floor(g.y), 2.0);
+    float tile = oHash(floor(g) + 17.0);
+    float row = fract(g.y);
+    HP float e = fract(g.x);
+    float gap = smoothstep(0.0, 0.08, min(e, 1.0 - e));
+    vec3 tiled = c * (0.88 + 0.22 * tile) * mix(0.70, 1.06, smoothstep(0.0, 0.32, row)) * mix(0.84, 1.0, gap);
+    c = mix(c * 0.95, tiled, mid * (0.4 + 0.6 * fine));
+  } else if (m < 6.5) {
+    if (N.y > 0.9) {
+      float calm = 1.0 - 0.7 * smoothstep(20.0, 70.0, dist);
+      float w1 = cos(w.x * 1.7 + w.z * 0.9 + uTime * 1.1);
+      float w2 = cos(w.z * 2.3 - w.x * 0.7 - uTime * 1.4);
+      float w3 = cos((w.x + w.z) * 5.1 + uTime * 2.3) * fine;
+      N = normalize(vec3((w1 * 0.07 - w2 * 0.03 + w3 * 0.04) * calm, 1.0, (w1 * 0.04 + w2 * 0.08 + w3 * 0.04) * calm));
+      float facing = 1.0 - max(dot(N, V), 0.0);
+      reflectivity = 0.10 + 0.62 * facing * facing * facing;
+      float spark = pow(max(dot(reflect(-uSunDir, N), V), 0.0), 80.0);
+      extra = uSunCol * spark * 1.3;
+      c *= 0.94 + 0.05 * (w1 + w2);
+    }
+  } else if (m < 7.5) {
+    HP vec2 q = vec2(w.x + w.y * 0.6, w.z - w.y * 0.5);
+    float clump = oNoise(q * 1.6);
+    float leaf = oNoise(q * 6.5 + vec2(sin(uTime * 0.7 + w.y), cos(uTime * 0.6 + w.x)) * 0.22);
+    c *= 0.82 + 0.30 * clump;
+    c = mix(c, c * vec3(1.16, 1.12, 0.84), 0.7 * mid * smoothstep(0.5, 0.8, leaf));
+    float back = max(dot(-uSunDir, V), 0.0);
+    extra = c * uSunCol * back * back * 0.35;
+    wrap = 0.35;
+  } else {
+    HP vec2 g = p * vec2(3.0, 3.0);
+    float lead = oCell(g, vec2(0.10, 0.10));
+    float pane = oHash(floor(g) + 29.0);
+    c = mix(c, c * (0.82 + 0.36 * pane) * mix(0.35, 1.0, lead), mid);
+    extra = c * glowWarmth * (0.12 + 0.75 * uNight);
+    reflectivity = 0.06;
+  }
+
+  vec3 hemi = mix(uGroundCol, uSkyCol, N.y * 0.5 + 0.5);
+  float effWrap = max(wrap, 0.24);
+  float key = max((dot(N, uSunDir) + effWrap) / (1.0 + effWrap), 0.0);
+  float fill = max(dot(N, normalize(vec3(-uSunDir.x, 0.42, -uSunDir.z))), 0.0);
+  vec3 light = hemi + uSunCol * key + uSkyCol * fill * 0.24;
+
+  float ao = mix(0.84, 1.0, smoothstep(-1.2, -0.35, w.y));
+  light *= mix(ao, 1.0, up);
+  vec3 lit = c * light;
+  lit = mix(lit, pow(max(lit, vec3(0.001)), vec3(0.92)), 0.22 * (1.0 - uNight));
+
+  float edge = 1.0 - max(dot(N, V), 0.0);
+  lit += uSkyCol * edge * edge * edge * 0.14 * (1.0 - up);
+  lit = mix(lit, mix(uSkyCol, uFogCol, 0.6), reflectivity) + extra;
+  vec3 softLit = lit / (vec3(1.0) + max(lit - vec3(0.78), vec3(0.0)) * 0.65);
+  lit = mix(min(softLit, vec3(1.0)), glowCol, glow);
+
+  float low = exp(-max(w.y + 1.2, 0.0) * 0.035);
+  HP float h = dist * uFogDensity;
+  float haze = (1.0 - exp(-h * h)) * (0.35 + 0.65 * low);
+  float wall = smoothstep(uFogRange.x, uFogRange.y, dist) * (0.55 + 0.45 * low);
+  float air = max(haze, wall) * (1.0 - 0.35 * glow);
+  return mix(lit, uFogCol, clamp(air, 0.0, 1.0));
+}
+
 void main() {
-  vec4 base = useTex > 0.5 ? texture2D(tex, t) : vec4(color, 1.0);
+  vec4 base = useTex > 1.5 ? vec4(texture2D(tex, t).rgb * color, 1.0)
+            : useTex > 0.5 ? texture2D(tex, t) : vec4(color, 1.0);
   float light = 0.55 + 0.45 * max(dot(normalize(n), normalize(vec3(0.3, 0.9, 0.6))), 0.0);
-  gl_FragColor = vec4(base.rgb * mix(light, 1.0, glow), 1.0);
+  vec3 lit = base.rgb * light * skyTint;
+  vec3 em = min(base.rgb * glowWarmth, vec3(1.0));
+  gl_FragColor = vec4(mix(lit, em, glow), 1.0);
+  if (uOutdoor > 0.5) gl_FragColor = vec4(outdoorShade(base.rgb, em), 1.0);
 }`;
 
 const prog = gl.createProgram();
@@ -66,8 +222,17 @@ for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
 }
 gl.linkProgram(prog);
 gl.useProgram(prog);
-const U = Object.fromEntries(['viewProj', 'model', 'color', 'tex', 'useTex', 'glow']
+const U = Object.fromEntries(['viewProj', 'model', 'color', 'tex', 'useTex', 'glow', 'skyTint', 'glowWarmth',
+  'uOutdoor', 'uMat', 'uNight', 'uFogDensity', 'uTime', 'uCamPos', 'uSunDir', 'uSunCol', 'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogRange']
   .map(n => [n, gl.getUniformLocation(prog, n)]));
+if (U.skyTint && typeof gl.uniform3fv === 'function') gl.uniform3fv(U.skyTint, [1, 1, 1]);
+if (U.glowWarmth && typeof gl.uniform3fv === 'function') gl.uniform3fv(U.glowWarmth, [1, 1, 1]);
+if (U.uOutdoor && typeof gl.uniform1f === 'function') gl.uniform1f(U.uOutdoor, 0);
+if (U.uMat && typeof gl.uniform1f === 'function') gl.uniform1f(U.uMat, 0);
+function setSkyTint(r, g, b, er = 1, eg = 1, eb = 1) {
+  if (U.skyTint && typeof gl.uniform3fv === 'function') gl.uniform3fv(U.skyTint, [r, g, b]);
+  if (U.glowWarmth && typeof gl.uniform3fv === 'function') gl.uniform3fv(U.glowWarmth, [er, eg, eb]);
+}
 // Attribute locations are looked up once. Every mesh is interleaved the same way.
 const ATTRIBS = [['pos', 3, 0], ['normal', 3, 12], ['uv', 2, 24]]
   .map(([name, size, off]) => ({ name, size, off, loc: gl.getAttribLocation(prog, name) }));
@@ -98,6 +263,54 @@ function resetGlCache() {
   glCache.mesh = null;
   glCache.useTex = glCache.glow = undefined;
   glCache.color[0] = glCache.color[1] = glCache.color[2] = NaN;
+}
+
+// ---------------------------------------------------------------- outdoors (Opus 5.6)
+let outdoorOn = false;
+let outdoorFrame = null;
+let outdoorMat = -1;
+let uploadedMat = 0;
+let cubeNoted = false;
+function setOutdoor(on) {
+  outdoorOn = !!on;
+  if (U.uOutdoor && typeof gl.uniform1f === 'function') gl.uniform1f(U.uOutdoor, on ? 1 : 0);
+}
+function setMat(id) { outdoorMat = Number.isFinite(id) ? id : -1; }
+function uploadMat(id) {
+  if (uploadedMat === id) return;
+  if (U.uMat && typeof gl.uniform1f === 'function') gl.uniform1f(U.uMat, id);
+  uploadedMat = id;
+}
+function beginOutdoor(viewProj, hour) {
+  if (typeof houseOutdoorFX === 'undefined' || !U.uOutdoor || typeof gl.uniform2fv !== 'function') return false;
+  const L = houseOutdoorFX.computeLighting(hour), reduced = houseOutdoorFX.prefersReduced();
+  if (!cubeNoted) {
+    houseOutdoorFX.noteBatch(CUBE.buf, [{ x: 0, y: 0, z: 0, w: 1, h: 1, d: 1 }]);
+    cubeNoted = true;
+  }
+  houseOutdoorFX.beginFrame();
+  gl.uniform3fv(U.uCamPos, houseOutdoorFX.cameraFromViewProj(viewProj));
+  gl.uniform3fv(U.uSunDir, L.sunDir);
+  gl.uniform3fv(U.uSunCol, L.sunCol);
+  gl.uniform3fv(U.uSkyCol, L.skyCol);
+  gl.uniform3fv(U.uGroundCol, L.groundCol);
+  gl.uniform3fv(U.uFogCol, L.fogCol);
+  gl.uniform2fv(U.uFogRange, [L.fogStart, L.fogFull]);
+  gl.uniform1f(U.uFogDensity, L.fogDensity);
+  gl.uniform1f(U.uNight, L.nightFactor);
+  gl.uniform1f(U.uTime, reduced ? 12 : houseOutdoorFX.now());
+  setMat();
+  setOutdoor(true);
+  outdoorFrame = { hour, reduced };
+  return true;
+}
+function endOutdoor(viewProj, hour) {
+  if (!outdoorOn) return;
+  setMat();
+  uploadMat(0);
+  setOutdoor(false);
+  houseOutdoorFX.drawSkirt(gl, viewProj, hour);
+  houseOutdoorFX.drawShadows(gl, viewProj, hour);
 }
 
 // ---------------------------------------------------------------- per-frame stats
@@ -305,23 +518,27 @@ function draw(m, model, color, tex, glow = 0, opts) {
   if (group) drawStructure(m, model, color, tex, glow, group, opts && opts.layer);
   else emit(m, model, color, tex, glow);
 }
-function emit(m, model, color, tex, glow, group, first = 0, count = m.count) {
+function emit(m, model, color, tex, glow, group, first = 0, count = m.count, tintTex = false) {
   if (glCache.mesh !== m) {
     gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
     for (const a of ATTRIBS) if (a.loc >= 0) gl.vertexAttribPointer(a.loc, a.size, gl.FLOAT, false, 32, a.off);
     glCache.mesh = m;
   }
   gl.uniformMatrix4fv(U.model, false, model);
-  const useTex = tex ? 1 : 0;
+  const useTex = tex ? (tintTex ? 2 : 1) : 0;
   if (glCache.useTex !== useTex) { gl.uniform1f(U.useTex, useTex); glCache.useTex = useTex; }
   if (glCache.glow !== glow) { gl.uniform1f(U.glow, glow); glCache.glow = glow; }
   if (tex) gl.bindTexture(gl.TEXTURE_2D, tex);
-  else {
+  if (!tex || tintTex) {
     const c = glCache.color;
     if (c[0] !== color[0] || c[1] !== color[1] || c[2] !== color[2]) {
       gl.uniform3fv(U.color, color);
       c[0] = color[0]; c[1] = color[1]; c[2] = color[2];
     }
+  }
+  if (outdoorOn) {
+    uploadMat(outdoorMat >= 0 ? outdoorMat : tex || glow > 0 ? 0 : houseOutdoorFX.matFromHex(color));
+    if (first === 0) houseOutdoorFX.frameFootprints(m.buf, model);
   }
   gl.drawArrays(gl.TRIANGLES, first, count);
   perfCount(count / 3, group);
@@ -345,16 +562,45 @@ function withoutLights(fn) {
 function setLightView(m) { lightView = m || null; }
 // filter = true: stained glass. What is behind is multiplied by the colour
 // (white at alpha 0, the full colour at alpha 1) instead of having light added.
-function addLight(m, model, color, alpha, group, filter = false) {
+let softPoolQuad = null, softPoolTex = null;
+function getSoftPool() {
+  if (!softPoolQuad && typeof mesh === 'function' && gl) {
+    softPoolQuad = mesh([[[0, 1, 0], [[-1.35, 0, -1.35], [1.35, 0, -1.35], [1.35, 0, 1.35], [-1.35, 0, 1.35]]]]);
+  }
+  if (!softPoolTex && typeof paint === 'function' && gl) {
+    softPoolTex = paint(128, 128, (g, w, h) => {
+      g.fillStyle = '#000000'; g.fillRect(0, 0, w, h);
+      const grad = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      grad.addColorStop(0.00, '#FFFFFF');
+      grad.addColorStop(0.28, '#C8C8C8');
+      grad.addColorStop(0.58, '#525252');
+      grad.addColorStop(0.84, '#121212');
+      grad.addColorStop(1.00, '#000000');
+      g.fillStyle = grad; g.fillRect(0, 0, w, h);
+    });
+  }
+  return softPoolQuad && softPoolTex ? { m: softPoolQuad, tex: softPoolTex } : null;
+}
+function addLight(m, model, color, alpha, group, filter = false, tex = null) {
   if (lightsMuted || silhouetteColor || structureLog || !(alpha > 0)) return false;
   const g = group || activeGroup;
   if (g && cutawayState && cutawayState.hiddenGroups.has(g)) return false;
   const a = Math.min(1, alpha);
-  lightQueue.push({ m, model, x: drawOrigin.x, y: drawOrigin.y, z: drawOrigin.z, filter: !!filter,
-    color: filter ? color.map(v => 1 - a + a * v) : color, alpha: a });
+  let useM = m, useTex = tex || null;
+  if (g === 'town' && !filter && !useTex) {
+    const sp = getSoftPool();
+    if (sp) { useM = sp.m; useTex = sp.tex; }
+  }
+  lightQueue.push({ m: useM, model, x: drawOrigin.x, y: drawOrigin.y, z: drawOrigin.z, filter: !!filter,
+    color: filter ? color.map(v => 1 - a + a * v) : color, alpha: a, tex: useTex });
   return true;
 }
 function drawLight() {
+  if (outdoorFrame && !lightsMuted) {
+    const f = outdoorFrame;
+    outdoorFrame = null;
+    if (lightView && gl) houseOutdoorFX.drawParticles(gl, lightView, houseOutdoorFX.now(), f.hour, f.reduced);
+  }
   if (!lightQueue.length || !lightView || !gl) { lightQueue.length = 0; return; }
   let at = null;
   gl.enable(gl.BLEND);
@@ -369,7 +615,7 @@ function drawLight() {
         const key = l.x + ',' + l.y + ',' + l.z;
         if (key !== at) { gl.uniformMatrix4fv(U.viewProj, false, mul(lightView, translate(l.x, l.y || 0, l.z))); at = key; }
         if (!filter) gl.blendColor(0, 0, 0, l.alpha);
-        emit(l.m, l.model, l.color, null, 1, 'light');
+        emit(l.m, l.model, l.color, l.tex || null, 1, 'light', 0, l.m.count, !!l.tex);
       }
     }
   } finally {
@@ -589,6 +835,7 @@ function createStaticBatch(items) {
   const { vertices, ranges } = packBatchItems(items);
   const buf = gl.createBuffer();
   if (!buf) return null;
+  if (typeof houseOutdoorFX !== 'undefined') houseOutdoorFX.noteBatch(buf, items);
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   glCache.mesh = null;
   gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
@@ -1025,7 +1272,7 @@ function displayPaint(game, scene) {
     x.strokeStyle = 'rgba(0,0,0,0.5)';
     x.beginPath(); x.moveTo(w - 16, 16); x.lineTo(w - 16, h - 16); x.lineTo(16, h - 16); x.stroke();
     x.save(); x.beginPath(); x.rect(18, 18, w - 36, 300); x.clip();
-    scene(x, game.color, game.accent);
+    if (typeof scene === 'function') scene(x, game.color, game.accent);
     x.fillStyle = 'rgba(255,255,255,0.05)';
     x.beginPath(); x.moveTo(70, 18); x.lineTo(210, 18); x.lineTo(-30, 318); x.lineTo(-170, 318); x.closePath(); x.fill();
     x.fillStyle = 'rgba(255,255,255,0.04)';
@@ -1144,7 +1391,22 @@ function outdoorPrompt() {
   if (wish && !(typeof nearbyDoor === 'function' && nearbyDoor())) { prompt_.textContent = wish.prompt; return; }
   const hifi = typeof houseStereo !== 'undefined' ? houseStereo.action?.() : null;
   if (hifi && !(typeof nearbyDoor === 'function' && nearbyDoor())) { prompt_.textContent = hifi.prompt; return; }
-  if (kid.z > 21.5) prompt_.textContent = '绘本小镇 · 室外 · 走回玻璃门进大厅 · H 地图';
+  if (kid.z > 21.5) {
+    const zAct = typeof houseTownZones !== 'undefined' && houseTownZones.nearestAction ? houseTownZones.nearestAction(kid.x, kid.z) : null;
+    if (zAct) {
+      const sealTxt = zAct.seals > 0 ? ` · 邮印 ${zAct.seals}/7` : '';
+      prompt_.textContent = `按 E ${zAct.label.zh}（${zAct.title.zh}）${sealTxt}`;
+      return;
+    }
+    const zHere = typeof houseTownZones !== 'undefined' && houseTownZones.zoneAt ? houseTownZones.zoneAt(kid.x, kid.z) : null;
+    if (zHere) {
+      const nSeals = typeof houseTownZones.stampCount === 'function' ? houseTownZones.stampCount() : 0;
+      const sealTxt = nSeals > 0 ? ` · 邮印 ${nSeals}/7` : '';
+      prompt_.textContent = `晚霞邮镇 · ${zHere.title.zh} (${zHere.title.en})${sealTxt} · H 地图`;
+      return;
+    }
+    prompt_.textContent = '晚霞邮镇 · 室外 · 四周探索七大邮区 · 走回玻璃门进大厅 · H 地图';
+  }
   else if (kid.level === 1 && prompt_.textContent.startsWith('中央大厅')) prompt_.textContent = '二楼回廊 · 走近门按 E 或点击门 · 楼梯下楼';
 }
 function drawKid(only) {
@@ -1291,6 +1553,10 @@ addEventListener('keydown', e => {
   const wish = e.code === 'KeyE' && typeof houseLanterns !== 'undefined' ? houseLanterns?.action?.() : null;
   if (wish?.kind === 'release') { e.preventDefault(); houseLanterns.performAction(); return; }
   if (e.code === 'KeyE' && typeof houseStereo !== 'undefined' && houseStereo.action?.()) { e.preventDefault(); houseStereo.openDesk(); return; }
+  if (e.code === 'KeyE' && scene === '大厅' && kid.z > 21.5 && typeof houseTownZones !== 'undefined' && houseTownZones.nearestAction) {
+    const zAct = houseTownZones.nearestAction(kid.x, kid.z);
+    if (zAct) { e.preventDefault(); houseTownZones.activate(zAct.id); return; }
+  }
   if (['KeyE','Enter'].includes(e.code) && typeof mediaRooms!=='undefined' &&
     (mediaRooms.engine(scene) || scene==='大厅' && mediaRooms.nearbyPortal(kid.x,kid.z))) return useScene();
   if (e.code==='KeyE' && (scene==='音乐室' || scene==='编程室' || scene==='花园' || byChair())) return useScene();

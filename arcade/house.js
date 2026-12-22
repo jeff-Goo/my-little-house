@@ -969,7 +969,26 @@ function drawHouse() {
   drawHall(kid.x+a.x,kid.z+a.z);
   drawBase(-7,7,-23,21);
   if(typeof hallCourt!=='undefined') hallCourt.plaque();
-  if(typeof houseTown!=='undefined') houseTown.draw();
+  if(typeof setSkyTint==='function' && typeof houseSky!=='undefined' && houseSky.hourNow) {
+    const h=houseSky.hourNow();
+    const sm=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
+    const dusk=Math.max(sm(16.8,18.4,h)*(1-sm(18.6,20.2,h)), sm(5.0,6.2,h)*(1-sm(6.4,7.8,h)));
+    const night=h>=18.8 ? sm(18.8,20.6,h) : h<6.4 ? (1-sm(4.8,6.4,h)) : 0;
+    const mix=(a,b,t)=>a+(b-a)*t;
+    const dr=mix(1,1.02,dusk), dg=mix(1,0.85,dusk), db=mix(1,0.74,dusk);
+    const r=mix(dr,0.33,night), g=mix(dg,0.38,night), b=mix(db,0.54,night);
+    const w=Math.max(dusk,night);
+    setSkyTint(r,g,b, mix(1,1.15,w), mix(1,1.04,w), mix(1,0.87,w));
+  }
+  const outHour=typeof houseSky!=='undefined' && houseSky.hourNow ? houseSky.hourNow() : 12;
+  const outdoors=typeof beginOutdoor==='function' && beginOutdoor(base,outHour);
+  try {
+    if(typeof houseTown!=='undefined') houseTown.draw();
+    if(typeof houseTownZones!=='undefined') houseTownZones.draw();
+  } finally {
+    if(outdoors) endOutdoor(base,outHour);
+  }
+  if(typeof setSkyTint==='function') setSkyTint(1,1,1,1,1,1);
   if(typeof houseLanterns!=='undefined') houseLanterns.draw();
   if(typeof houseStereo!=='undefined') houseStereo.draw();
   for(const r of wings) {

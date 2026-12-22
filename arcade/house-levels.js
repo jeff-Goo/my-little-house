@@ -20,7 +20,7 @@ const houseLevels = (() => {
   const BALCONY = Object.freeze({ x0: 4.6, x1: 7.0, z0: -23, z1: 21 });
   const BRIDGE_N = Object.freeze({ z0: -23, z1: -18.8 }), BRIDGE_S = Object.freeze({ z0: 18, z1: 21 });
   const RAMP = Object.freeze({ z0: 21.2, z1: 23.9, half: 2.0, walk: 1.55 });
-  const TOWN = Object.freeze({ half: 24, z0: 21, z1: 50, lawn: 22.32 });
+  const TOWN = Object.freeze({ half: 54, z0: 21, z1: 96, lawn: 22.32 });
   const DOOR = Object.freeze({ z: 21, half: 2, height: 3.1, z0: 20.45, z1: 21.55 });
   const PLANT_ROWS = Object.freeze([-21, -8, 6, 18]);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -42,6 +42,10 @@ const houseLevels = (() => {
     if (level === 1) return Y2;
     if (z <= RAMP.z0) return 0;
     if (Math.abs(x) <= RAMP.half && z < RAMP.z1) return GROUND_Y * (z - RAMP.z0) / (RAMP.z1 - RAMP.z0);
+    if (z >= RAMP.z1 && typeof houseTownZones !== 'undefined' && typeof houseTownZones.elevation === 'function') {
+      const zy = houseTownZones.elevation(x, z);
+      if (typeof zy === 'number' && Number.isFinite(zy)) return zy;
+    }
     return Math.abs(x) > 7.42 || z > 21.42 ? GROUND_Y : 0;
   }
 
@@ -67,7 +71,8 @@ const houseLevels = (() => {
   }
   // The glass door's gap (entry-door.js); without it the doorway stays shut.
   const doorHalf = () => typeof houseEntry !== 'undefined' && houseEntry.passHalf ? houseEntry.passHalf() : 0;
-  const townBlocks = (x, z) => typeof houseTown !== 'undefined' && typeof houseTown.blocks === 'function' && houseTown.blocks(x, z);
+  const townBlocks = (x, z) => (typeof houseTown !== 'undefined' && typeof houseTown.blocks === 'function' && houseTown.blocks(x, z))
+    || (typeof houseTownZones !== 'undefined' && typeof houseTownZones.blocks === 'function' && houseTownZones.blocks(x, z, R));
   function outside(x, z) {
     if (z <= DOOR.z1) return Math.abs(x) < doorHalf();
     if (z < RAMP.z1 && Math.abs(x) <= RAMP.walk) return true;

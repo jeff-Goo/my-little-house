@@ -182,7 +182,8 @@ test('reducedMotion freezes sail and weather vane models, and cutaway hides the 
   app.frame(true);
   function movingModels(t) {
     const draws = app.drawsOf(`clock = ${t}; houseTown.draw()`);
-    const sail = draws.find(d => close(d.z, 50.55) && close(d.y, 8.6));
+    const hubZ = app.run('houseTown.WINDMILL.hubZ');
+    const sail = draws.find(d => close(d.z, hubZ) && close(d.y, 8.6));
     const arrow = draws.find(d => close(d.z, -1) && close(d.y, 12.8));
     assert.ok(sail && arrow);
     return [sail.model, arrow.model];

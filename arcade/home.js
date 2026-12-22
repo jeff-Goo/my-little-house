@@ -153,6 +153,45 @@ function houseMap() {
   for(const name of ['大厅',...rooms]) action((name===here?'● ':'')+name,()=>travel(name));
   if(typeof mediaRooms!=='undefined') for(const name of Object.keys(mediaRooms.areas))
     action((name===here?'● ':'')+name,()=>travel(name));
+  if(typeof houseTownZones!=='undefined') {
+    const zStats = houseTownZones.stats();
+    const stamped = new Set(zStats.seals || []);
+    element('h3', `晚霞邮镇 · 七大邮区（邮印 ${stamped.size}/7）`, desk);
+    const townStops = [
+      ['postal-arcade', '燕归邮廊', -26, 25.0, -0.9],
+      ['citrus-market', '金橘花市',  26, 25.0,  1.0],
+      ['swallow-lock',  '燕尾水闸', -43, 40.5,  0.0],
+      ['glass-orchard', '月光暖房',  36, 55.5,  1.2],
+      ['firefly-marsh', '萤灯芦洲', -42, 77.0,  0.8],
+      ['skyship-yard',  '云帆船坞',  36, 76.5,  0.0],
+      ['star-post',     '星辰邮局',   0, 77.5,  0.0],
+    ];
+    for(const [id, labelTxt, tx, tz, tf] of townStops) {
+      action((stamped.has(id) ? '✓ ' : '') + labelTxt, () => {
+        desk.close();
+        scene = '大厅';
+        if(typeof mediaRooms!=='undefined' && mediaRooms.close) mediaRooms.close();
+        kid.x = tx; kid.z = tz; kid.level = 0; kid.face = tf;
+        kid.y = typeof houseLevels!=='undefined' ? houseLevels.floorY(tx, tz, 0) : -1.2;
+        if(typeof cameraRig!=='undefined' && cameraRig.reset) cameraRig.reset();
+      });
+    }
+    if(typeof houseCore!=='undefined' && houseCore.clock && houseCore.clock.setFixedTime) {
+      element('h3', '天色时辰预览', desk);
+      const setH = h => {
+        if(h === null) houseCore.clock.setFixedTime(null);
+        else {
+          const d = new Date(); d.setHours(Math.floor(h), Math.round((h % 1) * 60), 0, 0);
+          houseCore.clock.setFixedTime(d.getTime());
+        }
+        desk.close();
+      };
+      action('晨光 10:30', () => setH(10.5));
+      action('晚霞 18:24', () => setH(18.4));
+      action('星夜 22:30', () => setH(22.5));
+      action('真实时间', () => setH(null));
+    }
+  }
   if(albums.length) {
     element('h3','相册直达',desk);
     albums.forEach((a,i)=>action(a.name,()=>travel('照片厅',i)));

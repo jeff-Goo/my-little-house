@@ -26,16 +26,17 @@ const cameraRig = (() => {
   // ------------------------------------------------------------ constants
   const EYE = 1.7;
   const DEFAULT_PITCH = 0.07, PITCH_MIN = -deg(55), PITCH_MAX = deg(45);
-  const DEFAULT_ELEVATION = 0.55, ELEVATION_MIN = deg(8), ELEVATION_MAX = deg(70);
-  // Reference wide-frame arm for aspect-ratio FOV fitting; default 3P starts closer (6.8 m)
-  // and zooms down to an intimate 2.2 m over-the-shoulder close-up.
+  // Zelda-style third-person defaults: closer over-the-shoulder distance (5.6 m),
+  // relaxed 18 deg horizon angle, and negative elevation down to -26 deg to look UP
+  // at the sky, windmill, airship and floating island with automatic ground-slide.
+  const DEFAULT_ELEVATION = deg(18), ELEVATION_MIN = -deg(26), ELEVATION_MAX = deg(70);
   const LEGACY_FLAT = 9, LEGACY_ASPECT = 1.6;
-  const LEGACY_ARM = 9.5625 / Math.cos(DEFAULT_ELEVATION);        // 11.21667...
-  const DEFAULT_ARM = 8.6;
+  const LEGACY_ARM = 9.5625 / Math.cos(0.55);                     // 11.21667... (narrow-screen FOV fit reference)
+  const DEFAULT_ARM = 5.6;
   const ARM_MIN = 2.2, ARM_MAX = 13;
-  // Old camera: y = 1 + 0.62 * flat. With the pivot T.y = 1 + PIVOT_K * L the
-  // pose at the default elevation equals the old camera exactly.
-  const PIVOT_K = 0.62 * Math.cos(DEFAULT_ELEVATION) - Math.sin(DEFAULT_ELEVATION);
+  const PIVOT_Y = 1.42;                                           // shoulder/head focus height above floor
+  const MIN_EYE_Y = 0.42;                                         // Zelda ground-slide floor clearance when looking up
+  const PIVOT_K = 0;
   const FOV_3P = 0.94, MAX_FOV_3P = 1.25, NEAR = 0.1, FAR_3P = 150, FAR_1P = 100;
   const LOOK_SPEED = 1.4;           // rad/s for held Q / Z
   const DRAG_LOOK = 0.005;          // rad per pixel of vertical drag
@@ -86,7 +87,7 @@ const cameraRig = (() => {
     if (!finite(aspect) || aspect <= 0) aspect = 1;
     arm = clamp(finite(arm) ? arm : DEFAULT_ARM, ARM_MIN, ARM_MAX);
     const fit = Math.max(1, LEGACY_ASPECT / aspect);
-    const want = LEGACY_FLAT * fit / Math.cos(DEFAULT_ELEVATION);   // the old arm
+    const want = LEGACY_FLAT * fit / Math.cos(0.55);                // narrow-screen FOV fit reference
     const base = Math.min(want, LEGACY_ARM);
     const excess = want / base;
     let fov = FOV_3P, tanHalfFov = Math.tan(FOV_3P / 2);
@@ -110,19 +111,26 @@ const cameraRig = (() => {
   }
 
   // Pure poses (world space), used by frame() and by the tests. target.y is the
-  // ground under the kid (0 on the old single floor; the 2F balcony, stairs and the
-  // town lift or lower it). Without it the pose is exactly the old one.
+  // ground under the kid. When looking UP (elevation < 0), the boom slides smoothly
+  // inward along the ground plane (Zelda BotW style) so eye.y never clips below floor + 0.42 m.
   function thirdPersonPose(target, yaw, elevation, L) {
     const gy = finite(target.y) ? target.y : 0;
-    const ty = gy ? gy + (1 + PIVOT_K * L) : 1 + PIVOT_K * L;
-    const flat = L * Math.cos(elevation);
+    const ty = gy + PIVOT_Y;
+    let effL = L;
+    const s = Math.sin(elevation);
+    if (s < -1e-4) {
+      const maxL = (MIN_EYE_Y - PIVOT_Y) / s;
+      if (maxL < effL) effL = Math.max(1.8, maxL);
+    }
+    const flat = effL * Math.cos(elevation);
     return Object.freeze({
       target: Object.freeze({ x: target.x, y: ty, z: target.z }),
       eye: Object.freeze({
         x: target.x + flat * Math.sin(yaw),
-        y: ty + L * Math.sin(elevation),
+        y: ty + effL * s,
         z: target.z + flat * Math.cos(yaw),
       }),
+      arm: effL,
     });
   }
   function firstPersonViewProj(x, z, face, aspect, pitch = DEFAULT_PITCH) {
@@ -334,7 +342,7 @@ const cameraRig = (() => {
       fov: c.fov, tanHalfFov: c.tanHalfFov, aspect, near: NEAR, far: FAR_3P,
       cameraRotation: rotationOf(rot),
       eyeWorld: poseWorld.eye, eyeLocal: Object.freeze({ x: local.x, y: local.y, z: local.z }),
-      target: poseWorld.target, armLength: c.arm, groundY: st.follow.y, areaY: ay,
+      target: poseWorld.target, armLength: poseWorld.arm, groundY: st.follow.y, areaY: ay,
       pitch: st.pitch, elevation: st.elevation, yaw: st.yaw, arm: st.arm, reduced: st.reduced,
     });
   }
@@ -355,7 +363,7 @@ const cameraRig = (() => {
     const view = mul(thirdPersonRotation(cam.yaw, cam.elevation), translate(-eyeLocal.x, -eyeLocal.y, -eyeLocal.z));
     const proj = perspective(c.fov, aspect, NEAR, FAR_3P);
     return Object.freeze({ ...cam, fov: c.fov, tanHalfFov: c.tanHalfFov, aspect, proj, view,
-      viewProj: mul(proj, view), target: pose.target, eyeWorld: pose.eye, eyeLocal, armLength: c.arm });
+      viewProj: mul(proj, view), target: pose.target, eyeWorld: pose.eye, eyeLocal, armLength: pose.arm });
   }
 
   // The same third-person frame with the eye pulled in to `arm` metres from the

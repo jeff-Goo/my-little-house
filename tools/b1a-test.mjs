@@ -155,29 +155,16 @@ await test('first person: default pitch reproduces the old eyeCamera() exactly',
 });
 
 // ------------------------------------------------------------------ camera rig: third person
-await test('third person: real arm L = 8.6 default (and matches legacy at L = 11.2167)', () => {
+await test('third person: Zelda closer default arm L = 5.6 and shoulder-height pivot', () => {
   const rig = loadRig();
-  near(rig.DEFAULT_ARM, 8.6, 1e-4);
-  near(rig.composition(1280 / 850).arm, 8.6, 1e-4);
-  // The app's own pre-B1a camera(), taken straight out of room.js, matches when zoomed to legacy arm.
-  const env = { Math, Float32Array };
-  vm.createContext(env);
-  const grab = name => ROOM.slice(ROOM.indexOf(name), ROOM.indexOf('\n}', ROOM.indexOf(name)) + 2);
-  const pick = re => ROOM.match(re)[0];
-  vm.runInContext([pick(/const mul = [\s\S]*?\n\};/), pick(/const translate = .*;/), pick(/const rotX = .*;/),
-    grab('function perspective('), grab('function camera(')].join('\n') +
-    '\n;globalThis.__old = (x, z, aspect) => { const dist = 9 * Math.max(1, 1.6 / aspect); return mul(perspective(.94,aspect,.1,150), camera(x,1+dist*.62,z+dist,.55)); };', env);
-  rig.setArm(9.5625 / Math.cos(0.55));
-  for (const aspect of [1280 / 850, 1.6, 16 / 9, 2.4, 844 / 390]) for (const [x, z] of [[0, 15], [-4.2, -18.3], [3, 2]]) {
-    rig.resetHistory();
-    const f = rig.frame({ x, z, aspect });
-    close16(f.viewProj, env.__old(x, z, aspect), 2e-6, `aspect ${aspect.toFixed(3)} at ${x},${z}`);
-  }
+  near(rig.DEFAULT_ARM, 5.6, 1e-4);
+  near(rig.composition(1280 / 850).arm, 5.6, 1e-4);
   rig.reset();
   const f = rig.frame({ x: 0, z: 0, aspect: 1280 / 850 });
-  near(f.armLength, 8.6, 1e-4);
+  near(f.armLength, 5.6, 1e-4);
   near(Math.hypot(f.eyeWorld.x - f.target.x, f.eyeWorld.y - f.target.y, f.eyeWorld.z - f.target.z), f.armLength, 1e-9, '|C - T| = L');
-  near(f.eyeWorld.z, 8.6 * Math.cos(0.55), 1e-9, 'closer default flat distance on 1280x850');
+  near(f.eyeWorld.z, 5.6 * Math.cos(rig.DEFAULT_ELEVATION), 1e-9, 'Zelda default flat distance on 1280x850');
+  near(f.target.y, 1.42, 1e-6, 'shoulder/head pivot height');
 });
 
 await test('third person: four yaws - moveBasis and camera position (N/E, W/N, S/W, E/S)', () => {
@@ -213,30 +200,37 @@ await test('third person: four yaws - moveBasis and camera position (N/E, W/N, S
   assert.match(VIEW, /cameraRig\.moveBasis\(cameraRig\.yaw\)/);
 });
 
-await test('third person: elevation + raises the camera; range clamps 8..70 deg, arm 2.2..13', () => {
+await test('third person: elevation + raises camera; negative elevation looks UP with Zelda ground-slide (-26..70 deg, arm 2.2..13)', () => {
   const rig = loadRig();
-  near(rig.ELEVATION_MIN, deg(8), 1e-4); near(rig.ELEVATION_MAX, 1.2217, 1e-4);
-  assert.equal(rig.DEFAULT_ELEVATION, 0.55);
+  near(rig.ELEVATION_MIN, -deg(26), 1e-4); near(rig.ELEVATION_MAX, 1.2217, 1e-4);
+  near(rig.DEFAULT_ELEVATION, deg(18), 1e-4);
   let lastY = -Infinity;
-  for (const e of [0.27, 0.55, 0.9, 1.2]) {
+  for (const e of [0.15, 0.35, 0.7, 1.2]) {
     rig.setElevation(e); rig.resetHistory();
     const f = rig.frame({ aspect: 1.6 });
     assert.ok(f.eyeWorld.y > lastY); lastY = f.eyeWorld.y;
-    assert.ok(rot3(f.cameraRotation, [0, 0, -1])[1] < 0, 'looks down');
+    assert.ok(rot3(f.cameraRotation, [0, 0, -1])[1] < 0, 'positive elevation looks down');
+  }
+  // Negative elevation: camera looks UP and never clips below ground + 0.42 m (Zelda ground-slide).
+  for (const e of [-deg(10), -deg(20), -deg(26)]) {
+    rig.setElevation(e); rig.resetHistory();
+    const f = rig.frame({ y: -1.2, aspect: 1.6 });
+    assert.ok(rot3(f.cameraRotation, [0, 0, -1])[1] > 0, 'negative elevation looks up');
+    assert.ok(f.eyeWorld.y >= -1.2 + 0.419, 'ground-slide keeps eye above floor: ' + f.eyeWorld.y);
   }
   rig.setElevation(5); near(rig.elevation, deg(70), 1e-12);
-  rig.setElevation(-5); near(rig.elevation, deg(8), 1e-12);
+  rig.setElevation(-5); near(rig.elevation, -deg(26), 1e-12);
   rig.setPitch(9); near(rig.pitch, deg(45), 1e-12);
   rig.setPitch(-9); near(rig.pitch, -deg(55), 1e-12);
   rig.setArm(99); assert.equal(rig.arm, 13);
   rig.zoomBy(0.0001); assert.equal(rig.arm, 2.2);
   for (const junk of [NaN, Infinity, undefined, '1']) { rig.setPitch(junk); rig.setArm(junk); rig.zoomBy(junk); }
   near(rig.pitch, -deg(55), 1e-12); assert.equal(rig.arm, 2.2);
-  // Q / Z semantics: lookUp(+) raises the pitch and LOWERS the elevation.
+  // Q / Z semantics: lookUp(+) raises the pitch and LOWERS the elevation (into negative look-up).
   rig.reset();
   rig.lookUp(0.2, true); near(rig.pitch, 0.27, 1e-12);
-  rig.lookUp(0.2, false); near(rig.elevation, 0.35, 1e-12);
-  rig.lookUp(10, false); near(rig.elevation, deg(8), 1e-12);
+  rig.lookUp(0.2, false); near(rig.elevation, deg(18) - 0.2, 1e-12);
+  rig.lookUp(10, false); near(rig.elevation, -deg(26), 1e-12);
   rig.lookUp(-10, true); near(rig.pitch, -deg(55), 1e-12);
 });
 
@@ -299,7 +293,7 @@ await test('recenter: eases to defaults (X / Home / ◎); input cancels it; redu
   rig.recenter(false);
   assert.ok(rig.easing);
   rig.update(1 / 60, {});
-  assert.ok(rig.elevation < 1.1 && rig.elevation > 0.55, 'eased, not jumped');
+  assert.ok(rig.elevation < 1.1 && rig.elevation > rig.DEFAULT_ELEVATION, 'eased, not jumped');
   for (let i = 0; i < 120; i++) rig.update(1 / 60, {});
   assert.equal(rig.elevation, rig.DEFAULT_ELEVATION); assert.equal(rig.arm, rig.DEFAULT_ARM); assert.ok(!rig.easing);
   rig.setPitch(-0.5); rig.recenter(true);
@@ -320,7 +314,7 @@ await test('prefers-reduced-motion: no smoothing / auto-level, but the full view
   rig.setPitch(9); near(rig.pitch, deg(45), 1e-12);
   rig.setPitch(-9); near(rig.pitch, -deg(55), 1e-12);
   rig.setElevation(9); near(rig.elevation, deg(70), 1e-12);
-  rig.setElevation(-9); near(rig.elevation, deg(8), 1e-12);
+  rig.setElevation(-9); near(rig.elevation, -deg(26), 1e-12);
   rig.setArm(2.2); assert.equal(rig.arm, 2.2); rig.setArm(13); assert.equal(rig.arm, 13);
   rig.setPitch(0.5); rig.lookUp(0, true);
   for (let i = 0; i < 600; i++) rig.update(1 / 60, { firstPerson: true, moving: true });
@@ -355,10 +349,10 @@ await test('world history: continuous through a door, local matrices, reset / te
   rig.resetHistory();
   assert.ok(!rig.hasHistory);
   const s = rig.frame({ x: 0, z: 15, area: hall, aspect: 1.6 });
-  assert.equal(s.eyeLocal.x, 0); near(s.eyeLocal.z, 15 + s.armLength * Math.cos(0.55), 1e-12);
+  assert.equal(s.eyeLocal.x, 0); near(s.eyeLocal.z, 15 + s.armLength * Math.cos(rig.DEFAULT_ELEVATION), 1e-12);
   // A teleport (travel without reset, e.g. a test harness) snaps too.
   const t = rig.frame({ x: 0, z: -18, area: hall, aspect: 1.6, dt: 1 / 60 });
-  assert.equal(t.eyeLocal.x, 0); near(t.eyeLocal.z, -18 + t.armLength * Math.cos(0.55), 1e-12);
+  assert.equal(t.eyeLocal.x, 0); near(t.eyeLocal.z, -18 + t.armLength * Math.cos(rig.DEFAULT_ELEVATION), 1e-12);
   // A normal step lags a little (smooth follow), then converges exactly.
   const a = rig.frame({ x: 0.075, z: -18, area: hall, aspect: 1.6, dt: 1 / 60 });
   assert.ok(a.eyeLocal.x > 0 && a.eyeLocal.x < 0.075);
