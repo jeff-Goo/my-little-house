@@ -66,7 +66,7 @@ const houseIndoorVilla = (() => {
     编程室: [['screen', CODING[1].min, CODING[1].max], ['desk', CODING[0].min, CODING[0].max],
       hit('desk', AT.编程室.desk, 0, .85)],
     日记室: [hit('seat', around(CHAIR.x, CHAIR.z, .7), 0, 1.7), hit('desk', AT.日记室.desk, 0, 1.15),
-      ['desk', [-2.6, .72, -5.75], [1.2, 3.35, -5.55]]], // the north-wall reading screen
+      ['desk', [-2.6, .68, -5.75], [1.2, 2.95, -5.55]]], // the north-wall reading screen
     回忆馆: [['desk', [-1.9, 0, -3.6], [1.9, 1.15, -2.05]]],
   };
 
@@ -886,11 +886,11 @@ const houseIndoorVilla = (() => {
     L.span(1.4, 6.0, 0, .01, -4.6, -2.7, C.sage);
 
     // North-wall reading screen, sunk into a stepped walnut and brass frame. The page
-    // itself (u -2.5…1.1, y .825…3.075) lies 9.5 cm out; each moulding stands a little prouder.
+    // itself (u -2.5…1.1, y .79…2.69) lies 9.5 cm out; each moulding stands a little prouder.
     L.group('diary-north');
-    onWall(L, 'n', -2.5, 1.1, .825, 3.075, 0, .09, C.black);
+    onWall(L, 'n', -2.5, 1.1, .79, 2.69, 0, .09, C.black);
     const ring = (inset, width, out, color, o) => {
-      const u0 = -2.5 - inset - width, u1 = 1.1 + inset + width, y0 = .825 - inset - width, y1 = 3.075 + inset + width;
+      const u0 = -2.5 - inset - width, u1 = 1.1 + inset + width, y0 = .79 - inset - width, y1 = 2.69 + inset + width;
       onWall(L, 'n', u0, u1, y1 - width, y1, 0, out, color, o);
       onWall(L, 'n', u0, u1, y0, y0 + width, 0, out, color, o);
       onWall(L, 'n', u0, u0 + width, y0 + width, y1 - width, 0, out, color, o);
@@ -900,14 +900,14 @@ const houseIndoorVilla = (() => {
     ring(.09, .022, .125, C.brass);                         // brass fillet
     ring(.112, .075, .15, C.walnut);                        // inner bevel
     ring(.187, .085, .185, C.deepWalnut);                   // outer moulding
-    onWall(L, 'n', -2.86, 1.46, .49, .553, 0, .23, C.walnut);            // ledge
-    onWall(L, 'n', -2.8, 1.4, .465, .49, 0, .2, C.brass, { trim: true });
+    onWall(L, 'n', -2.86, 1.46, .455, .518, 0, .23, C.walnut);           // ledge
+    onWall(L, 'n', -2.8, 1.4, .43, .455, 0, .2, C.brass, { trim: true });
     // Gallery light: a slim brass bar on two arms.
-    onWall(L, 'n', -1.6, .2, 3.47, 3.525, .24, .31, C.brass);
-    onWall(L, 'n', -1.56, .16, 3.455, 3.47, .25, .30, C.lamp, { glow: 1 });
+    onWall(L, 'n', -1.6, .2, 3.085, 3.14, .24, .31, C.brass);
+    onWall(L, 'n', -1.56, .16, 3.07, 3.085, .25, .30, C.lamp, { glow: 1 });
     for (const u of [-1.3, -.1]) {
-      onWall(L, 'n', u - .018, u + .018, 3.347, 3.47, 0, .06, C.brass, { trim: true });
-      onWall(L, 'n', u - .018, u + .018, 3.44, 3.475, 0, .25, C.brass, { trim: true });
+      onWall(L, 'n', u - .018, u + .018, 2.962, 3.085, 0, .06, C.brass, { trim: true });
+      onWall(L, 'n', u - .018, u + .018, 3.055, 3.09, 0, .25, C.brass, { trim: true });
     }
 
     // Walnut panelling either side, up to a picture rail.
@@ -948,7 +948,9 @@ const houseIndoorVilla = (() => {
       const study_ = typeof houseStudy !== 'undefined' ? houseStudy : null;
       if (!(study_?.holdsWall?.() && ['parked', 'weread', 'docking'].includes(study_.state))) {
         const page = study_ ? study_.wallTexture() : null;
-        draw(QUAD, chain(translate(-.7, 1.95, -5.648), scale(3.6, 2.25, 1)), page ? [1, 1, 1] : rgb('#f6ecd2'), page, .85);
+        // Walking right up to it in third person puts the camera inside the sheet: draw nothing rather than a white flash.
+        const eyeZ = typeof cameraEyeZ === 'function' ? cameraEyeZ() : null;
+        if (!(eyeZ !== null && Math.abs(eyeZ - -5.655) < .55)) draw(QUAD, chain(translate(-.7, 1.74, -5.648), scale(3.6, 1.9, 1)), page ? [1, 1, 1] : rgb('#f6ecd2'), page, .85);
       }
     }
     // The banker's lamp pools amber on the desk.

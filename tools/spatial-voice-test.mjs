@@ -602,4 +602,32 @@ await test('wiring: script order, the panel buttons, no innerHTML / eval / blur 
   assert.equal(env.houseSpatialVoice.attach('p', {}), false);
 });
 
+await test('playing together: a game hears friends clean and close, and leaving restores 3D voice', () => {
+  const h = voiceHouse();
+  h.poses.set('p', AT('游戏室', { x: 1, z: 2 }));
+  h.api.attach('p', {}, { volume: 1, radio: true });
+  assert.equal(h.api.setInGame(true), true);
+  assert.equal(h.api.inspect('p').path, 'clean');
+  h.api.update(0.1, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  assert.deepEqual(plain(h.api.computeAcoustics(AT('大厅'), { room: '' }, {})),
+    { mode: 'game', gain: 1, highpass: 0, frequency: 20000, Q: 0.7, spatial: false });
+  assert.deepEqual([h.api.inspect('p').output, h.api.inspect('p').frequency], [1, 20000], 'no door or distance left over');
+  assert.equal(h.api.setInGame(false), false);
+  assert.equal(h.api.inspect('p').path, 'radio');
+  assert.equal(h.api.computeAcoustics(AT('大厅'), AT('游戏室'), {}).mode === 'game', false);
+  const room = file('arcade/room.js');
+  assert.match(room, /houseSpatialVoice\?\.setInGame\?\.\(true\)/);
+  assert.match(room, /houseSpatialVoice\?\.setInGame\?\.\(false\)/);
+});
+
+await test('keys: T talks, Y types, and neither beeps on the Mac', () => {
+  assert.match(NET, /'KeyT'/);
+  assert.doesNotMatch(NET, /'KeyP'/);
+  const room = file('arcade/room.js');
+  assert.match(room, /\['KeyM', 'KeyO', 'KeyY'\]/);
+  assert.match(room, /\^Key\[WASDVPECMOTRFXG\]\$/);
+  assert.match(room, /e\.code === 'KeyY' \|\| [^\n]*\) e\.preventDefault\(\);/, 'held Y is swallowed too');
+  assert.ok(NET.includes('🎙️ 点击开麦') && NET.includes('🎙️ 已开麦') && NET.includes('🎙️ 说话中'));
+});
+
 console.log(`spatial-voice: ${passed} passed`);

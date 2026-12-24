@@ -199,6 +199,29 @@ async function coverFrom(blob, depth) {
   return { tex, w: rgb.width, h: rgb.height };
 }
 
+// The nameplate over a hallway arch: night-blue enamel, gold lettering, the door's own colour.
+const PLAQUE_SERIF = 'Georgia, "Songti SC", "Noto Serif SC", "STSong", serif';
+function goldInk(c, y0, y1) {
+  const g = c.createLinearGradient(0, y0, 0, y1);
+  for (const [at, color] of [[0, '#fff4d2'], [0.5, '#f3cd84'], [1, '#cf9447']]) g.addColorStop(at, color);
+  return g;
+}
+function archPlaque(c, w, h, title, note, color) {
+  const night = c.createLinearGradient(0, 0, 0, h);
+  night.addColorStop(0, '#1d1a40'); night.addColorStop(1, '#0f0c26');
+  c.fillStyle = night; c.fillRect(0, 0, w, h);
+  c.fillStyle = color; c.fillRect(0, h - 26, w, 26);
+  c.strokeStyle = '#d9ab5c'; c.lineWidth = 12; c.strokeRect(6, 6, w - 12, h - 12);
+  c.lineWidth = 3; c.strokeRect(24, 24, w - 48, h - 48);
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillStyle = goldInk(c, 70, 190);
+  c.font = `bold 118px ${PLAQUE_SERIF}`;
+  c.fillText(title, w / 2, 130, w - 110);
+  c.fillStyle = '#e9d9b8';
+  c.font = `44px ${PLAQUE_SERIF}`;
+  c.fillText(`✦  ${note}  ✦`, w / 2, 238, w - 140);
+}
+
 // 3D photos hold two halves in one texture: give them up to 2048 px so each half stays sharp.
 const depthWallSize = max => Math.max(max, Math.min(maxWallTexture, 2048));
 
@@ -218,8 +241,8 @@ async function arrange(newPlace, newPage, opts) {
   const keep = tex => (made.push(tex), tex);
   const door = async (x, to, toPage, title, note, color, cover, coverPhoto) => {
     const d = { type: 'door', x, to, page: toPage, title, color };
-    d.sign = keep(paint(512, 160, (c, w, h) =>
-      label(c, w, h, [[title, 62, 62], [note, 32, 122]], color)));
+    d.sign = keep(to !== null && to >= 0 ? paint(1024, 320, (c, w, h) => archPlaque(c, w, h, title, note, color))
+      : paint(512, 160, (c, w, h) => label(c, w, h, [[title, 62, 62], [note, 32, 122]], color)));
     if (coverPhoto && coverPhoto._remote) {
       // The host's cover may still be on its way: a blank card until applyPhotoBlob().
       d.coverId = coverPhoto.id;
@@ -625,14 +648,21 @@ const pause = ms => new Promise(ok => setTimeout(ok, ms));
 // kind: 'tunnel' hallway -> album, 'lift' another part of the same album (both
 // drawn by photo-tunnel.js), 'fade' everything else and all reduced motion.
 const FADE_MS = 220, REDUCED_FADE_MS = 200;
-const GLIDES = Object.freeze({ tunnel: { commitAt: 1300, duration: 1500 }, lift: { commitAt: 350, duration: 700 } });
-const CHORD = [146.83, 220, 369.99];       // D3, A3, F#4
+const GLIDES = Object.freeze({ tunnel: { commitAt: 8400, duration: 9000 }, lift: { commitAt: 350, duration: 700 } });
+// The tunnel's music, [frequency, delay, peak, attack, release]: a Dmaj9 pad swells from below
+// (each voice doubled a hair sharp, so it shimmers), an arpeggio climbs through it like
+// lights coming on, and three high bells ring as the album's room appears.
+const PAD = [[73.42, 0, 0.024, 1.8, 7.6], [110, 0.15, 0.017, 1.9, 7.4], [146.83, 0.3, 0.014, 2.0, 7.2],
+  [220, 0.6, 0.011, 2.1, 6.8], [277.18, 1.1, 0.0085, 2.1, 6.2], [369.99, 1.6, 0.0085, 2.0, 5.8]];
+const ARPEGGIO = [293.66, 369.99, 440, 554.37, 659.26, 880, 739.99, 1108.73, 987.77, 1318.51]
+  .map((f, i) => [f, 1.1 + i * 0.62, 0.012 - i * 0.0005, 0.04, 2.0]);
+const ARRIVAL = [[587.33, 8.2, 0.012, 0.02, 1.8], [880, 8.28, 0.009, 0.02, 1.8], [1479.98, 8.36, 0.006, 0.02, 1.9]];
 let transition = null, chordContext = null;
 
 function transitionKind(from, fromPage, to, toPage, refresh) {
   if (from >= 0 && to === from && toPage === fromPage) return refresh ? 'fade' : null;
   const drawn = !reducedMotion() && typeof housePhotoTunnel !== 'undefined' && typeof galleryFx === 'function';
-  if (from < 0 && to >= 0) return drawn ? 'tunnel' : 'fade';
+  if (from < 0 && to >= 0) return drawn && housePhotoTunnel.ready(galleryFx()) ? 'tunnel' : 'fade';
   return from >= 0 && to === from && drawn ? 'lift' : 'fade';
 }
 
@@ -670,32 +700,154 @@ function playTones(voices) {
     };
   } catch (error) { console.warn(error); return null; }
 }
-const tunnelChord = () => playTones(CHORD.map((frequency, i) =>
-  ({ frequency, delay: i * 0.12, peak: 0.016, attack: 0.1, release: 1.2 })));
+const tunnelChord = () => playTones([...PAD, ...PAD.map(([f, ...rest]) => [f * 1.0035, ...rest]), ...ARPEGGIO, ...ARRIVAL]
+  .map(([frequency, delay, peak, attack, release]) => ({ frequency, delay, peak, attack, release })));
 const liftBell = () => playTones([{ frequency: 440, delay: 0, peak: 0.04, attack: 0.012, release: 0.9 }]);
 
-// Any key or press skips the glide; a hidden page or a lost canvas ends it too.
+// ---- the memories that hang in the tunnel. Every texture made here belongs to the transition
+// and dies with it (releaseMemories); one that finishes loading too late is freed on arrival.
+const canShow = p => !!(p && (p.thumb || (!p.video && p.blob && !isPortalBlob(p.blob))));
+
+// One entry for each place in the tunnel: a photo, or false for a place left empty. A big album
+// is sampled evenly from its first photo to its last, so the walk goes through its whole story;
+// a small one comes round again, and with one or two photos some places stay open.
+function memoryPlan(photos, slots) {
+  const n = photos.length;
+  return Array.from({ length: slots }, (_, i) => (n >= slots ? photos[Math.round(i * (n - 1) / (slots - 1))]
+    : n < 3 && i % 3 >= Math.max(1, n) ? false : photos[i % n] || null));
+}
+
+async function memoryTexture(photo) {
+  const touch = window.matchMedia?.('(any-pointer: coarse)')?.matches || navigator.maxTouchPoints > 0;
+  const blob = photo.thumb || photo.blob;
+  const made = depthOf(photo.depth) ? await coverFrom(blob, photo.depth) : await textureFrom(blob, touch ? 640 : WALL_PHOTO_SIZE);
+  if (typeof gl.texStorage2D === 'function' && gl.generateMipmap) {      // WebGL 2: calm far away, crisp close by
+    gl.bindTexture(gl.TEXTURE_2D, made.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  }
+  return made;
+}
+
+// Never awaited by the glide: each photo lights up in its frame when it is ready. Guests see
+// what has already arrived from the host; nothing is asked of the network here.
+async function loadMemories(tr, album) {
+  const plan = memoryPlan(album.photos.filter(canShow), housePhotoTunnel.SLOTS);
+  // The cover on the hallway wall is there from the first frame; its own copy takes over.
+  const cover = items.find(d => d.type === 'door' && d.to === tr.to)?.cover;
+  tr.echo = plan.map((p, i) => (p === false ? false : !i && cover ? { ...cover, borrowed: true, born: -1e9 } : null));
+  const queue = [...new Set(plan.filter(Boolean))];
+  const worker = async () => {
+    for (let photo; (photo = queue.shift()) && !tr.released;) {
+      let made = null;
+      try { made = await memoryTexture(photo); } catch (error) { console.warn(error); }
+      if (made && tr.released) { gl.deleteTexture(made.tex); return; }
+      if (made) tr.textures.push(made.tex);
+      const born = performance.now();
+      plan.forEach((p, i) => {
+        if (p !== photo) return;
+        // A picture that will not open leaves its place empty.
+        if (made) tr.echo[i] = { ...made, born: tr.echo[i]?.born ?? born };
+        else if (!tr.echo[i]) tr.echo[i] = false;
+      });
+    }
+  };
+  await Promise.all([worker(), worker()]);
+}
+
+// The album's name as light: painted on black, added to the scene.
+function memoryTitle(album) {
+  const w = 1024, h = 320;
+  const tex = paint(w, h, c => {
+    c.fillStyle = '#000'; c.fillRect(0, 0, w, h);
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.shadowColor = 'rgba(255, 176, 84, 0.75)'; c.shadowBlur = 26;
+    c.fillStyle = goldInk(c, 60, 190);
+    c.font = `bold 124px ${PLAQUE_SERIF}`;
+    c.fillText(album.name, w / 2, 124, w - 90);
+    c.shadowBlur = 10;
+    c.fillStyle = '#d8a860'; c.fillRect(w / 2 - 150, 212, 300, 2);
+    c.font = `42px ${PLAQUE_SERIF}`; c.fillStyle = '#f0d9ae';
+    c.fillText([chapterDates(album.photos), plural(album.photos.length)].filter(Boolean).join('  ·  '), w / 2, 258, w - 120);
+  });
+  return { tex, w, h };
+}
+
+function releaseMemories(tr) {
+  tr.released = true;
+  tr.echo = [];
+  tr.title = null;
+  for (const tex of tr.textures.splice(0)) gl.deleteTexture(tex);
+}
+
+// Interactive tunnel pace: W/Up glides faster (2.4x), S/Down lingers near-still (0.06x) to admire a photo.
+const PACE_FAST = 2.4, PACE_LINGER = 0.06;
+function stepGlide(tr) {
+  if (!tr || tr.revealAt) return tr ? tr.commitAt : 0;
+  const now = performance.now(), dt = Math.max(0, now - tr.lastMs);
+  tr.lastMs = now;
+  tr.elapsed = Math.min(tr.commitAt, tr.elapsed + dt * (tr.speed ?? 1));
+  return tr.elapsed;
+}
+function armCommit(tr) {
+  clearTimeout(tr.timer);
+  tr.timer = 0;
+  if (tr.committed || tr.finishing) return;
+  const left = tr.commitAt - tr.elapsed;
+  if (left <= 0) { commitTransition(tr).then(() => revealRoom(tr)); return; }
+  const speed = tr.speed ?? 1;
+  tr.timer = setTimeout(() => { stepGlide(tr); armCommit(tr); }, Math.max(1, Math.ceil(left / speed)));
+}
+
+// Hold W to speed up, hold S to linger, any other key or tap skips; hidden page / lost canvas ends it too.
 function watchTransition(tr) {
   const listen = (target, type, fn, capture) => {
     target.addEventListener(type, fn, capture);
     tr.off.push(() => target.removeEventListener(type, fn, capture));
   };
-  const end = () => { finishTransition(tr); };
+  const end = () => {
+    // Leaving early: the page's own dark fade covers the change and opens on the room.
+    if (tr.kind === 'tunnel' && !tr.revealAt) fade.style.opacity = 1;
+    finishTransition(tr);
+  };
   if (typeof document !== 'undefined' && document.addEventListener) {
     listen(document, 'visibilitychange', () => { if (document.hidden) end(); });
   }
   if (typeof canvas !== 'undefined' && canvas.addEventListener) listen(canvas, 'webglcontextlost', end);
   if (!GLIDES[tr.kind]) return;
-  const skip = e => {
+  const isFast = code => code === 'KeyW' || code === 'ArrowUp';
+  const isSlow = code => code === 'KeyS' || code === 'ArrowDown';
+  const onKeyDown = e => {
+    if (tr.kind === 'tunnel' && !tr.revealAt && (isFast(e.code) || isSlow(e.code))) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      stepGlide(tr);
+      tr.speed = isFast(e.code) ? PACE_FAST : PACE_LINGER;
+      armCommit(tr);
+      return;
+    }
     if (e.repeat) return;
+    e.preventDefault();
+    e.stopPropagation();
+    end();
+  };
+  const onKeyUp = e => {
+    if (tr.kind !== 'tunnel' || tr.revealAt || !(isFast(e.code) || isSlow(e.code))) return;
+    stepGlide(tr);
+    tr.speed = 1;
+    armCommit(tr);
+  };
+  const onPointer = e => {
     e.preventDefault();
     e.stopPropagation();
     end();
   };
   requestAnimationFrame(() => {             // not the key or tap that opened the door
     if (transition !== tr || tr.finishing) return;
-    listen(window, 'keydown', skip, true);
-    listen(window, 'pointerdown', skip, true);
+    listen(window, 'keydown', onKeyDown, true);
+    listen(window, 'keyup', onKeyUp, true);
+    listen(window, 'pointerdown', onPointer, true);
   });
 }
 
@@ -715,19 +867,24 @@ async function go(newPlace, newPage, { refresh = false } = {}) {
   const commitAt = glide ? glide.commitAt : reducedMotion() ? REDUCED_FADE_MS : FADE_MS;
   let resolve;
   const done = new Promise(ok => { resolve = ok; });
-  const tr = transition = { kind, to: newPlace, toPage: newPage, refresh, t0: performance.now(), commitAt,
+  const now = performance.now();
+  const tr = transition = { kind, to: newPlace, toPage: newPage, refresh, t0: now, lastMs: now, elapsed: 0, speed: 1, commitAt,
     duration: glide ? glide.duration : commitAt * 2, dir: newPage > page ? 1 : -1, committed: false, revealAt: 0, timer: 0,
-    off: [], echo: [], hush: null, commit: null, finishing: false, done, resolve };
+    off: [], echo: [], textures: [], title: null, released: false, passedKid: false, from: undefined, hush: null, commit: null, finishing: false, done, resolve };
   try {
     if (kind === 'lift') tr.hush = liftBell();
     else if (kind === 'tunnel') {
-      // Only a texture already on the hallway wall; never wait for a photo.
-      const cover = items.find(d => d.type === 'door' && d.to === newPlace)?.cover;
-      if (cover) tr.echo = [cover];
       tr.hush = tunnelChord();
+      if (typeof prompt_ !== 'undefined' && prompt_) prompt_.textContent = '按住 W 加速 · 按住 S 驻足细看 · Space / 点击跳过';
+      if (typeof buttons !== 'undefined' && buttons) buttons.hidden = true;     // nothing but the tunnel; galleryPrompt() brings them back
+      if (albums[newPlace]) {
+        // Pictures and name are a gift, never a condition: the glide goes on without them.
+        try { tr.title = memoryTitle(albums[newPlace]); tr.textures.push(tr.title.tex); } catch (error) { console.warn(error); }
+        loadMemories(tr, albums[newPlace]).catch(error => console.warn(error));
+      }
     } else fade.style.opacity = 1;
     watchTransition(tr);
-    tr.timer = setTimeout(() => commitTransition(tr).then(() => revealRoom(tr)), commitAt);
+    armCommit(tr);
   } catch (error) {
     console.warn(error);
     finishTransition(tr);
@@ -739,6 +896,8 @@ async function go(newPlace, newPage, { refresh = false } = {}) {
 function commitTransition(tr) {
   return tr.commit ||= (async () => {
     tr.committed = true;
+    // The hallway's textures go when the room is arranged: stop borrowing its cover.
+    tr.echo = tr.echo.map(m => (m && m.borrowed ? null : m));
     const from = place, fromPage = page, keptYaw = hallYaw;
     try {
       // The album or part may have gone while we were on the way.
@@ -776,7 +935,7 @@ function revealRoom(tr) {
   if (!GLIDES[tr.kind]) { finishTransition(tr); return; }
   tr.revealAt = performance.now();
   tr.timer = setTimeout(() => {
-    if (tr.kind === 'lift') tr.hush = null;            // an unskipped ride lets its bell ring out
+    tr.hush = null;                                    // an unskipped ride lets its music ring out
     finishTransition(tr);
   }, tr.duration - tr.commitAt);
 }
@@ -795,23 +954,41 @@ function finishTransition(tr = transition) {
       fade.style.opacity = 0;
       if (transition === tr) transition = null;
       switching = false;
+      releaseMemories(tr);
       tr.resolve();
     }
   })();
   return tr.done;
 }
 
-// What room.js draws while a glide is running. The tunnel replaces the room until
-// the album is ready; the lift moves the eye and lays its veil over the room.
+// What room.js draws while a glide is running. A tunnel first flies the camera through the
+// hallway to the arch (the passage in it is already the real one), then replaces the room
+// until the album is ready; the lift moves the eye and lays its veil over the room.
 const galleryTransitionActive = () => !!transition && !!GLIDES[transition.kind];
-const galleryTransitionScene = () => transition?.kind === 'tunnel' && !transition.revealAt;
+const galleryTransitionScene = () => transition?.kind === 'tunnel' && !transition.revealAt
+  && glideSeconds(transition) >= housePhotoTunnel.enterAt(transition.from);
+const galleryTransitionPassedKid = () => !!transition?.passedKid && place < 0;
+const ARCH_Z = GZ + 0.08;                                 // the plane of the hallway passages
+// Everything that drifts, in the arches and in the tunnel, keeps this one time.
+const memoryClock = () => performance.now() / 1000 % 3600;
+// Photos as the tunnel wants them: each one lights up over half a second.
+const litMemories = tr => tr.echo.map(m => (m ? { tex: m.tex, w: m.w, h: m.h, a: Math.min(1, (performance.now() - m.born) / 500) } : m));
 // Seconds into the glide; waits at the commit point while the room is still being arranged.
 const glideSeconds = tr => (tr.revealAt ? tr.commitAt + performance.now() - tr.revealAt
-  : Math.min(tr.commitAt, performance.now() - tr.t0)) / 1000;
+  : stepGlide(tr)) / 1000;
 function galleryTransitionCamera(cam, aspect) {
   if (galleryTransitionScene()) {
-    const glide = housePhotoTunnel.cameraAt(glideSeconds(transition), aspect);
+    const glide = housePhotoTunnel.cameraAt(glideSeconds(transition), aspect, transition.from);
     return { ...cam, viewProj: glide.viewProj, eye: glide.eye };
+  }
+  if (transition?.kind === 'tunnel' && !transition.revealAt && place < 0 && cam.view && cam.eyeLocal) {
+    const door = items.find(d => d.type === 'door' && d.to === transition.to);
+    if (!door) return cam;
+    transition.from ??= housePhotoTunnel.startFrom(cam.eyeLocal.z - ARCH_Z);
+    const glide = housePhotoTunnel.approachAt(glideSeconds(transition), cam, { x: door.x, z: ARCH_Z }, aspect, transition.from);
+    const { x, y, z } = glide.eye, was = cam.eyeLocal, w = cam.eyeWorld || was;
+    if (Math.hypot(x - kid.x, z - kid.z) < 1.7) transition.passedKid = true;
+    return { ...cam, ...glide, eyeLocal: glide.eye, eyeWorld: { x: w.x + x - was.x, y: w.y + y - was.y, z: w.z + z - was.z } };
   }
   if (transition?.kind !== 'lift') return cam;
   const { y } = housePhotoTunnel.rideAt(glideSeconds(transition), transition.dir);
@@ -824,11 +1001,9 @@ function galleryTransitionDraw(aspect) {
   if (!fx) return;
   const t = glideSeconds(tr);
   if (tr.kind === 'lift') housePhotoTunnel.drawTunnel(fx, { t, ride: tr.dir }, aspect);
-  else if (tr.revealAt) housePhotoTunnel.drawTunnel(fx, { t, veilOnly: true }, aspect);
-  else {
-    // Cover textures may be freed once the room is being arranged; skipping goes straight to ivory.
-    housePhotoTunnel.drawTunnel(fx, { t, echoTextures: tr.committed ? [] : tr.echo,
-      veil: tr.finishing ? 1 : undefined }, aspect);
+  else if (tr.revealAt) housePhotoTunnel.drawTunnel(fx, { t, clock: memoryClock(), veilOnly: true }, aspect);
+  else if (galleryTransitionScene()) {
+    housePhotoTunnel.drawTunnel(fx, { t, from: tr.from, clock: memoryClock(), echoTextures: litMemories(tr), title: tr.title }, aspect);
   }
 }
 
@@ -984,29 +1159,47 @@ function tintHex(a, b, t) {
   return '#' + c.map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
 }
 
-// A hallway theme door: an open brass-and-walnut arch (photo-tunnel.js paints the
-// passage inside it), the album's cover on a plaque and its name above.
+// A hallway theme door: a deep ceremonial portal, 3.6 m wide and 3.7 m tall. Four stepped orders
+// lead the eye in: ebony, a brass bead, a night-blue cove set with stars, and a lip of light
+// around the passage (photo-tunnel.js opens the memory tunnel inside it). [inner r, outer r, front z, colour]
+const ARCH_ORDERS = [[1.5, 1.78, 0.44, '#2b1a13'], [1.455, 1.5, 0.48, 'brass'], [1.345, 1.455, 0.3, '#17153a'], [1.3, 1.345, 0.36, 'light']];
+let archRings = null;
 function drawArchDoor(d, active) {
-  const x = d.x, walnut = '#4A2E1E', brass = active ? '#fff27a' : '#C89B4A', glow = active ? 1 : 0.25;
+  const x = d.x, spring = 1.9, brass = active ? '#ffe08a' : '#c9984a', light = active ? '#ffdc92' : '#efbd6c';
+  if (!archRings && typeof housePhotoTunnel !== 'undefined' && typeof mesh === 'function') {
+    archRings = ARCH_ORDERS.map(([inner, outer, front]) => mesh(housePhotoTunnel.ringFaces(inner, outer, front)));
+  }
+  ARCH_ORDERS.forEach(([inner, outer, front, name], i) => {
+    const color = name === 'brass' ? brass : name === 'light' ? light : name;
+    const glow = name === 'brass' ? (active ? 0.75 : 0.3) : name === 'light' ? 0.8 : i ? 0.45 : 0.1;
+    const z = GZ + front / 2, w = outer - inner;
+    for (const side of [-1, 1]) box(x + side * (inner + w / 2), spring / 2, z, w, spring, front, color, glow);
+    if (archRings) draw(archRings[i], mul(translate(x, spring + outer / 2, z), scale(outer * 2, outer, front)), rgb(color), null, glow);
+  });
+  // Plinths and capitals tie the orders together.
   for (const side of [-1, 1]) {
-    box(x + side * 1.02, 0.95, GZ + 0.12, 0.2, 1.9, 0.14, walnut);
-    box(x + side * 0.918, 0.95, GZ + 0.13, 0.035, 1.9, 0.14, brass, glow);
+    box(x + side * 1.64, 0.16, GZ + 0.27, 0.4, 0.32, 0.54, '#1f120d', 0.1);
+    box(x + side * 1.64, 0.335, GZ + 0.27, 0.42, 0.035, 0.56, brass, 0.35);
+    box(x + side * 1.64, spring, GZ + 0.27, 0.42, 0.1, 0.54, brass, 0.35);
   }
-  for (let k = 0; k < 10; k++) {
-    const a = Math.PI * (k + 0.5) / 10, c = Math.cos(a - Math.PI / 2), s = Math.sin(a - Math.PI / 2);
-    const turn = new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]);
-    for (const [r, w, h, z, color, shine] of [[1.02, 0.34, 0.2, 0.12, walnut, 0], [0.918, 0.3, 0.035, 0.13, brass, glow]]) {
-      draw(CUBE, mul(translate(x + Math.cos(a) * r, 1.9 + Math.sin(a) * r, GZ + z), mul(turn, scale(w, h, 0.14))),
-        rgb(color), null, shine);
-    }
+  // Stars in the cove, breathing one after another.
+  const beat = reducedMotion() ? 0 : memoryClock() * 1.6;
+  for (let k = 0; k < 11; k++) {
+    const a = Math.PI * (k + 0.5) / 11, size = (k % 2 ? 0.034 : 0.052) * (1 + 0.25 * Math.sin(beat - k * 0.7));
+    box(x + Math.cos(a) * 1.4, spring + Math.sin(a) * 1.4, GZ + 0.31, size, size, 0.03, '#ffe9b8', 1);
   }
-  box(x, 2.94, GZ + 0.17, 0.18, 0.18, 0.1, d.color, 0.35);
-  const picture = d.cover ? d.cover.tex : blankCard;
-  const [w, h] = d.cover ? fit(d.cover, 0.9, 0.42) : [0.5, 0.42];
-  box(x, 3.25, GZ + 0.18, w + 0.08, h + 0.06, 0.04, '#fbf6ea', 0.6);
-  sign(picture, x, 3.25, GZ + 0.21, w, h);
-  sign(d.sign, x, 3.95, GZ + 0.2, 2.8, 0.875);
-  floorStrip(x - 1, x + 1, GZ + 0.2, GZ + 1.3, active ? '#fff27a' : d.color, -0.08);
+  // The keystone carries the door's own colour.
+  box(x, spring + 1.62, GZ + 0.26, 0.3, 0.42, 0.54, brass, 0.35);
+  box(x, spring + 1.62, GZ + 0.545, 0.2, 0.3, 0.04, d.color, 0.7);
+  sign(d.sign, x, 4.07, GZ + 0.3, 2.1, 0.656);
+  // A night-blue runner with gold edges, and the tunnel's light spilling out over it.
+  floorStrip(x - 1.46, x + 1.46, GZ + 0.2, GZ + 1.75, active ? '#ffe08a' : '#c9984a', -0.085);
+  floorStrip(x - 1.38, x + 1.38, GZ + 0.2, GZ + 1.67, '#1b1840', -0.08);
+  for (const side of [-1, 1]) floorStrip(x + side * 1.02 - 0.02, x + side * 1.02 + 0.02, GZ + 0.2, GZ + 1.67, light, -0.076);
+  const pool = typeof getSoftPool === 'function' && typeof addLight === 'function' ? getSoftPool() : null;
+  if (pool) {
+    addLight(pool.m, mul(translate(x, 0.035, GZ + 1.35), scale(1.35, 1, 1.15)), [1, 0.72, 0.42], active ? 0.62 : 0.4, 'gallery-floor', false, pool.tex);
+  }
 }
 
 function drawDoor(d) {
@@ -1136,6 +1329,110 @@ function drawPortalBalustrades() {
   }
 }
 
+// ---- the south side of an album room: velvet viewing benches, a carpet runner in front of them, and a
+// panelled wainscot with brass uplights. The pictures stay on the north wall alone; this is what you
+// stand in front of. Two static batches a room, rebuilt only when its length changes.
+const BENCH_Z = 4.1, BENCH_W = 2.1, BENCH_D = 0.62, BENCH_BODY = 0.25;
+const SOUTH_Z = FRONT_Z;                 // the inner face of the south wall
+// Evenly along the room, well inside it: clear of the way in (west) and of the plants at both ends.
+function galleryBenches() {
+  if (!inRoom()) return [];
+  const x0 = WALL + 4.4, x1 = galleryEnd() - 3, n = Math.max(1, Math.floor((x1 - x0) / 6.4) + 1);
+  return n === 1 ? [(x0 + x1) / 2] : Array.from({ length: n }, (_, i) => x0 + (x1 - x0) * i / (n - 1));
+}
+const gallerySconces = () => {
+  const at = galleryBenches();
+  return at.length < 2 ? at.flatMap(x => [x - 2.4, x + 2.4]) : [...at.slice(1).map((x, i) => (x + at[i]) / 2)];
+};
+const galleryBenchHit = (x, z) => Math.abs(z - BENCH_Z) < BENCH_D / 2 + BENCH_BODY &&
+  galleryBenches().some(b => Math.abs(x - b) < BENCH_W / 2 + BENCH_BODY);
+
+function southFloorItems() {
+  const items = [], put = (x, y, z, w, h, d, color, glow = 0, rx = 0) => items.push({ x, y, z, w, h, d, color, glow, rx });
+  // The runner: a wine field in a dark border with brass piping, laid edge to edge so nothing overlaps.
+  const x0 = WALL + 1.9, x1 = galleryEnd() - 1.9, z0 = 1.9, z1 = 3.5, mid = (x0 + x1) / 2;
+  for (const [inset, wide, color] of [[0, 0.04, '#c09a48'], [0.04, 0.16, '#4c1a26'], [0.2, 0.035, '#c09a48'], [0.235, 0.07, '#5f2230']]) {
+    const [a, b, c, d] = [x0 + inset, x1 - inset, z0 + inset, z1 - inset];
+    for (const z of [c + wide / 2, d - wide / 2]) put(mid, 0.004, z, b - a, 0.024, wide, color, 0.06);
+    for (const x of [a + wide / 2, b - wide / 2]) put(x, 0.004, (c + d) / 2, wide, 0.024, d - c - 2 * wide, color, 0.06);
+  }
+  put(mid, 0.004, (z0 + z1) / 2, x1 - x0 - 0.61, 0.024, z1 - z0 - 0.61, '#7a2e3a', 0.06);
+  for (const x of galleryBenches()) {
+    // A woven lozenge in front of each bench.
+    for (const [r, color, y] of [[0.3, '#c9a24a', 0.024], [0.255, '#4c1a26', 0.034], [0.1, '#e0bd6a', 0.044]])
+      items.push({ x, y: y / 2, z: (z0 + z1) / 2, w: r * 1.42, h: y, d: r * 1.42, color, glow: 0.12, ry: Math.PI / 4 });
+    // Walnut frame on four brass-shod legs, a stretcher between them.
+    for (const sx of [-1, 1]) {
+      const lx = x + sx * (BENCH_W / 2 - 0.16);
+      for (const sz of [-1, 1]) {
+        const lz = BENCH_Z + sz * (BENCH_D / 2 - 0.1);
+        put(lx, 0.195, lz, 0.08, 0.27, 0.08, '#4a2a17', 0.06);
+        put(lx, 0.31, lz, 0.115, 0.05, 0.115, '#5a351d', 0.06);
+        put(lx, 0.035, lz, 0.1, 0.07, 0.1, '#c9a24a', 0.25);
+      }
+      put(lx, 0.17, BENCH_Z, 0.05, 0.05, BENCH_D - 0.28, '#4a2a17', 0.06);
+    }
+    put(x, 0.17, BENCH_Z, BENCH_W - 0.4, 0.045, 0.05, '#4a2a17', 0.06);
+    put(x, 0.365, BENCH_Z, BENCH_W, 0.09, BENCH_D, '#5a351d', 0.06);
+    put(x, 0.4225, BENCH_Z, BENCH_W - 0.02, 0.025, BENCH_D - 0.02, '#c9a24a', 0.25);
+    // A tufted velvet cushion, its edge softened in three steps, and a bolster roll at each end.
+    for (const [y, h, inset] of [[0.465, 0.06, 0.05], [0.51, 0.03, 0.075], [0.533, 0.016, 0.12]])
+      put(x, y, BENCH_Z, BENCH_W - inset * 2, h, BENCH_D - inset * 2, inset > 0.1 ? '#8b2b3b' : inset > 0.06 ? '#7f2535' : '#74202f', 0.08);
+    for (const kx of [-0.5, -0.17, 0.17, 0.5]) for (const kz of [-0.11, 0.11]) put(x + kx, 0.545, BENCH_Z + kz, 0.036, 0.016, 0.036, '#d8b866', 0.3);
+    for (const sx of [-1, 1]) {
+      const bx = x + sx * (BENCH_W / 2 - 0.17);
+      for (let k = 0; k < 3; k++) put(bx, 0.6, BENCH_Z, 0.17, 0.05, 0.186, '#74202f', 0.08, k * Math.PI / 3);
+      for (let k = 0; k < 3; k++) put(bx, 0.6, BENCH_Z, 0.17, 0.186, 0.05, '#74202f', 0.08, k * Math.PI / 3);
+    }
+  }
+  return items;
+}
+function southWallItems() {
+  const items = [], end = galleryEnd(), mid = (WALL + end) / 2, long = end - WALL;
+  const put = (x, y, z, w, h, d, color, glow = 0) => items.push({ x, y, z, w, h, d, color, glow });
+  // Wainscot to match the north wall's: skirting, raised panels, a brass bead under the cap rail.
+  put(mid, 0.45, SOUTH_Z - 0.03, long, 0.9, 0.06, '#8a5a34', 0.06);
+  put(mid, 0.09, SOUTH_Z - 0.05, long, 0.18, 0.1, '#6b4423', 0.06);
+  put(mid, 0.93, SOUTH_Z - 0.06, long, 0.06, 0.12, '#5a351d', 0.06);
+  put(mid, 0.875, SOUTH_Z - 0.07, long, 0.02, 0.03, '#c9a24a', 0.25);
+  const n = Math.max(1, Math.round(long / 1.6)), w = long / n;
+  for (let i = 0; i < n; i++) {
+    put(WALL + (i + 0.5) * w, 0.51, SOUTH_Z - 0.07, w - 0.24, 0.5, 0.03, '#7a4d2b', 0.06);
+    put(WALL + (i + 0.5) * w, 0.51, SOUTH_Z - 0.09, w - 0.4, 0.34, 0.03, '#95643b', 0.06);
+  }
+  for (const x of gallerySconces()) {                    // backplate, arm, fluted cup, the lamp glowing up
+    put(x, 1.32, SOUTH_Z - 0.02, 0.17, 0.42, 0.04, '#7d5f2c', 0.1);
+    put(x, 1.32, SOUTH_Z - 0.045, 0.11, 0.35, 0.03, '#b8913e', 0.2);
+    put(x, 1.25, SOUTH_Z - 0.12, 0.035, 0.035, 0.16, '#c9a24a', 0.25);
+    for (const [y, r] of [[1.24, 0.045], [1.29, 0.075], [1.34, 0.098], [1.39, 0.112]]) for (const ry of [0, Math.PI / 4]) items.push({ x, y, z: SOUTH_Z - 0.2, w: r * 1.5, h: 0.052, d: r * 1.5, ry, color: '#c9a24a', glow: 0.25 });
+    put(x, 1.425, SOUTH_Z - 0.2, 0.16, 0.02, 0.16, '#fff0c0', 1);
+    put(x, 1.19, SOUTH_Z - 0.2, 0.03, 0.07, 0.03, '#d8b866', 0.3);
+  }
+  return items;
+}
+const southKept = {};
+function southBatch(name, build) {
+  if (typeof createStaticBatch !== 'function' || typeof drawBatch !== 'function') return;
+  const end = galleryEnd(), kept = southKept[name];
+  if (!kept || kept.end !== end) {
+    if (kept?.batch) gl.deleteBuffer?.(kept.batch.buf);
+    southKept[name] = { end, batch: createStaticBatch(build()) };
+  }
+  if (southKept[name].batch) drawBatch(southKept[name].batch);
+}
+const drawGalleryBenches = () => southBatch('floor', southFloorItems);
+function drawGallerySouth() {
+  southBatch('wall', southWallItems);
+  const soft = typeof addLight === 'function' && typeof getSoftPool === 'function' ? getSoftPool() : null;
+  if (!soft) return;
+  // Each lamp washes the wall above it, and warms the floor by the benches.
+  for (const x of gallerySconces()) {
+    addLight(soft.m, chain(translate(x, 2.05, SOUTH_Z - 0.03), rotX(-Math.PI / 2), scale(0.85, 1, 1.05)), [1, 0.78, 0.44], 0.42, 'gallery-south', false, soft.tex);
+    addLight(soft.m, chain(translate(x, 1.62, SOUTH_Z - 0.05), rotX(-Math.PI / 2), scale(0.34, 1, 0.42)), [1, 0.86, 0.58], 0.4, 'gallery-south', false, soft.tex);
+    addLight(soft.m, chain(translate(x, 0.075, 4.7), scale(1.5, 1, 0.9)), [1, 0.76, 0.42], 0.16, 'gallery-south', false, soft.tex);
+  }
+}
+
 function drawPicture(p) {
   const active = p === focus, frame = photoFrame(p), y = frame.y;
   const [w, h] = fit(p, 3, 2.3);
@@ -1201,6 +1498,7 @@ function drawGallery() {
   // The museum balustrades and viewing runners stand on the floor (never cut away with the
   // wall), and go before the portal windows so their posts depth-test in front of the glass.
   if (typeof drawPortalBalustrades === 'function') drawPortalBalustrades();
+  if (inRoom() && typeof drawGalleryBenches === 'function') drawGalleryBenches();
   // Every 3D photo face of this room in one program switch (nothing to do without one).
   if (typeof flushDepthFrames === 'function') flushDepthFrames();
   // Then every 3D portal window (before the characters, so they depth-test in front of it).
@@ -1223,8 +1521,14 @@ function drawGallery() {
   if (place < 0 && typeof housePhotoTunnel !== 'undefined' && typeof galleryFx === 'function') {
     const fx = galleryFx();
     if (fx && !fx.hidden('gallery-north')) {
-      housePhotoTunnel.drawPortal(fx, items.filter(d => d.type === 'door' && d.to !== null && d.to >= 0),
-        { x: kid.x, z: kid.z }, { z: GZ + 0.08, reducedMotion: reducedMotion() });
+      // The door being entered already shows the photos and the name that wait inside.
+      const tr = transition?.kind === 'tunnel' && !transition.released ? transition : null, t = tr ? glideSeconds(tr) : 0;
+      const doors = items.filter(d => d.type === 'door' && d.to !== null && d.to >= 0).map(d => (tr && d.to === tr.to
+        ? { x: d.x, cover: d.cover, photos: litMemories(tr), title: tr.title, lead: housePhotoTunnel.leadAt(t),
+          titleGlow: housePhotoTunnel.titleAt(t), streak: housePhotoTunnel.cameraAt(t, 1, tr.from).streak }
+        : { x: d.x, cover: d.cover }));
+      housePhotoTunnel.drawPortal(fx, doors, { x: kid.x, z: kid.z },
+        { z: ARCH_Z, clock: memoryClock(), reducedMotion: reducedMotion() });
     }
   }
 }
@@ -1258,6 +1562,15 @@ function galleryRailClamp(oldX, oldZ) {
     return true;
   }
   return false;
+}
+
+// The benches are solid: slide along the side that is free, or stop.
+function galleryBenchClamp(oldX, oldZ) {
+  if (!inRoom() || !galleryBenchHit(kid.x, kid.z) || galleryBenchHit(oldX, oldZ)) return false;
+  if (!galleryBenchHit(kid.x, oldZ)) kid.z = oldZ;
+  else if (!galleryBenchHit(oldX, kid.z)) kid.x = oldX;
+  else { kid.x = oldX; kid.z = oldZ; }
+  return true;
 }
 
 // Is the kid standing at this item? Portal photos are looked at from the viewing runner
@@ -1647,6 +1960,8 @@ clip.addEventListener('click', e => e.stopPropagation());   // for the video's o
 // A room plays the song from its folder, softly and over and over. It is quiet
 // in the hallway and while a video plays. The on/off choice is kept for next time.
 const music = new Audio();
+// An album's song and the hall's BGM never play over each other (this element is not in the document).
+music.addEventListener?.('play', () => { if (typeof houseStereo !== 'undefined') houseStereo.pauseLocal?.(); });
 music.loop = true;
 music.volume = 0.35;
 const musicButton = document.getElementById('musicButton');

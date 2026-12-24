@@ -93,15 +93,15 @@ function roomKeys() {
   vm.runInContext(ROOM.slice(ROOM.indexOf("addEventListener('keydown'"), ROOM.indexOf('const machineBlocks')), c);
   return { calls, key: (code, extra) => { const e = press(code, extra); listeners[0](e); return e; } };
 }
-await test('M map, O friends, T chat; B does nothing; R never recentres; no key opens the saves', () => {
+await test('M map, O friends, Y chat; B does nothing; R never recentres; no key opens the saves', () => {
   const h = roomKeys();
-  for (const code of ['KeyM', 'KeyO', 'KeyT']) assert.equal(h.key(code).defaultPrevented, true, code);
+  for (const code of ['KeyM', 'KeyO', 'KeyY']) assert.equal(h.key(code).defaultPrevented, true, code);
   assert.deepEqual(h.calls, ['map', 'online', 'chat']);
   h.key('KeyB');
   h.key('KeyR');
   h.key('KeyH');
   assert.deepEqual(h.calls, ['map', 'online', 'chat']);
-  for (const code of ['KeyM', 'KeyO', 'KeyT']) {
+  for (const code of ['KeyM', 'KeyO', 'KeyY']) {
     h.key(code, { target: { tagName: 'INPUT' } });
     h.key(code, { metaKey: true });
     h.key(code, { repeat: true });
@@ -115,7 +115,7 @@ await test('the hub shows M and O, no key for the saves, and the new legend', ()
   assert.match(IMMERSION, /'map', '小镇地图', 'M'/);
   assert.match(IMMERSION, /make\('kbd', online, '', 'O'\)/);
   assert.match(IMMERSION, /'saves', '存档与备份', '', hubActions\.saves/);
-  assert.ok(IMMERSION.includes('WASD 走动 · 空格 跳 · C 蹲 · X 趴 · F 出拳 · E 交互 · M 地图 · O 联机 · T 聊天 · R 对讲'));
+  assert.ok(IMMERSION.includes('WASD 走动 · 空格 跳 · C 蹲 · X 趴 · F 出拳 · E 交互 · M 地图 · O 联机 · Y 聊天 · T 说话 · R 对讲'));
   assert.doesNotMatch(IMMERSION, /KeyH|KeyU/);
 });
 
@@ -289,7 +289,7 @@ await test('offline: O toggles the panel, the two tabs switch, T explains itself
   assert.equal(n.relocks(), 1);
   net.quickChat();
   assert.equal(n.document.getElementById('quickChatBar'), null);
-  assert.match(n.document.getElementById('mpToast').textContent, /联机后可按 T 聊天/);
+  assert.match(n.document.getElementById('mpToast').textContent, /联机后可按 Y 聊天/);
 });
 
 await test('online: dashboard with the docked voice deck; Esc closes and undocks', () => {
@@ -298,7 +298,7 @@ await test('online: dashboard with the docked voice deck; Esc closes and undocks
   byText(n.panel(), '邀请好友来做客')?.click();
   n.goOnline();
   const text = n.panel().textContent;
-  for (const word of [/● 房主 · 2 人在线/, /复制邀请链接/, /🔓 锁门/, /离开房间/, /按住说话 \(P\)/, /空间语音 \(R\)/, /甲/]) assert.match(text, word);
+  for (const word of [/● 房主 · 2 人在线/, /复制邀请链接/, /🔓 锁门/, /离开房间/, /按住说话 \(T\)/, /空间语音 \(R\)/, /甲/]) assert.match(text, word);
   assert.ok(n.panel().find(x => x.className === 'mp-volume'));
   const chat = n.document.getElementById('mpChatBar');
   assert.ok(chat.classList.contains('mp-docked') && n.panel().contains(chat));
@@ -311,7 +311,7 @@ await test('online: dashboard with the docked voice deck; Esc closes and undocks
   assert.ok(chat.find(x => x.className === 'mp-voice'), 'voice buttons back in the floating bar');
 });
 
-await test('T opens quick chat, Enter sends and returns, Esc cancels; P is push-to-talk and T is not', () => {
+await test('Y opens quick chat, Enter sends and returns, Esc cancels; T is push-to-talk and P is not', () => {
   const n = netWorld(), net = n.c.houseNet;
   n.goOnline();
   net.quickChat();
@@ -332,10 +332,11 @@ await test('T opens quick chat, Enter sends and returns, Esc cancels; P is push-
   assert.equal(n.sent.length, count);
   assert.equal(bar.hidden, true);
   assert.equal(n.relocks(), 2);
-  n.key('keydown', 'KeyT');
-  assert.deepEqual(n.ptt, []);
   n.key('keydown', 'KeyP');
-  n.key('keyup', 'KeyP');
+  n.key('keydown', 'KeyY');
+  assert.deepEqual(n.ptt, []);
+  n.key('keydown', 'KeyT');
+  n.key('keyup', 'KeyT');
   assert.deepEqual(n.ptt, [true, false]);
 });
 

@@ -720,8 +720,8 @@ const houseCinema = (() => {
     if(!ARROWS.has(code) || (!wallParked && !wallDocked)) return false;
     if(typeof scene==='undefined' || scene!=='影院') return false;
     if(streamMode && streamBridge) {
-      if(!streamNativeOpened || (typeof houseStudy!=='undefined' && houseStudy.holdsWall())) return false;
-      streamBridge.postMessage({ action:'key', url:streamURL, key:code });
+      if(!streamNativeOpened) return false;
+      streamBridge.postMessage({ owner: 'cinema', action:'key', url:streamURL, key:code });
       return true;
     }
     if(wallDocked || !ui?.video || !hasVideo()) return false;   // docked film: keyboard() has it
@@ -996,7 +996,7 @@ const houseCinema = (() => {
     if (!YT_COMMANDS.has(func) || !Array.isArray(args)) return false;
     if (!args.every(a => typeof a === 'boolean' || Number.isFinite(a))) return false;
     if (streamMode && streamBridge) {
-      streamBridge.postMessage({ action: 'syncMedia', func, value: typeof args[0] === 'number' ? args[0] : 0 });
+      streamBridge.postMessage({ owner: 'cinema', action: 'syncMedia', func, value: typeof args[0] === 'number' ? args[0] : 0 });
       return true;
     }
     if (siteEmbedKind !== 'youtube' && siteEmbedKind !== 'vimeo') return false;
@@ -1039,7 +1039,7 @@ const houseCinema = (() => {
   const isSiteOnWall = () => !!(streamMode && !!streamURL && (wallParked || wallDocked));
   const currentSiteKind = () => (streamMode ? (streamBridge ? 'native' : siteEmbedKind) : '');
   // Mac app: a real web page is on the native TV screen (docked or parked), even a homepage.
-  const hasNativeStream = () => !!(streamMode && !!streamBridge && (wallDocked || wallParked));
+  const hasNativeStream = () => !!(!away && streamMode && !!streamBridge && (wallDocked || wallParked));
   const currentStreamTitle = () => (streamMode ? String(streamTitle || '') : '');
   // Read-only views for the host's hybrid LIVE ⇄ DIRECT switch (net.js).
   const isStreamFilled = () => !!(streamMode && streamFill);
@@ -1198,13 +1198,13 @@ const houseCinema = (() => {
   function postParkedQuad(quad) {
     pendingQuad = null;
     if (quad && typeof window !== 'undefined' && window.__houseDeferWallQuad) pendingQuad = quad;
-    else streamBridge.postMessage({ action: 'quad', quad });
+    else streamBridge.postMessage({ owner: 'cinema', action: 'quad', quad });
   }
   function flushWallQuad() {
     const quad = pendingQuad;
     pendingQuad = null;
     // Dropped if the wall was closed, unparked or re-parked in between.
-    if (quad && wallParked && streamBridge && quad === lastStreamQuad) streamBridge.postMessage({ action: 'quad', quad });
+    if (quad && wallParked && streamBridge && quad === lastStreamQuad) streamBridge.postMessage({ owner: 'cinema', action: 'quad', quad });
   }
   function positionWallBar(vp, y, vw, vh) {
     if (!ui?.wallBar) return;
@@ -1216,12 +1216,13 @@ const houseCinema = (() => {
   function syncWallViewport(vp, vw, vh) {
     if (!ui?.wallStage) return null;
     lastVP = vp; lastVW = vw; lastVH = vh;
+    if (typeof scene !== 'undefined' && scene === '影院') comeBack(); else holdAway();
     if (typeof scene === 'undefined' || scene !== '影院' || (!wallDocked && !isWallProjecting())) {
       if (!ui.wallStage.hidden) ui.wallStage.hidden = true;
       if (ui.wallBar && !ui.wallBar.hidden) ui.wallBar.hidden = true;
       if (streamMode && streamBridge && wallParked && lastStreamQuad) {
         lastStreamQuad = null;
-        streamBridge.postMessage({ action: 'quad', quad: null });
+        streamBridge.postMessage({ owner: 'cinema', action: 'quad', quad: null });
       }
       return null;
     }
@@ -1251,10 +1252,10 @@ const houseCinema = (() => {
           streamNativeOpened = true;
           lastStreamRect = rect;
           if (typeof houseStudy !== 'undefined') houseStudy.releaseWall();
-          streamBridge.postMessage({ action: 'open', url: streamURL, rect, fillVideo: streamFill });
+          streamBridge.postMessage({ owner: 'cinema', action: 'open', url: streamURL, rect, fillVideo: streamFill });
         } else if (changed) {
           lastStreamRect = rect;
-          streamBridge.postMessage({ action: 'resize', url: streamURL, rect });
+          streamBridge.postMessage({ owner: 'cinema', action: 'resize', url: streamURL, rect });
         }
         return null;
       }
@@ -1498,9 +1499,19 @@ const houseCinema = (() => {
       }
       return true;
     }
+    if (away && !opts.fromRemote) away = null;
+    // A friend changes the film while the screen is held: remember it, and load it on the way back.
+    if (away && streamMode && streamNativeOpened) {
+      if (streamURL !== url) { streamLastMedia = null; away.url = url; }
+      streamFromRemote = true;
+      streamURL = url;
+      streamTitle = opts.title || (preset ? preset.name : new URL(url).hostname);
+      if (ui?.streamURL) ui.streamURL.value = url;
+      return true;
+    }
     if (liveStream) closeLiveStream();
     if (videoURL || ui?.video?.src) releaseVideo();
-    if (native && typeof houseStereo !== 'undefined') houseStereo?.releaseWall?.();
+    if (native && typeof houseStereo !== 'undefined') houseStereo?.pauseLocal?.();
     if (native && !opts.fromRemote && typeof houseStudy !== 'undefined') houseStudy.releaseWall();
     streamBridge = native;
     streamMode = true;
@@ -1512,7 +1523,7 @@ const houseCinema = (() => {
     if (wallDocked) {
       if (streamOpenSent) {
         if (typeof houseStudy !== 'undefined') houseStudy.releaseWall();
-        streamBridge.postMessage({ action: 'navigate', url, rect: lastStreamRect || undefined });
+        streamBridge.postMessage({ owner: 'cinema', action: 'navigate', url, rect: lastStreamRect || undefined });
       } else {
         lastStreamRect = null;
       }
@@ -1588,6 +1599,7 @@ const houseCinema = (() => {
     return ok;
   }
   function switchToLocal() {
+    away = null;
     clearBrowserEmbed();
     resetSiteEmbed();
     if (streamMode && streamBridge) closeNative();
@@ -1608,7 +1620,6 @@ const houseCinema = (() => {
     syncDock();
   }
   function nativeState(state) {
-    if (typeof houseStudy !== 'undefined' && houseStudy.holdsWall()) return;   // the study's page is private
     if (!streamMode || (!wallDocked && !wallParked) || !streamBridge || !state) return;
     const u = normalizeStreamURL(state.url);
     const urlChanged = !!u && u !== streamURL;
@@ -1773,7 +1784,7 @@ const houseCinema = (() => {
       const immediateQuad = streamQuadFrom(projectWallQuad(lastVP, lastVW, lastVH, streamBridge.cutout ? WALL_CUTOUT_BLEED : 0), lastVH);
       lastStreamQuad = immediateQuad;
       streamBridge.postMessage({
-        action: 'park', keepAudio: true, fillVideo,
+        owner: 'cinema', action: 'park', keepAudio: true, fillVideo,
         baseWidth: fillVideo ? WALL_FILL_BASE_W : WALL_BASE_W,
         baseHeight: fillVideo ? WALL_FILL_BASE_H : WALL_BASE_H, quad: immediateQuad,
       });
@@ -1801,27 +1812,12 @@ const houseCinema = (() => {
     localClear();
     syncDock();
   }
-  // Never destroys a page the study owns.
+  // Closes the cinema's own page only: the other screens keep theirs.
   function closeNative() {
-    if (typeof houseStudy !== 'undefined' && houseStudy.holdsWall()) return;
-    streamBridge?.postMessage({ action: 'close' });
-  }
-  // Ownership handoff: the study claims the native page. Local film playback is left alone.
-  function releaseWall() {
-    if (!(streamMode && streamBridge)) return false;
-    streamMode = false; streamBridge = null;
-    streamURL = ''; streamTitle = ''; streamLastMedia = null;
-    streamOpenSent = streamNativeOpened = false;
-    lastStreamRect = lastStreamQuad = null;
-    wallDocked = wallParked = false;
-    lastDockKey = lastQuadKey = '';
-    if (ui?.dock) ui.dock.hidden = true;
-    if (ui?.wallBar) ui.wallBar.hidden = true;
-    syncDock();
-    if (typeof window !== 'undefined') window.houseCinemaSync?.broadcastStop?.();
-    return true;
+    streamBridge?.postMessage({ owner: 'cinema', action: 'close' });
   }
   function stopWallProjection() {
+    away = null;
     clearBrowserEmbed();
     resetSiteEmbed();
     if (liveStream) closeLiveStream();
@@ -1856,6 +1852,7 @@ const houseCinema = (() => {
     if (typeof window !== 'undefined') window.houseCinemaSync?.broadcastStop?.();
   }
   function closeScreen() {
+    away = null;
     clearBrowserEmbed();
     resetSiteEmbed();
     const wasActive = isOpen() || wallParked || streamMode;
@@ -1904,14 +1901,61 @@ const houseCinema = (() => {
     syncDock();
     if (typeof window !== 'undefined') window.houseCinemaSync?.broadcastStop?.();
   }
-  // Leaving the cinema (mediaRooms.leave) never leaves kid.seated dangling.
-  function close() {
-    closeScreen();
+  // Leaving the cinema never leaves kid.seated dangling.
+  function leaveSeat() {
     if (hasKid() && kid.seated) {
       if (typeof window !== 'undefined') window.houseNet?.releaseSeat?.();
       kid.seated = null;
     }
     leaveSeatView();
+  }
+  function close() {
+    closeScreen();
+    leaveSeat();
+  }
+  // ------------------------------------------------------------ out of the room and back
+  let away = null;   // { resume } while the player is elsewhere and the screen is held
+  // Walking out (mediaRooms.leave): the film is parked and held, not closed. A screen that cannot be
+  // silenced (a browser embed without a player API) still closes.
+  function leaveRoom() {
+    leaveSeat();
+    if (liveStream) closeLiveStream();
+    if (wallDocked) parkWall();
+    else if (videoURL && ui?.dialog?.open) projectToWall();
+    const holdable = wallParked && (!!videoURL || (streamMode && (!!streamBridge || siteEmbedKind === 'youtube' || siteEmbedKind === 'vimeo')));
+    if (holdable) holdAway(); else closeScreen();
+  }
+  function holdAway() {
+    if (away || !wallParked) return;
+    away = { resume: false };
+    if (streamMode && streamBridge) {
+      if (streamLastMedia) streamLastMedia = { ...streamLastMedia, paused: true };
+      if (siteClock) siteClock = { t: siteEmbedTime() ?? siteClock.t, at: Date.now(), playing: false, rate: siteClock.rate };
+      streamBridge.postMessage({ owner: 'cinema', action: 'park', suspend: true });
+      // Friends watching along pause too.
+      if (!streamFromRemote && typeof window !== 'undefined') window.houseCinemaSync?.updateSiteMedia?.(streamURL, streamTitle, streamLastMedia);
+    } else if (streamMode) {
+      away.resume = siteEmbedPlaying() !== false;
+      controlSiteEmbed('pauseVideo');
+    } else if (videoURL && ui?.video && !ui.video.paused) {
+      away.resume = true;
+      ui.video.pause();
+    }
+  }
+  function comeBack() {
+    const held = away;
+    away = null;
+    if (!held || !wallParked) return;
+    if (streamMode && streamBridge) {
+      if (typeof houseStudy !== 'undefined') houseStudy.releaseWall();
+      lastStreamQuad = null;                       // the next frame places it
+      streamBridge.postMessage({ owner: 'cinema', action: 'park', keepAudio: true, fillVideo: streamFill,
+        baseWidth: streamFill ? WALL_FILL_BASE_W : WALL_BASE_W, baseHeight: streamFill ? WALL_FILL_BASE_H : WALL_BASE_H, quad: null });
+      if (held.url) streamBridge.postMessage({ owner: 'cinema', action: 'navigate', url: held.url, rect: lastStreamRect || undefined });
+    } else if (held.resume) {
+      if (streamMode) controlSiteEmbed('playVideo');
+      else ui?.video?.play?.()?.catch?.(() => {});
+    }
   }
   function handleEscape() {
     if (toggleAcoustic(false)) return;                   // Esc puts the acoustic panel away first
@@ -2127,15 +2171,15 @@ const houseCinema = (() => {
       });
       ui.embedExternal?.addEventListener('click',()=>{ if(streamURL) openExternalUrl(streamURL); });
       ui.embedBack?.addEventListener('click',switchToLocal);
-      button('cinemaStreamBack',()=>{ if(streamBridge) streamBridge.postMessage({ action: 'back' }); });
-      button('cinemaStreamFwd',()=>{ if(streamBridge) streamBridge.postMessage({ action: 'forward' }); });
+      button('cinemaStreamBack',()=>{ if(streamBridge) streamBridge.postMessage({ owner: 'cinema', action: 'back' }); });
+      button('cinemaStreamFwd',()=>{ if(streamBridge) streamBridge.postMessage({ owner: 'cinema', action: 'forward' }); });
       button('cinemaStreamReload',()=>{
-        if(streamBridge) streamBridge.postMessage({ action: 'reload' });
+        if(streamBridge) streamBridge.postMessage({ owner: 'cinema', action: 'reload' });
         else if(streamMode && streamURL) renderBrowserEmbed(streamURL, streamTitle);
       });
       button('cinemaStreamFill',()=>{
         streamFill=!streamFill;
-        if(streamBridge) streamBridge.postMessage({ action: 'fill', fillVideo: streamFill });
+        if(streamBridge) streamBridge.postMessage({ owner: 'cinema', action: 'fill', fillVideo: streamFill });
         syncDock();
       });
       ui.wallPlaylist?.addEventListener('change',()=>select(Number(ui.wallPlaylist.value), true));
@@ -2218,6 +2262,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({seatView,seatWheel,forgetView,wallKey,releaseWall,drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,verb,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({seatView,seatWheel,forgetView,wallKey,leaveRoom,isHeld:()=>!!away,drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,verb,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;

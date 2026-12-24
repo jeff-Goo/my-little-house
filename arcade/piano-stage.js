@@ -99,6 +99,20 @@ const housePiano = (() => {
   let opened = false, session = null, events = null, strip = null, menu = null, idleTimer = 0, album = null, albumURL = null;
   let amount = 0, pose = null, surface = null;
   const sources = new Map();      // keyboard code or pointer id -> note
+  const remoteDown = new Map();   // note -> until (ms): a friend's finger on the key
+  const REMOTE_MS = 240;
+  function pressRemoteKey(n) {
+    if (!Number.isInteger(n) || n < -12 || n > 24) return false;
+    remoteDown.set(n, Date.now() + REMOTE_MS);
+    return true;
+  }
+  const remoteHeld = n => {
+    const until = remoteDown.get(n);
+    if (until === undefined) return false;
+    if (Date.now() < until) return true;
+    remoteDown.delete(n);
+    return false;
+  };
   const gliding = new Set();
   const isOpen = () => opened;
 
@@ -372,7 +386,7 @@ const housePiano = (() => {
   function keyState(n) {
     const studio = typeof pianoStudio !== 'undefined' ? pianoStudio : null;
     return {
-      down: (typeof heldNotes !== 'undefined' && heldNotes.has(n)) || !!studio?.lit.has(n),
+      down: (typeof heldNotes !== 'undefined' && heldNotes.has(n)) || !!studio?.lit.has(n) || remoteHeld(n),
       hint: !!session && session.state().next === n,
       friend: studio?.friend?.(n)?.color || null,
     };
@@ -469,6 +483,6 @@ const housePiano = (() => {
     open, close, isOpen, dockCamera, pick, handleEscape, rackTexture, keyState,
     // pure parts and the live controller, for tests
     FOV, WIDTH, SHEET: Object.freeze([SHEET_W, SHEET_H]), CODES, noteFor, letterFor, dockPose, keyBoxes, pickKey, rayAt, paintSheet,
-    session: () => session, held: () => sources.size, press, release,
+    session: () => session, held: () => sources.size, press, release, pressRemoteKey,
   });
 })();

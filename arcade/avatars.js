@@ -257,21 +257,35 @@
       draw(CUBE, chain(joint, translate(0, -len, 0.04), scale(0.22, 0.16, 0.3)), rgb(end));
     };
     const swing = walking ? Math.sin(peer.walk) * 0.7 : 0;
-    if (seat) {
-      // Bent seated legs: forward thigh + downward shin + shoe
-      for (const sx of [-0.15, 0.15]) {
-        part(sx, 0.56, 0.22, 0.2, 0.2, 0.44, PANTS);
-        part(sx, 0.34, 0.42, 0.2, 0.36, 0.2, PANTS);
-        part(sx, 0.12, 0.48, 0.22, 0.14, 0.3, SHOE);
+    const legL = air ? -0.5 : swing, legR = air ? -0.3 : -swing;
+    const armL = seat ? -0.32 : air ? -1.1 : -swing, armR = seat ? -0.32 : air ? -1.1 : swing;
+    // The holiday clothes on the same joints (holiday-christmas.js); they stand in for the plain body.
+    const dressed = () => {
+      const X = peer.hat > 0 ? root.houseChristmas : null;
+      if (!X?.drawSuit) return false;
+      const joint = (jx, jy, angle) => chain(base, translate(jx, jy, 0), rotX(angle));
+      const thighs = seat ? [-0.15, 0.15].map(sx => joint(sx, 0.56, -Math.PI / 2)) : [joint(-0.15, 0.62, legL), joint(0.15, 0.62, legR)];
+      // Seated: the shin hangs from the end of the thigh, long enough for the shoe to keep its place.
+      const shins = seat ? [-0.15, 0.15].map(sx => chain(base, translate(sx, 0.5, 0.42), scale(1, 1.36, 1))) : thighs.map(m => chain(m, translate(0, -0.28, 0)));
+      return X.drawSuit(peer.hat, { torso: base, arms: [joint(-0.39, 1.18, armL), joint(0.39, 1.18, armR)], thighs, shins, folded: !!seat }, false) > 0;
+    };
+    if (!dressed()) {
+      if (seat) {
+        // Bent seated legs: forward thigh + downward shin + shoe
+        for (const sx of [-0.15, 0.15]) {
+          part(sx, 0.56, 0.22, 0.2, 0.2, 0.44, PANTS);
+          part(sx, 0.34, 0.42, 0.2, 0.36, 0.2, PANTS);
+          part(sx, 0.12, 0.48, 0.22, 0.14, 0.3, SHOE);
+        }
+      } else {
+        // In the air: legs tucked forward, arms up (the same pose as the local kid's jump).
+        limb(-0.15, 0.62, 0.55, legL, PANTS, SHOE);
+        limb(0.15, 0.62, 0.55, legR, PANTS, SHOE);
       }
-    } else {
-      // In the air: legs tucked forward, arms up (the same pose as the local kid's jump).
-      limb(-0.15, 0.62, 0.55, air ? -0.5 : swing, PANTS, SHOE);
-      limb(0.15, 0.62, 0.55, air ? -0.3 : -swing, PANTS, SHOE);
+      part(0, 0.92, 0, 0.58, 0.62, 0.34, peer.shirt);
+      limb(-0.39, 1.18, 0.48, armL, peer.shirt, SKIN);
+      limb(0.39, 1.18, 0.48, armR, peer.shirt, SKIN);
     }
-    part(0, 0.92, 0, 0.58, 0.62, 0.34, peer.shirt);
-    limb(-0.39, 1.18, 0.48, seat ? -0.32 : air ? -1.1 : -swing, peer.shirt, SKIN);
-    limb(0.39, 1.18, 0.48, seat ? -0.32 : air ? -1.1 : swing, peer.shirt, SKIN);
     part(0, 1.5, 0, 0.56, 0.52, 0.5, SKIN);
     part(-0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
     part(0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');

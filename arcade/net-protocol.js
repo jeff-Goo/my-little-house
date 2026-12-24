@@ -255,6 +255,38 @@
         msg.room = sanitizeText(raw.room, 24);
         if (!msg.room) return invalid;
         break;
+      case 'xmas_hat': {
+        // holiday-christmas.js calls this field `type`; on the wire it is `kind`. Hats live in the hall only.
+        if (!['drop', 'take', 'unbox'].includes(raw.kind) || raw.room !== '大厅'
+          || !Number.isInteger(raw.hatId) || raw.hatId < 1 || raw.hatId > 4) return invalid;
+        Object.assign(msg, { kind: raw.kind, hatId: raw.hatId, room: raw.room });
+        if (raw.kind === 'unbox') {
+          if (!Number.isInteger(raw.boxId) || raw.boxId < 1 || raw.boxId > 64) return invalid;
+          msg.boxId = raw.boxId;
+          break;
+        }
+        if (typeof raw.dropId !== 'string' || !/^[\w-]{1,64}$/.test(raw.dropId)) return invalid;
+        msg.dropId = raw.dropId;
+        if (raw.kind === 'take') break;
+        if (![raw.x, raw.y, raw.z, raw.vx, raw.vy, raw.vz].every(finite)) return invalid;
+        const within = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        Object.assign(msg, {
+          x: within(raw.x, -160, 160), y: within(raw.y, -2, 14), z: within(raw.z, Z_MIN, 100),
+          vx: within(raw.vx, -9, 9), vy: within(raw.vy, -9, 9), vz: within(raw.vz, -9, 9),
+        });
+        break;
+      }
+      case 'cat_state': {
+        // The host's Tuanzi. An empty room releases guests back to their own.
+        if (typeof raw.room !== 'string' || Array.from(raw.room).length > 24 || NEVER_SHARED.includes(raw.room)
+          || !finite(raw.x) || !finite(raw.z) || !finite(raw.face) || typeof raw.petting !== 'boolean'
+          || (raw.y !== undefined && !finite(raw.y))) return invalid;
+        Object.assign(msg, {
+          room: sanitizeText(raw.room, 24), x: Math.max(-60, Math.min(60, raw.x)), z: Math.max(Z_MIN, Math.min(Z_MAX, raw.z)),
+          y: raw.y === undefined ? 0 : Math.max(0, Math.min(8, raw.y)), face: raw.face, petting: raw.petting,
+        });
+        break;
+      }
       case 'cinema_state':
         if (!['none', 'file', 'site', 'live'].includes(raw.mode) || typeof raw.playing !== 'boolean'
           || !finite(raw.pos) || raw.pos < 0 || !finite(raw.rate) || raw.rate < 0.5

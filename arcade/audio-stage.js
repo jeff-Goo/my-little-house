@@ -101,7 +101,8 @@
   let sweep = null;                   // { room, list, at, onStep, node, gate } while the speakers are being checked
   const bursts = {};
   // The wall's web page: who shows one ('cinema' | 'hall' | null), and what the Mac app says about its sound.
-  const web = { owner: null, told: false, key: '', pose: [0, 0, 0], at: 0, state: '', levels: null, levelsAt: 0, meters: false };
+  const APPS = Object.freeze({ music: 'Apple Music', netease: '网易云 App' });
+  const web = { owner: null, source: 'web', told: false, key: '', pose: [0, 0, 0], at: 0, state: '', levels: null, levelsAt: 0, meters: false };
   let ctx = null, analyser = null, bytes = null, room = 'cinema', armed = false;
   let lastStep = -1, lastPose = null;
   const buses = {};
@@ -655,19 +656,23 @@
     // The house's own sounds share the tap: during a sweep it steps aside, or the bursts would be placed twice.
     const message = { action: 'audioStage', mode: prefs.mode, preset: presetFor(name), device: prefs.device, depth: prefs.depth, room: name, webTapEnabled: prefs.webTap,
       webTapActive: !!web.owner && !sweep, listenerYaw, listenerX, listenerZ, meters: web.meters };
+    if (web.source !== 'web') message.tapSource = web.source;       // the Mac app reads none as the wall page
     const key = JSON.stringify(message);
     if (key === web.key) return;
     web.key = key; web.told = true;
     try { d.postMessage(message); } catch { web.key = ''; }
   }
-  // cinema.js and stereo.js say whether their web page is on the wall and nothing of their own is playing.
-  function setWebSource(name, on) {
-    const owner = known(name);
-    if (on ? web.owner === owner : web.owner !== owner) return;
+  /* cinema.js and stereo.js say whether their web page is on the wall and nothing of their own is playing.
+     stereo.js also hands over a Mac music app: source 'music' or 'netease'. That leaves the room of the
+     house's own sound alone; the caller chooses it. */
+  function setWebSource(name, on, source = 'web') {
+    const owner = known(name), from = APPS[source] ? source : 'web';
+    if (on ? web.owner === owner && web.source === from : web.owner !== owner) return;
     web.owner = on ? owner : null;
+    web.source = on ? from : 'web';
     web.state = on ? 'waiting' : '';
     web.levels = null;
-    if (on) { web.pose = [0, ROOM[owner].ear[0], ROOM[owner].ear[2]]; setRoom(owner); }
+    if (on) { web.pose = [0, ROOM[owner].ear[0], ROOM[owner].ear[2]]; if (from === 'web') setRoom(owner); }
     postNative(); changed();
   }
   function setWebTap(on) {
@@ -697,11 +702,15 @@
     loadPrefs();
     const d = desktop(), supported = !!d && d.audioStage !== false;
     const enabled = prefs.webTap, on = supported && enabled && prefs.mode !== 'bypass', live = on && !!web.owner && web.state === 'live';
+    const app = APPS[web.source];
+    const took = !app ? (prefs.mode === 'speakers' ? '✨ 外放澄澈已接管在线音轨' : web.owner === 'hall' ? '✨ 录音棚声场已接管在线音轨' : '✨ 7.1.4 录音棚/全景声已接管在线音轨')
+      : (prefs.mode === 'speakers' ? '✨ 外放澄澈已接管 ' : '✨ 6.1 声场已接管 ') + app;
     const label = !d ? '原声直通 · 在 Mac 桌面端可接管在线音轨' : !supported ? '原声直通 · 需要 macOS 14.2 或更新' : !on ? '原声直通'
-      : live ? (prefs.mode === 'speakers' ? '✨ 外放澄澈已接管在线音轨' : web.owner === 'hall' ? '✨ 录音棚声场已接管在线音轨' : '✨ 7.1.4 录音棚/全景声已接管在线音轨')
-      : web.state === 'permission' ? '需在系统设置允许系统音频捕获' : web.state === 'unavailable' ? '原声直通 · 声场暂不可用'
-      : web.state === 'off' ? '原声直通' : '等待网页出声…';
-    return { active: !!web.owner, supported, enabled, live, state: web.state, label };
+      : live ? took
+      : web.state === 'permission' ? (app ? '原声直通 · 请在 系统设置 › 隐私与安全性 › 屏幕与系统录音 中允许我的小屋捕获系统音频' : '需在系统设置允许系统音频捕获')
+      : web.state === 'unavailable' ? '原声直通 · 声场暂不可用'
+      : web.state === 'off' ? '原声直通' : app ? '等待 ' + app + ' 出声…' : '等待网页出声…';
+    return { active: !!web.owner, owner: web.owner, source: web.source, supported, enabled, live, state: web.state, label };
   }
   // Where the listener stands and looks, for the page's sound: at most 20 times a second, and only when it changed.
   function tellNative(view, roomName, eye) {
@@ -804,7 +813,7 @@
     if (!out || !(out.length > 0)) return false;
     const n = Math.min(BANDS, out.length);
     for (let i = 0; i < out.length; i++) out[i] = 0;
-    if (!running() || !analyser) return false;
+    if (!running() || !analyser) return nativeSpectrum(out, n);
     try {
       const size = analyser.frequencyBinCount || 128;
       if (!bytes || bytes.length !== size) bytes = new Uint8Array(size);
@@ -821,8 +830,23 @@
         out[i] = Math.max(0, Math.min(1, v / 255 * (0.92 + i * 0.012)));
         peak = Math.max(peak, out[i]);
       }
-      return peak > 0.02;
+      return peak > 0.02 || nativeSpectrum(out, n);
     } catch { return false; }
+  }
+  /* A tapped app or page is heard by the Mac, not by this page, which gets only each speaker's loudness. The
+     bands are drawn from those: a picture that moves with the music, not a measured spectrum. */
+  function nativeSpectrum(out, n) {
+    if (!web.owner || web.state !== 'live' || sweep || !web.levels || Date.now() - web.levelsAt >= 500) return false;
+    const v = web.levels, low = v.LFE || 0, mid = Math.max(v.L || 0, v.R || 0, v.C || 0);
+    const high = Math.max(v.Top || 0, v.Ls || 0, v.Lb || 0, v.galNW || 0, v.galNE || 0);
+    const t = Date.now() / 1000;
+    let peak = 0;
+    for (let i = 0; i < n; i++) {
+      const at = i / (BANDS - 1), base = at < 0.5 ? low + (mid - low) * at * 2 : mid + (high - mid) * (at - 0.5) * 2;
+      out[i] = Math.max(0, Math.min(1, base * (0.82 + 0.18 * Math.sin(t * (5 + i % 5) + i * 1.7))));
+      peak = Math.max(peak, out[i]);
+    }
+    return peak > 0.02;
   }
   const loudness = v => (v > 1e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(v) + 54) / 48)) : 0);
   // What each speaker is being fed. Only headphones mode has more than a left and a right.

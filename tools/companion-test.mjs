@@ -561,4 +561,25 @@ test('菜单 / 小游戏 / 切房 / 大图时暂停，scene 为空时按 x 判�
   assert.ok(Number.isFinite(e.x) && Number.isFinite(e.z));
 });
 
+test('shared Tuanzi: the guest follows the host cat and takes its own back on release', () => {
+  const host = makeEnv(), guest = makeEnv();
+  for (const E of [host, guest]) { goRoom(E, '大厅', 0, 2); run(E, 3); }
+  const s = host.c.exportState();
+  assert.deepEqual(Object.keys(s).sort(), ['face', 'petting', 'room', 'x', 'y', 'z']);
+  assert.equal(s.room, '大厅');
+  const there = { ...s, x: s.x + 1.5, z: s.z - 1, petting: true };
+  guest.c.applyRemoteState(there);
+  run(guest, 2);
+  let d = guest.c.debug();
+  assert.ok(Math.hypot(d.x - there.x, d.z - there.z) < 0.05, `guest cat at ${d.x},${d.z}`);
+  assert.equal(guest.c.exportState().petting, true);
+  guest.c.applyRemoteState({ ...there, room: '花园', x: 3 });
+  assert.equal(guest.c.debug().room, '大厅', 'a host elsewhere leaves this room to its own cat');
+  guest.c.applyRemoteState(null);
+  Object.assign(guest.env.kid, { x: -3, z: -10 });
+  run(guest, 8);
+  d = guest.c.debug();
+  assert.ok(Math.hypot(d.x - there.x, d.z - there.z) > 1, 'local AI walks again');
+});
+
 console.log(`companion-test: ${passed} passed`);

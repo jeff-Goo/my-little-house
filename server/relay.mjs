@@ -14,7 +14,7 @@ const defaultDownloadsDir = fileURLToPath(new URL('../downloads/', import.meta.u
 const protocolSource = readFileSync(new URL('../arcade/net-protocol.js', import.meta.url), 'utf8');
 const sandbox = { URL };
 runInNewContext(protocolSource, sandbox, { filename: 'net-protocol.js' });
-const { VERSION, PUBLIC_ROOMS, LIMITS, EMOTES, validateClientMessage } = sandbox.houseNetProtocol;
+const { VERSION, PUBLIC_ROOMS, NEVER_SHARED, LIMITS, EMOTES, validateClientMessage } = sandbox.houseNetProtocol;
 
 const MIME_TYPES = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -199,6 +199,8 @@ function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
     ws, allowedRooms,
     presenceBucket: { tokens: 6, last: performance.now() },
     pianoBucket: { tokens: 40, last: performance.now() },
+    hatBucket: { tokens: 12, last: performance.now() },
+    catBucket: { tokens: 8, last: performance.now() },
     probeBucket: { tokens: 1, last: performance.now() },
     chatTimes: [], emoteTimes: [], tableTimes: [], arenaTimes: [], seatTimes: [], petTimes: [], roomsTimes: [], lastSeq: 0,
     info: {
@@ -445,6 +447,10 @@ export function createRelayServer({
       if (!takeToken(session.rtcSdpBucket, now, 6, 12)) return;
     } else if (isAdmitted && raw?.type === 'piano_note') {
       if (!takeToken(session.peer.pianoBucket, now, 25, 40)) return;
+    } else if (isAdmitted && raw?.type === 'xmas_hat') {
+      if (!takeToken(session.peer.hatBucket, now, 6, 12)) return;
+    } else if (isAdmitted && raw?.type === 'cat_state') {
+      if (!takeToken(session.peer.catBucket, now, 6, 8)) return;
     } else if (isAdmitted && raw?.type === 'table_msg') {
       // Its own bucket: excess is dropped, never a disconnect. The shooter and the racer need 20 Hz and share
       // one allowance, so having both open cannot double it; the table games do not need it.
@@ -516,6 +522,23 @@ export function createRelayServer({
           peerId, name, shirt: peer.info.shirt, key: msg.key, vel: msg.vel, serverTime: Date.now(),
         }, ws);
         break;
+      case 'xmas_hat': {
+        if (NEVER_SHARED.includes(msg.room) || !peer.allowedRooms.includes(msg.room)) break;
+        const { v, type, ...hat } = msg;
+        broadcastRoomAllowed(room, msg.room, 'xmas_hat', { ...hat, peerId, name }, ws);
+        break;
+      }
+      case 'cat_state': {
+        if (!isHost) break;
+        const { v, type, ...cat } = msg;
+        for (const other of room.peers.values()) {
+          if (other === peer) continue;
+          // A guest who may not see that room only learns that the cat is not theirs to follow.
+          const visible = cat.room && other.allowedRooms.includes(cat.room);
+          send(other.ws, 'cat_state', visible ? cat : { room: '', x: 0, z: 0, y: 0, face: 0, petting: false });
+        }
+        break;
+      }
       case 'pet_cat':
         if (msg.room !== peer.info.room || !peer.allowedRooms.includes(msg.room)
           || !takeRateSlot(peer.petTimes, now, 3, 5000)) break;

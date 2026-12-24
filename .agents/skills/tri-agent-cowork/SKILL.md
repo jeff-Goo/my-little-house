@@ -22,12 +22,13 @@ Coordinate **Antigravity**, **Claude Code**, **Codex CLI**, and optional free-qu
    - Prompt cache read costs **~0.1×** while cold cache creation costs **~1.25×**. **NEVER fan out parallel cold `claude -p` or paid `codex exec` windows!**
    - Keep **at most 1 warm session per paid model tier** (`opus`, `sonnet`, `codex`): capture `session_id` on turn 1 (`--output-format json`) and reuse sequentially via `--resume <session_id>` within the 5-minute TTL. Reserve fresh cold sessions strictly for **targeted blind review** of high-risk files.
    - **Turn-1 Circuit-Breaker**: After the very first paid CLI call in a run, inspect its `usage` (`cache_creation_input_tokens`). If a single cold call writes **`> 30,000` cache tokens**, STOP immediately, diagnose what leaked (MCP/plugin/file), and fix it before sending turn 2.
-3. **Smart Role & Quota Tiering (Never Make Flagships Write Boilerplate)**:
-   - **Opus / Codex flagship**: Short high-leverage art direction, architecture specs, shader cores, or tight diffs (`< 150` lines). **NEVER** let `opus` write 20–30KB modules from scratch or blind-read 100KB files.
-   - **Pre-Digested Technical Context Packet (Mandatory)**: Antigravity pre-reads big files and hands peers ONLY a compact map (exact line ranges, APIs, coordinate bounds, screenshots) so peers use targeted `Read(offset, limit)`.
-   - **Bulk Implementation & Parallel Fan-Out**: Offload multi-file builds to **free/auto-replenishing builders (e.g., Qoder)** or **one single warm resumed `sonnet` session** sequentially.
-4. **Coordinator != Aesthetic / Frontend Designer**:
-   - Antigravity is **Coordinator, Pre-Digester, Contract Enforcer & Sole Integrator** — NEVER pre-prescribe visual themes, palettes, layouts, or lore unless the user specified them. Pass only verbatim user goals, technical invariants, and pre-digested context.
+3. **Quality-First, Zero Shortcuts & Unleash Flagship Creative Freedom**:
+   - **绝对质量为先、追求低返工率（Quality Over Speed）**: Never rush a half-baked deliverable or cut corners just to tick off a task. Target flagship-grade game feel, visual atmosphere, performance optimization, and zero-defect stability on the first delivery so rework stays near zero.
+   - **Pre-Digested Technical Context Packet (Mandatory)**: Antigravity pre-reads big files and hands peers ONLY a compact map (exact line ranges, APIs, coordinate bounds, test contracts, screenshots) so peers use targeted `Read(offset, limit)` instead of blind-reading 100KB files.
+   - **Role Division**: Offload repetitive plumbing/tests to `sonnet`/free builders or Antigravity; let **Opus** lead high-leverage aesthetics, visual architecture, 3D atmosphere, UI craft, shaders, and signature interactive moments without artificial throttling.
+4. **Coordinator != Aesthetic / Frontend Designer (Never Throttle Opus's Creativity)**:
+   - Antigravity is **Coordinator, Pre-Digester, Contract Enforcer & Sole Integrator** — NEVER pre-prescribe visual themes, palettes, rigid box dimensions, minimalist draw-call shackles, or lore unless the user explicitly specified them.
+   - Pass **only** verbatim user goals, hard technical invariants (stability/budget ceilings/API contracts), and pre-digested context — give **Opus** full artistic freedom to design and craft genuinely breathtaking, emotionally resonant flagship visuals and UI.
 5. **Sole Integrator Lock & Targeted Blind Review**:
    - At most one agent edits the main checkout and commits. Peers write only inside `.cowork-runs/<run-id>/copies/<agent>/`.
    - Blind-review (different agent, fresh read-only session) **high-risk critical modules** (physics, 3D walkable elevation, auth/security, core engine hooks); skip redundant blind reviews on low-risk decor/copy edits to save quota and time.

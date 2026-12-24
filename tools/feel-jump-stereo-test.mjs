@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -73,7 +73,8 @@ test('2. Click-floor-to-walk disabled in home.js while Space is rebound to Jump 
 
 test('3. Hall Hi-Fi Stereo: bare-VM safe, console draws, footprint collider clear of 照片厅 door & Arch 2 plant, native bridge', () => {
   const src = read('arcade/stereo.js');
-  assert.doesNotMatch(src, /innerHTML|localStorage|fetch\s*\(|eval\s*\(/, 'zero XSS/storage/network/eval');
+  assert.doesNotMatch(src, /innerHTML|fetch\s*\(|eval\s*\(/, 'zero XSS/network/eval');
+  assert.equal(src.match(/localStorage\./g).length, 3, 'storage only through the store helper (welcome BGM, hearth switch)');
 
   // Bare VM safety
   const bare = runBare(['arcade/stereo.js']);
@@ -133,7 +134,7 @@ test('3. Hall Hi-Fi Stereo: bare-VM safe, console draws, footprint collider clea
 
 test('4. Overhead giant music screen: geometry, picking box, dock camera, wall quad, ownership handoff', () => {
   const src = read('arcade/stereo.js');
-  assert.doesNotMatch(src, /innerHTML|localStorage|fetch\s*\(|eval\s*\(/);
+  assert.doesNotMatch(src, /innerHTML|fetch\s*\(|eval\s*\(/);
   const room = read('arcade/room.js'), house = read('arcade/house.js'), home = read('arcade/home.js');
   assert.match(room, /emit\(QUAD, chain\(translate\(cutout\.x, cutout\.y, cutout\.z\), rotY\(cutout\.ry \|\| 0\), rotX\(cutout\.rx \|\| 0\), scale\(cutout\.w, cutout\.h, 1\)\)/);
   assert.match(room, /cameraRig\.frame\(\{ firstPerson, x: kid\.x, y: inRoom\(\) \? 0 : kidLocalY\(\), z: kid\.z, face: kid\.face,/);
@@ -143,8 +144,7 @@ test('4. Overhead giant music screen: geometry, picking box, dock camera, wall q
   assert.match(house, /stereoScreen/);
   assert.match(home, /type==='stereoScreen'\)\s*houseStereo\.openMusicScreen\(\)/);
   assert.match(read('arcade/index.html'), /id="stereoWallBar"/);
-  assert.match(read('arcade/webroom.js'), /houseStereo\?\.releaseWall\?\.\(\)/);
-  assert.match(read('arcade/cinema.js'), /houseStereo\?\.releaseWall\?\.\(\)/);
+  for (const file of ['arcade/webroom.js', 'arcade/cinema.js']) assert.doesNotMatch(read(file), /releaseWall\?\.\(\)/, 'no screen destroys another');
   assert.match(read('arcade/media-rooms.js'), /houseStereo\.isOpen\?\.\(\)/);
 
   const roomSrc = read('arcade/room.js');
@@ -285,11 +285,13 @@ test('4. Overhead giant music screen: geometry, picking box, dock camera, wall q
   S.openMusicScreen();
   S.onWebVinylState({ title: 't', playing: true, lyrics: [], activeIdx: -1 });
   assert.equal(S.isPlaying(), true);
-  assert.equal(S.releaseWall(), true);
+  S.closeWall();
   assert.equal(S.isPlaying(), false);
-
-  // ownership handoff
-  assert.equal(S.releaseWall(), false);
+  assert.ok(posted.every(m => m.action === 'stereo' || m.owner === 'stereo'), 'every wall message names the hall');
+  // ownership: closing again posts nothing
+  const n = posted.length;
+  S.closeWall();
+  assert.equal(posted.length, n);
   assert.equal(S.isOpen(), false);
 });
 
@@ -357,13 +359,64 @@ function stereoHarness({ houseNet = null, native = false } = {}) {
   return { S, ctx, desk, clock, posted, opened, frame };
 }
 
-test('5. Listening deck: four record sleeves in #desk, .stereo-deck leaves with the dialog, sleeves and controls reach the same APIs', () => {
+test('4b. welcome BGM and the hall hearth', () => {
+  const store = new Map(), made = [], ramps = [];
+  const M = stereoHarness();
+  const { S, ctx } = M;
+  ctx.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) };
+  const noop = () => {};
+  ctx.window.AudioContext = function () {
+    this.currentTime = 0; this.destination = {}; this.resume = noop;
+    this.createGain = () => ({ gain: { value: 1, cancelScheduledValues: noop, setValueAtTime: noop,
+      linearRampToValueAtTime: (v, t) => ramps.push([v, t]), exponentialRampToValueAtTime: noop }, connect: noop });
+    this.createOscillator = () => ({ type: 'sine', frequency: { value: 440 }, connect: noop, start: noop, stop: noop });
+  };
+  ctx.Audio = class { constructor() { this.paused = true; this.volume = 1; made.push(this); }
+    play() { this.paused = false; return Promise.resolve(); } pause() { this.paused = true; } };
+
+  store.set('house-welcome-bgm', 'off');
+  assert.equal(S.welcome(), false, 'a manual pause is remembered');
+  store.delete('house-welcome-bgm');
+  assert.equal(S.welcome(), true);
+  assert.equal(S.isPlaying(), true);
+  assert.deepEqual(ramps.at(-1), [0.12, 2.5]);
+  assert.equal(S.welcome(), false, 'never on top of something already playing');
+
+  assert.equal(made.length, 0, 'nothing before a gesture');
+  vm.runInContext('kid = { x: -8.9, y: 0, z: 4.2 };', ctx);
+  assert.equal(S.fireTarget(), 0.06, 'ducked under music');
+  S.openDesk('local');
+  M.desk.button('暂停').fire('click');
+  assert.equal(store.get('house-welcome-bgm'), 'off');
+  assert.equal(S.fireTarget(), 0.32);
+  vm.runInContext('kid = { x: -3.9, y: 0, z: 4.2 };', ctx);
+  assert.ok(S.fireTarget() > 0.1 && S.fireTarget() < 0.2, 'fades with distance');
+  vm.runInContext('kid = { x: 1.5, y: 0, z: 4.2 };', ctx);
+  assert.equal(S.fireTarget(), 0);
+  vm.runInContext("kid = { x: -8.9, y: 0, z: 4.2 }; scene = '影院';", ctx);
+  assert.equal(S.fireTarget(), 0);
+  vm.runInContext("scene = '大厅';", ctx);
+  ctx.window.houseRtc = { state: () => ({ speaking: false, remotePeers: [{ speaking: true }] }) };
+  assert.equal(S.fireTarget(), 0.06, 'ducked under a friend talking');
+  delete ctx.window.houseRtc;
+  assert.equal(S.lightFire(), true);
+  assert.match(made.at(-1).src, /tavern-fire\.m4a$/);
+  assert.equal(made.at(-1).loop, true);
+  S.tickFire();
+  assert.ok(made.at(-1).volume > 0 && !made.at(-1).paused);
+  ctx.window.houseAmbient.setOff(true);
+  assert.equal(store.get('house-ambient-sfx'), 'off');
+  assert.equal(S.fireTarget(), 0);
+  assert.ok(existsSync(new URL('../arcade/games/liars-tavern/sfx/tavern-fire.m4a', import.meta.url)));
+});
+
+test('5. Listening deck: five source sleeves in #desk, .stereo-deck leaves with the dialog, sleeves and controls reach the same APIs', () => {
   const H = stereoHarness({ native: true }), { S, desk, posted } = H;
   S.openDesk();
   assert.equal(desk.open, true);
   assert.equal(desk.classList.contains('stereo-deck'), true);
   const sleeves = desk.all().filter(e => e.classList.contains('deck-sleeve'));
-  assert.deepEqual(sleeves.map(e => e.children.find(c => c.tagName === 'STRONG').textContent), ['网易云', 'Apple Music', '小屋 BGM', '相册黑胶']);
+  assert.deepEqual(sleeves.map(e => e.children.find(c => c.tagName === 'STRONG').textContent), ['网易云巨幕', '网易云 App', 'Apple Music', '无损黑胶', '小屋 BGM']);
   assert.equal(desk.find('deck-host').hidden, true, 'no host card on your own');
   // Choosing a record swaps only the panel: the turntable is not rebuilt.
   const root = desk.find('deck-body');
@@ -377,8 +430,8 @@ test('5. Listening deck: four record sleeves in #desk, .stereo-deck leaves with 
   assert.equal(desk.find('deck-title').textContent, '稻香');
   S.onNativeStatus({ app: 'music', running: false, state: 'stopped' });
   assert.equal(root.classList.contains('is-playing'), false);
-  desk.button('网易云 App 遥控').fire('click');
-  desk.button('打开网易云 App').fire('click');
+  desk.find('sleeve-netease').fire('click');
+  desk.button('打开网易云').fire('click');
   assert.deepEqual({ ...posted.at(-1) }, { action: 'stereo', app: 'netease', cmd: 'launch' });
   // The big-screen sleeve docks the overhead screen, and the deck puts itself away.
   desk.find('sleeve-screen').fire('click');

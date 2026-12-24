@@ -135,7 +135,9 @@
     if (e.code === 'Escape') { e.preventDefault(); if (!e.repeat) back(); return; }
     if (e.target === sayBox) return;
     if (e.code === 'KeyM') { if (!e.repeat) Audio_.toggleMute(); return; }
-    if (screen !== 'play') return;                  // the map is ordinary focusable buttons
+    // The map is ordinary focusable buttons; Enter with none of them focused is the big one.
+    if (screen === 'map' && e.code === 'Enter' && !e.repeat && !/^(BUTTON|INPUT)$/i.test(e.target?.tagName || '')) { e.preventDefault(); return enter(); }
+    if (screen !== 'play') return;
     if (/^(Arrow|Space|Tab)/.test(e.code)) e.preventDefault();
     held.add(e.code);
     if (e.repeat) return;
@@ -174,6 +176,18 @@
     });
   }
 
+  // The big button and Enter: straight into the next chapter to clear; online the host starts the chosen one.
+  const nextChapter = () => {
+    if (!medals[level] && Course.unlocked(medals, level)) return level;
+    const next = medals.findIndex((m, i) => !m && Course.unlocked(medals, i));
+    return next < 0 ? level : next;
+  };
+  function enter() {
+    if (screen !== 'map') return;
+    if (choice !== 'online') return playLocal(nextChapter());
+    const v = net.view();
+    if (v.mode === 'host' && v.hasPartner) net.start();
+  }
   const ui = globalThis.FireIceUI.create(document, {
     exit,
     mode(next) { choice = next; leaving = false; },
@@ -183,7 +197,7 @@
       else if (net.select(i)) level = i;
     },
     role: el => net.choose(el),
-    start: () => net.start(),
+    enter,
   });
 
   window.addEventListener('message', e => {
@@ -204,8 +218,10 @@
             : host ? '等待同伴进入游戏…' : '正在入座…';
       lobby = { status, host, role: v.role, canStart: host && v.hasPartner };
     }
+    const go = !online ? { chapter: nextChapter(), ready: true, first: !medals.some(Boolean), note: '' }
+      : { chapter: level, ready: lobby.canStart, first: true, note: lobby.canStart ? '' : v.mode === 'solo' ? '先在房子里联机' : v.full ? '这一桌已满' : lobby.host ? '等同伴入座' : '等房主开始' };
     return {
-      mode: choice, selected: level, score: Course.score(medals), pickable: !online || v.mode === 'host', lobby,
+      enter: go, mode: choice, selected: online ? level : go.chapter, score: Course.score(medals), pickable: !online || v.mode === 'host', lobby,
       chapters: Course.LEVELS.map((l, i) => ({ i, name: l.name, open: Course.unlocked(medals, i), medal: medals[i], best: best[i], gems: found[i], total: l.gems.length })),
     };
   }

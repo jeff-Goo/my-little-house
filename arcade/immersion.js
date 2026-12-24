@@ -39,6 +39,9 @@ const houseInteract = (() => {
     if (scene === '影院' && kid.seated) return null;       // the pure seated view: nothing answers E
     const door = typeof nearbyDoor === 'function' ? nearbyDoor() : null;
     if (door) return act(`door:${door.name}:${!!door.open}`, door.reserved ? '看看门' : door.open ? '关上门' : '推开门', () => toggleDoor(door));
+    // A gift or a hat lying here, in the town or in the hall, comes before what stands around it.
+    const xmas = typeof houseChristmas !== 'undefined' ? houseChristmas?.nearest(kid.x, kid.z, scene) : null;
+    if (xmas && xmas.kind !== 'bell' && !kid.seated) return act(xmas.id, xmas.verb, xmas.run);
     const wish = typeof houseLanterns !== 'undefined' ? houseLanterns?.action?.() : null;
     const lantern = () => houseLanterns.performAction();
     if (wish?.kind === 'release') return act('lantern:release', '放飞灯', lantern);
@@ -48,8 +51,7 @@ const houseInteract = (() => {
       if (spot) return act('town:' + spot.id, TOWN[spot.id] || '看看', () => houseTownGames.activate(spot.id));
       const zone = typeof houseTownZones !== 'undefined' ? houseTownZones.nearestAction?.(kid.x, kid.z) : null;
       if (zone) return act('zone:' + zone.id, ZONE[zone.id] || zone.label.zh, () => houseTownZones.activate(zone.id));
-      const bell = typeof houseChristmas !== 'undefined' ? houseChristmas?.nearest(kid.x, kid.z) : null;
-      if (bell) return act(bell.id, bell.verb, bell.run);
+      if (xmas) return act(xmas.id, xmas.verb, xmas.run);             // the wishing bell
     }
     const at = typeof indoorFocus === 'function' ? indoorFocus() : null;
     const media = typeof mediaRooms !== 'undefined' ? mediaRooms.engine(scene) : null;
@@ -285,7 +287,7 @@ const houseImmersion = (() => {
     };
     if (typeof houseCinema !== 'undefined' && houseCinema.isWallProjecting?.()) {
       const play = byId('cinemaDockPlay');
-      return { title: '影院', play: play && !play.hidden ? () => click('cinemaDockPlay') : null,
+      return { title: '影院', play: play && !play.hidden && !houseCinema.isHeld?.() ? () => click('cinemaDockPlay') : null,
         back: () => visit('影院', () => houseCinema.open('screen')), stop: () => houseCinema.stopWallProjection() };
     }
     if (typeof houseStereo !== 'undefined' && houseStereo.isWallParked?.()) {
@@ -316,6 +318,7 @@ const houseImmersion = (() => {
     sound: () => { soundOpen = !soundOpen; renderHub(); },
     music: () => { toggleMusic(); renderHub(); },
     gameSound: () => { window.houseGameSound?.setOff(!window.houseGameSound.isOff()); renderHub(); },
+    ambient: () => { window.houseAmbient?.setOff(!window.houseAmbient.isOff()); renderHub(); },
     radio: () => { window.houseNet?.toggleRadio?.(); renderHub(); },
     radioFilter: () => { window.houseNet?.toggleRadioFilter?.(); renderHub(); },
     // The holiday row (holiday-christmas.js); without that file none of it is shown.
@@ -326,7 +329,8 @@ const houseImmersion = (() => {
       const text = !came ? '🎅 圣诞老人已经在路上了' : outside ? '🎅 听，铃铛声！抬头看看天空' : '🎅 圣诞老人正飞过小镇，快到门外看看！';
       houseAlerts.push({ id: 'xmas', text, ttl: 5000 });
     },
-    outfit: () => { window.houseChristmas.cycleOutfit(); renderHub(); },
+    bag: () => enterSurface(() => window.houseChristmas.openBag?.()),
+    xmasReset: () => { window.houseChristmas.resetSeasonExperience?.(); renderHub(); },
   };
   // Everything the card shows, so it is rebuilt only when something changes.
   function hubModel() {
@@ -339,10 +343,12 @@ const houseImmersion = (() => {
       online, person: typeof firstPerson !== 'undefined' && firstPerson ? '第一人称' : '第三人称',
       where, atHall: !albumRoom() && scene === '大厅',
       music: typeof musicOn === 'undefined' ? true : !!musicOn, game: !window.houseGameSound?.isOff(), soundOpen,
+      ambient: window.houseAmbient ? !window.houseAmbient.isOff() : null,
       voice: window.houseNet?.isOnline?.()
         ? { radio: !!window.houseNet.radioOn?.(), filter: window.houseSpatialVoice?.radioFilter?.() !== false } : null,
       xmas: window.houseChristmas ? { on: window.houseChristmas.isEnabled(),
-        outfit: window.houseChristmas.OUTFITS[window.houseChristmas.currentOutfit() - 1]?.short || '无' } : null,
+        hat: window.houseChristmas.OUTFITS[window.houseChristmas.currentOutfit() - 1]?.short || '',
+        found: window.houseChristmas.unlockedSets?.().length || 0, fresh: !!window.houseChristmas.isFresh?.() } : null,
     };
   }
   function renderHub(focusResume) {
@@ -369,7 +375,7 @@ const houseImmersion = (() => {
       b.type = 'button';
       b.dataset.act = name;
       make('span', b, 'hub-label', label);
-      if (note) make(/^([A-Z]|Esc)$/.test(note) ? 'kbd' : 'span', b, 'hub-note', note);
+      if (note) make(/^([A-Z]|Esc|Tab)$/.test(note) ? 'kbd' : 'span', b, 'hub-note', note);
       b.addEventListener('click', run);
       if (name === 'resume') resumeButton = b;
       if (name === focused) again = b;
@@ -412,6 +418,11 @@ const houseImmersion = (() => {
         b.setAttribute('role', 'switch');
         b.setAttribute('aria-checked', String(on));
       }
+      if (m.ambient !== null) {
+        const amb = button(row, 'ambient', `🔥 环境声景：${m.ambient ? '开' : '关'}`, '', hubActions.ambient);
+        amb.setAttribute('role', 'switch');
+        amb.setAttribute('aria-checked', String(m.ambient));
+      }
       if (m.voice) {
         const voice = make('div', card, 'hub-grid');
         button(voice, 'radio', '语音模式', m.voice.radio ? '📻对讲机' : '3D空间', hubActions.radio);
@@ -425,10 +436,16 @@ const houseImmersion = (() => {
       b.setAttribute('aria-checked', String(m.xmas.on));
       if (m.xmas.on) {
         button(row, 'santa', '🎅 呼唤圣诞老人', '', hubActions.santa);
-        button(row, 'outfit', '🎁 圣诞装扮', m.xmas.outfit, hubActions.outfit);
+        button(row, 'bag', '🎒 背包换装', 'Tab', hubActions.bag);
+        // For the host who tried everything the evening before the party.
+        button(row, 'xmasReset', '🔄 重置圣诞惊喜', m.xmas.fresh ? '✓ 全新' : '', hubActions.xmasReset);
+        // Only a badge: the sets come out of Santa's gifts and from friends, never from a menu.
+        const badge = make('div', row, 'hub-xmas-hat' + (m.xmas.hat ? ' on' : ''));
+        make('span', badge, '', m.xmas.hat ? `穿着 ${m.xmas.hat}` : `圣诞套装 · 已收集 ${m.xmas.found}/4`);
+        make('span', badge, 'hub-xmas-note', m.xmas.hat ? 'G 扔出圣诞套装 · E 捡起互换' : m.xmas.found ? 'Tab 打开背包换上' : '未获得（唤圣诞老人拆礼盒）');
       }
     }
-    make('p', card, 'hub-legend', 'WASD 走动 · 空格 跳 · C 蹲 · X 趴 · F 出拳 · E 交互 · M 地图 · O 联机 · T 聊天 · R 对讲');
+    make('p', card, 'hub-legend', 'WASD 走动 · 空格 跳 · C 蹲 · X 趴 · F 出拳 · E 交互 · M 地图 · O 联机 · Y 聊天 · T 说话 · R 对讲' + (m.xmas?.on ? ' · Tab 背包' : '') + (m.xmas?.hat ? ' · G 扔套装' : ''));
     (again || resumeButton)?.focus?.();
   }
   // Arrows and Tab move, Enter and Space press, M / O / V are direct. Esc is room.js's (its step 6).
@@ -468,6 +485,26 @@ const houseImmersion = (() => {
     return true;
   }
 
+  // ------------------------------------------------------------ Tab: the wardrobe bag (holiday-christmas.js)
+  // Only while strolling. In a game Tab is the game's (the scoreboard in CS): never touched here.
+  function bagTab(e) {
+    if (e.code !== 'Tab' || e.defaultPrevented || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return false;
+    if (playingGame() || menuOpen || hubOpen || switching || desk.open || shown >= 0 || surface() || houseAlerts.typing(e.target)) return false;
+    if (typeof mediaRooms !== 'undefined' && mediaRooms.overlayOpen()) return false;
+    if (typeof housePiano !== 'undefined' && housePiano.isOpen()) return false;
+    if (typeof houseStudy !== 'undefined' && houseStudy.isOpen()) return false;
+    const X = window.houseChristmas;
+    if (!X?.openBag || !X.isEnabled()) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation?.();
+    if (e.repeat || !X.openBag()) return true;
+    want = mouse;                                         // closing it goes straight back to mouse-look
+    wasBlocked = true;
+    if (typeof clearKeys === 'function') clearKeys();
+    look()?.unlock();
+    return true;
+  }
+
   // ------------------------------------------------------------ prompt
   function paintPrompt() {
     const el = byId('usePrompt');
@@ -492,8 +529,137 @@ const houseImmersion = (() => {
     el.appendChild(verb);
   }
 
+  // ------------------------------------------------------------ first-time interactive guide
+  // Only shown to brand-new players (zero prior house-* keys in localStorage). Returning players
+  // are silently marked done and never bothered. All text via textContent.
+  const houseOnboard = (() => {
+    const KEY = 'house-onboard-v1';
+    const STEPS = Object.freeze([
+      { id: 'move', keys: '点击画面 / WASD', text: '转视角走动（V 切视角）', match: c => /^Key[WASDV]$/.test(c) },
+      { id: 'use',  keys: 'E',           text: '走近门或物件互动（空格跳 · C 蹲）', match: c => c === 'KeyE' },
+      // Ticked by walking there (syncVisibility), not by a key.
+      { id: 'town', keys: '走出南面玻璃门', text: '探索圣诞雪镇、5 大游戏与圣诞老人空投（Tab 背包 · G 扔套装）', match: () => false },
+      { id: 'map',  keys: 'O / M',       text: '联机加房间 · 看小镇地图（按住 T 说话 · R 对讲 · Y 打字）', match: c => c === 'KeyM' || c === 'KeyO' },
+      { id: 'hub',  keys: 'Esc',         text: '随时打开总控菜单与声音设置', match: c => c === 'Escape' },
+    ]);
+    let status = null, card = null, rows = null;
+    const doneSteps = new Set();
+    const read = () => {
+      try {
+        if (typeof localStorage === 'undefined') return 'done';
+        const v = localStorage.getItem(KEY);
+        if (v === 'done') return 'done';
+        // Any existing house-* footprint means a returning player: silently skip forever.
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k !== KEY && /^house-/.test(k)) { localStorage.setItem(KEY, 'done'); return 'done'; }
+        }
+        return 'new';
+      } catch { return 'done'; }
+    };
+    const markDone = (celebrate = false) => {
+      status = 'done';
+      try { localStorage.setItem(KEY, 'done'); } catch {}
+      if (card) { card.remove(); card = null; rows = null; }
+      if (celebrate) houseAlerts.push({ id: 'onboard-done', text: '✨ 上手完成！欢迎来到我的小屋', ms: 3200 });
+    };
+    const isActive = () => {
+      if (status === null) status = read();
+      return status === 'active';
+    };
+    function ensureCard() {
+      const d = doc();
+      if (!d?.body || card) return;
+      const root = d.createElement('aside');
+      root.id = 'houseOnboard';
+      root.setAttribute('role', 'region');
+      root.setAttribute('aria-label', '新手交互引导');
+      const head = d.createElement('div');
+      head.className = 'ob-head';
+      const title = d.createElement('strong');
+      title.textContent = '✨ 初次来到我的小屋';
+      const skipBtn = d.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'ob-skip';
+      skipBtn.textContent = '跳过';
+      skipBtn.addEventListener('click', () => markDone(false));
+      head.appendChild(title);
+      head.appendChild(skipBtn);
+      root.appendChild(head);
+      const list = d.createElement('ul');
+      list.className = 'ob-list';
+      rows = new Map();
+      for (const s of STEPS) {
+        const li = d.createElement('li');
+        li.className = 'ob-step';
+        const mark = d.createElement('span');
+        mark.className = 'ob-mark';
+        mark.textContent = '○';
+        const kbd = d.createElement('kbd');
+        kbd.textContent = s.keys;
+        const txt = d.createElement('span');
+        txt.textContent = s.text;
+        li.appendChild(mark);
+        li.appendChild(kbd);
+        li.appendChild(txt);
+        list.appendChild(li);
+        rows.set(s.id, { li, mark });
+      }
+      root.appendChild(list);
+      d.body.appendChild(root);
+      card = root;
+    }
+    function syncVisibility() {
+      if (status === null) status = read();
+      if (status === 'done') return;
+      const playing = playingGame();
+      const hide = (typeof menuOpen !== 'undefined' && menuOpen) || playing || (typeof shown !== 'undefined' && shown >= 0)
+        || byId('mpPanel')?.hidden === false || !!window.houseChristmas?.isBagOpen?.();
+      if (status === 'new') {
+        if (hide) return;
+        status = 'active';
+        ensureCard();
+      }
+      if (card) card.hidden = hide;
+      if (status === 'active' && !hide && typeof kid !== 'undefined' && kid.z > 22 && complete('town')) finish();
+    }
+    function complete(id) {
+      if (doneSteps.has(id)) return false;
+      doneSteps.add(id);
+      const row = rows?.get(id);
+      if (row) { row.li.classList.add('is-done'); row.mark.textContent = '✓'; }
+      return true;
+    }
+    function finish() {
+      if (doneSteps.size < STEPS.length) return;
+      if (typeof setTimeout === 'function') setTimeout(() => { if (status === 'active') markDone(true); }, 650);
+      else markDone(true);
+    }
+    function onKey(e) {
+      if (!isActive() || e.repeat || e.metaKey || e.ctrlKey || e.altKey || houseAlerts.typing(e.target)) return;
+      let hit = false;
+      for (const s of STEPS) if (s.match(e.code) && complete(s.id)) hit = true;
+      if (hit) finish();
+    }
+    function reset() {
+      doneSteps.clear();
+      if (card) { card.remove(); card = null; rows = null; }
+      try { localStorage.removeItem(KEY); } catch {}
+      status = 'new';
+    }
+    return Object.freeze({
+      active: isActive,
+      skip: () => markDone(false),
+      reset,
+      tick: syncVisibility,
+      onKey,
+      state: () => ({ status: status ?? read(), completed: [...doneSteps], total: STEPS.length }),
+    });
+  })();
+
   function tick() {
     if (menuOpen) { want = false; closeHub(); }
+    if (menuOpen || playingGame()) window.houseChristmas?.closeBag?.();
     if (locked()) want = true;                            // a click on the floor counts too
     const blocked = !!look()?.blocked();
     if (want && wasBlocked && !blocked) lock();
@@ -504,13 +670,17 @@ const houseImmersion = (() => {
       typeof scene !== 'undefined' && scene === '影院' && !!(typeof kid !== 'undefined' && kid?.seated) && !menuOpen && !hubOpen);
     if (hubOpen) renderHub();
     houseAlerts.tick();
+    houseOnboard.tick();
     paintPrompt();
   }
 
   if (typeof window !== 'undefined' && window.addEventListener) {
     // Capture: the hub and the pills answer before the room, the piano or a wall screen.
     window.addEventListener('keydown', e => {
+      houseOnboard.onKey(e);
       if (hubOpen) return hubKey(e);
+      if (!playingGame() && window.houseChristmas?.bagKey?.(e)) return;
+      if (bagTab(e)) return;
       if (houseAlerts.key(e)) return;
       if (wallKey(e)) return;
       // R: spatial voice <-> walkie-talkie.
@@ -536,6 +706,6 @@ const houseImmersion = (() => {
   }
 
   return Object.freeze({ enter, openHub, closeHub, resume: enter, lost, relock, tick, state,
-    immersed: locked, get hubOpen() { return hubOpen; }, get want() { return want; } });
+    immersed: locked, get hubOpen() { return hubOpen; }, get want() { return want; }, onboard: houseOnboard });
 })();
-if (typeof window !== 'undefined') Object.assign(window, { houseInteract, houseAlerts, houseImmersion });
+if (typeof window !== 'undefined') Object.assign(window, { houseInteract, houseAlerts, houseImmersion, houseOnboard: houseImmersion.onboard });

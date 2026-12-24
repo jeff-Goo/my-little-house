@@ -2,8 +2,8 @@
 // 书房 reading screen on the study's north wall: shelf, WeRead (native wall page in the Mac app)
 // and the local reader. Nothing about it is sent to other players, and it ends any Shared TV.
 const houseStudy = (() => {
-  const SC = Object.freeze({ x: -0.7, y: 1.95, z: -5.655 }), SW = 3.6, SH = 2.25;
-  const DOCK_FOV = 0.85, DOCK_DIST = 3.03, DOCK_EASE = 0.45, BLEED = 0.048;
+  const SC = Object.freeze({ x: -0.7, y: 1.74, z: -5.655 }), SW = 3.6, SH = 1.90;
+  const DOCK_FOV = 0.85, DOCK_DIST = 2.56, DOCK_EASE = 0.45, BLEED = 0.048;
   const WEREAD = 'https://weread.qq.com/';
   // 12 mm proud of the wall: the backing box sits just behind, so the two can never z-fight.
   const CUTOUT = Object.freeze({ x: SC.x, y: SC.y, z: SC.z + 0.012, w: SW, h: SH, rx: 0, ry: 0 });
@@ -18,7 +18,8 @@ const houseStudy = (() => {
 
   // state: off | docking | shelf | weread | local | parked
   let state = 'off', after = 'shelf', lastView = 'shelf';
-  let nativeOpened = false, openSent = false, rect = null, quad = null;
+  // nativeOpened: the study's own page exists. front: it is the one on the wall.
+  let nativeOpened = false, front = false, openSent = false, rect = null, quad = null;
   let vp = null, vw = 0, vh = 0, ease = 0, from = null, ui = null, note = '', nativeNote = '';
   let texture = null, sheetCtx = null, painted = '';
 
@@ -30,12 +31,12 @@ const houseStudy = (() => {
   const post = message => {
     const b = nativeBridge();
     if (!b) return false;
-    try { b.postMessage({ url: WEREAD, ...message }); return true; } catch { return false; }
+    try { b.postMessage({ owner: 'study', url: WEREAD, ...message }); return true; } catch { return false; }
   };
   const reader = () => (typeof houseStudyReader !== 'undefined' ? houseStudyReader : null);
   const inStudy = () => typeof scene !== 'undefined' && scene === '日记室';
   const isOpen = () => state === 'docking' || state === 'shelf' || state === 'weread' || state === 'local';
-  const holdsWall = () => nativeOpened;
+  const holdsWall = () => front;
 
   // Study is private: end a Shared TV before anything of it can be on the screen.
   function endSharing() {
@@ -43,13 +44,6 @@ const houseStudy = (() => {
     if (b) { try { b.postMessage({ action: 'stopTvShare' }); } catch {} }
     if (typeof houseNet !== 'undefined' && houseNet.stopShareForPrivacy?.()) note = '已结束电视共享：书房内容不会分享给任何人';
   }
-  // One native page, four possible owners. Forget the others before claiming it.
-  function claimWall() {
-    if (typeof houseWebRoom !== 'undefined') houseWebRoom?.releaseWall?.();
-    if (typeof houseCinema !== 'undefined') houseCinema?.releaseWall?.();
-    if (typeof houseStereo !== 'undefined') houseStereo?.releaseWall?.();
-  }
-
   // ------------------------------------------------------------ camera
   function dockEye(aspect) {
     const t = Math.tan(DOCK_FOV / 2), height = (typeof window !== 'undefined' && window.innerHeight) || 700;
@@ -194,7 +188,14 @@ const houseStudy = (() => {
       sendQuad(q);
       return b.cutout && q ? CUTOUT : null;
     };
-    if (state === 'parked') return b && nativeOpened ? parkedPage() : null;
+    if (state === 'parked') {
+      if (!b || !nativeOpened) return null;
+      if (!front) {                                      // back in the study after another screen had the wall
+        front = true; quad = null;
+        post({ action: 'park', keepAudio: false, fillVideo: false, baseWidth: 1280, baseHeight: 800, quad: null });
+      }
+      return parkedPage();
+    }
     if (state === 'docking') {
       if (ease < 1) return b && nativeOpened && quad ? parkedPage() : null;
       enter(after);
@@ -209,7 +210,7 @@ const houseStudy = (() => {
         openSent = true;
         // `resume` only when the live page is ours: never resurface another screen's page.
         post({ action: 'open', rect, resume: nativeOpened, private: true, fillVideo: false });
-        nativeOpened = true; quad = null;
+        nativeOpened = front = true; quad = null;
       } else if (changed) post({ action: 'resize', rect });
     }
     return null;
@@ -319,7 +320,7 @@ const houseStudy = (() => {
     if (view !== 'weread' && state === 'weread') hidePage();
     if (view === 'weread') {
       if (!nativeBridge()) view = 'shelf';
-      else { claimWall(); openSent = false; }
+      else openSent = false;
     }
     state = view; lastView = view; nativeNote = '';
     ui.screen.hidden = view === 'weread';
@@ -395,15 +396,12 @@ const houseStudy = (() => {
     if (state === 'off' && lastView === 'local') return !!reader()?.key(code);
     return false;
   }
-  // Another screen is taking the native page: forget it without closing theirs.
+  // Another screen is taking the wall. The study's page stays alive in its own slot, unshown.
   function releaseWall() {
-    if (!nativeOpened && state !== 'weread' && state !== 'parked') return false;
-    if (nativeOpened && quad) sendQuad(null);
-    nativeOpened = openSent = false; quad = null;
-    if (lastView === 'weread') lastView = 'shelf';
-    if (after === 'weread') after = 'shelf';
-    if (state === 'parked') state = 'off';
-    else if (state === 'weread') enter('shelf');
+    if (!front) return false;
+    if (quad) sendQuad(null);
+    front = openSent = false; quad = null;
+    if (state === 'weread') enter('shelf');
     return true;
   }
   function handleEscape() {

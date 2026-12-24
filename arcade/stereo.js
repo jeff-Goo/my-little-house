@@ -4,8 +4,11 @@
 //   album tracks and this visit's own lossless files (never copied, never uploaded).
 // C plays through the hall's Hi-Fi pair of audio-stage.js when that is loaded, else straight to the output.
 // Classic script. Zero external deps, zero raw GL (only the batch helpers of room.js), all text via
-// textContent, no AudioContext / timers / native calls until the user clicks. Safe in a bare VM.
-// The console opens as a walnut-and-brass listening deck (record sleeves, turntable, VU bars) inside #desk.
+// textContent, no AudioContext until the user clicks. Safe in a bare VM.
+// In the Mac app it asks Apple Music and NetEase what they are playing once the house has booted and on
+// coming into the hall, and hands a playing app's sound to the hall's stage.
+// The console opens as a walnut-and-brass listening deck (five inputs, turntable, live meters,
+// the hall's 6.1 acoustics) inside #desk.
 // Online, the host's music state goes out through houseNet.sendStereoState() and a guest shows it with
 // applyRemoteState(): title, live progress and lyrics only, never audio.
 // Also the overhead giant music screen (大厅 north bay): a live vinyl + lyrics stage, and the in-game
@@ -18,12 +21,12 @@ const houseStereo = (() => {
 
   // ------------------------------------------------------------ state
   const st = {
-    mode: 'local',                 // which record is on the deck: 'music' | 'netease' | 'local' | 'album'
+    mode: 'local',                 // the input whose controls the deck shows: 'screen' | 'netease' | 'music' | 'album' | 'local'
     local: { on: false, volume: 0.5, track: -1, kind: 'ambient' },   // kind: 'ambient' | 'album' | 'file'; track: index in that list
     files: [],                     // this visit's own music: { name, artist, format, lossless, url, file }
     note: '',                      // a line for the album sleeve (skipped files, playback trouble)
     native: { music: null, netease: null },   // last status payload per app
-    cover: null,                   // Apple Music's sleeve from the Mac bridge: { key, data, img, ready }
+    covers: { music: null, netease: null },   // each app's sleeve from the Mac bridge: { key, data, img, ready }
     ui: null,                      // live nodes of the open panel
     poll: 0,
     spin: 0,
@@ -35,8 +38,11 @@ const houseStereo = (() => {
   // The house's virtual speakers and meters (audio-stage.js); without it everything plays as before.
   const audioStage = () => (typeof window !== 'undefined' ? window.houseAudioStage : null) || null;
   const bands = new Float32Array(16);
-  // The real spectrum of what this page plays. The Mac's own music apps cannot be measured from here.
-  const spectrum = () => (st.local.on && audioStage()?.getSpectrum?.(bands) ? bands : null);
+  // What this page plays is measured; what the Mac's stage has taken over is drawn from its levels.
+  const spectrum = () => {
+    const S = audioStage();
+    return (st.local.on || S?.webStatus?.().live) && S?.getSpectrum?.(bands) ? bands : null;
+  };
 
   // ------------------------------------------------------------ 3D (<= 5 draws)
   let staticBatch, dynBatch;
@@ -122,8 +128,13 @@ const houseStereo = (() => {
       else gold(0.145, 0.052, 0.03, 0.05);                        // a single flag
     }
   }
+  // Frames stop while the player is elsewhere, so a gap means they have just come into the hall.
+  let drawnAt = 0;
   function draw() {
     if (typeof scene === 'undefined' || scene !== '大厅') return 0;
+    const now = Date.now();
+    if (now - drawnAt > 5000) { probeApps(); syncWebSound(); }
+    drawnAt = now;
     return drawConsole() + drawGallery() + drawScreen();
   }
   /* The hall's four fill speakers (galNW .. galSE of audio-stage.js), turned to the middle of the hall. The north
@@ -291,7 +302,8 @@ const houseStereo = (() => {
     const wv = r ? { lyrics: r.lyricWindow, activeIdx: r.lyricActive, time: span(remotePos(r), r.dur) } : liveWeb();
     if (wv && !r) info = { title: wv.title || info.title, artist: wv.artist || '网易云音乐', src: '网易云音乐' };
     const own = wv || r ? null : ownTrack();
-    const cover = wv?.coverReady ? wv.coverImg : own?.source === 'music' && st.cover?.ready && st.cover.key === coverKey(own.title, own.artist) ? st.cover.img : null;
+    const sleeve = own ? st.covers[own.source] : null;
+    const cover = wv?.coverReady ? wv.coverImg : sleeve?.ready && sleeve.key === coverKey(own.title, own.artist) ? sleeve.img : null;
     const bg = g.createRadialGradient(300, 288, 40, 420, 288, 760);
     bg.addColorStop(0, '#473828'); bg.addColorStop(0.55, '#2d231a'); bg.addColorStop(1, '#1d1610');
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
@@ -431,7 +443,7 @@ const houseStereo = (() => {
     const goal = playing ? 1 : 0, settling = Math.abs(goal - stage.arm) > 0.002;
     if (settling) stage.arm += (goal - stage.arm) * (1 - Math.exp(-dt / 0.35));
     const wv = liveWeb();                                // a new remote state clears stage.key itself
-    const key = [playing, st.local.on, st.mode, wall.docked, wall.parked, wall.vinyl, info.title, info.artist, info.src, wv ? [wv.title, wv.artist, wv.time, wv.activeIdx, wv.lyrics.length, wv.coverReady].join('~') : '', !!st.cover?.ready].join('|');
+    const key = [playing, st.local.on, st.mode, wall.docked, wall.parked, wall.vinyl, info.title, info.artist, info.src, wv ? [wv.title, wv.artist, wv.time, wv.activeIdx, wv.lyrics.length, wv.coverReady].join('~') : '', !!st.covers.music?.ready, !!st.covers.netease?.ready].join('|');
     const due = key !== stage.key || !stage.uploaded || ((playing || settling) && t - stage.last >= 1 / 24);
     if (due) {
       stage.key = key; stage.last = t;
@@ -496,9 +508,8 @@ const houseStereo = (() => {
     if (!b) return false;
     if (typeof houseStudy !== 'undefined') {
       if (action === 'open' || action === 'navigate') houseStudy.releaseWall();
-      else if (action === 'close' && houseStudy.holdsWall()) return false;
-    }
-    try { b.postMessage(Object.assign({ action, url: wall.url }, extra)); return true; } catch { return false; }
+          }
+    try { b.postMessage(Object.assign({ owner: 'stereo', action, url: wall.url }, extra)); return true; } catch { return false; }
   };
   function lookAt(eye, target) {
     let fx = target.x - eye.x, fy = target.y - eye.y, fz = target.z - eye.z;
@@ -598,11 +609,20 @@ const houseStereo = (() => {
   function syncWallViewport(vp, vw, vh) {
     const inHall = typeof scene !== 'undefined' && scene === '大厅';
     if (!inHall) {
+      if (wall.parked) wall.left = true;
       if (wall.parked && wall.quad) { wall.quad = null; postWall('quad', { quad: null }); }
       return null;
     }
     wall.vp = vp; wall.vw = vw; wall.vh = vh;
     const b = wallBridge();
+    if (wall.left) {                                     // back in the hall: this page is the wall's again
+      wall.left = false;
+      if (wall.parked && wall.nativeOpened) {
+        if (typeof houseStudy !== 'undefined') houseStudy.releaseWall();
+        wall.quad = null;
+        postWall('park', { keepAudio: wall.keepAudio, fillVideo: wall.vinyl, baseWidth: 1280, baseHeight: 720, quad: null });
+      }
+    }
     if (wall.docked) {
       if (wall.ease < 1) return null;                    // wait for the camera to settle on the screen
       const rect = wallRect(projectWallQuad(vp, vw, vh, 0));
@@ -633,24 +653,35 @@ const houseStereo = (() => {
     }
     return null;
   }
-  // The web page is the hall's sound source while it is on the wall and nothing local plays.
+  // A music app that is playing, by the Mac bridge's account.
+  const nativeSource = () => (st.native.music?.state === 'playing' ? 'music'
+    : st.native.netease?.running && !st.native.netease.web && st.native.netease.state === 'playing' ? 'netease' : null);
+  /* The web page is the hall's sound source while it is on the wall and nothing local plays; else a playing
+     music app is. A page that says it is paused gives way to the app. The cinema's page is never taken over. */
   function syncWebSound() {
-    audioStage()?.setWebSource?.('hall', onWall() && wall.nativeOpened && !st.local.on);
+    const S = audioStage();
+    if (!S) return;
+    const page = onWall() && wall.nativeOpened, app = bridge()?.native ? nativeSource() : null;
+    const source = st.local.on ? null : page && !(app && st.webVinyl && !st.webVinyl.playing) ? 'web' : app;
+    const now = S.webStatus?.(), mine = now?.owner === 'hall', inHall = typeof scene !== 'undefined' && scene === '大厅';
+    if (source && source !== 'web') {
+      if (now?.active && !mine) return;
+      if (inHall && !(mine && now.source === source)) S.setRoom?.('hall');
+      S.setWebSource?.('hall', true, source);
+      S.watchLevels?.(inHall);                            // live meters, only while someone can see them
+    } else {
+      if (mine && now.source !== 'web') S.watchLevels?.(false);
+      S.setWebSource?.('hall', source === 'web', 'web');
+    }
   }
   function resetWall() {
-    wall.docked = wall.parked = wall.openSent = wall.nativeOpened = false;
+    wall.docked = wall.parked = wall.openSent = wall.nativeOpened = wall.left = false;
     wall.rect = wall.quad = wall.from = null; wall.ease = 0;
     follow.on = false; follow.sig = '';
     st.webVinyl = null; stage.key = ''; stage.pos = NaN;
     if (st.native.netease?.web) st.native.netease = null;   // only ever the page's title, gone with the page
     if (wall.ui?.bar) wall.ui.bar.hidden = true;
     broadcastStereo(); refreshUi();
-  }
-  // Ownership handoff: webroom / cinema call this right before they open their own native wall.
-  function releaseWall() {
-    if (!wall.docked && !wall.parked && !wall.nativeOpened) return false;
-    resetWall();
-    return true;
   }
   function closeWall() {
     const had = wall.docked || wall.parked || wall.nativeOpened;
@@ -682,7 +713,6 @@ const houseStereo = (() => {
   }
   function nativeState(s) {
     if (!s || typeof s !== 'object' || !(wall.docked || wall.parked)) return;
-    if (typeof houseStudy !== 'undefined' && houseStudy.holdsWall()) return;
     const u = String(s.url || '');
     if (u && /^https?:\/\//i.test(u)) wall.url = u;
     const title = String(s.title || '').replace(/\s*[-–—]\s*网易云音乐\s*$/, '').trim();
@@ -716,7 +746,7 @@ const houseStereo = (() => {
       u.audio.setAttribute('aria-pressed', String(wall.keepAudio));
       u.audio.textContent = wall.keepAudio ? '♪ 留声' : '♪ 静音';
     });
-    on('stereoWallDesk', () => { parkWall(); openDesk('music'); });
+    on('stereoWallDesk', () => { parkWall(); openDesk('screen'); });
     on('stereoWallPark', parkWall);
     on('stereoWallClose', closeWall);
     bar.addEventListener('keydown', e => { if (e.code === 'Escape') { e.preventDefault(); e.stopPropagation(); parkWall(); } });
@@ -736,16 +766,14 @@ const houseStereo = (() => {
   // Click on the overhead screen (or the 「在顶部大屏打开网易云」 button).
   function openMusicScreen() {
     const inHall = typeof scene !== 'undefined' && scene === '大厅';
-    if (!wallBridge() || !inHall || typeof document === 'undefined' || !wireWall()) { openDesk('netease'); return false; }
+    if (!wallBridge() || !inHall || typeof document === 'undefined' || !wireWall()) { openDesk('screen'); return false; }
     if (st.local.on) pauseLocal();
-    st.mode = 'netease';
+    st.mode = 'screen';
     if (wall.mutedByLocal) { wall.keepAudio = true; wall.mutedByLocal = false; }
     if (!wall.nativeOpened) wall.vinyl = false;
     stage.key = '';
     if (wall.docked) return true;
     if (typeof houseStudy !== 'undefined') houseStudy.releaseWall();
-    if (typeof houseWebRoom !== 'undefined') houseWebRoom?.close?.();
-    if (typeof houseCinema !== 'undefined') houseCinema?.stopWallProjection?.();
     if (typeof desk !== 'undefined' && desk.open) { try { desk.close(); } catch {} }
     if (typeof clearKeys === 'function') clearKeys();
     wall.docked = true; wall.parked = false; wall.openSent = false; wall.rect = null; wall.quad = null;
@@ -765,7 +793,6 @@ const houseStereo = (() => {
   function wallKey(code) {
     if (!/^Arrow(Left|Right|Up|Down)$/.test(code) || !(wall.parked || wall.docked) || !wall.nativeOpened) return false;
     if (typeof scene === 'undefined' || scene !== '大厅') return false;
-    if (typeof houseStudy !== 'undefined' && houseStudy.holdsWall()) return false;
     return postWall('key', { key: code });
   }
 
@@ -796,13 +823,13 @@ const houseStereo = (() => {
     if (!p || typeof p !== 'object') return;
     const app = p.app === 'netease' ? 'netease' : p.app === 'music' ? 'music' : null;
     if (!app) return;
-    if (app === 'music') setCover(p);
+    setCover(app, p);
     if (p.coverOnly) return;                             // the sleeve arrived after its track: nothing else is new
     const wasPlaying = st.native[app]?.state === 'playing', secs = v => (Number.isFinite(v) && v > 0 ? v : 0);
     st.native[app] = {
       running: Boolean(p.running), state: String(p.state || p.status || ''),
       title: String(p.title || ''), artist: String(p.artist || ''),
-      volume: Number.isFinite(p.volume) ? p.volume : null,
+      volume: Number.isFinite(p.volume) ? p.volume : st.native[app]?.volume ?? null,   // live events carry none
       hint: p.hint ? String(p.hint) : '',
       error: p.error ? String(p.error) : '',
       pos: secs(p.pos), dur: secs(p.dur), at: Date.now(), inferred: Boolean(p.inferred),
@@ -814,34 +841,42 @@ const houseStereo = (() => {
     broadcastStereo(); refreshUi();
   }
   const coverKey = (title, artist) => title + '|' + artist;
-  function setCover(p) {
+  function setCover(app, p) {
     const data = typeof p.coverDataUrl === 'string' && p.coverDataUrl.startsWith('data:image/') && p.coverDataUrl.length <= 96 * 1024 ? p.coverDataUrl : '';
-    const key = coverKey(String(p.title || ''), String(p.artist || ''));
-    if (!data || typeof Image !== 'function' || st.cover?.key === key && st.cover.data === data) return;
-    const cover = st.cover = { key, data, img: null, ready: false };
+    const key = coverKey(String(p.title || ''), String(p.artist || '')), old = st.covers[app];
+    if (!data || typeof Image !== 'function' || old?.key === key && old.data === data) return;
+    const cover = st.covers[app] = { key, data, img: null, ready: false };
     try {
       const img = new Image();
       img.onload = () => { cover.img = img; cover.ready = true; stage.key = ''; };
       img.src = data;
-    } catch { st.cover = null; }
+    } catch { st.covers[app] = null; }
   }
-  /* The overhead screen stays live while you walk about: once an app has answered (so the player asked for it),
-     ask again every 3 s, only in the hall, only while it runs. The open deck polls for itself. */
+  // One quiet question to each app (the Mac app answers through onNativeStatus).
+  function probeApps() {
+    if (!bridge()?.native || !bridge().stereo) return;
+    send('music', 'status'); send('netease', 'status');
+  }
+  /* The overhead screen stays live while you walk about: while either app runs, ask again every 3 s, only in
+     the hall. The open deck polls its own record. */
   let watch = 0;
   function watchNative() {
-    const active = ['music', 'netease'].find(a => st.native[a]?.state === 'playing' && !st.native[a].web) ||
-      ['music', 'netease'].find(a => st.native[a]?.running && !st.native[a].web);
-    if (!active) { if (watch) { clearInterval(watch); watch = 0; } return null; }
+    const running = ['music', 'netease'].filter(a => (st.native[a]?.running || st.native[a]?.state === 'playing') && !st.native[a].web);
+    if (!running.length) { if (watch) { clearInterval(watch); watch = 0; } return running; }
     if (!watch && bridge() && typeof setInterval === 'function') {
       watch = setInterval(() => {
-        const app = watchNative();
-        if (!app || deckOpen() || typeof scene === 'undefined' || scene !== '大厅') return;
+        const apps = watchNative();
+        if (typeof scene === 'undefined' || scene !== '大厅') { syncWebSound(); return; }
         if (typeof document !== 'undefined' && document.hidden) return;
-        send(app, 'status');
+        for (const app of apps) if (!deckOpen() || st.mode !== app) send(app, 'status');
       }, 3000);
     }
-    return active;
+    return running;
   }
+  // For the deck: what each app last said, and what the stage is doing with the sound.
+  const connectionStatus = () => ({ bridge: !!bridge()?.native,
+    music: st.native.music && { ...st.native.music }, netease: st.native.netease && { ...st.native.netease },
+    stage: audioStage()?.webStatus?.() || null });
   const nativePlaying = () => ['music', 'netease'].some(a => st.native[a]?.state === 'playing');
   const isPlaying = () => st.local.on || nativePlaying() || !!(st.webVinyl?.playing && onWall()) || !!remoteTrack()?.playing;
   // Live music.163.com state pushed by the Mac bridge: title, artist, lyrics, progress and a CORS-safe cover data URL.
@@ -1048,6 +1083,28 @@ const houseStereo = (() => {
     schedule(); broadcastStereo(); refreshUi();
     return true;
   }
+  // ------------------------------------------------------------ the welcome BGM
+  const WELCOME_KEY = 'house-welcome-bgm', WELCOME_VOLUME = 0.24, WELCOME_FADE = 2.5;
+  const store = {
+    get: key => { try { return localStorage.getItem(key); } catch { return null; } },
+    set: (key, value) => { try { localStorage.setItem(key, value); } catch {} },
+    remove: key => { try { localStorage.removeItem(key); } catch {} },
+  };
+  // Only the player's own pause and play are remembered; ducking for a film or an app is not a choice.
+  const stopByHand = () => { if (st.local.on) store.set(WELCOME_KEY, 'off'); pauseLocal(); };
+  const playByHand = () => { store.remove(WELCOME_KEY); return playLocal(); };
+  // Called from the click that enters the hall, which is also what lets audio start.
+  function welcome() {
+    if (store.get(WELCOME_KEY) === 'off' || isPlaying()) return false;
+    if (typeof houseCinema !== 'undefined' && houseCinema.isWallProjecting?.()) return false;
+    st.local.volume = WELCOME_VOLUME;
+    if (!playLocal() || !master) return false;
+    const gain = master.gain, t = ctx.currentTime;
+    gain.cancelScheduledValues?.(t);
+    gain.setValueAtTime?.(0, t);
+    gain.linearRampToValueAtTime?.(WELCOME_VOLUME * 0.5, t + WELCOME_FADE);
+    return true;
+  }
   function stopAmbient() {
     if (timer) { clearInterval(timer); timer = 0; }
   }
@@ -1098,6 +1155,7 @@ const houseStereo = (() => {
   }
   // Plays what `src` holds, or goes on where it was paused when src is empty.
   function startElement(kind, index, src, loop) {
+    store.remove(WELCOME_KEY);                           // a record put on: local BGM is wanted again
     stopAmbient(); st.local.on = false;
     const token = ++playToken;
     const failed = error => {
@@ -1196,7 +1254,7 @@ const houseStereo = (() => {
     playFile(st.local.kind === 'file' ? (st.local.track + by + st.files.length) % st.files.length : by > 0 ? 0 : st.files.length - 1);
   }
   function toggleFile() {
-    if (st.local.on && st.local.kind === 'file') pauseLocal();
+    if (st.local.on && st.local.kind === 'file') stopByHand();
     else if (st.local.kind === 'file' && st.files[st.local.track] && audioEl?.src === st.files[st.local.track].url) startElement('file', st.local.track, '', false);
     else playFile(0);
   }
@@ -1216,13 +1274,65 @@ const houseStereo = (() => {
     stage.key = '';
     broadcastStereo(); refreshUi();
   }
+  // A record of one's own can be moved through by hand; anything else only shows how far it is.
   function refreshSeek() {
     const u = st.ui;
     if (!u?.seek) return;
-    const on = st.local.kind !== 'ambient' && audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0;
-    u.seek.disabled = !on;
+    const mine = !remoteTrack() && ownTrack()?.source === 'local' && st.local.kind !== 'ambient';
+    const on = mine && !!audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0;
+    u.seekRow.hidden = u.seek.disabled = !on;
     u.seek.value = on ? String(Math.round(audioEl.currentTime / audioEl.duration * 1000)) : '0';
-    setText(u.seekTime, on ? span(audioEl.currentTime, audioEl.duration) : '--:-- / --:--');
+    u.seek.style.backgroundSize = (on ? audioEl.currentTime / audioEl.duration * 100 : 0).toFixed(1) + '% 100%';
+    setText(u.seekTime, on ? span(audioEl.currentTime, audioEl.duration) : '');
+  }
+
+  // ------------------------------------------------------------ the hall's fireplace
+  const FIRE = Object.freeze({ x: -8.9, z: 4.2, radius: 10, max: 0.32, duck: 0.06, src: './games/liars-tavern/sfx/tavern-fire.m4a' });
+  const AMBIENT_KEY = 'house-ambient-sfx';
+  let fire = null, fireTimer = 0, fireLevel = 0;
+  const ambientOff = () => store.get(AMBIENT_KEY) === 'off';
+  const voiceActive = () => {
+    const s = typeof window !== 'undefined' ? window.houseRtc?.state?.() : null;
+    return !!s && (!!(s.speaking && (s.micOpen || s.ptt)) || !!s.remotePeers?.some(p => p.speaking && !p.muted));
+  };
+  // How loud the hearth should be right now.
+  function fireTarget() {
+    if (ambientOff() || typeof scene === 'undefined' || scene !== '大厅' || typeof kid === 'undefined' || !kid) return 0;
+    if ((typeof playing !== 'undefined' && playing) || (typeof menuOpen !== 'undefined' && menuOpen)) return 0;
+    const d = Math.hypot(kid.x - FIRE.x, kid.z - FIRE.z, Number.isFinite(kid.y) ? kid.y : 0);
+    if (!(d < FIRE.radius)) return 0;
+    const near = 1 - d / FIRE.radius, level = FIRE.max * near * near * (3 - 2 * near);
+    return isPlaying() || voiceActive() ? Math.min(level, FIRE.duck) : level;
+  }
+  function tickFire() {
+    if (!fire) return;
+    const target = fireTarget();
+    // Smooth inside the hall; leaving it for a game or a menu is soon silent.
+    fireLevel += (target - fireLevel) * (target ? 0.2 : 0.45);
+    if (!target && fireLevel < 0.004) fireLevel = 0;
+    fire.volume = clamp01(fireLevel);
+    if (fireLevel > 0 && fire.paused) fire.play?.()?.catch?.(() => {});
+    else if (!fireLevel && !fire.paused) fire.pause?.();
+  }
+  // Nothing is made before the first key or click.
+  function lightFire() {
+    if (fire || ambientOff() || typeof Audio !== 'function') return !!fire;
+    fire = new Audio();
+    fire.src = FIRE.src; fire.loop = true; fire.preload = 'auto'; fire.volume = 0;
+    if (!fireTimer && typeof setInterval === 'function') fireTimer = setInterval(tickFire, 120);
+    return true;
+  }
+  if (typeof window !== 'undefined') window.houseAmbient = Object.freeze({
+    isOff: ambientOff,
+    setOff: off => { store.set(AMBIENT_KEY, off ? 'off' : 'on'); if (!off) lightFire(); tickFire(); },
+  });
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, lightFire, true);
+    // 进入中央大厅 (the save menu's buttons, saves.js).
+    document.addEventListener('click', e => {
+      const button = e.target?.closest?.('button');
+      if (button && (button.id === 'enter' || button.textContent === '进入中央大厅')) welcome();
+    }, true);
   }
 
   // Auto-duck: any other media element (cinema, network room) that starts playing pauses the BGM.
@@ -1231,6 +1341,9 @@ const houseStereo = (() => {
   }
 
   // ------------------------------------------------------------ the listening deck (inside #desk)
+  /* A flagship console, read from top to bottom: 音源 (five inputs, each with its lamp), the turntable with what is
+     really playing, the controls of the chosen input, and the hall's 6.1 acoustics. Choosing an input only shows its
+     controls; its lamp tells what it is doing. Needles and speaker lights move with measured levels or not at all. */
   const mk = (tag, text, parent, fn, cls) => {
     const el = document.createElement(tag);
     if (text) el.textContent = text;
@@ -1240,46 +1353,143 @@ const houseStereo = (() => {
     if (parent) parent.appendChild(el);
     return el;
   };
+  const box = (cls, parent, tag = 'div') => mk(tag, '', parent, null, cls);
   const setText = (el, text) => { if (el && el.textContent !== text) el.textContent = text; };
-  function status(app) {
-    const s = st.native[app];
-    if (!bridge()) return '浏览器模式 · 请在 Mac 桌面端使用，或改放「小屋 BGM」';
-    if (!s) return '点「刷新」读取播放信息';
-    if (s.hint) return s.hint;
-    if (s.error) return s.error + ' · 若提示权限，请在 系统设置 › 隐私与安全性 › 自动化 中允许';
-    if (!s.running) return '应用未运行 · 点下方按钮打开';
-    if (app === 'netease' && !s.title) return '网易云音乐运行中 · 可用下方按钮或键盘媒体键控制（音量 ' + (s.volume ?? '--') + '%）';
-    return (s.inferred ? '♪ ' : s.state === 'playing' ? '▶ ' : s.state === 'paused' ? '⏸ ' : '■ ') + (s.title || '（无曲目）') + (s.artist ? ' — ' + s.artist : '');
+  // A transport key: the glyph stays in the text for everyone, the style sheet draws the engraved icon over it.
+  const GLYPH = Object.freeze({ play: '▶', pause: '⏸', prev: '⏮', next: '⏭' });
+  function setKey(b, icon, text = '') {
+    const said = GLYPH[icon] + (text ? ' ' + text : '');
+    if (!b || b.textContent === said) return;
+    b.replaceChildren();
+    mk('span', GLYPH[icon], b, null, 'deck-glyph is-' + icon);
+    if (text) mk('span', ' ' + text, b);
   }
   const deckOpen = () => !!st.ui && typeof desk !== 'undefined' && !!desk.open;
-  // Live parts only: the record on the platter, VU bars, now-playing card, host card, status line.
+
+  const SOURCES = [
+    ['screen', '网易云巨幕', '大厅 3D 大屏', '在北墙巨幕上选歌，看歌词与黑胶'],
+    ['netease', '网易云 App', '本机客户端', '遥控这台 Mac 上的网易云音乐'],
+    ['music', 'Apple Music', 'Mac「音乐」', '遥控这台 Mac 上的 Apple Music'],
+    ['album', '无损黑胶', 'FLAC · 相册配乐', '导入自己的无损文件，或播放相册里的音乐'],
+    ['local', '小屋 BGM', '随时辰变换', '清晨、黄昏与夜晚各有一套氛围音乐'],
+  ];
+  // Which of the five the sound comes from: own = ownTrack().
+  const inputOf = own => (!own ? '' : own.web ? 'screen' : own.source !== 'local' ? own.source : st.local.kind === 'ambient' ? 'local' : 'album');
+  // An app's own report; the title of the page on the big screen is not one.
+  const appSays = (link, app) => (link[app] && !link[app].web ? link[app] : null);
+  // The Mac app's stage is working on this input's sound right now.
+  const takenOver = (link, key) => !!link.stage?.live && link.stage.owner === 'hall' && (link.stage.source === 'web' ? 'screen' : link.stage.source) === key;
+  // One input's lamp: [words, tone]. off: cannot be used here; ready: at hand; care: needs a hand; on: playing; live: playing through the hall's stage.
+  function lamp(key, link) {
+    const mode = audioStage()?.getState?.().mode, taken = takenOver(link, key);
+    const live = ['播放中 · ' + (mode === 'speakers' ? '声场' : '6.1 ') + '接管中', 'live'];
+    if (key === 'local' || key === 'album') {
+      const on = st.local.on && (key === 'local') === (st.local.kind === 'ambient');
+      if (on) return audioStage() && mode === 'headphones' ? ['播放中 · 6.1 声场', 'live'] : ['播放中', 'on'];
+      if (key === 'album' && st.local.kind !== 'ambient') return ['已暂停', 'ready'];
+      return [key === 'album' && st.files.length ? st.files.length + ' 首就绪' : '就绪', 'ready'];
+    }
+    if (!link.bridge) return ['需要 Mac 版', 'off'];
+    if (key === 'screen') {
+      if (!onWall()) return ['点击升起巨幕', 'ready'];
+      if (!st.webVinyl?.playing) return [st.webVinyl?.title ? '已暂停' : '巨幕已升起', 'ready'];
+      return taken ? live : ['播放中', 'on'];
+    }
+    const n = appSays(link, key);
+    if (!n) return ['正在连接…', 'off'];
+    if (n.error) return ['需要授权', 'care'];
+    if (!n.running) return ['未运行', 'off'];
+    if (n.state === 'playing') return taken ? live : ['播放中', 'on'];
+    return [n.title ? '已连接 · 暂停' : '已连接', 'ready'];
+  }
+  // The sleeve of the song on the platter, only when it is certainly that song's.
+  function coverOf(own) {
+    if (!own) return '';
+    if (own.web) return own.web.coverReady ? own.web.coverData : '';
+    const c = st.covers[own.source];
+    return c?.ready && c.key === coverKey(own.title, own.artist) ? c.data : '';
+  }
+
+  // Live parts only: the turntable, the now-playing glass, the lamps, the chosen input's controls, the host's card.
   function refreshUi() {
     const u = st.ui;
     if (!deckOpen()) return;
-    const playing = isPlaying(), info = trackInfo(), r = remoteTrack(), own = r ? null : ownTrack();
+    const playing = isPlaying(), info = trackInfo(), r = remoteTrack(), own = r ? null : ownTrack(), link = connectionStatus();
     u.root.classList.toggle('is-playing', playing);
-    setText(u.state, playing ? '正在播放 · ' + info.src : own || r ? '已暂停 · ' + info.src : '唱针已抬起 · 选一张唱片吧');
-    setText(u.title, info.title);
-    setText(u.artist, own || r ? info.artist : '四张唱片，四种音乐');
-    const at = r ? { pos: remotePos(r), dur: r.dur } : own || { pos: 0, dur: 0 };
-    u.time.hidden = !(at.dur > 0);
+    setText(u.state, playing ? '正在播放' : own || r ? '已暂停' : '唱针已抬起');
+    const key = inputOf(own), name = r ? info.src : SOURCES.find(s => s[0] === key)?.[1] || '';
+    u.badge.hidden = !name;
+    setText(u.badge, name + (own?.badge ? ' · ' + own.badge : ''));
+    setText(u.title, own || r ? info.title : '选一个音源，开始聆听');
+    setText(u.artist, own || r ? info.artist : '五路音源，一套大厅 6.1 声场');
+    const cover = coverOf(own);
+    if (u.cover.src !== cover && (cover || !u.cover.hidden)) { if (cover) u.cover.src = cover; else u.cover.removeAttribute?.('src'); }
+    u.cover.hidden = !cover;
+    const at = r ? { pos: remotePos(r), dur: r.dur } : own || { pos: 0, dur: 0 }, done = at.dur > 0 ? clamp01(at.pos / at.dur) : 0;
     setText(u.clock, span(at.pos, at.dur));
-    u.fill.style.width = (at.dur > 0 ? clamp01(at.pos / at.dur) * 100 : 0).toFixed(1) + '%';
+    u.fill.style.width = (done * 100).toFixed(1) + '%';
+    u.arm.style.transform = playing ? `rotate(${(21 + 15 * done).toFixed(1)}deg)` : '';      // it travels inward with the song
+    refreshSeek();
+    u.time.hidden = !(at.dur > 0) || !u.seekRow.hidden;
+    for (const [id, , sub] of SOURCES) {
+      const [words, tone] = lamp(id, link), s = u.lamps[id];
+      setText(s, words);
+      s.className = 'deck-lamp is-' + tone;
+      u.sleeves[id].title = sub + ' · ' + words;
+    }
     refreshHost(u);
-    const ambient = st.local.on && st.local.track < 0;
-    if (st.mode === 'local') {
-      setText(u.info, ambient ? '▶ 正在播放氛围 BGM' : '⏸ 已暂停');
-      setText(u.toggle, ambient ? '⏸ 暂停' : '▶ 播放');
-    } else if (st.mode === 'album') {
-      const { on, kind, track } = st.local, spinning = k => on && kind === k;
-      setText(u.info, st.note || (spinning('file') ? '▶ 正在播放本地曲库' : spinning('album') ? '▶ 正在播放相册曲目'
-        : u.tracks.length || u.files.length ? '点一张唱片开始播放' : albumsAsked ? '正在载入相册…' : '还没有唱片 · 导入本地音乐，或给相册添加音乐'));
-      u.tracks.forEach((b, k) => b.setAttribute('aria-pressed', String(spinning('album') && track === k)));
+    refreshPanel(u, link);
+    refreshTap(u, link.stage);
+    // The big screen's page sends its speakers' levels only when asked: while the deck is there to show them.
+    if (link.stage?.owner === 'hall' && link.stage.source === 'web') { u.asked = true; audioStage().watchLevels?.(true); }
+    if (!u.raf) paintLevels(1);
+  }
+  function refreshPanel(u, link) {
+    if (!u.info) return;
+    const mode = st.mode, { on, kind, track } = st.local, app = mode === 'music' || mode === 'netease';
+    let line = '', care = '';
+    if (mode === 'local') {
+      const run = on && kind === 'ambient';
+      line = run ? '正在按现在的时辰演奏' : '合成的氛围音乐，不需要网络与账号';
+      setKey(u.toggle, run ? 'pause' : 'play', run ? '暂停' : '播放');
+    } else if (mode === 'album') {
+      const run = on && kind !== 'ambient', any = u.tracks.length + u.files.length;
+      line = any ? (run ? (kind === 'file' ? '本地无损曲库' : '相册配乐') + ' · 正在播放' : '点一首开始播放')
+        : albumsAsked ? '正在载入相册…' : '唱片架还空着';
+      care = st.note;
+      u.tracks.forEach((b, k) => b.setAttribute('aria-pressed', String(kind === 'album' && track === k)));
       u.files.forEach((b, k) => b.setAttribute('aria-pressed', String(kind === 'file' && track === k)));
-      if (u.toggle) u.toggle.disabled = !spinning('album');
-      setText(u.fileToggle, spinning('file') ? '⏸ 暂停' : '▶ 播放');
-      refreshSeek();
-    } else setText(u.info, status(st.mode));
+      setKey(u.toggle, run ? 'pause' : 'play', run ? '暂停' : '播放');
+      for (const b of u.keys) b.disabled = !any;
+    } else if (app) {
+      const n = appSays(link, mode), name = mode === 'music' ? 'Apple Music' : '网易云音乐';
+      if (!link.bridge) care = `遥控 ${name} 需要在「我的小屋」Mac 桌面端里打开。现在可以先听小屋 BGM，或导入自己的音乐。`;
+      else if (!n) line = `正在询问 ${name}…`;
+      else {
+        care = n.error ? n.error + ' · 请在「系统设置 → 隐私与安全性 → 自动化」中允许我的小屋' : n.hint;
+        line = !n.running ? name + ' 还没有打开' : n.title ? (n.inferred && n.state === 'playing' ? '♪ ' : '') + n.title + (n.artist ? ' — ' + n.artist : '')
+          : n.state === 'playing' ? name + ' 正在播放' : name + ' 已连接，等待播放';
+      }
+      // A play state read off a window title is a guess: the key then says both.
+      const sure = n?.running && !n.inferred;
+      setKey(u.toggle, sure && n.state === 'playing' ? 'pause' : 'play', sure && n.title ? (n.state === 'playing' ? '暂停' : '播放') : '播放 / 暂停');
+      if (u.launch) u.launch.className = n && !n.running ? 'deck-primary' : '';
+      if (u.volume && Number.isFinite(n?.volume)) u.volume(n.volume);
+    } else {
+      const wv = onWall() ? st.webVinyl : null;
+      line = wv?.title ? wv.title + (wv.artist ? ' — ' + wv.artist : '') : onWall() ? '巨幕已升起，去选一首歌吧' : '巨幕就在大厅北面，点一下就升起';
+      if (!link.bridge) { line = ''; care = '3D 巨幕需要「我的小屋」Mac 桌面端；浏览器里可以在新标签页打开网易云。'; }
+      if (u.screen) {
+        setText(u.screen.go, onWall() ? '回到巨幕' : '升起巨幕');
+        for (const b of u.screen.only) b.disabled = !(wall.parked && wall.nativeOpened);
+        u.screen.vinyl.setAttribute('aria-pressed', String(wall.vinyl));
+        u.screen.pick.setAttribute('aria-pressed', String(!wall.vinyl));
+        u.screen.sound.setAttribute('aria-pressed', String(wall.keepAudio));
+        setText(u.screen.sound, wall.keepAudio ? '巨幕声音：开' : '巨幕声音：关');
+      }
+    }
+    u.info.hidden = !line; setText(u.info, line);
+    u.care.hidden = !care; setText(u.care, care);
   }
   function refreshHost(u) {
     const r = st.remote;
@@ -1298,66 +1508,129 @@ const houseStereo = (() => {
       if (wallBridge()) setFollow(true);
       openSynced(r.url);
       driveFollow(true);
-    } else if (r.source === 'local') { showRecord('local'); playLocal(); }
+    } else if (r.source === 'local') { showRecord('local'); playByHand(); }
   }
-  const SLEEVES = [
-    ['screen', '网易云', '顶部巨幕', '游戏内选歌 · 歌词大屏'],
-    ['music', 'Apple Music', 'Mac 音乐', '遥控本机曲库'],
-    ['local', '小屋 BGM', '氛围音乐', '随清晨、黄昏与夜晚变换'],
-    ['album', '相册黑胶', '无损 & 相册', '本地 FLAC / ALAC / WAV，以及相册里的音乐'],
+
+  // ---- the hall's acoustics. Each choice carries the line the console shows for it.
+  const STAGE_ROWS = [
+    ['mode', '输出方式', [['headphones', '耳机 Hi-Fi 声场', '在耳机里还原大厅的 6.1 只音箱'], ['speakers', '外放澄澈', '为外放整理的双声道，不叠加虚拟环绕'],
+      ['bypass', '原声直通', '原样输出：风格、声场与校准都不参与']], 'setMode'],
+    ['preset', '声音风格', [['hifi', '黑胶发烧', '电子管的温暖'], ['studio', '顶级录音棚', '控制室般短而干净'], ['vocal', '人声明晰', '人声向前一步'],
+      ['cinema', '巨幕影院', '低频更沉'], ['night', '深夜动态', '压住大动态，轻声也清楚']], 'setPreset'],
+    ['depth', '声场深度', [['natural', '自然', '近而自然'], ['wide', '宽广', '开阔'], ['imax', '巨幕', '最大的包围感']], 'setDepth'],
+    ['device', '设备校准', [['flat', '监听', '不修正'], ['airpods', 'AirPods', '按 AirPods 修正'], ['overear', '头戴', '按头戴耳机修正'], ['macbook', 'Mac外放', '按 MacBook 扬声器修正']], 'setDevice'],
   ];
-  // The acoustic strip under the controls: how the hall's Hi-Fi reaches the ears.
-  const STAGE_MODES = [['headphones', '🎧 耳机 Hi-Fi 声场'], ['speakers', '🔊 外放澄澈'], ['bypass', '⚡ 原声直通']];
-  const STAGE_PRESETS = [['hifi', '黑胶发烧'], ['studio', '🎛 顶级录音棚'], ['vocal', '人声明晰'], ['cinema', '巨幕影院'], ['night', '深夜动态']];
-  const STAGE_DEPTHS = [['natural', '自然'], ['wide', '宽广'], ['imax', '巨幕']];
-  const STAGE_DEVICES = [['flat', '监听'], ['airpods', 'AirPods'], ['overear', '头戴'], ['macbook', 'Mac外放']];
   const STAGE_CHANNELS = [['L', 'L'], ['R', 'R'], ['galNW', '西北'], ['galNE', '东北'], ['galSE', '东南'], ['galSW', '西南'], ['LFE', 'SUB']];
   let stageOff = null;
-  function buildStrip(parent) {
-    const S = audioStage();
+  function buildStage(parent) {
+    const S = audioStage(), u = st.ui;
     if (!S) return;
-    S.stopChannelSweep?.();                              // a sweep reports to the strip that started it
-    const strip = mk('div', '', parent, null, 'deck-stage'), buttons = [];
-    for (const [label, key, list, set] of [['输出方式', 'mode', STAGE_MODES, S.setMode], ['声音风格', 'preset', STAGE_PRESETS, S.setPreset],
-      ['声场强度', 'depth', STAGE_DEPTHS, S.setDepth], ['输出设备校准', 'device', STAGE_DEVICES, S.setDevice]]) {
-      const row = mk('div', '', strip, null, 'deck-row');
+    S.stopChannelSweep?.();                              // a sweep reports to the console that started it
+    const root = box('deck-stage', parent, 'section'), buttons = [], rows = {};
+    root.setAttribute('aria-label', '6.1 声学控制台');
+    const head = box('deck-head', root);
+    mk('h3', '6.1 声学控制台', head);
+    u.readout = box('deck-readout', head, 'p');
+    // The hall from above, north at the top: every lamp is a speaker, lit by what it is being fed.
+    const plan = box('deck-plan', root), hall = box('deck-hall', plan);
+    hall.setAttribute('role', 'group');
+    hall.setAttribute('aria-label', '大厅 6.1 音箱布置');
+    mk('span', '北幕', hall, null, 'deck-north');
+    mk('span', '你', hall, null, 'deck-you');
+    const dots = STAGE_CHANNELS.map(([id, name]) => {
+      const spot = box('deck-spot at-' + id, hall);
+      u.glows.push([id, box('deck-glow', spot, 'i')]);
+      return [id, mk('span', name, spot, null, 'deck-dot')];
+    });
+    const check = box('deck-row', plan);
+    const sweep = mk('button', '声道巡检', check, () => S.runChannelSweep('hall', onStep), 'deck-chip');
+    sweep.title = '让每只音箱依次发声';
+    const rack = box('deck-rack', root);
+    for (const [key, label, list, set] of STAGE_ROWS) {
+      const row = rows[key] = box('deck-row', rack);
       row.setAttribute('role', 'group');
       row.setAttribute('aria-label', label);
-      if (key === 'depth') mk('span', '🌌 声场强度', row, null, 'deck-tag');
-      for (const [value, name] of list) buttons.push([key, value, mk('button', name, row, () => set(value), 'deck-chip')]);
+      mk('span', label, row, null, 'deck-tag');
+      const seg = box('deck-seg', row);
+      for (const [value, name, says] of list) {
+        const b = mk('button', name, seg, () => S[set](value), 'deck-chip');
+        b.title = says;
+        buttons.push([key, value, b]);
+      }
     }
-    // 网易云网页版 on the overhead screen: the Mac app can take its sound through the same stage.
-    const web = mk('div', '', strip, null, 'deck-row');
-    const toggle = mk('button', '在线流声场增强', web, () => S.setWebTap(!S.webStatus().enabled), 'deck-chip');
-    const pill = mk('span', '', web, null, 'deck-pill');
-    pill.setAttribute('role', 'status');
-    // The sweep: every speaker of the hall in turn, its dot lit while it sounds.
-    const check = mk('div', '', strip, null, 'deck-row');
-    const sweep = mk('button', '🎙 声道巡检', check, () => S.runChannelSweep('hall', onStep), 'deck-chip');
-    const dots = STAGE_CHANNELS.map(([id, name]) => [id, mk('span', name, check, null, 'deck-dot')]);
-    const says = mk('span', '', check, null, 'deck-pill');
+    // Online sound: the Mac app can take the wall page, Apple Music and the NetEase app through the same stage.
+    const web = box('deck-row deck-tap', rack);
+    mk('span', '在线接管', web, null, 'deck-tag');
+    u.tap = mk('button', '在线流声场增强', web, () => S.setWebTap(!S.webStatus().enabled), 'deck-chip deck-switch');
+    u.tap.title = '让网易云巨幕、网易云 App 与 Apple Music 的声音也经过大厅声场';
+    u.pill = box('deck-pill', web, 'span');
+    u.pill.setAttribute('role', 'status');
+    const says = box('deck-says', check, 'span');
     says.setAttribute('role', 'status');
     says.hidden = true;
     function onStep(step) {
+      u.sweeping = step.active;
       sweep.setAttribute('aria-pressed', String(step.active));
       for (const [id, dot] of dots) dot.classList.toggle('is-lit', step.active && id === step.id);
       says.hidden = !step.active;
       setText(says, step.active ? `正在巡检：${step.label} (${step.index}/${step.total})` : '');
     }
     sweep.setAttribute('aria-pressed', 'false');
-    mk('p', '作用于小屋 BGM、相册、本地曲库与大屏上的网易云网页版；Apple Music 与网易云 App 走系统原声。', strip, null, 'deck-hint');
     const sync = state => {
       for (const [key, value, b] of buttons) b.setAttribute('aria-pressed', String(state[key] === value));
-      const s = S.webStatus();
-      toggle.disabled = !s.supported;
-      toggle.setAttribute('aria-pressed', String(s.supported && s.enabled));
-      setText(pill, s.active || !s.supported || !s.enabled ? s.label : '打开大屏网易云后自动接管');
-      pill.classList.toggle('is-live', s.live);
+      // What has no say in this mode steps back; it can still be set for later.
+      rows.depth.classList.toggle('is-moot', state.mode !== 'headphones');
+      for (const key of ['preset', 'device']) rows[key].classList.toggle('is-moot', state.mode === 'bypass');
+      const word = key => STAGE_ROWS.find(r => r[0] === key)[2].find(c => c[0] === state[key])?.[2] || '';
+      setText(u.readout, [word('mode'), ...(state.mode === 'bypass' ? [] : [word('preset')]), ...(state.mode === 'headphones' ? [word('depth')] : [])].filter(Boolean).join(' · '));
+      if (deckOpen()) refreshUi(); else refreshTap(u, S.webStatus());
     };
     stageOff?.();
     stageOff = S.onChange(sync);
     sync(S.getState());
   }
+  function refreshTap(u, s) {
+    if (!u.tap || !s) return;
+    u.tap.disabled = !s.supported;
+    u.tap.setAttribute('aria-pressed', String(s.supported && s.enabled));
+    setText(u.pill, s.active || !s.supported || !s.enabled ? s.label : '播放网易云或 Apple Music 后自动接管');
+    u.pill.classList.toggle('is-live', s.live);
+    u.pill.classList.toggle('is-care', s.supported && s.enabled && s.state === 'permission');
+  }
+
+  // ---- needles, tubes and speaker lamps. Only measured sound moves them: the house's own, or what the Mac's stage reports.
+  const shownLevel = {};
+  function paintLevels(blend) {
+    const u = st.ui, S = audioStage(), s = S?.webStatus?.(), playing = isPlaying();
+    const measured = !!S && (st.local.on || u.sweeping || !!s?.live && s.owner === 'hall');
+    const now = measured ? S.getChannelLevels?.() || {} : {};
+    const ease = id => {
+      const goal = clamp01(now[id] || 0), was = shownLevel[id] || 0, v = was + (goal - was) * blend;
+      return (shownLevel[id] = v < 0.004 ? 0 : v);
+    };
+    const put = (el, prop, value) => { if (el.style[prop] !== value) el.style[prop] = value; };
+    const left = ease('L'), right = ease('R');
+    put(u.needles[0], 'transform', `rotate(${(-46 + 92 * left).toFixed(1)}deg)`);
+    put(u.needles[1], 'transform', `rotate(${(-46 + 92 * right).toFixed(1)}deg)`);
+    for (const [id, el] of u.glows) put(el, 'opacity', (id === 'L' ? left : id === 'R' ? right : ease(id)).toFixed(2));
+    for (const el of u.tubes) put(el, 'opacity', (playing ? 0.62 + 0.38 * Math.max(left, right) : 0.16).toFixed(2));
+    setText(u.meterNote, measured ? '实测电平' : playing ? '此音源未接入声场 · 无电平' : '待机');
+  }
+  function runLevels() {
+    const u = st.ui;
+    if (typeof requestAnimationFrame !== 'function' || typeof reducedMotion === 'function' && reducedMotion()) return;   // then once a second
+    let last = 0;
+    const tick = now => {
+      if (st.ui !== u || !deckOpen()) { u.raf = 0; return; }
+      if (now - last >= 32) {                             // 30 pictures a second, with a VU meter's slow hand
+        paintLevels(1 - Math.exp(-Math.min(200, now - last) / 130));
+        last = now;
+      }
+      u.raf = requestAnimationFrame(tick);
+    };
+    u.raf = requestAnimationFrame(tick);
+  }
+
   const dragOver = e => { e.preventDefault?.(); st.ui?.root.classList.add('is-drop'); };
   const dragLeave = () => { st.ui?.root.classList.remove('is-drop'); };
   const dropFiles = e => {
@@ -1374,44 +1647,65 @@ const houseStereo = (() => {
     desk.addEventListener?.('dragover', dragOver);
     desk.addEventListener?.('dragleave', dragLeave);
     desk.addEventListener?.('drop', dropFiles);
-    const box = (cls, parent, tag = 'div') => mk(tag, '', parent, null, cls);
-    const root = box('deck-body', desk), u = st.ui = { root, sleeves: {}, tracks: [], files: [] };
-    // Left: the turntable. Decoration only, the card under it says the same in words.
-    const left = box('deck-player', root), plinth = box('deck-plinth', left);
-    plinth.setAttribute('aria-hidden', 'true');
-    const disc = box('deck-disc', box('deck-platter', plinth));
-    box('deck-label', disc);
-    box('deck-arm', plinth);
-    const vu = box('deck-vu', plinth);
-    for (let i = 0; i < 9; i++) box('', vu, 'i');
-    const now = box('deck-now', left);
-    u.state = box('deck-state', now, 'p');
-    u.title = box('deck-title', now, 'p');
-    u.title.setAttribute('aria-live', 'polite');
-    u.artist = box('deck-artist', now, 'p');
-    u.time = box('deck-time', now);
-    u.fill = box('', box('deck-bar', u.time), 'i');
-    u.clock = box('', u.time, 'span');
-    // Right: the host's card (online guests), the record crate and the controls of the chosen record.
-    const right = box('deck-shelf', root);
-    u.host = box('deck-host', right);
+    const root = box('deck-body', desk);
+    const u = st.ui = { root, sleeves: {}, lamps: {}, tracks: [], files: [], keys: [], glows: [], needles: [], tubes: [], raf: 0, asked: false, sweeping: false };
+    // The host's card (online guests).
+    u.host = box('deck-host', root);
     u.hostText = box('', u.host, 'p');
     u.hostGo = mk('button', '', u.host, joinHost, 'deck-primary');
-    const crate = box('deck-crate', right);
+    // 音源: five sleeves, each with its lamp. The lamp's words describe the button, they are not part of its name.
+    const crate = box('deck-crate', root);
     crate.setAttribute('role', 'group');
-    crate.setAttribute('aria-label', '唱片架');
-    for (const [key, name, sub, note] of SLEEVES) {
-      const b = u.sleeves[key] = mk('button', '', crate, () => (key === 'screen' ? openMusicScreen() : showRecord(key)), 'deck-sleeve sleeve-' + key);
+    crate.setAttribute('aria-label', '音源');
+    for (const [key, name, sub] of SOURCES) {
+      const slot = box('deck-slot', crate);
+      const b = u.sleeves[key] = mk('button', '', slot, () => chooseSource(key), 'deck-sleeve sleeve-' + key);
       const art = box('deck-art', b, 'span');
       art.setAttribute('aria-hidden', 'true');
       box('deck-peek', art, 'span');
       box('deck-cover', art, 'span');
       mk('strong', name, b);
       mk('small', sub, b);
-      b.title = note;
+      b.setAttribute('aria-describedby', 'deckLamp-' + key);
+      u.lamps[key] = box('deck-lamp', slot, 'span');
+      u.lamps[key].id = 'deckLamp-' + key;
     }
-    u.panel = box('deck-panel', right);
-    buildStrip(right);
+    // The turntable is decoration; the glass beside it says the same in words.
+    const player = box('deck-player', root), plinth = box('deck-plinth', player);
+    plinth.setAttribute('aria-hidden', 'true');
+    const disc = box('deck-disc', box('deck-platter', plinth)), centre = box('deck-label', disc);
+    u.cover = box('', centre, 'img');
+    u.cover.alt = ''; u.cover.hidden = true;
+    u.arm = box('deck-arm', plinth);
+    box('deck-power', plinth);
+    const now = box('deck-now', player), top = box('deck-status', now);
+    u.state = box('deck-state', top, 'p');
+    u.badge = box('deck-from', top, 'span');
+    u.title = box('deck-title', now, 'p');
+    u.title.setAttribute('aria-live', 'polite');
+    u.artist = box('deck-artist', now, 'p');
+    u.time = box('deck-time', now);
+    u.fill = box('', box('deck-bar', u.time), 'i');
+    u.clock = box('', u.time, 'span');
+    u.seekRow = box('deck-row deck-seek', now);
+    u.seek = box('', u.seekRow, 'input');
+    u.seek.type = 'range'; u.seek.min = '0'; u.seek.max = '1000'; u.seek.value = '0';
+    u.seek.setAttribute('aria-label', '播放进度');
+    u.seek.addEventListener('input', () => seekTo(+u.seek.value / 1000));
+    u.seekTime = box('', u.seekRow, 'span');
+    const amp = box('deck-amp', now);
+    amp.setAttribute('aria-hidden', 'true');
+    const meter = name => {
+      const face = box('deck-meter', amp);
+      u.needles.push(box('deck-needle', face, 'i'));
+      mk('span', name, face);
+    };
+    const tubes = side => { const rack = box('deck-tubes', amp); for (let i = 0; i < side; i++) u.tubes.push(box('', box('deck-tube', rack), 'i')); };
+    meter('左'); tubes(2); meter('右');
+    u.meterNote = box('deck-note', now, 'p');
+    u.panel = box('deck-panel', root, 'section');
+    buildStage(root);
+    runLevels();
   }
   function onDeskClose() {
     if (desk.open && st.ui?.root?.isConnected) return;     // closed and reopened in one go: still our deck
@@ -1420,96 +1714,146 @@ const houseStereo = (() => {
     desk.removeEventListener?.('dragleave', dragLeave);
     desk.removeEventListener?.('drop', dropFiles);
     stageOff?.(); stageOff = null;
-    audioStage()?.stopChannelSweep?.();
+    const S = audioStage(), s = S?.webStatus?.();
+    S?.stopChannelSweep?.();
+    if (st.ui?.asked && s?.owner === 'hall' && s.source === 'web') S.watchLevels?.(false);
     desk.classList.remove('stereo-deck');
     if (st.poll) { clearInterval(st.poll); st.poll = 0; }
+    if (st.ui?.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(st.ui.raf);
     st.ui = null;
   }
-  // Puts one record's controls on the panel; the turntable and the crate stay as they are.
+  // The big screen rises at one click; once it is up, its sleeve shows its controls like any other.
+  function chooseSource(key) {
+    if (key === 'screen' && wallBridge() && !wall.parked) openMusicScreen();
+    else showRecord(key);
+  }
+  // 相册配乐 and this visit's files share one set of keys.
+  function toggleRecord() {
+    const { on, kind, track } = st.local;
+    if (on && kind !== 'ambient') stopByHand();
+    else if (kind === 'album' && audioUrl && audioEl?.src === audioUrl) startElement('album', track, '', true);
+    else if (st.files.length) toggleFile();
+    else { const t = albumTracks()[0]; if (t) playTrack(t, 0); }
+  }
+  function stepRecord(by) {
+    const tracks = albumTracks();
+    if (tracks.length && (st.local.kind === 'album' || !st.files.length)) {
+      const k = st.local.kind === 'album' ? (st.local.track + by + tracks.length) % tracks.length : by > 0 ? 0 : tracks.length - 1;
+      playTrack(tracks[k], k);
+    } else stepFile(by);
+  }
+  // Sound of the page on the big screen while it hangs over the hall.
+  function setScreenSound(on) {
+    if (!wall.parked || !wall.nativeOpened) return;
+    wall.keepAudio = !!on; wall.mutedByLocal = false;
+    if (on && st.local.on) stopByHand();
+    if (wall.ui?.audio) { wall.ui.audio.setAttribute('aria-pressed', String(wall.keepAudio)); wall.ui.audio.textContent = wall.keepAudio ? '♪ 留声' : '♪ 静音'; }
+    postWall('park', { keepAudio: wall.keepAudio, fillVideo: wall.vinyl, baseWidth: 1280, baseHeight: 720, quad: wall.vinyl ? null : wall.quad });
+    refreshUi();
+  }
+  // Puts one input's controls in the bay; the turntable and the sleeves stay as they are.
   function showRecord(mode) {
     const u = st.ui;
     if (!u) return openDesk(mode);
     st.mode = mode;
     stage.key = '';
-    for (const [key, b] of Object.entries(u.sleeves)) b.setAttribute('aria-pressed', String(key === (mode === 'netease' ? 'screen' : mode)));
+    for (const [key, b] of Object.entries(u.sleeves)) b.setAttribute('aria-pressed', String(key === mode));
     u.panel.replaceChildren();
-    u.toggle = u.fileToggle = u.seek = u.seekTime = null; u.tracks = []; u.files = [];
-    const line = () => mk('div', '', u.panel, null, 'deck-row');
-    const volume = (value, type, set) => {
-      const l = mk('label', '音量', line(), null, 'deck-volume'), r = mk('input', '', l);
-      r.type = 'range'; r.min = '0'; r.max = '100'; r.value = String(Math.round(value));
-      r.setAttribute('aria-label', '音量');
-      r.addEventListener(type, () => set(+r.value));
+    u.toggle = u.volume = u.launch = u.screen = null; u.tracks = []; u.files = []; u.keys = [];
+    const [, name, , note] = SOURCES.find(s => s[0] === mode) || SOURCES[4];
+    u.panel.setAttribute('aria-label', name + ' 控制');
+    const head = box('deck-head', u.panel);
+    mk('h3', name, head);
+    mk('p', note, head, null, 'deck-hint');
+    const line = cls => box(cls || 'deck-row', u.panel);
+    // A brass fader. The value follows the app unless a hand is on it.
+    const volume = (value, type, set, label = '音量') => {
+      const l = box('deck-volume', u.panel, 'label');
+      mk('span', label, l);
+      const r = box('', l, 'input'), n = box('', l, 'output');
+      let touched = 0;
+      const show = v => { r.value = String(Math.round(v)); r.style.backgroundSize = Math.round(v) + '% 100%'; setText(n, String(Math.round(v))); };
+      r.type = 'range'; r.min = '0'; r.max = '100';
+      r.setAttribute('aria-label', label);
+      r.addEventListener('input', () => { touched = Date.now(); show(+r.value); });
+      r.addEventListener(type, () => { touched = Date.now(); set(+r.value); });
+      show(value);
+      u.volume = v => { if (Date.now() - touched > 2500 && Math.round(v) !== +r.value) show(v); };
     };
-    u.info = mk('p', '', u.panel, null, 'deck-info');
+    const key = (row, icon, fn, says) => {
+      const b = mk('button', '', row, fn, icon === 'play' ? 'deck-primary deck-play' : 'deck-key');
+      setKey(b, icon, icon === 'play' ? '播放' : '');
+      if (says) b.setAttribute('aria-label', says);
+      return b;
+    };
+    const transport = (prev, toggle, next) => {
+      const row = line('deck-row deck-transport');
+      const a = key(row, 'prev', prev, '上一首');
+      u.toggle = key(row, 'play', toggle);
+      return [a, u.toggle, key(row, 'next', next, '下一首')];
+    };
+    u.info = box('deck-info', u.panel, 'p');
+    u.care = box('deck-care', u.panel, 'p');
     if (mode === 'local') {
-      u.toggle = mk('button', '', line(), () => (st.local.on && st.local.track < 0 ? pauseLocal() : playLocal()), 'deck-primary');
+      u.toggle = key(line('deck-row deck-transport'), 'play', () => (st.local.on && st.local.kind === 'ambient' ? stopByHand() : playByHand()));
       volume(st.local.volume * 100, 'input', v => setLocalVolume(v / 100));
       mk('p', '影院或网络房开始播放时，会自动暂停。', u.panel, null, 'deck-hint');
     } else if (mode === 'album') {
       loadAlbums();
-      const tracks = albumTracks(), row = line();
-      const picker = mk('input', '', row);
-      picker.type = 'file'; picker.multiple = true; picker.hidden = true;
-      picker.accept = 'audio/*,.flac,.alac,.wav,.aiff,.m4a,.mp3,.ogg';
-      picker.addEventListener('change', () => { const chosen = [...(picker.files || [])]; picker.value = ''; importFiles(chosen); });
-      mk('button', '📂 导入本地无损音乐（FLAC / ALAC / WAV / MP3）', row, () => picker.click?.(), st.files.length ? '' : 'deck-primary');
-      if (st.files.length) {
-        mk('button', '清空曲库', row, clearFiles);
-        const list = mk('div', '', u.panel, null, 'deck-tracks');
+      const tracks = albumTracks();
+      if (tracks.length || st.files.length) {
+        u.keys = transport(() => stepRecord(-1), toggleRecord, () => stepRecord(1));
+        volume(st.local.volume * 100, 'input', v => setLocalVolume(v / 100));
+        const list = line('deck-tracks');
+        const row = (text, fn) => { const b = mk('button', '', list, fn, 'deck-track'); mk('span', text, b); return b; };
         u.files = st.files.map((f, k) => {
-          const b = mk('button', '', list, () => playFile(k), 'deck-track');
-          mk('span', f.artist ? f.name + ' — ' + f.artist : f.name, b);
+          const b = row(f.artist ? f.name + ' — ' + f.artist : f.name, () => playFile(k));
           mk('small', f.format, b, null, f.lossless ? 'deck-badge is-lossless' : 'deck-badge');
           return b;
         });
-        const keys = line();
-        mk('button', '⏮', keys, () => stepFile(-1)).setAttribute('aria-label', '上一首');
-        u.fileToggle = mk('button', '▶ 播放', keys, toggleFile, 'deck-primary');
-        mk('button', '⏭', keys, () => stepFile(1)).setAttribute('aria-label', '下一首');
-      } else mk('p', '也可以把音乐文件直接拖进来 · 只在本机播放，关闭小屋后清空。', u.panel, null, 'deck-hint');
-      if (tracks.length) {
-        const list = mk('div', '', u.panel, null, 'deck-tracks');
-        u.tracks = tracks.map((t, k) => mk('button', t.name, list, () => playTrack(t, k), 'deck-track'));
-        u.toggle = mk('button', '⏸ 暂停', line(), pauseLocal);
+        u.tracks = tracks.map((t, k) => { const b = row(t.name, () => playTrack(t, k)); mk('small', '相册', b, null, 'deck-badge'); return b; });
       }
-      if (tracks.length || st.files.length) {
-        const bar = line();
-        bar.className = 'deck-row deck-seek';
-        u.seek = mk('input', '', bar);
-        u.seek.type = 'range'; u.seek.min = '0'; u.seek.max = '1000'; u.seek.value = '0';
-        u.seek.setAttribute('aria-label', '播放进度');
-        u.seek.addEventListener('input', () => seekTo(+u.seek.value / 1000));
-        u.seekTime = mk('span', '', bar);
-        volume(st.local.volume * 100, 'input', v => setLocalVolume(v / 100));
-      }
+      const drop = line('deck-drop');
+      const picker = box('', drop, 'input');
+      picker.type = 'file'; picker.multiple = true; picker.hidden = true;
+      picker.accept = 'audio/*,.flac,.alac,.wav,.aiff,.m4a,.mp3,.ogg';
+      picker.addEventListener('change', () => { const chosen = [...(picker.files || [])]; picker.value = ''; importFiles(chosen); });
+      mk('button', st.files.length ? '继续导入' : '导入无损音乐', drop, () => picker.click?.(), st.files.length ? '' : 'deck-primary');
+      if (st.files.length) mk('button', '清空曲库', drop, clearFiles);
+      mk('p', '也可以直接把 FLAC / ALAC / WAV / MP3 拖进来。只在本机播放，关闭小屋后清空。', drop, null, 'deck-hint');
+    } else if (mode === 'screen') {
+      const b = wallBridge(), row = line('deck-row deck-transport');
+      if (b) {
+        const go = mk('button', '升起巨幕', row, openMusicScreen, 'deck-primary deck-play');
+        const seg = box('deck-seg', line()), more = line();
+        const pick = mk('button', '网页选歌', seg, () => { setVinyl(false); refreshUi(); }, 'deck-chip');
+        const vinyl = mk('button', '黑胶歌词', seg, () => { setVinyl(true); refreshUi(); }, 'deck-chip');
+        const sound = mk('button', '巨幕声音：开', more, () => setScreenSound(!wall.keepAudio), 'deck-chip');
+        const down = mk('button', '收起巨幕', more, closeWall, 'deck-chip');
+        u.screen = { go, pick, vinyl, sound, only: [pick, vinyl, sound, down] };
+        mk('p', '选歌、切歌与音量在巨幕的网页里操作。', u.panel, null, 'deck-hint');
+      } else mk('button', '在新标签页打开网易云 ↗', row, () => {
+        if (!send('netease', 'openweb')) { try { window.open(NETEASE_URL, '_blank', 'noopener,noreferrer'); } catch {} }
+      }, 'deck-primary');
     } else {
       const cmd = c => () => { send(mode, c); setTimeout(() => send(mode, 'status'), 400); };
-      if (mode === 'netease' && wallBridge()) mk('button', '在顶部 3D 大屏打开网易云', line(), openMusicScreen, 'deck-primary');
-      const row = line(), web = mode === 'netease' ? line() : row;
       if (bridge()) {
-        mk('button', '⏮', row, cmd('prev')).setAttribute('aria-label', '上一首');
-        u.toggle = mk('button', '播放 / 暂停', row, cmd('playpause'));
-        mk('button', '⏭', row, cmd('next')).setAttribute('aria-label', '下一首');
-        mk('button', '刷新', row, () => send(mode, 'status'));
-        mk('button', mode === 'music' ? '打开 Apple Music' : '打开网易云 App（可选）', web, () => send(mode, 'launch'));
-        volume(st.native[mode]?.volume ?? 50, 'change', v => send(mode, 'volume', v));
-      }
-      if (mode === 'netease') mk('button', '网易云网页版 ↗', web, () => {
-        if (!send('netease', 'openweb')) {
-          try { window.open(NETEASE_URL, '_blank', 'noopener,noreferrer'); } catch {}
-        }
-      });
+        transport(cmd('prev'), cmd('playpause'), cmd('next'));
+        // The NetEase app takes no volume of its own from outside: this is the Mac's.
+        volume(st.native[mode]?.volume ?? 50, 'change', v => send(mode, 'volume', v), mode === 'netease' ? 'Mac 系统音量' : '音量');
+        u.launch = mk('button', mode === 'music' ? '打开 Apple Music' : '打开网易云 App', line(), () => { send(mode, 'launch'); setTimeout(() => send(mode, 'status'), 1500); });
+      } else mk('button', '改听小屋 BGM', line(), () => showRecord('local'), 'deck-primary');
       send(mode, 'status');
     }
-    if (mode !== 'netease' && bridge()) mk('button', '网易云 App 遥控', u.panel, () => showRecord('netease'), 'deck-link');
     refreshUi();
   }
-  // Entry point for E / click on the console and the screen bar's 「音响面板」.
+  // Entry point for E / click on the console and the screen bar's 「音响面板」. Opens on what is playing.
   function openDesk(mode) {
     if (typeof desk === 'undefined' || typeof document === 'undefined') return;
     if (!deckOpen() || !st.ui.root.isConnected) buildDeck();
-    showRecord(mode || st.mode);
+    const own = ownTrack();
+    showRecord(mode || (own?.playing ? inputOf(own) : '') || st.mode);
+    for (const app of ['music', 'netease']) if (app !== st.mode && bridge()?.native) send(app, 'status');      // every lamp tells the truth
     if (st.poll) clearInterval(st.poll);
     let beat = 0;
     st.poll = setInterval(() => {
@@ -1522,11 +1866,17 @@ const houseStereo = (() => {
   return Object.freeze({
     POS, BOX, REACH, PROMPT, SCREEN_BOX, SCREEN_CENTER: SC, DOCK_TARGET, DOCK_FOV,
     action, draw, openDesk, openMusicScreen, isOpen, isWallDocked, isWallParked: () => wall.parked, dockCamera, syncWallViewport, flushWallQuad,
-    projectWallQuad, parkWall, handleEscape, wallKey, releaseWall, closeWall, nativeState, onNativeStatus, onWebVinylState, applyRemoteState, broadcastStereo, pauseLocal, isPlaying,
+    projectWallQuad, parkWall, handleEscape, wallKey, closeWall, welcome, fireTarget, tickFire, lightFire, nativeState, onNativeStatus, connectionStatus, onWebVinylState, applyRemoteState, broadcastStereo, pauseLocal, isPlaying,
     trackFormat, trackNames, importFiles, playlist: () => st.files.map(({ name, artist, format, lossless }) => ({ name, artist, format, lossless })),
     get playing() { return isPlaying(); },
     performAction: () => openDesk(),
   });
 })();
-if (typeof window !== 'undefined') window.houseStereo = houseStereo;
+if (typeof window !== 'undefined') {
+  window.houseStereo = houseStereo;
+  // Once the house is up, see whether music is already playing on this Mac.
+  if (window.houseDesktop?.native && window.houseDesktop.stereo && typeof setTimeout === 'function') {
+    setTimeout(() => { for (const app of ['music', 'netease']) window.houseDesktop.postMessage({ action: 'stereo', app, cmd: 'status' }); }, 2500);
+  }
+}
 if (typeof globalThis !== 'undefined') globalThis.houseStereo = houseStereo;

@@ -13,7 +13,7 @@
   const peers = new Map();         // peerId -> graph and state
   let context = null, noise = null, curve = null, armed = false, waited = 0, localTx = false;
   let listener = null, facing = null;
-  let radioFilter = true;
+  let radioFilter = true, inGame = false;   // inGame: playing a cabinet or town game together
   try { radioFilter = root.localStorage?.getItem(FILTER_KEY) !== '0'; } catch { /* storage blocked */ }
 
   const clamp01 = v => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
@@ -24,6 +24,8 @@
   // What the listener hears of the speaker. listener / speaker: { room, sub, radio };
   // worldInfo: { doorOpen(room) -> 0..1, neverShared, radioFilter }.
   function computeAcoustics(listener, speaker, worldInfo = {}) {
+    // In a game together nobody is anywhere: clear, direct voices, not frozen at where they stood outside.
+    if (inGame) return { mode: 'game', gain: 1, highpass: 0, frequency: 20000, Q: 0.7, spatial: false };
     if (speaker?.radio) {
       const filtered = worldInfo.radioFilter !== false;
       return { mode: 'radio', gain: 1, highpass: filtered ? HIGH : 0, frequency: filtered ? LOW : 20000, Q: 0.85, spatial: false };
@@ -152,7 +154,7 @@
 
   function apply(peerId, p) {
     const state = p.state;
-    const path = !state.radio ? 'spatial' : radioFilter ? 'radio' : 'clean';
+    const path = inGame ? 'clean' : !state.radio ? 'spatial' : radioFilter ? 'radio' : 'clean';
     if (path !== p.path) route(p, path);
     listener = readListener() || listener;
     const avatars = root.houseAvatars;
@@ -341,6 +343,15 @@
     return radioFilter;
   }
 
+  function setInGame(on) {
+    if (inGame === !!on) return inGame;
+    inGame = !!on;
+    for (const [peerId, p] of peers) {
+      try { apply(peerId, p); } catch { detach(peerId); }
+    }
+    return inGame;
+  }
+
   function reset() {
     for (const peerId of [...peers.keys()]) detach(peerId);
     context = noise = listener = facing = null;
@@ -356,7 +367,7 @@
 
   root.houseSpatialVoice = Object.freeze({
     attach, detach, setPeer, setLocal, live, update, reset, inspect,
-    radioFilter: () => radioFilter, setRadioFilter, playSquelchStart, playRogerBeep,
+    radioFilter: () => radioFilter, setRadioFilter, setInGame, playSquelchStart, playRogerBeep,
     computeAcoustics, worldPosition,
   });
 })();

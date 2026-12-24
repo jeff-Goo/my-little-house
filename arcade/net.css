@@ -297,3 +297,63 @@
   #mpCinemaBanner { top: calc(56px + env(safe-area-inset-top, 0px)); bottom: auto; max-width: min(46vw, 400px); }
   #cinemaDock { bottom: 64px; }
 }
+
+/* First-time player interactive onboarding guide (walnut & brass, zero blur filter). */
+#houseOnboard {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 42;
+  width: min(312px, calc(100vw - 36px));
+  padding: 13px 15px 14px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(44, 29, 20, 0.94), rgba(29, 18, 12, 0.96));
+  border: 1px solid rgba(212, 168, 88, 0.52);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 228, 168, 0.16);
+  color: #f6e7ce;
+  font-size: 13px;
+  line-height: 1.45;
+  user-select: none;
+}
+#houseOnboard[hidden] { display: none; }
+#houseOnboard .ob-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid rgba(212, 168, 88, 0.24);
+}
+#houseOnboard .ob-head strong { font-size: 14px; color: #f6d794; letter-spacing: 0.02em; }
+#houseOnboard .ob-skip {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 168, 88, 0.42);
+  background: rgba(255, 224, 158, 0.08);
+  color: #e9d2ad;
+  font-size: 11px;
+  cursor: pointer;
+}
+#houseOnboard .ob-skip:hover { background: rgba(255, 224, 158, 0.2); color: #fff6e4; }
+#houseOnboard .ob-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+#houseOnboard .ob-step { display: flex; align-items: center; gap: 7px; color: #f3e4cb; transition: opacity .25s ease; }
+#houseOnboard .ob-step.is-done { opacity: 0.55; text-decoration: line-through; color: #c7b08e; }
+#houseOnboard .ob-mark { flex: none; width: 14px; text-align: center; color: #f0c264; font-weight: 700; }
+#houseOnboard .ob-step kbd {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(246, 206, 124, 0.16);
+  border: 1px solid rgba(246, 206, 124, 0.42);
+  color: #ffe3a3;
+  font: 700 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* This player's own microphone is going out. */
+#mpSelfSpeak {
+  position: fixed; left: 14px; bottom: 76px; z-index: 47; pointer-events: none;
+  padding: 6px 14px; border-radius: 999px; border: 1px solid #c9a24a; background: #2b1d17; color: #f3e3c3;
+  font-size: 13px; white-space: nowrap;
+}
+#mpSelfSpeak[hidden] { display: none; }

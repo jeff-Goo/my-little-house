@@ -316,6 +316,7 @@
     tickCinema();
     tickLive(state.room);
     tickPet(state.room);
+    tickCat();
     if (avatars()) avatars().syncOverlay(state.vp, state.vw, state.vh, state.room, subFor(String(state.room ?? '')));
   }
 
@@ -452,6 +453,34 @@
     wasPetting = petting;
   }
 
+  // ------------------------------------------------------------ holiday hats and the shared Tuanzi
+
+  // A thrown, taken or unwrapped outfit. The house calls the field `type`; the wire calls it `kind`.
+  function sendXmasHat(ev) {
+    if (!isOnline() || !ev || typeof ev !== 'object') return false;
+    const { type: kind, ...rest } = ev;
+    const message = { type: 'xmas_hat', ...rest, kind };
+    const p = protocol();
+    if (p?.validateClientMessage && !p.validateClientMessage({ v: 1, ...message }).ok) return false;
+    return send(message);
+  }
+
+  const companionApi = () => (typeof companion !== 'undefined' ? companion : root.companion);
+  let lastCatAt = 0, lastCatSig = '';
+  // Host only: where Tuanzi is, about four times a second and only when something changed.
+  function tickCat() {
+    if (!isHost() || !peers.size) return;
+    const t = Date.now();
+    if (t - lastCatAt < 250) return;
+    lastCatAt = t;
+    const state = companionApi()?.exportState?.();
+    if (!state) return;
+    const never = protocol()?.NEVER_SHARED || ['日记室', '编程室'];
+    const next = never.includes(state.room) ? { room: '', x: 0, z: 0, y: 0, face: 0, petting: false } : state;
+    const sig = JSON.stringify(next);
+    if (sig !== lastCatSig && send({ type: 'cat_state', ...next })) lastCatSig = sig;
+  }
+
   function takePostcard() {
     const c = coop();
     if (!c || !isOnline()) return;
@@ -533,6 +562,19 @@
     return true;
   }
 
+  // A small corner pill while this player's own microphone is really going out.
+  function renderSelfSpeak() {
+    if (!ui?.selfSpeak) return;
+    const s = rtcState, sending = isOnline() && !!s && !!(s.ptt || (s.micOpen && s.speaking));
+    ui.selfSpeak.hidden = !sending;
+    if (sending) {
+      const text = s.radio ? '📻 对讲中' : '🔊 正在说话';
+      if (ui.selfSpeak.textContent !== text) ui.selfSpeak.textContent = text;
+    }
+  }
+  const voiceListeners = new Set();
+  const onVoice = fn => subscribe(voiceListeners, fn);
+
   function onRtcState(state) {
     rtcState = state;
     if (avatars() && avatars().setPeerRtc && state) {
@@ -544,6 +586,8 @@
     if (!wasSharing) { filmShare = null; tvShare = null; }
     renderVoice();
     render();
+    renderSelfSpeak();
+    notifyTable(voiceListeners, state);
   }
 
   // ------------------------------------------------------------ host share modes
@@ -951,7 +995,7 @@
   }
 
   function onKeyDown(event) {
-    if (event.code !== 'KeyP' || event.repeat || pttKey || !isOnline()) return;
+    if (event.code !== 'KeyT' || event.repeat || pttKey || !isOnline()) return;
     if (event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
     if (typeof desk !== 'undefined' && desk && desk.open) return;   // the desk keeps its keys
     if (!rtc() || !(rtcState && rtcState.supported)) return;
@@ -1004,6 +1048,8 @@
     }
     sharedWebRoom = null;
     rtcState = null;
+    lastCatSig = '';
+    companionApi()?.applyRemoteState?.(null);
     wasSharing = false;
     filmShare = null;
     filmManualStopSrc = filmAutoFailSrc = '';
@@ -1185,6 +1231,7 @@
         notify({ type: 'join', name });
       }
       lastPresence = null;            // show ourselves to the newcomer quickly
+      lastCatSig = '';                // and Tuanzi
       if (avatars()) avatars().applySeats(seats);
       render();
       tableContextChanged();
@@ -1251,6 +1298,14 @@
       const state = { mic: !!msg.mic, speaking: !!msg.speaking, sharing: !!msg.sharing, radio: !!msg.radio };
       if (rtc()) rtc().onPeerRtcState(msg.peerId, state);
       else if (avatars() && avatars().setPeerRtc) avatars().setPeerRtc(msg.peerId, state);
+    },
+    xmas_hat(msg) {
+      if (msg.peerId === peerId || !peers.has(msg.peerId)) return;
+      root.houseChristmas?.applyRemoteHatEvent?.({ ...msg, type: msg.kind, fromName: clean(msg.name, 24) });
+    },
+    cat_state(msg) {
+      if (!isGuest()) return;
+      companionApi()?.applyRemoteState?.({ room: msg.room, x: msg.x, z: msg.z, y: msg.y, face: msg.face, petting: msg.petting });
     },
     piano_note(msg) {
       if (msg.peerId === peerId || !peers.has(msg.peerId) || !coop()) return;
@@ -1637,7 +1692,7 @@
       return el('p', { className: 'mp-muted', text: '这个浏览器不支持语音通话' });
     }
     const nodes = [
-      el('p', { className: 'mp-muted', text: '麦克风默认关闭。点 🎙️ 开麦，或按住 P / 🗣️ 说话。' })];
+      el('p', { className: 'mp-muted', text: '麦克风默认关闭。点 🎙️ 开麦，或按住 T / 🗣️ 说话。' })];
     if (rtcState.hasTurn) {
       const box = el('input', { type: 'checkbox', checked: !!rtcState.relayOnly,
         onchange: () => { if (rtc()) rtc().setRelayOnly(box.checked); } });
@@ -1783,6 +1838,7 @@
       : isOnline() ? `🌐 联机中 · ${peers.size + 1}` : '🌐 联机';
     ui.trigger.classList.toggle('mp-alert', knocks.size > 0);
     ui.chatBar.hidden = !isOnline();
+    renderSelfSpeak();
     if (!isOnline()) { ui.log.replaceChildren(); ui.history.replaceChildren(); closeQuickChat(false); }
     ui.status.textContent = !isOnline() ? '未联机' : isHost() ? `● 房主 · ${peers.size + 1} 人在线` : '● 做客中';
     ui.status.classList.toggle('mp-on', isOnline());
@@ -1858,7 +1914,7 @@
     v.share.classList.toggle('mp-synced', mode === 'synced');
     v.share.setAttribute('data-mode', mode);
     if (s) {
-      const micText = s.micOpen ? (s.speaking ? '🎙️ 说话中' : '🎙️ 开麦') : '🎙️ 关麦';
+      const micText = s.micOpen ? (s.speaking ? '🎙️ 说话中' : '🎙️ 已开麦') : '🎙️ 点击开麦';
       if (v.mic.textContent !== micText) v.mic.textContent = micText;
       v.mic.setAttribute('aria-pressed', String(!!s.micOpen));
       v.mic.classList.toggle('mp-live', !!s.micOpen);
@@ -1869,10 +1925,10 @@
   }
 
   function buildVoiceRow() {
-    const mic = button('🎙️ 关麦', toggleMicUi);
+    const mic = button('🎙️ 点击开麦', toggleMicUi);
     mic.setAttribute('aria-pressed', 'false');
     mic.title = '开关麦克风（默认关闭）';
-    const ptt = el('button', { type: 'button', text: '🗣️ 按住说话 (P)', title: '按住说话，也可按住键盘 P' });
+    const ptt = el('button', { type: 'button', text: '🗣️ 按住说话 (T)', title: '按住说话，也可按住键盘 T' });
     const down = event => {
       if (event.button !== undefined && event.button !== 0) return;
       event.preventDefault();
@@ -1934,10 +1990,10 @@
     ui.chatBar.classList.toggle('mp-docked', inside);
   }
 
-  // T while walking: one line at the bottom, Enter sends, Esc gives up, and straight back to the house.
+  // Y while walking: one line at the bottom, Enter sends, Esc gives up, and straight back to the house.
   function quickChat() {
     if (!ui) return false;
-    if (!isOnline()) { toast('联机后可按 T 聊天'); return true; }
+    if (!isOnline()) { toast('联机后可按 Y 聊天'); return true; }
     if (!ui.quick) {
       const input = el('input', { type: 'text', maxLength: 140, placeholder: '说点什么… Enter 发送 · Esc 取消',
         autocomplete: 'off', 'aria-label': '快捷聊天' });
@@ -2084,13 +2140,15 @@
     const chatBar = el('div', { id: 'mpChatBar', hidden: true }, [log, history, voice.row, emotes, form]);
     if (!document.getElementById('mpOverlay')) document.body.appendChild(el('div', { id: 'mpOverlay' }));
     ui = { trigger, panel, body, chatBar, log, toast: el('div', { id: 'mpToast', hidden: true, role: 'status' }),
+      selfSpeak: el('div', { id: 'mpSelfSpeak', hidden: true, role: 'status' }),
       toastTimer: 0, renderKey: '', knock: null, voice, status: statusPill, ping: pingPill, history, emotes, cards: null, deckSlot: null, quick: null };
     guardKeys(panel);
     guardKeys(chatBar);
     guardKeys(trigger);
-    document.body.append(bar, panel, chatBar, ui.toast);
+    document.body.append(bar, panel, chatBar, ui.toast, ui.selfSpeak);
+    root.houseChristmas?.onHatEvent?.(sendXmasHat);
     root.addEventListener('keydown', onKeyDown);
-    root.addEventListener('keyup', event => { if (event.code === 'KeyP') releasePttKey(); });
+    root.addEventListener('keyup', event => { if (event.code === 'KeyT') releasePttKey(); });
     root.addEventListener('blur', releasePttKey);
     root.addEventListener('pagehide', () => { if (isOnline() || status !== 'offline') teardown(''); });
     render();
@@ -2125,7 +2183,7 @@
   root.houseNet = Object.freeze({
     peerOrder, getPeersSnapshot: peerOrder,
     isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, sendStereoState, tick, init,
-    sendPianoNote, sendPetCat, stopShareForPrivacy, handleEscape,
+    sendPianoNote, sendPetCat, stopShareForPrivacy, handleEscape, sendXmasHat, toggleMic: toggleMicUi, onVoice,
     currentSub, peerAllowedRooms, allowedRoomList, hostPeerId,
     requestLiveTv, isTvHandlingSite,
     sendTableMsg, onTableMsg, onTableContext, getTableContext,

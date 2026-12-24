@@ -224,7 +224,7 @@ test('room.js bridge: source and game checked, unsubscribed on close', () => {
   on.load();
   assert.ok(classes.has('seamless'));
   assert.deepEqual(plain(posted[0]), { v: 1, type: 'init', game: 'liars-tavern', muted: false, reducedMotion: false,
-    selfName: '小明', selfShirt: '#123456', net: context });
+    selfName: '小明', selfShirt: '#123456', net: context, parentMicOn: false });
 
   const out = { v: 1, type: 'table_send', game: 'liars-tavern', to: 'guest-1', payload: { k: 'hand' } };
   say(out, {});
@@ -237,7 +237,7 @@ test('room.js bridge: source and game checked, unsubscribed on close', () => {
   for (const fn of subs.msg) { fn({ game: 'other' }); fn({ game: 'liars-tavern', from: 'x' }); }
   for (const fn of subs.ctx) fn(context);
   assert.deepEqual(plain(posted), [{ v: 1, type: 'table_recv', msg: { game: 'liars-tavern', from: 'x' } },
-    { v: 1, type: 'net_ctx', net: context }]);
+    { v: 1, type: 'net_ctx', net: context, parentMicOn: false }]);
 
   assert.ok(!classes.has('ready'));
   say({ v: 1, type: 'ready', game: 'liars-tavern' });

@@ -268,8 +268,8 @@ const houseWebRoom = (() => {
   // Arrow keys on the wall page: scroll, page, swipe or seek, parked or docked.
   function wallKey(code) {
     if(!/^Arrow(Left|Right|Up|Down)$/.test(code) || !(wallParked || wallDocked) || !bridge || !nativeOpened) return false;
-    if(typeof scene==='undefined' || scene!=='网络房' || (typeof houseStudy!=='undefined' && houseStudy.holdsWall())) return false;
-    bridge.postMessage({ action:'key', url:current, key:code });
+    if(typeof scene==='undefined' || scene!=='网络房') return false;
+    bridge.postMessage({ owner:'webroom', action:'key', url:current, key:code });
     return true;
   }
 
@@ -332,10 +332,9 @@ const houseWebRoom = (() => {
 
   function sendRect(action, rect, url=current, extra) {
     if(!bridge) return;
-    // open / navigate claim the one native page; close must not destroy the study's.
+    // open / navigate put this screen on the wall.
     if((action==='open' || action==='navigate') && typeof houseStudy!=='undefined') houseStudy.releaseWall();
-    if(action==='close' && typeof houseStudy!=='undefined' && houseStudy.holdsWall()) return;
-    bridge.postMessage(Object.assign({action,url,rect}, extra || {}));
+    bridge.postMessage(Object.assign({owner:'webroom',action,url,rect}, extra || {}));
   }
   function send(action,url=current) {
     if(!bridge) return;
@@ -458,13 +457,13 @@ const houseWebRoom = (() => {
   function postParkedQuad(quad) {
     pendingQuad = null;
     if (quad && typeof window !== 'undefined' && window.__houseDeferWallQuad) pendingQuad = quad;
-    else bridge.postMessage({ action: 'quad', quad });
+    else bridge.postMessage({ owner:'webroom', action: 'quad', quad });
   }
   function flushWallQuad() {
     const quad = pendingQuad;
     pendingQuad = null;
     // Dropped if the wall was closed, unparked or re-parked in between.
-    if (quad && wallParked && bridge && quad === lastQuad) bridge.postMessage({ action: 'quad', quad });
+    if (quad && wallParked && bridge && quad === lastQuad) bridge.postMessage({ owner:'webroom', action: 'quad', quad });
   }
 
   function matrix3dForQuad(w, h, q) {
@@ -559,11 +558,12 @@ const houseWebRoom = (() => {
   const isLiveStreaming = () => !!liveStream;
 
   function syncWallViewport(vp, vw, vh) {
+    if (typeof scene !== 'undefined' && scene === '网络房') comeBack(); else holdAway();
     if (typeof scene === 'undefined' || scene !== '网络房') {
       if (liveStage && !liveStage.hidden) liveStage.hidden = true;
       if (wallParked && bridge && lastQuad) {
         lastQuad = null;
-        bridge.postMessage({ action: 'quad', quad: null });
+        bridge.postMessage({ owner:'webroom', action: 'quad', quad: null });
       }
       return null;
     }
@@ -632,7 +632,7 @@ const houseWebRoom = (() => {
     lastQuad = immediateQuad;
     if (ui?.wallBar) ui.wallBar.hidden = true;
     // 墙幕满屏 OFF keeps the whole page on the 3D wall; ON shows only the video.
-    if (bridge) bridge.postMessage({ action: 'park', keepAudio, fillVideo: wallFill, baseWidth: 1120, baseHeight: 560, quad: immediateQuad });
+    if (bridge) bridge.postMessage({ owner:'webroom', action: 'park', keepAudio, fillVideo: wallFill, baseWidth: 1120, baseHeight: 560, quad: immediateQuad });
     if (typeof clearKeys === 'function') clearKeys();
   }
 
@@ -787,7 +787,6 @@ const houseWebRoom = (() => {
     renderFallback();
   }
   function nativeState(state) {
-    if(typeof houseStudy!=='undefined' && houseStudy.holdsWall()) return;   // the study's page is private
     if((!isOpen() && !wallParked) || !bridge || !state) return;
     const url=normalizeURL(state.url);
     if(url && url!==current) {
@@ -801,7 +800,7 @@ const houseWebRoom = (() => {
     ui.status.textContent=state.error || (state.loading?'加载中…':state.title || '');
   }
   // Mac app: the native screen shows a real page (docked wall, parked wall or the modal browser).
-  const hasNativeScreen=()=>!!bridge && nativeOpened && (wallDocked || wallParked || !!ui?.dialog.open);
+  const hasNativeScreen=()=>!away && !!bridge && nativeOpened && (wallDocked || wallParked || !!ui?.dialog.open);
   function currentStreamTitle() {
     if(!hasNativeScreen()) return '';
     if(nativeTitle) return nativeTitle;
@@ -828,24 +827,10 @@ const houseWebRoom = (() => {
     refreshBookmarks();
     ui.status.textContent='已添加书签';
   }
-  // Ownership handoff: the study calls this before it claims the native page. Never posts 'close'.
-  function releaseWall() {
-    if(!bridge || !(wallDocked || wallParked || nativeOpened || ui?.dialog.open)) return false;
-    wallDocked=wallParked=wallOpenSent=nativeOpened=false;
-    nativeTitle='';
-    lastWallRect=lastQuad=null;
-    bridge=undefined;
-    if(ui?.wallBar) ui.wallBar.hidden=true;
-    observer?.disconnect();
-    ui?.dialog.removeEventListener('scroll',resize);
-    window.removeEventListener('resize',resize);
-    window.visualViewport?.removeEventListener('resize',resize);
-    if(ui?.dialog.open) ui.dialog.close();
-    return true;
-  }
   function close() {
     const wasOpen = isOpen() || wallParked;
     if(!wasOpen) return;
+    away=false;
     wallDocked=false;
     wallParked=false;
     wallOpenSent=false;
@@ -867,6 +852,27 @@ const houseWebRoom = (() => {
     if(focusBefore && focusBefore!==document.body) focusBefore.focus();
     else document.getElementById('homeButton')?.focus();
     focusBefore=undefined;
+  }
+
+  // Walking out parks the page and holds its sound; walking back in resumes where it stopped. Without
+  // the Mac app's wall there is nothing to hold, so the screen closes.
+  let away=false;
+  function leaveRoom() {
+    if(wallDocked) parkWall();
+    if(wallParked && bridge) holdAway(); else close();
+  }
+  function holdAway() {
+    if(away || !wallParked || !bridge) return;
+    away=true;
+    bridge.postMessage({ owner:'webroom', action:'park', suspend:true });
+  }
+  function comeBack() {
+    if(!away) return;
+    away=false;
+    if(!wallParked || !bridge) return;
+    if(typeof houseStudy!=='undefined') houseStudy.releaseWall();
+    lastQuad=null;                                   // the next frame places it
+    bridge.postMessage({ owner:'webroom', action:'park', keepAudio, fillVideo: wallFill, baseWidth: 1120, baseHeight: 560, quad: null });
   }
 
   function init() {
@@ -919,7 +925,7 @@ const houseWebRoom = (() => {
         wallFill=!wallFill;
         ui.wallFill.setAttribute('aria-pressed',String(wallFill));
         ui.wallFill.textContent=wallFill?'📺 退出满屏':'📺 墙幕满屏';
-        if(bridge) bridge.postMessage({ action: 'fill', fillVideo: wallFill });
+        if(bridge) bridge.postMessage({ owner:'webroom', action: 'fill', fillVideo: wallFill });
       });
       wget('Expand')?.addEventListener('click',expandToModal);
       wget('Park')?.addEventListener('click',parkWall);
@@ -935,7 +941,8 @@ const houseWebRoom = (() => {
     if(typeof document==='undefined' || isOpen() || !document.getElementById('webRoomOverlay')) return;
     if(!ui) init();
     bridge=window.houseDesktop?.native && typeof window.houseDesktop.postMessage==='function' ? window.houseDesktop : undefined;
-    if(bridge && typeof houseStereo!=='undefined') houseStereo?.releaseWall?.();
+    away=false;
+    if(bridge && typeof houseStereo!=='undefined') houseStereo?.pauseLocal?.();
     if(bridge && typeof houseStudy!=='undefined') houseStudy.releaseWall();
     focusBefore=document.activeElement;
     if(typeof clearKeys==='function') clearKeys();
@@ -981,6 +988,6 @@ const houseWebRoom = (() => {
     else document.getElementById('webRoomClose').focus();
   }
 
-  return Object.freeze({releaseWall,drawRoom,drawCeiling,hit,obstacles,prompt,verb,use,wallKey,open,close,isOpen,isWallDocked,isWallParked:()=>wallParked,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,normalizeURL,embedURL,nativeState,hasNativeScreen,currentStreamTitle,shareCurrentPage,openRemoteUrl,openLiveStream,closeLiveStream,isLiveStreaming,isLiveMuted,unmuteLive});
+  return Object.freeze({leaveRoom,drawRoom,drawCeiling,hit,obstacles,prompt,verb,use,wallKey,open,close,isOpen,isWallDocked,isWallParked:()=>wallParked,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,normalizeURL,embedURL,nativeState,hasNativeScreen,currentStreamTitle,shareCurrentPage,openRemoteUrl,openLiveStream,closeLiveStream,isLiveStreaming,isLiveMuted,unmuteLive});
 })();
 if(typeof window!=='undefined') window.houseWebRoom=houseWebRoom;

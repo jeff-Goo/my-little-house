@@ -166,9 +166,11 @@ const mediaRooms = (() => {
   const nearbyPortal = () => null;
   const overlayOpen = () => !!(engine('影院')?.isOpen() || engine('网络房')?.isOpen() ||
     (typeof houseStereo !== 'undefined' && houseStereo.isOpen?.()));
+  // Parks and holds the room's screen (cinema.js / webroom.js leaveRoom); a film survives the walk.
   const leave = name => {
-    if (name === '影院') engine('影院')?.close();
-    if (name === '网络房') engine('网络房')?.close();
+    if (name !== '影院' && name !== '网络房') return;
+    const screen = engine(name);
+    if (screen?.leaveRoom) screen.leaveRoom(); else screen?.close?.();
   };
 
   return Object.freeze({areas,shell,shellFor,extraWalls,doorSide,DOOR_HALF,engine,group,drawShell,staticScenery,sceneryCache,

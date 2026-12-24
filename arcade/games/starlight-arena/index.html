@@ -137,6 +137,12 @@ kbd{font:700 12px ui-monospace,monospace;color:var(--sand);border:1px solid var(
 .map canvas{flex:none;border-radius:4px;background:var(--ink)}
 .map b,.map small,.map em{display:block}.map small{font-size:12px;color:var(--muted);line-height:1.35}.map em{font-style:normal;font-size:12px;color:var(--ok)}
 .map.locked em{color:var(--muted)}
+/* The left column always fits: maps still to come are one line each, and the gaps are tighter. */
+.lpanel h3{margin:14px 0 7px}
+.lpanel .map.locked{padding:6px 10px;margin-bottom:6px}.lpanel .map.locked canvas,.lpanel .map.locked small{display:none}
+.lpanel .map.locked span{display:flex;flex:1;align-items:baseline;justify-content:space-between;gap:8px;min-width:0;font-size:12px;white-space:nowrap}
+.lpanel .map.locked b{overflow:hidden;text-overflow:ellipsis}.lpanel .map.locked em{flex:none;font-size:11px}
+.lpanel .warn:empty{display:none}.lpanel .toggle{margin-top:10px}
 .map.on:disabled{opacity:1}
 .warn{font-size:12px;color:var(--bad);min-height:16px}
 .toggle{width:100%;margin-top:12px;font-size:12px}

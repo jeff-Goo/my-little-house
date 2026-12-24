@@ -58,7 +58,7 @@ precision mediump float;
 #endif
 uniform vec3 color; uniform sampler2D tex; uniform float useTex, glow;
 uniform vec3 skyTint, glowWarmth;
-uniform float uOutdoor, uMat, uNight, uFogDensity;
+uniform float uOutdoor, uMat, uNight, uFogDensity, uSnow;
 uniform HP float uTime;
 uniform HP vec3 uCamPos;
 uniform vec3 uSunDir, uSunCol, uSkyCol, uGroundCol, uFogCol;
@@ -181,7 +181,45 @@ vec3 outdoorShade(vec3 c, vec3 glowCol) {
     reflectivity = 0.06;
   }
 
+  // Winter (uSnow 0..1, holiday-christmas.js): snow lies on whatever faces the sky, frost on
+  // the leaves, ice on the water. At 0 nothing below changes a single pixel.
+  float fallen = 0.0;
+  if (uSnow > 0.0) {
+    float drift = oNoise(w.xz * 0.55 + 4.7);
+    float crumb = oNoise(w.xz * 3.7 + w.y * 1.9 + 21.0);
+    float low = 1.0 - smoothstep(-1.12, -1.02, w.y);
+    bool leaves = m > 6.5 && m < 7.5 || m > 0.5 && m < 1.5 && w.y > -1.0;
+    vec3 snow = mix(vec3(0.80, 0.85, 0.93), vec3(0.92, 0.95, 1.0), uNight) * (0.91 + 0.13 * drift + 0.06 * (crumb - 0.5) * fine);
+    float cover = smoothstep(0.46, 0.80, N.y + (crumb - 0.5) * 0.34);
+    if (m > 5.5 && m < 6.5) {
+      c = mix(c, vec3(0.70, 0.84, 0.93) * (0.92 + 0.12 * drift), 0.62);   // a skin of ice
+      cover *= 0.25 + 0.55 * smoothstep(0.45, 0.75, drift);
+      reflectivity *= 0.7;
+    } else if (leaves) {
+      c = mix(c, vec3(dot(c, vec3(0.30, 0.59, 0.11))) * vec3(0.86, 0.98, 1.02) + 0.07, 0.26);
+      cover = max(cover, 0.42 * smoothstep(0.50, 0.78, crumb) * smoothstep(-0.35, 0.3, N.y));
+    } else if (m > 7.5) {
+      cover = 0.0;
+      extra += c * glowWarmth * (0.16 + 0.30 * uNight);                     // somebody is home
+    } else if (m > 0.5 && m < 1.5) {
+      cover = max(cover, 0.8);                                                // lawns are white to their very edge
+    } else if (low > 0.0) {
+      // Trodden paving: warm stone shows where people walk, snow stays in the lee.
+      cover *= mix(1.0, 0.34 + 0.52 * smoothstep(0.30, 0.66, drift + (crumb - 0.5) * 0.35), low);
+    }
+    cover *= uSnow * (1.0 - glow);
+    c = mix(c, snow, cover);
+    extra *= 1.0 - 0.8 * cover;
+    fallen = cover;
+    wrap = mix(wrap, 0.42, cover);
+    // Crystals: single grains catch the key light as the eye moves.
+    float grain = oHash(floor(w.xz * 34.0) + floor(w.y * 34.0));
+    float glint = step(0.986, grain) * pow(max(0.0, sin(grain * 900.0 + dot(V, vec3(31.0, 17.0, 23.0)))), 12.0);
+    extra += cover * glint * fine * (uSunCol + vec3(0.30, 0.34, 0.42)) * 0.9;
+  }
+
   vec3 hemi = mix(uGroundCol, uSkyCol, N.y * 0.5 + 0.5);
+  hemi += fallen * vec3(0.035, 0.055, 0.10) * uNight;                        // snow keeps the moonlight
   float effWrap = max(wrap, 0.24);
   float key = max((dot(N, uSunDir) + effWrap) / (1.0 + effWrap), 0.0);
   float fill = max(dot(N, normalize(vec3(-uSunDir.x, 0.42, -uSunDir.z))), 0.0);
@@ -296,7 +334,7 @@ for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
 gl.linkProgram(prog);
 gl.useProgram(prog);
 const U = Object.fromEntries(['viewProj', 'model', 'color', 'tex', 'useTex', 'glow', 'skyTint', 'glowWarmth',
-  'uOutdoor', 'uMat', 'uNight', 'uFogDensity', 'uTime', 'uCamPos', 'uSunDir', 'uSunCol', 'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogRange',
+  'uOutdoor', 'uMat', 'uNight', 'uFogDensity', 'uSnow', 'uTime', 'uCamPos', 'uSunDir', 'uSunCol', 'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogRange',
   'uIndoor', 'uIndoorMin', 'uIndoorMax', 'uWarmLamp']
   .map(n => [n, gl.getUniformLocation(prog, n)]));
 if (U.skyTint && typeof gl.uniform3fv === 'function') gl.uniform3fv(U.skyTint, [1, 1, 1]);
@@ -356,6 +394,9 @@ function uploadMat(id) {
   if (U.uMat && typeof gl.uniform1f === 'function') gl.uniform1f(U.uMat, id);
   uploadedMat = id;
 }
+// Snow on the town while the holiday module is on (0 without it: the town as it always was).
+const winterSnow = () => typeof houseChristmas !== 'undefined' && houseChristmas.isEnabled?.() ? 1 : 0;
+function setSnow(v) { if (U.uSnow) gl.uniform1f(U.uSnow, v); }
 function beginOutdoor(viewProj, hour) {
   if (typeof houseOutdoorFX === 'undefined' || !U.uOutdoor || typeof gl.uniform2fv !== 'function') return false;
   const L = houseOutdoorFX.computeLighting(hour), reduced = houseOutdoorFX.prefersReduced();
@@ -374,6 +415,7 @@ function beginOutdoor(viewProj, hour) {
   gl.uniform2fv(U.uFogRange, [L.fogStart, L.fogFull]);
   gl.uniform1f(U.uFogDensity, L.fogDensity);
   gl.uniform1f(U.uNight, L.nightFactor);
+  setSnow(winterSnow());
   gl.uniform1f(U.uTime, reduced ? 12 : houseOutdoorFX.now());
   setMat();
   setOutdoor(true);
@@ -784,6 +826,8 @@ function drawLight() {
 // one program switch at its end. The eye is kept per frame in the current area's
 // coordinates; drawOrigin turns it into the coordinates of whatever is being drawn now.
 let depthEye = null, depthAreaOrigin = null, depthFocus = null;
+// This frame's camera depth in the current room's own coordinates, or null.
+const cameraEyeZ = () => (depthEye ? depthEye.z : null);
 function setDepthCamera(cam, area) {
   depthEye = cam && cam.eyeLocal ? cam.eyeLocal : null;
   depthAreaOrigin = area ? { x: area.x || 0, y: area.y || 0, z: area.z || 0 } : null;
@@ -1587,6 +1631,11 @@ let lastStride = 0, lastWalkSeen = 0;
 function outdoorPrompt() {
   if (scene !== '大厅' || typeof prompt_ === 'undefined' || !prompt_) return;
   // Beside a door E still means the door, so its prompt stays.
+  const season = typeof houseChristmas !== 'undefined' ? houseChristmas : null;
+  const xmas = season ? season.nearest?.(kid.x, kid.z, scene) : null;
+  const atDoor = typeof nearbyDoor === 'function' && !!nearbyDoor();
+  // A gift or a hat at your feet comes before the furniture around it; the wishing bell waits its turn.
+  if (xmas && xmas.kind !== 'bell' && !atDoor && !kid.seated) { prompt_.textContent = xmas.prompt; return; }
   const wish = typeof houseLanterns !== 'undefined' ? houseLanterns?.action?.() : null;
   if (wish && !(typeof nearbyDoor === 'function' && nearbyDoor())) { prompt_.textContent = wish.prompt; return; }
   const hifi = typeof houseStereo !== 'undefined' ? houseStereo.action?.() : null;
@@ -1600,7 +1649,6 @@ function outdoorPrompt() {
       prompt_.textContent = `按 E ${zAct.label.zh}（${zAct.title.zh}）${sealTxt}`;
       return;
     }
-    const xmas = typeof houseChristmas !== 'undefined' ? houseChristmas.nearest?.(kid.x, kid.z) : null;
     if (xmas) { prompt_.textContent = xmas.prompt; return; }
     const zHere = typeof houseTownZones !== 'undefined' && houseTownZones.zoneAt ? houseTownZones.zoneAt(kid.x, kid.z) : null;
     if (zHere) {
@@ -1612,6 +1660,10 @@ function outdoorPrompt() {
     prompt_.textContent = '晚霞邮镇 · 室外 · 四周探索七大邮区 · 走回玻璃门进大厅 · M 地图';
   }
   else if (kid.level === 1 && prompt_.textContent.startsWith('中央大厅')) prompt_.textContent = '二楼回廊 · 走近门按 E 或点击门 · 楼梯下楼';
+  // With a holiday hat on, the plain place names also say how to throw it.
+  if (season && season.currentOutfit() > 0 && /^(晚霞邮镇 · 室外|中央大厅|二楼回廊)/.test(prompt_.textContent)) {
+    prompt_.textContent = prompt_.textContent.split(' · ')[0] + (kid.z > 21.5 ? ' · 室外' : '') + ' · G 扔出圣诞套装 · M 地图';
+  }
 }
 // ---------------------------------------------------------------- crouch, crawl and punch
 // posture: 0 standing, 1 crouched (C), 2 prone (X). postureBlend eases toward it, so a change between
@@ -1716,6 +1768,11 @@ function drawPunchHand(pitch) {
 }
 // The kid in any pose. o = { x, y, z, face, shirt, blend, punch, walk, moving, air, seated, only }.
 // Also draws friends (avatars.js), so everyone crouches, crawls and punches alike.
+// The holiday clothes on these joints (holiday-christmas.js). True: they were drawn and stand in for the plain body.
+function drawKidSuit(id, only, torso, arms, thighs, shins, folded) {
+  return !silhouetteColor && only !== 'head' && id > 0 && typeof houseChristmas !== 'undefined' &&
+    houseChristmas.drawSuit?.(id, { torso, arms, thighs, shins, folded }, false) > 0;
+}
 function drawKidRig(o) {
   const { c, p } = blendWeights(o.blend || 0);
   const mix2 = (a, b, k) => a + (b - a) * k;
@@ -1728,27 +1785,32 @@ function drawKidRig(o) {
   const head = chain(torso, translate(0, 1.24, 0), rotX(-0.3 * c - 1.3 * p), translate(0, -1.24, 0));
   const part = (base, x, y, z, w, h, d, col) => draw(CUBE, chain(base, translate(x, y, z), scale(w, h, d)), rgb(col));
   if (o.only !== 'head') {
+    const thighs = [], shins = [], arms = [];
     for (const side of [-1, 1]) {
       const stride = step * side;          // left leg leads with +step
       const standing = o.seated ? -1.42 : o.air ? (side < 0 ? -0.5 : -0.3) : -stride * 0.7;
       const thigh = mix2(standing + c * (-1.35 + stride * 0.25), stride * 0.4, p), knee = 2.35 * c * (1 - p);
       const joint = chain(root, translate(side * 0.15, hip, 0), rotX(thigh));
-      part(joint, 0, -0.14, 0, 0.2, 0.28, 0.22, '#2447c9');
-      const shin = chain(joint, translate(0, -0.28, 0), rotX(knee));
-      part(shin, 0, -0.135, 0, 0.2, 0.27, 0.22, '#2447c9');
-      part(shin, 0, -0.27, 0.04, 0.22, 0.16, 0.3, '#6b3a12');
-    }
-    part(torso, 0, 0.92, 0, 0.58, 0.62, 0.34, o.shirt);
-    for (const side of [-1, 1]) {
-      const stride = step * side;
+      thighs.push(joint);
+      shins.push(chain(joint, translate(0, -0.28, 0), rotX(knee)));
       let angle = mix2((o.seated ? -0.32 : o.air ? -1.1 : stride * 0.7) - 0.55 * c, -2.6 - stride * 0.5, p), jab = 0;
       if (side < 0 && reach) {             // the right hand (facing +z, right is -x)
         angle = mix2(angle, -1.65, Math.min(1.12, reach));
         jab = 0.26 * reach;
       }
-      const joint = chain(torso, translate(side * 0.39, 1.18, jab), rotX(angle));
-      part(joint, 0, -0.24, 0, 0.2, 0.48, 0.22, o.shirt);
-      part(joint, 0, -0.48, 0.04, 0.22, 0.16, 0.3, '#ffc796');
+      arms.push(chain(torso, translate(side * 0.39, 1.18, jab), rotX(angle)));
+    }
+    if (!drawKidSuit(o.hat, o.only, torso, arms, thighs, shins, !!o.seated || c > 0.35)) {
+      thighs.forEach((joint, i) => {
+        part(joint, 0, -0.14, 0, 0.2, 0.28, 0.22, '#2447c9');
+        part(shins[i], 0, -0.135, 0, 0.2, 0.27, 0.22, '#2447c9');
+        part(shins[i], 0, -0.27, 0.04, 0.22, 0.16, 0.3, '#6b3a12');
+      });
+      part(torso, 0, 0.92, 0, 0.58, 0.62, 0.34, o.shirt);
+      for (const joint of arms) {
+        part(joint, 0, -0.24, 0, 0.2, 0.48, 0.22, o.shirt);
+        part(joint, 0, -0.48, 0.04, 0.22, 0.16, 0.3, '#ffc796');
+      }
     }
   }
   part(head, 0, 1.5, 0, 0.56, 0.52, 0.5, '#ffc796');
@@ -1787,7 +1849,9 @@ function drawKid(only) {
   const legR = seated ? -1.42 : air ? -0.3 : -swing;
   const armL = seated ? -0.32 : air ? -1.1 : -swing;
   const armR = seated ? -0.32 : air ? -1.1 : swing;
-  if (only !== 'head') {
+  const joint = (x, y, angle) => chain(base, translate(x, y, 0), rotX(angle));
+  const legs = [joint(-0.15, 0.62, legL), joint(0.15, 0.62, legR)];
+  if (only !== 'head' && !drawKidSuit(hat, only, base, [joint(-0.39, 1.18, armL), joint(0.39, 1.18, armR)], legs, legs.map(m => chain(m, translate(0, -0.28, 0))), !!seated)) {
     limb(-0.15, 0.62, 0.55, legL, '#2447c9', '#6b3a12');
     limb(0.15, 0.62, 0.55, legR, '#2447c9', '#6b3a12');
     part(0, 0.92, 0, 0.58, 0.62, 0.34, shirt);
@@ -1834,6 +1898,8 @@ function open(machine) {
     if (playing && seamlessGame === machine.game) player.classList?.add('ready');
   }, 4000);
   bridgeTable();
+  window.houseSpatialVoice?.setInGame?.(true);
+  bridgeMic();
   frameEl.src = machine.game.url;
 }
 
@@ -1848,6 +1914,8 @@ function close() {
   if (seamlessGame) leaveDoorway(seamlessGame);
   seamlessGame = null;
   unbridgeTable();
+  window.houseSpatialVoice?.setInGame?.(false);
+  unbridgeMic();
   frameEl.src = 'about:blank';       // stops the game's sound and loop
   window.focus();
 }
@@ -1865,6 +1933,40 @@ function leaveDoorway(game) {
   void veil.offsetWidth;                       // restart the fade
   veil.classList.add('leaving');
 }
+// The house microphone, reachable without leaving the game. Games with their own voice are told when it is
+// open, so nobody is ever heard twice.
+let micUnsub = null, micTold = false;
+const parentMicOn = () => !!window.houseRtc?.state?.()?.micOpen;
+function paintBarMic() {
+  const button = document.getElementById('barMic');
+  if (!button) return;
+  const online = !!window.houseNet?.isOnline?.(), on = online && parentMicOn();
+  button.hidden = !online;
+  button.textContent = on ? '🎙️ 已开麦' : '🎤 点击开麦';
+  button.setAttribute?.('aria-pressed', String(on));
+  player.classList?.toggle('has-mic', online);
+}
+function bridgeMic() {
+  unbridgeMic();
+  micTold = parentMicOn();
+  paintBarMic();
+  micUnsub = window.houseNet?.onVoice?.(() => {
+    paintBarMic();
+    if (micTold !== parentMicOn()) {
+      micTold = parentMicOn();
+      toGame({ v: 1, type: 'net_ctx', net: tableNet()?.getTableContext() ?? null, parentMicOn: micTold });
+    }
+  }) || null;
+}
+function unbridgeMic() {
+  micUnsub?.();
+  micUnsub = null;
+}
+document.getElementById('barMic')?.addEventListener?.('click', async () => {
+  await window.houseNet?.toggleMic?.();
+  paintBarMic();
+  frameEl.contentWindow?.focus?.();
+});
 let tableUnsubs = [];
 const tableNet = () => typeof houseNet !== 'undefined' && houseNet.getTableContext ? houseNet : null;
 const toGame = data => { if (playing) frameEl.contentWindow?.postMessage?.(data, '*'); };
@@ -1878,7 +1980,7 @@ function bridgeTable() {
   if (!net) return;
   tableUnsubs = [
     net.onTableMsg(msg => { if (msg.game === playingId) toGame({ v: 1, type: 'table_recv', msg }); }),
-    net.onTableContext(ctx => toGame({ v: 1, type: 'net_ctx', net: ctx })),
+    net.onTableContext(ctx => toGame({ v: 1, type: 'net_ctx', net: ctx, parentMicOn: parentMicOn() })),
   ];
 }
 // Game sound is its own switch. The album song switch must never silence a game.
@@ -1894,7 +1996,7 @@ frameEl.addEventListener('load', () => {
     muted: gameSoundOff(), reducedMotion: reducedMotion(),
     selfName: (typeof world !== 'undefined' && world?.name) || '房主',
     selfShirt: (typeof world !== 'undefined' && world?.shirt) || '#e52521',
-    net: tableNet()?.getTableContext() ?? null }, '*');
+    net: tableNet()?.getTableContext() ?? null, parentMicOn: parentMicOn() }, '*');
 });
 // Mouse-look inside a cabinet game: the Mac app owns the lock and the room relays it; browsers lock in the game.
 function gamePointer(want) {
@@ -2002,9 +2104,9 @@ addEventListener('keydown', e => {
   // The house uses these keys itself, held ones too. An unclaimed key goes back to macOS, which answers with a beep.
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || !!e.target?.isContentEditable;
   if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey &&
-      (/^Key[WASDVPECMOTRFX]$/.test(e.code) || /^Key[QZ]$/.test(e.code) && !e.shiftKey)) e.preventDefault();
-  // M town map, O friends, T quick chat. R (walkie-talkie) is immersion.js's. Saving has no key on purpose.
-  if (['KeyM', 'KeyO', 'KeyT'].includes(e.code)) {
+      (/^Key[WASDVPECMOTRFXG]$/.test(e.code) || e.code === 'KeyY' || /^Key[QZ]$/.test(e.code) && !e.shiftKey)) e.preventDefault();
+  // M town map, O friends, Y quick chat (T is push-to-talk, net.js; both are swallowed so macOS never beeps). R (walkie-talkie) is immersion.js's. Saving has no key on purpose.
+  if (['KeyM', 'KeyO', 'KeyY'].includes(e.code)) {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) return;
     e.preventDefault();                                 // the letter must not land in a field that opens under it
     if (e.code === 'KeyM') houseMap();
@@ -2020,6 +2122,13 @@ addEventListener('keydown', e => {
     if (e.code === 'Home') e.preventDefault();
     if (e.code === 'KeyQ' || e.code === 'KeyZ') keys.add(e.code);
     else if (!e.repeat) cameraRig.recenter(firstPerson);
+    return;
+  }
+  // G throws the holiday hat (holiday-christmas.js). Like F it never cancels a click-to-walk.
+  if (e.code === 'KeyG') {
+    if (e.ctrlKey || e.metaKey || e.altKey || !kidActionAllowed(e.target)) return;
+    e.preventDefault();
+    if (!e.repeat && typeof houseChristmas !== 'undefined') houseChristmas.tossHat();
     return;
   }
   // C crouch, X crawl, F punch. They never cancel a click-to-walk.
@@ -2164,6 +2273,7 @@ function update(dt) {
       kid.z = clamp(kid.z+dz*step,GZ+.8,FRONT_Z-.5);
       // The museum balustrade in front of 3D portal photos (gallery.js), only across its own span.
       if (typeof galleryRailClamp === 'function') galleryRailClamp(oldX, oldZ);
+      if (typeof galleryBenchClamp === 'function') galleryBenchClamp(oldX, oldZ);
     } else {
       walkHouse(dx*step,0);
       walkHouse(0,dz*step);
@@ -2236,6 +2346,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function galleryFx() {
   if (structureLog || silhouetteColor) return null;
   return { gl, draw, mesh, QUAD, CUBE, translate, scale, rotX, rotY, chain, stencil: portalStencil, viewProj: projection,
+    localViewProj: currentViewProj(), resetCache: resetGlCache,
     setViewProj: m => gl.uniformMatrix4fv(U.viewProj, false, m),
     hidden: group => !!cutawayState?.hiddenGroups.has(group) };
 }
@@ -2245,6 +2356,8 @@ function drawScenery() {
   if (inRoom()) {
     const o = typeof galleryOrigin === 'function' ? galleryOrigin() : { x: 0, z: 0 };
     setDrawOrigin(o.x, o.z);
+    // Queued light adds the origin, but an album room is drawn at 0: take it off again (the brass uplights).
+    if (projection) lightView = mul(projection, translate(-o.x, 0, -o.z));
     drawGallery();
     // The front wall and ceiling: always through the kid's eyes; from behind,
     // only when the cut-away can take them down.
@@ -2261,9 +2374,11 @@ function currentRoomName() {
 }
 let lastFrameDt = 0;
 function drawCharacters() {
-  const tuanzi = !inRoom() && !mediaArea(currentArea().name) && typeof companion !== 'undefined';
+  // The camera flying past them into a memory tunnel leaves both out.
+  const passed = typeof galleryTransitionPassedKid === 'function' && galleryTransitionPassedKid();
+  const tuanzi = !passed && !inRoom() && !mediaArea(currentArea().name) && typeof companion !== 'undefined';
   // With the camera pulled in to the kid's head, the kid is left out.
-  const showKid = !firstPerson && !cutawayState?.nearHidden &&
+  const showKid = !firstPerson && !passed && !cutawayState?.nearHidden &&
     !(typeof houseWebRoom !== 'undefined' && houseWebRoom.isWallDocked?.()) &&
     !(typeof houseCinema !== 'undefined' && houseCinema.isWallDocked?.()) &&
     !(typeof houseStereo !== 'undefined' && houseStereo.isWallDocked?.()) &&

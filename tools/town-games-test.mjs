@@ -130,7 +130,7 @@ test('v1 postMessage contract in room.js', () => {
   const say = (data, source = win) => on.message({ data, source });
   start(); on.load();                                     // musicOn is false: the album switch
   assert.deepEqual(plain(sent), [[{ v: 1, type: 'init', game: 'fire-ice', muted: false, reducedMotion: true,
-    selfName: '房主', selfShirt: '#e52521', net: null }, '*']]);
+    selfName: '房主', selfShirt: '#e52521', net: null, parentMicOn: false }, '*']]);
   say({ v: 1, type: 'ready', game: 'fire-ice' });
   say({ v: 1, type: 'score', game: 'fire-ice', value: 7 }, {});
   say({ v: 2, type: 'score', game: 'fire-ice', value: 7 });

@@ -476,6 +476,29 @@ test('Swift: only the Esc monitor says "escape"; focus loss says "blur"', () => 
   assert.ok(SWIFT.includes('func windowDidEnterFullScreen') && SWIFT.includes('func windowDidExitFullScreen'));
 });
 
+test('the five-step guide: town ticks by walking out of the south door', () => {
+  const h = house();
+  const store = new Map();
+  h.env.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
+    key: i => [...store.keys()][i] ?? null, get length() { return store.size; } };
+  const guide = h.env.houseImmersion?.onboard ?? vm.runInContext('houseImmersion.onboard', h.env);
+  const make = h.env.document.createElement;
+  h.env.document.createElement = tag => Object.assign(make(tag), { remove() {} });
+  h.env.menuOpen = false;
+  guide.tick();
+  assert.deepEqual([guide.state().status, guide.state().total], ['active', 5]);
+  h.env.kid.z = 21; guide.tick();
+  assert.deepEqual([...guide.state().completed], []);
+  h.env.kid.z = 23; guide.tick();
+  assert.deepEqual([...guide.state().completed], ['town']);
+  for (const code of ['KeyW', 'KeyE', 'KeyO', 'Escape']) guide.onKey({ code, target: null });
+  assert.deepEqual([...guide.state().completed], ['town', 'move', 'use', 'map', 'hub']);
+  h.wait(700);
+  assert.equal(guide.state().status, 'done');
+  for (const copy of ['转视角走动（V 切视角）', '（空格跳 · C 蹲）', '圣诞老人空投', '按住 T 说话 · R 对讲 · Y 打字', '总控菜单与声音设置']) assert.ok(IMMERSION.includes(copy), copy);
+  assert.match(IMMERSION, /🔥 环境声景/);
+});
+
 test('no innerHTML, eval or blur filter; no leftover "Esc 回…" copy', () => {
   assert.ok(!/innerHTML|\beval\(|backdrop-filter/.test(IMMERSION));
   const index = file('arcade/index.html');

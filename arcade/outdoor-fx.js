@@ -146,6 +146,8 @@ const houseOutdoorFX = (() => {
     try { return typeof matchMedia === 'function' && !!matchMedia('(prefers-reduced-motion: reduce)').matches; }
     catch { return false; }
   }
+  // 1 while the holiday snow lies (holiday-christmas.js), else 0.
+  const winter = () => typeof houseChristmas !== 'undefined' && houseChristmas.isEnabled?.() ? 1 : 0;
   function now() {
     const ms = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     return ms / 1000 % 3600;
@@ -268,7 +270,7 @@ void main() {
     gl.uniformMatrix4fv(prog.u.uViewProj, false, viewProj);
     gl.uniform3fv(prog.u.uCam, cameraFromViewProj(viewProj));
     gl.uniform3fv(prog.u.uFogCol, L.fogCol);
-    gl.uniform3fv(prog.u.uMeadow, [0.48, 0.62, 0.36].map((v, i) => Math.min(1, v * (L.skyCol[i] + L.sunCol[i] * up))));
+    gl.uniform3fv(prog.u.uMeadow, (winter() ? [0.80, 0.86, 0.95] : [0.48, 0.62, 0.36]).map((v, i) => Math.min(1, v * (L.skyCol[i] + L.sunCol[i] * up))));
     gl.uniform2fv(prog.u.uFogRange, [L.fogStart, L.fogFull]);
     gl.depthMask(false);
     try { gl.drawArrays(gl.TRIANGLES, 0, skirtCount); }
@@ -469,7 +471,7 @@ attribute vec4 aSeed;
 attribute vec3 aMin;
 attribute vec3 aSize;
 uniform mat4 uViewProj;
-uniform float uTime, uPx, uDusk, uNight;
+uniform float uTime, uPx, uDusk, uNight, uSnow;
 uniform vec3 uRoute0, uRoute1, uRoute2;
 varying vec4 vCol;
 varying vec4 vShape;
@@ -494,6 +496,7 @@ void main() {
     size = 0.13 + 0.07 * r.z;
     col = vec4(mix(vec3(1.0, 0.74, 0.80), vec3(1.0, 0.90, 0.91), r.x), 0.9);
     col.rgb *= mix(vec3(1.0), vec3(1.0, 0.84, 0.80), uDusk);
+    col.rgb = mix(col.rgb, vec3(0.93, 0.96, 1.0), uSnow);          // petals are snowflakes in winter
     col.a *= smoothstep(0.0, 0.08, fall) * (1.0 - smoothstep(0.92, 1.0, fall)) * (1.0 - uNight);
   } else if (ty < 1.5) {
     p.x += sin(uTime * 0.31 + r.y * T) * 1.3 + sin(uTime * 0.83 + r.z * T) * 0.35;
@@ -595,7 +598,7 @@ void main() {
     if (!usable(gl) || !viewProj || !emitters.length) return 0;
     const prev = previousProgram(gl);
     const prog = program(gl, 'points', POINT_VS, POINT_FS, [['aSeed', 4], ['aMin', 3], ['aSize', 3]],
-      ['uViewProj', 'uTime', 'uPx', 'uDusk', 'uNight', 'uRoute0', 'uRoute1', 'uRoute2']);
+      ['uViewProj', 'uTime', 'uPx', 'uDusk', 'uNight', 'uSnow', 'uRoute0', 'uRoute1', 'uRoute2']);
     if (!prog) return 0;
     const data = particlesDirty || !storeFor(gl).buffers.points ? particleVertices() : null;
     if (data) pointCount = data.length / 10;
@@ -607,6 +610,7 @@ void main() {
     gl.uniform1f(u.uTime, reduced ? 12 : num(time, 0));       // reduced motion: a still picture
     gl.uniform1f(u.uPx, 0.5 * height * Math.hypot(m[1], m[5], m[9]));
     gl.uniform1f(u.uDusk, L.duskFactor);
+    gl.uniform1f(u.uSnow, winter());
     gl.uniform1f(u.uNight, L.nightFactor);
     ROUTE_CONTROL.forEach((p, i) => gl.uniform3fv(u['uRoute' + i], p));
     gl.enable(gl.BLEND);

@@ -113,19 +113,19 @@ test('2. the screen fills about 82% of the height and leaves room for the toolba
   const h = house(['arcade/study-screen.js']);
   const study = h.get('houseStudy');
   const eye = study.dockEye(16 / 9);
-  assert.ok(Math.abs(eye.z - -2.625) < 0.02, `eye z ${eye.z}`);
-  const fill = 2.25 / (2 * (eye.z + 5.655) * Math.tan(0.425));
+  assert.ok(Math.abs(eye.z - -3.095) < 0.02, `eye z ${eye.z}`);
+  assert.deepEqual([study.SCREEN.y, study.SCREEN.h], [1.74, 1.90]);
+  const fill = 1.90 / (2 * (eye.z + 5.655) * Math.tan(0.425));
   assert.ok(fill > 0.8 && fill < 0.84, `fill ${fill}`);
   assert.ok(study.dockEye(0.6).z > eye.z, 'narrow windows pull back');
   h.ctx.window.innerHeight = 420;
-  const short = 2.25 / (2 * (study.dockEye(16 / 9).z + 5.655) * Math.tan(0.425));
+  const short = 1.90 / (2 * (study.dockEye(16 / 9).z + 5.655) * Math.tan(0.425));
   assert.ok((1 - short) / 2 * 420 >= 50, 'toolbar margin on short windows');
 });
 
-test('3. four wall owners hand the native page over both ways without closing each other', () => {
+test('3. four wall owners keep independent slots: taking the wall never closes another page', () => {
   const h = house(['arcade/stereo.js', 'arcade/cinema.js', 'arcade/webroom.js', 'arcade/study-reader.js', 'arcade/study-screen.js']);
   const study = h.get('houseStudy'), web = h.get('houseWebRoom'), cinema = h.get('houseCinema'), stereo = h.get('houseStereo');
-  for (const owner of [web, cinema, stereo]) assert.equal(typeof owner.releaseWall, 'function');
   const readWeRead = () => {
     h.ctx.scene = '日记室';
     dock(h);
@@ -134,29 +134,93 @@ test('3. four wall owners hand the native page over both ways without closing ea
     assert.equal(study.holdsWall(), true);
   };
   const takers = [
-    ['网络房', () => web.open('github'), () => web.isWallDocked(), () => web.close()],
-    ['影院', () => cinema.openStream('https://www.youtube.com/watch?v=abc'), () => cinema.isWallDocked(), () => cinema.close()],
-    ['大厅', () => stereo.openMusicScreen(), () => stereo.isWallDocked(), () => stereo.closeWall()],
+    ['webroom', '网络房', () => web.open('github'), () => web.isWallDocked(), () => web.close()],
+    ['cinema', '影院', () => cinema.openStream('https://www.youtube.com/watch?v=abc'), () => cinema.isWallDocked(), () => cinema.close()],
+    ['stereo', '大厅', () => stereo.openMusicScreen(), () => stereo.isWallDocked(), () => stereo.closeWall()],
   ];
-  for (const [room, take, holds, drop] of takers) {
+  for (const [owner, room, take, holds, drop] of takers) {
     readWeRead();
     study.standUp();
     h.ctx.scene = room;
+    h.messages.length = 0;
     take();
-    assert.equal(study.holdsWall(), false, `${room} releases the study`);
+    assert.equal(study.holdsWall(), false, `${room} takes the wall from the study`);
     assert.equal(holds(), true, `${room} takes the wall`);
+    assert.ok(!actions(h.messages).includes('close'), 'nothing is destroyed');
+    assert.ok(h.messages.every(m => m.owner !== undefined || m.action === 'stopTvShare'), 'every wall message names its owner');
     h.messages.length = 0;
     readWeRead();
-    assert.equal(holds(), false, `the study releases ${room}`);
+    assert.equal(holds(), true, `${room} keeps its own screen while the study reads`);
     const opened = h.messages.filter(m => m.action === 'open').at(-1);
-    assert.equal(opened.resume, false, `no resume onto ${room}'s page`);
-    assert.equal(opened.private, true);
-    // A stale close from the former owner must not destroy the study's page.
+    assert.deepEqual([opened.owner, opened.resume, opened.private], ['study', true, true], 'the study resumes its own page');
+    assert.ok(!actions(h.messages).includes('close'));
     h.messages.length = 0;
     drop();
-    assert.ok(!actions(h.messages).includes('close'), `${room} cannot close the study page`);
+    assert.deepEqual(h.messages.filter(m => m.action === 'close').map(m => m.owner).filter(o => o !== owner), [],
+      `closing ${room} can only close ${owner}'s page`);
+    assert.equal(study.holdsWall(), true);
     study.standUp();
   }
+  // A parked WeRead page reclaims the wall on the way back into the study.
+  h.ctx.scene = '网络房';
+  web.open('github');
+  h.ctx.scene = '日记室';
+  h.messages.length = 0;
+  study.syncWallViewport(VP, 1000, 700);
+  assert.equal(study.state, 'parked');
+  assert.deepEqual([h.messages[0].action, h.messages[0].owner], ['park', 'study']);
+});
+
+test('3b. walking out of the cinema and network room holds the page; walking back resumes it', () => {
+  for (const [file, name, room, owner, start] of [
+    ['arcade/cinema.js', 'houseCinema', '影院', 'cinema', api => api.openStream('https://www.youtube.com/watch?v=abc')],
+    ['arcade/webroom.js', 'houseWebRoom', '网络房', 'webroom', api => api.open('github')],
+  ]) {
+    const h = house([file]);
+    h.document.getElementById('cinemaOverlay'); h.document.getElementById('webRoomOverlay');
+    const api = h.get(name);
+    h.ctx.scene = room;
+    start(api);
+    api.syncWallViewport(VP, 1000, 700);
+    api.parkWall();
+    h.messages.length = 0;
+    api.leaveRoom();
+    h.ctx.scene = '大厅';
+    api.syncWallViewport(VP, 1000, 700);
+    assert.ok(h.messages.some(m => m.owner === owner && m.action === 'park' && m.suspend === true), `${owner} is held`);
+    assert.ok(!actions(h.messages).includes('close'), `${owner} keeps its page`);
+    h.messages.length = 0;
+    h.ctx.scene = room;
+    api.syncWallViewport(VP, 1000, 700);
+    const back = h.messages.find(m => m.action === 'park');
+    assert.ok(back && back.owner === owner && !back.suspend, `${owner} comes back`);
+    assert.ok(!actions(h.messages).includes('open') && !actions(h.messages).includes('navigate'), 'never reloaded');
+  }
+});
+
+test('3c. a friend changing the film never wakes a held screen; it loads on the way back', () => {
+  const h = house(['arcade/cinema.js']);
+  h.document.getElementById('cinemaOverlay');
+  const cinema = h.get('houseCinema');
+  const wallVP = new Float32Array([0.15, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 0, 0, 0, -0.5, 0, 1]);   // faces the north wall
+  h.ctx.scene = '影院';
+  cinema.openStream('https://www.youtube.com/watch?v=abc');
+  cinema.syncWallViewport(wallVP, 1000, 700);
+  assert.ok(actions(h.messages).includes('open'), 'the page really is open');
+  cinema.parkWall();
+  cinema.syncWallViewport(wallVP, 1000, 700);
+  cinema.leaveRoom();
+  h.ctx.scene = '大厅';
+  h.messages.length = 0;
+  assert.equal(cinema.openRemoteSite('https://www.youtube.com/watch?v=xyz', 0, { park: true }), true);
+  cinema.syncWallViewport(wallVP, 1000, 700);
+  assert.deepEqual(actions(h.messages).filter(a => a !== 'quad'), [], 'nothing reaches the Mac while away');
+  assert.equal(cinema.isHeld(), true);
+  h.ctx.scene = '影院';
+  cinema.syncWallViewport(wallVP, 1000, 700);
+  const sent = h.messages.filter(m => m.action !== 'quad');
+  assert.deepEqual(sent.map(m => m.action), ['park', 'navigate']);
+  assert.match(sent[1].url, /xyz/);
 });
 
 test('4. privacy: Shared TV ends, 日记室 is never shared, nothing is sent to other players', () => {
@@ -299,7 +363,7 @@ test('9. static wiring: Swift host, room, home and villa', () => {
   assert.ok(esc.indexOf('houseNet') < esc.indexOf('houseStudy') && esc.indexOf('houseStudy') < esc.indexOf('houseStereo'));
   const js = esc.slice(esc.indexOf('"') + 1, esc.lastIndexOf('"'));
   assert.doesNotThrow(() => new vm.Script(js), 'the Esc chain still parses');
-  assert.match(swift, /window\.houseStudy\?\.nativeState\?\.\(state\);/);
+  assert.match(swift, /study: window\.houseStudy \}\)\[state\.owner\]\?\.nativeState\?\.\(state\);/);
   assert.match(swift, /url\.scheme == "blob" && url\.absoluteString\.hasPrefix\("blob:http:\/\/\\\(loopback\):\\\(port\)\/"\)/);
   assert.match(swift, /privateRequested = \(data\["private"\] as\? Bool\) == true[\s\S]{0,120}stopTvShare\(notifyHouse: true\)/);
   assert.match(swift, /guard tvSharing, !screenPrivate/);
@@ -319,7 +383,8 @@ test('10. no z-fighting: the cream quad is skipped under a parked page, and the 
   assert.ok(Math.abs(study.CUTOUT_Z - -5.643) < 1e-9);
   assert.notEqual(study.CUTOUT_Z, study.SCREEN.z);
   const villa = read('arcade/indoor-villa.js');
-  assert.match(villa, /if \(!\(study_\?\.holdsWall\?\.\(\) && \['parked', 'weread', 'docking'\]\.includes\(study_\.state\)\)\) \{[\s\S]{0,220}-5\.648/);
+  assert.match(villa, /if \(!\(study_\?\.holdsWall\?\.\(\) && \['parked', 'weread', 'docking'\]\.includes\(study_\.state\)\)\) \{[\s\S]{0,520}-5\.648/);
+  assert.match(villa, /Math\.abs\(eyeZ - -5\.655\) < \.55/, 'no white sheet across the camera up close');
 });
 
 test('11. a lost WebGL context: cutout off, spot saved, one clean reload that waits for games', () => {

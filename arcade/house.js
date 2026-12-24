@@ -259,7 +259,7 @@ function walkHouse(dx,dz) {
   if(area!==old) {
     if(!canEnter(area.name)) { if(typeof houseNet!=='undefined') houseNet.notifyRoomLocked?.(); return; }
     near=focus=null;
-    // Walking out of 影院 / 网络房 closes its screen and parked wall (like travel()).
+    // Walking out of 影院 / 网络房 parks and silences its wall, keeping the page or film (like travel()).
     if(mediaArea(old.name) && typeof mediaRooms!=='undefined') mediaRooms.leave(old.name);
     scene=scenes.includes(area.name)?area.name:'';
     if(typeof companion!=='undefined') companion.enterRoom(area.name, old.name);
@@ -281,7 +281,7 @@ function restorePosition({x,z,face,lv}) {
     return ok;
   };
   if(![x,z,face].every(Number.isFinite)) return false;
-  if(inRoom()) { kid.y=0; kid.level=0; return x>=WALL+.5 && x<=galleryEnd()-.5 && z>=GZ+.8 && z<=5.5; }
+  if(inRoom()) { kid.y=0; kid.level=0; return x>=WALL+.5 && x<=galleryEnd()-.5 && z>=GZ+.8 && z<=5.5 && !(typeof galleryBenchHit==='function' && galleryBenchHit(x,z)); }
   const area=currentArea(x), L=levels();
   if(area.name==='影院' && typeof cinemaFoyer!=='undefined') cinemaFoyer.snapOpenAt?.(x,z);
   if(mediaArea(area.name)) return settle(area,mediaRooms.walkable(area.name,x,z));

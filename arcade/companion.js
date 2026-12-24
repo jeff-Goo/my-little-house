@@ -186,6 +186,32 @@ const companion = (() => {
     hearts: [], drawCount: 0, catDraws: 0, albumHidden: false,
   };
 
+  // ---------------------------------------------------------------- 联机：大家看到房主的同一只团子
+  let remote = null;                 // the host's cat, or null: this player's own cat
+  const exportState = () => {
+    const cm = v => Math.round(v * 100) / 100;
+    return { room: S.visible ? S.room : '', x: cm(S.x), z: cm(S.z), y: cm(S.y), face: cm(S.face), petting: S.t < S.petUntil };
+  };
+  function applyRemoteState(s) {
+    const had = remote;
+    remote = s && ROOMS.includes(s.room) && [s.x, s.z, s.face].every(fin)
+      ? { room: s.room, x: s.x, z: s.z, y: fin(s.y) ? s.y : 0, face: s.face, petting: !!s.petting } : null;
+    if (had && !remote && S.mode === 'sit') { S.mode = 'follow'; S.chasing = false; }   // released: its own cat again
+  }
+  // Glide toward where the host's cat is; a long way off (another room, a doorway) it simply appears there.
+  function followRemote(dt) {
+    const far = !S.visible || Math.hypot(remote.x - S.x, remote.z - S.z) > 4;
+    const k = far ? 1 : Math.min(1, dt * 8);
+    const dx = (remote.x - S.x) * k, dz = (remote.z - S.z) * k;
+    S.x += dx; S.z += dz; S.y += (remote.y - S.y) * k;
+    const turn = remote.face - S.face;
+    S.face += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 10);
+    S.walk += Math.hypot(dx, dz) * 9;
+    S.moving = !far && Math.hypot(remote.x - S.x, remote.z - S.z) > 0.03;
+    if (remote.petting && S.t >= S.petUntil) S.petUntil = S.t + 0.3;
+    S.visible = true; S.entering = false; S.mode = 'sit'; S.perch = 0; S.spot = null; S.idle = 0; S.stuck = 0;
+  }
+
   // ---------------------------------------------------------------- 行为
   function enterRoom(roomName, from) {
     if (!ROOMS.includes(roomName)) return false;
@@ -299,6 +325,7 @@ const companion = (() => {
       if (name === S.room && !ok(S.x, S.z) && S.perch === 0) enterRoom(name, S.room);
     }
     if (name !== S.room) enterRoom(name, S.room);
+    if (remote && remote.room === name) { followRemote(dt); return; }
     if (deskOpen()) { S.moving = false; return; }                  // 音乐面板的节拍动效由 onNote + draw 呈现
 
     if (S.entering) {
@@ -692,6 +719,6 @@ const companion = (() => {
     };
   }
 
-  return Object.freeze({ tick, draw: render, enterRoom, canPet, tryPet, hit, spot, poke: pet, onNote, near: nearKid, debug,
+  return Object.freeze({ tick, draw: render, enterRoom, canPet, tryPet, hit, spot, poke: pet, onNote, near: nearKid, debug, exportState, applyRemoteState,
     get reducedMotion() { return reduced(); } });
 })();

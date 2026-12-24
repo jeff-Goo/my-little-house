@@ -103,7 +103,7 @@ precision highp float;
 precision mediump float;
 #endif
 uniform mat3 uCamRot;
-uniform float uTanHalf, uAspect, uTime, uStars, uCloudAmt, uSunVis, uMoonVis;
+uniform float uTanHalf, uAspect, uTime, uStars, uCloudAmt, uSunVis, uMoonVis, uAurora, uFrost;
 uniform vec3 uZenith, uHorizon, uSunDir, uMoonDir, uSunColor, uCloud, uVoid;
 varying mediump vec2 vNdc;
 
@@ -144,6 +144,27 @@ float starLayer(vec3 p, float threshold, float radius) {
   return (1.0 - smoothstep(0.0, 0.17, d)) * twinkle * (h - threshold) / (1.0 - threshold);
 }
 
+// Northern lights: curtains hung on sixteen stacked planes, folded by slow noise. Each plane is
+// one step up the ray, so the folds shear into rays; green at the hem, teal, then gold and rose.
+vec3 aurora(vec3 dir) {
+  vec3 sum = vec3(0.0);
+  float jitter = hash2(gl_FragCoord.xy);
+  for (int i = 0; i < 16; i++) {
+    float s = (float(i) + 0.75 * jitter) / 16.0;
+    vec2 p = dir.xz * (1.15 + s * 0.62) / (dir.y + 0.30);
+    vec2 fold = vec2(noise(p * 0.8 + vec2(uTime * 0.021, 3.0)), noise(p * 0.7 + vec2(8.0, -uTime * 0.017)));
+    p += (fold - 0.5) * 2.1;
+    float ridge = 1.0 - abs(2.0 * noise(p * vec2(0.62, 1.55) + vec2(uTime * 0.012, 0.0)) - 1.0);
+    ridge = pow(ridge, 11.0);
+    float rays = 0.45 + 0.55 * noise(vec2(p.x * 9.0 + uTime * 0.09, p.y * 2.0));
+    vec3 hue = mix(vec3(0.14, 0.86, 0.42), vec3(0.08, 0.60, 0.56), smoothstep(0.05, 0.45, s));
+    hue = mix(hue, vec3(1.0, 0.70, 0.28), 0.75 * smoothstep(0.45, 0.78, s));
+    hue = mix(hue, vec3(0.70, 0.30, 0.62), 0.55 * smoothstep(0.78, 1.0, s));
+    sum += hue * ridge * rays * exp(-s * 1.9) * smoothstep(0.0, 0.10, s);
+  }
+  return sum * 0.34 * smoothstep(0.03, 0.22, dir.y);
+}
+
 void main() {
   vec3 dir = normalize(uCamRot * vec3(vNdc.x * uTanHalf * uAspect, vNdc.y * uTanHalf, -1.0));
   float y = dir.y;
@@ -169,6 +190,8 @@ void main() {
       col += (vec3(0.66, 0.78, 1.0) * smallStars * 0.64 +
         vec3(1.0, 0.94, 0.81) * brightStars) * uStars * smoothstep(0.025, 0.24, y);
     }
+
+    if (uAurora > 0.0 && y > 0.035) col += aurora(dir) * uAurora;
 
     if (uMoonVis > 0.0) {
       float md = max(dot(dir, uMoonDir), 0.0);
@@ -199,13 +222,22 @@ void main() {
     float farRidge = 0.046 + 0.110 * mountainRidge(bearing, 3.0, vec2(1.7, 9.0));
     float midRidge = 0.010 + 0.110 * mountainRidge(bearing, 4.2, vec2(13.0, 2.2));
     float nearRidge = -0.020 + 0.094 * mountainRidge(bearing, 5.4, vec2(5.5, 23.0));
-    col = mix(col, mix(alpine, haze, 0.64), distanceFog * (1.0 - smoothstep(-0.003, 0.003, y - farRidge)));
-    col = mix(col, mix(alpine, haze, 0.40), distanceFog * (1.0 - smoothstep(-0.002, 0.002, y - midRidge)));
-    col = mix(col, mix(alpine, haze, 0.20), distanceFog * (1.0 - smoothstep(-0.002, 0.002, y - nearRidge)));
+    // Frosted summits (uFrost, the holiday winter): snow lies from each crest down to a ragged line.
+    vec3 snowcap = mix(vec3(0.93, 0.96, 1.0), vec3(1.0, 0.86, 0.88), twilight);
+    snowcap = mix(snowcap, vec3(0.44, 0.52, 0.74), night);
+    float ragged = 0.030 + 0.034 * noise(bearing * 37.0);
+    float gully = 0.55 + 0.45 * noise(bearing * 90.0 + y * 60.0);
+    vec3 capFar = uFrost * gully * 0.72 * (1.0 - smoothstep(0.0, ragged * 1.3, farRidge - y)) * vec3(1.0);
+    vec3 capMid = uFrost * gully * 0.80 * (1.0 - smoothstep(0.0, ragged, midRidge - y)) * vec3(1.0);
+    vec3 capNear = uFrost * gully * 0.66 * (1.0 - smoothstep(0.0, ragged * 0.8, nearRidge - y)) * vec3(1.0);
+    col = mix(col, mix(mix(alpine, haze, 0.64), snowcap, capFar), distanceFog * (1.0 - smoothstep(-0.003, 0.003, y - farRidge)));
+    col = mix(col, mix(mix(alpine, haze, 0.40), snowcap, capMid), distanceFog * (1.0 - smoothstep(-0.002, 0.002, y - midRidge)));
+    col = mix(col, mix(mix(alpine, haze, 0.20), snowcap, capNear), distanceFog * (1.0 - smoothstep(-0.002, 0.002, y - nearRidge)));
 
     float hills = -0.036 + 0.062 * noise(bearing * 4.8 + vec2(29.0, 9.0));
     float treeline = hills + 0.008 * noise(bearing * 111.0) + 0.004 * noise(bearing * 211.0 + 1.7);
     vec3 trees = mix(vec3(0.21, 0.41, 0.39), mix(alpine * 0.76, haze, 0.09), max(twilight, night));
+    trees = mix(trees, mix(trees, snowcap, 0.42), uFrost);
     col = mix(col, trees, distanceFog * (1.0 - smoothstep(-0.003, 0.002, y - treeline)));
   }
   col += (hash2(gl_FragCoord.xy) - 0.5) / 255.0;    // dither: no banding in the gradient
@@ -234,10 +266,18 @@ void main() {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     const U = {};
-    for (const n of ['uCamRot', 'uTanHalf', 'uAspect', 'uTime', 'uStars', 'uCloudAmt', 'uSunVis', 'uMoonVis',
+    for (const n of ['uCamRot', 'uTanHalf', 'uAspect', 'uTime', 'uStars', 'uCloudAmt', 'uSunVis', 'uMoonVis', 'uAurora', 'uFrost',
       'uZenith', 'uHorizon', 'uSunDir', 'uMoonDir', 'uSunColor', 'uCloud', 'uVoid']) U[n] = gl.getUniformLocation(prog, n);
     return { prog, buf, loc: gl.getAttribLocation(prog, 'aPos'), U,
       attribs: gl.getParameter(gl.MAX_VERTEX_ATTRIBS) || 8 };
+  }
+
+  // The holiday sky (holiday-christmas.js): northern lights from dusk to dawn. 0 while it is off.
+  const winter = () => typeof houseChristmas !== 'undefined' && !!houseChristmas?.isEnabled?.();
+  function auroraLevel(hour, on = winter()) {
+    if (!on) return 0;
+    const h = wrap(finite(Number(hour)) ? Number(hour) : 0);
+    return h >= 12 ? smooth(17.2, 19.6, h) : 1 - smooth(5.0, 6.8, h);
   }
 
   // cam: { cameraRotation (Float32Array 9), tanHalfFov, aspect }  (cameraRig.frame())
@@ -264,6 +304,8 @@ void main() {
     gl.uniform1f(p.U.uCloudAmt, s.cloudAmount);
     gl.uniform1f(p.U.uSunVis, smooth(-0.04, 0.06, s.sunDir[1]));
     gl.uniform1f(p.U.uMoonVis, smooth(-0.02, 0.08, s.moonDir[1]) * Math.min(1, s.stars * 1.4 + 0.2));
+    gl.uniform1f(p.U.uAurora, auroraLevel(s.hour));
+    gl.uniform1f(p.U.uFrost, winter() ? 1 : 0);
     gl.uniform3fv(p.U.uZenith, s.zenith);
     gl.uniform3fv(p.U.uHorizon, s.horizon);
     gl.uniform3fv(p.U.uSunDir, s.sunDir);
@@ -280,7 +322,7 @@ void main() {
   }
 
   return Object.freeze({
-    KEYFRAMES, DUSK_FROM, VOID, phase, skyState, hourNow, sunDirection, moonDirection, draw,
+    KEYFRAMES, DUSK_FROM, VOID, phase, skyState, hourNow, sunDirection, moonDirection, auroraLevel, draw,
     shaderSource: Object.freeze({ vertex: VS, fragment: FS }),
   });
 })();

@@ -6,6 +6,12 @@
     ['forest', '森林翼', '苔石与藤蔓'], ['light', '光棱翼', '砂岩与镜光'], ['wind', '风冰翼', '霜石与气流'], ['crystal', '水晶翼', '紫晶与传送门'],
   ]);
   const MODES = Object.freeze([['duo', '本地双人', 'WASD ＋ 方向键'], ['solo', '单人切换', 'Q/Tab 换人 · E 跟随'], ['online', '联机协作', '各控一位元素宝']]);
+  // The keys of each mode, for the line under the map.
+  const KEYS = Object.freeze({
+    duo: [['WASD', '🔥 火宝'], ['↑ ↓ ← →', '❄️ 冰宝'], ['S / ↓', '机关']],
+    solo: [['WASD / 方向键', '移动 · 跳'], ['S / ↓', '机关'], ['Q', '换人'], ['E', '同伴跟随']],
+    online: [['WASD / 方向键', '移动 · 跳'], ['S / ↓', '机关'], ['T', '聊天'], ['1 2 3', '标记']],
+  });
   const clock = s => (Number.isFinite(s) ? `${s.toFixed(1)}s` : '—');
 
   function create(document, handlers) {
@@ -35,11 +41,12 @@
 
     // ------------------------------------------------------------ title and chapter map
     function map(model) {
-      const root = $('map');
+      const page = $('map');
       if (!changed('map', model)) return;
-      root.hidden = !model;
-      root.textContent = '';
+      page.hidden = !model;
+      page.textContent = '';
       if (!model) return;
+      const root = make(page, 'div', 'temple');
       const top = make(root, 'div', 'title');
       make(top, 'h1', '', '冰火柴人 · 元素神庙');
       make(top, 'p', 'score', `奖牌总分 ${model.score} / 36`);
@@ -56,7 +63,6 @@
         if (model.lobby.host) {
           for (const [el, name] of [['fire', '🔥 当火宝'], ['ice', '❄️ 当冰宝']])
             button(lobby, model.lobby.role === el ? `pick ${el} on` : `pick ${el}`, name, () => handlers.role(el));
-          button(lobby, 'primary', `开始第 ${model.selected + 1} 章`, handlers.start, !model.lobby.canStart);
         }
       }
       const wings = make(root, 'div', 'wings');
@@ -74,6 +80,16 @@
           make(card, 'small', '', `最佳 ${clock(c.best)}`);
         }
       });
+      // One big way in: the next chapter to clear, or in the online lobby the chosen one.
+      const go = model.enter, enter = button(root, 'primary enter', '', handlers.enter, !go.ready);
+      make(enter, 'b', '', go.first ? '进入神庙 · 开始冒险' : '进入神庙 · 继续冒险');
+      make(enter, 'small', '', go.note || `第 ${go.chapter + 1} 章 · ${model.chapters[go.chapter].name}`);
+      const keys = make(root, 'div', 'keys');
+      for (const [key, what] of [...KEYS[model.mode], ['M', '声音'], ['Esc', '返回小镇']]) {
+        const item = make(keys, 'span');
+        make(item, 'kbd', '', key);
+        make(item, 'span', '', what);
+      }
     }
 
     // ------------------------------------------------------------ results and notices

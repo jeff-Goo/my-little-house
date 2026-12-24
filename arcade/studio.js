@@ -337,6 +337,7 @@ const pianoStudio = (() => {
       }
     } catch {}
     friends.set(n,{color,name:String(name||'').slice(0,24),until:Date.now()+260});
+    if(typeof housePiano!=='undefined') housePiano.pressRemoteKey?.(n);
     if(typeof setTimeout==='function') {
       const ownLit=friendGlow.has(n) || !lit.has(n);
       if(ownLit) lit.add(n);

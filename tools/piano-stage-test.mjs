@@ -114,6 +114,24 @@ const button = (root, text) => {
   return null;
 };
 
+test('a friend note presses the 3D key for a moment, without sounding it as our own', () => {
+  const r = room();
+  r.sit();
+  const real = Date.now;
+  let clock = 5000;
+  r.context.Date = { now: () => clock };
+  assert.equal(r.piano.pressRemoteKey(4), true);
+  assert.equal(r.piano.keyState(4).down, true);
+  clock += 239;
+  assert.equal(r.piano.keyState(4).down, true);
+  clock += 2;
+  assert.equal(r.piano.keyState(4).down, false);
+  for (const n of [-13, 25, 1.5, '4']) assert.equal(r.piano.pressRemoteKey(n), false, String(n));
+  assert.deepEqual(r.log.sent, []);
+  assert.match(read('studio.js'), /function playRemoteNote[\s\S]{0,1500}pressRemoteKey\?\.\(n\)/);
+  assert.equal(Date.now, real);
+});
+
 test('four songs stay on the 37 keys and guided play finishes each', () => {
   const r = room();
   r.sit();

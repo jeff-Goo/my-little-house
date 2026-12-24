@@ -104,6 +104,13 @@
   #player.seamless, #doorVeil { --door: #e9a954; background: #160f16; }
   #player.seamless { inset: 0; border: 0; border-radius: 0; box-shadow: none; animation: seamlessIn 350ms ease both; }
   #player.seamless #bar { display: none; }
+  /* Full-bleed games hide the bar; online, only the microphone switch floats over them. */
+  #player.seamless.has-mic #bar { position: absolute; display: flex; left: 10px; bottom: 10px; padding: 0; z-index: 3; }
+  #player.seamless.has-mic #bar > :not(#barMic) { display: none; }
+  #barMic { margin-left: auto; font: inherit; font-size: 14px; padding: 5px 12px; border-radius: 999px; cursor: pointer;
+    border: 1px solid #c9a24a; background: #2b1d17; color: #f3e3c3; }
+  #barMic[hidden] { display: none; }
+  #barMic[aria-pressed="true"] { background: #c9a24a; color: #2b1d17; }
   #player.seamless #game { opacity: 0; transition: opacity 450ms ease; }
   #player.seamless.ready #game { opacity: 1; }
   #doorLoader { display: none; position: absolute; inset: 0; pointer-events: none;
@@ -789,6 +796,7 @@
   <div id="bar">
     <button id="back">← Back to the room (Esc)</button>
     <strong id="name"></strong>
+    <button id="barMic" type="button" hidden>🎤 点击开麦</button>
   </div>
   <div id="doorLoader" aria-hidden="true"><div class="twinDoor"><div class="glow"></div><div class="leaf l"></div><div class="leaf r"></div></div><span id="doorCopy">正在推开木门…</span></div>
   <iframe id="game" title="game" allow="autoplay; microphone"></iframe>

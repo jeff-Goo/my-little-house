@@ -276,6 +276,14 @@ test('page: map → chapter → play → result → map, chat swallows a held T,
   const button = (root, text) => page.find(root, n => n.tag === 'button' && n.textContent.includes(text));
   assert.ok(button(page.$('map'), '本地双人') && button(page.$('map'), '单人切换') && button(page.$('map'), '联机协作'));
   assert.ok(button(page.$('map'), '藤蔓石闸').disabled, 'locked at first');
+  assert.ok(page.$('map').textContent.includes('火宝') && page.$('map').textContent.includes('机关'), 'the keys are under the map');
+  // The big button, and Enter, go straight into the next chapter.
+  for (const enter of [() => button(page.$('map'), '进入神庙').fire('click'), () => page.key('keydown', 'Enter')]) {
+    enter(); page.run(2);
+    assert.deepEqual([debug().screen(), debug().state().index], ['play', 0]);
+    page.key('keydown', 'Escape'); page.run(2);
+    assert.equal(debug().screen(), 'map');
+  }
   button(page.$('map'), '初燃之门').fire('click');
   page.run(2);
   assert.equal(debug().screen(), 'play');

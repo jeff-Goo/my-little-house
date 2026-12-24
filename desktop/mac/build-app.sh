@@ -171,9 +171,9 @@ cat > "$stage_app/Contents/Info.plist" << 'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.1</string>
+  <string>1.0.2</string>
   <key>CFBundleVersion</key>
-  <string>1010</string>
+  <string>1020</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
@@ -183,7 +183,7 @@ cat > "$stage_app/Contents/Info.plist" << 'EOF'
   <key>NSScreenCaptureUsageDescription</key>
   <string>用于联机共享电视与音乐时捕获「我的小屋」自身播放的声音（不录制屏幕或其他应用）。</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>用于让墙上网页的声音实时经过小屋的录音棚/全景声场，以及联机共享电视与音乐；只处理「我的小屋」自身播放的声音，不录制、不保存。</string>
+  <string>用于让墙上网页、Apple Music 与网易云音乐的声音实时经过小屋的录音棚/全景声场，以及联机共享电视与音乐；只实时处理，不录制、不保存。</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>用于大厅 Hi-Fi 音响与本机 Apple Music 同步曲目、封面和播放控制。</string>
   <key>NSAppTransportSecurity</key>

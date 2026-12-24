@@ -65,6 +65,9 @@ function drawIndoors() {
   const warm = inRoom() ? COLORS[place % COLORS.length][1] : '#f3e6cc';
   const tagged = typeof cutGroup === 'function' ? cutGroup : (group, fn) => fn();
   if (inRoom() && typeof drawBase === 'function') drawBase(WALL - .4, end + .4, GZ - .4, FRONT_Z + .4);
-  tagged('gallery-south', () => box((WALL + end) / 2, 2.5, mid, end - WALL, 5, 0.4, warm));
+  tagged('gallery-south', () => {
+    box((WALL + end) / 2, 2.5, mid, end - WALL, 5, 0.4, warm);
+    if (inRoom() && typeof drawGallerySouth === 'function') drawGallerySouth();
+  });
   tagged('gallery-ceil', () => ceiling(WALL, end, GZ, FRONT_Z, '#e9dcc0'));
 }

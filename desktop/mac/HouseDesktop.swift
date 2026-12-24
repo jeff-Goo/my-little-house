@@ -163,14 +163,22 @@ private func encodeJpeg(_ image: CGImage) -> Data? {
     return out as Data
 }
 
-/// An image file as a JPEG data URL of at most 320 px and 64 KB, or "" when it cannot be read.
+/// An image file or image bytes as a JPEG data URL of at most 320 px and 64 KB, or "" when it cannot be read.
 private func coverDataUrl(from file: URL) -> String {
+    coverDataUrl(from: CGImageSourceCreateWithURL(file as CFURL, nil))
+}
+
+private func coverDataUrl(from bytes: Data) -> String {
+    coverDataUrl(from: CGImageSourceCreateWithData(bytes as CFData, nil))
+}
+
+private func coverDataUrl(from source: CGImageSource?) -> String {
     let options: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
         kCGImageSourceThumbnailMaxPixelSize: 320
     ]
-    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+    guard let source,
           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return "" }
     for quality in [0.82, 0.65, 0.45, 0.25] {
         let out = NSMutableData()
@@ -218,14 +226,155 @@ private func neteaseWindowTrack(pid: pid_t) -> (title: String, artist: String)? 
     for window in windows {
         guard let owner = window[kCGWindowOwnerPID as String] as? NSNumber, owner.int32Value == pid,
               let name = window[kCGWindowName as String] as? String,
-              let cut = name.range(of: " - ", options: .backwards) else { continue }
-        let title = name[..<cut.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        let artist = name[cut.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-        let own = ["网易云音乐", "NeteaseMusic"]
-        if title.isEmpty || artist.isEmpty || own.contains(title) || own.contains(artist) { continue }
-        return (String(title.prefix(120)), String(artist.prefix(120)))
+              let track = songAndArtist(name) else { continue }
+        return track
     }
     return nil
+}
+
+/// "Song - Artist" split at the last dash, or nil for the app's own name and for titles of any other shape.
+private func songAndArtist(_ name: String) -> (title: String, artist: String)? {
+    guard let cut = name.range(of: " - ", options: .backwards) else { return nil }
+    let title = name[..<cut.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+    let artist = name[cut.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+    let own = ["网易云音乐", "NeteaseMusic"]
+    if title.isEmpty || artist.isEmpty || own.contains(title) || own.contains(artist) { return nil }
+    return (String(title.prefix(120)), String(artist.prefix(120)))
+}
+
+// MARK: - What Apple Music and the NetEase app are playing
+
+/// The two apps the hall's console knows, by the names the page uses for them.
+private let musicApps = ["music": "com.apple.Music", "netease": "com.netease.163music"]
+
+private func musicAppPid(_ app: String) -> pid_t? {
+    guard let bundle = musicApps[app] else { return nil }
+    return NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.processIdentifier
+}
+
+private struct NativeTrack: Sendable {
+    var title = "", artist = "", cover = ""
+    var state = ""                       // "playing", "paused", "stopped" or "" (unknown)
+    var dur = 0.0, pos = 0.0             // seconds; `pos` was true at `at`
+    var at = Date()
+    var position: Double {
+        let now = state == "playing" ? pos + max(0, Date().timeIntervalSince(at)) : pos
+        return dur > 0 ? min(dur, now) : now
+    }
+}
+
+/// The last thing each app said about itself. Notifications write on the main thread, status reads off it.
+private final class NativeTrackCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tracks: [String: NativeTrack] = [:]
+    subscript(app: String) -> NativeTrack? {
+        get { lock.lock(); defer { lock.unlock() }; return tracks[app] }
+        set { lock.lock(); defer { lock.unlock() }; tracks[app] = newValue }
+    }
+}
+
+private final class Answer<Value>: @unchecked Sendable {
+    var value: Value?
+}
+
+/// The system's Now Playing record, loaded by name so that nothing links against a private framework.
+/// macOS 15.4 and later answer only Apple's own entitled programs: there this simply finds nothing, and
+/// every caller has another way.
+private final class MediaRemoteBridge: Sendable {
+    private typealias Info = @convention(c) (DispatchQueue, @escaping @convention(block) (NSDictionary?) -> Void) -> Void
+    private typealias Client = @convention(c) (DispatchQueue, @escaping @convention(block) (NSObject?) -> Void) -> Void
+    private typealias Register = @convention(c) (DispatchQueue) -> Void
+    static let changes = ["kMRMediaRemoteNowPlayingInfoDidChangeNotification",
+                          "kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification"]
+    private let info: Info?
+    private let client: Client?
+    private let register: Register?
+
+    init() {
+        let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY)
+        func symbol<T>(_ name: String, _ type: T.Type) -> T? {
+            guard let handle, let found = dlsym(handle, name) else { return nil }
+            return unsafeBitCast(found, to: type)
+        }
+        info = symbol("MRMediaRemoteGetNowPlayingInfo", Info.self)
+        client = symbol("MRMediaRemoteGetNowPlayingClient", Client.self)
+        register = symbol("MRMediaRemoteRegisterForNowPlayingNotifications", Register.self)
+    }
+
+    /// Changes are then posted on the main queue's NotificationCenter.
+    func subscribe() { register?(DispatchQueue.main) }
+
+    /// The track of Apple Music or NetEase if one of them owns Now Playing. Waits up to a second:
+    /// never call it on the main thread.
+    func nowPlaying() -> (app: String, track: NativeTrack)? {
+        guard let client, let info else { return nil }
+        let queue = DispatchQueue.global(qos: .userInitiated)
+        let owner = Answer<String>(), asked = DispatchSemaphore(value: 0)
+        client(queue) { object in
+            for name in ["bundleIdentifier", "parentApplicationBundleIdentifier"] {
+                let selector = NSSelectorFromString(name)
+                guard let object, object.responds(to: selector),
+                      let bundle = object.perform(selector)?.takeUnretainedValue() as? String else { continue }
+                if let app = musicApps.first(where: { $0.value == bundle })?.key { owner.value = app; break }
+            }
+            asked.signal()
+        }
+        guard asked.wait(timeout: .now() + 0.5) == .success, let app = owner.value else { return nil }
+        let found = Answer<NativeTrack>(), read = DispatchSemaphore(value: 0)
+        info(queue) { record in
+            defer { read.signal() }
+            guard let record else { return }
+            func value(_ key: String) -> Any? { record["kMRMediaRemoteNowPlayingInfo" + key] }
+            func number(_ key: String) -> Double? {
+                guard let n = (value(key) as? NSNumber)?.doubleValue, n.isFinite, n >= 0 else { return nil }
+                return n
+            }
+            var track = NativeTrack()
+            track.title = String((value("Title") as? String ?? "").prefix(120))
+            track.artist = String((value("Artist") as? String ?? "").prefix(120))
+            track.dur = number("Duration") ?? 0
+            track.pos = number("ElapsedTime") ?? 0
+            if let rate = number("PlaybackRate") { track.state = rate > 0 ? "playing" : "paused" }
+            if let stamp = value("Timestamp") as? Date { track.at = stamp }
+            if let art = value("ArtworkData") as? Data, art.count <= 8_388_608 { track.cover = coverDataUrl(from: art) }
+            found.value = track
+        }
+        guard read.wait(timeout: .now() + 0.5) == .success, let track = found.value, !track.title.isEmpty else { return nil }
+        return (app, track)
+    }
+}
+
+/// The NetEase app through Accessibility, only where that is already allowed (it never asks): its 控制 menu
+/// says 暂停 while it plays and 播放 while it does not, and a window may be named after the song.
+private func neteaseAccessibility(pid: pid_t) -> (playing: Bool?, title: String, artist: String) {
+    var found: (playing: Bool?, title: String, artist: String) = (nil, "", "")
+    guard AXIsProcessTrusted() else { return found }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.4)             // a busy app must not stall the console
+    func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    func list(_ element: AXUIElement, _ name: String) -> [AXUIElement] {
+        ((read(element, name) as? [AnyObject]) ?? []).compactMap {
+            CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil
+        }
+    }
+    func title(_ element: AXUIElement) -> String { read(element, kAXTitleAttribute) as? String ?? "" }
+    if let bar = read(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
+        for heading in list(bar as! AXUIElement, kAXChildrenAttribute) where ["控制", "Controls"].contains(title(heading)) {
+            for menu in list(heading, kAXChildrenAttribute) {
+                for item in list(menu, kAXChildrenAttribute) {
+                    if ["暂停", "Pause"].contains(title(item)) { found.playing = true }
+                    else if ["播放", "Play"].contains(title(item)) { found.playing = false }
+                }
+            }
+        }
+    }
+    for window in list(app, kAXWindowsAttribute) {
+        if let track = songAndArtist(title(window)) { found.title = track.title; found.artist = track.artist; break }
+    }
+    return found
 }
 
 /// Dedicated host NSView wrapping WallWebView so CoreAnimation 3D homography transforms
@@ -892,6 +1041,8 @@ private struct WallStageRequest: Sendable, Equatable {
     var z = 1.5
     var playing = false
     var meters = false
+    var source = "web"            // whose sound is tapped: the wall page, "music" or "netease"
+    static let sources: Set<String> = ["web", "music", "netease"]
 }
 
 /// One second-order filter (the Audio EQ Cookbook, transposed direct form II).
@@ -1548,6 +1699,8 @@ private final class WallStageDSP: @unchecked Sendable {
 /// The wall page's sound, taken at the system's audio layer and played back through WallStageDSP.
 /// A process tap on this app's own WebKit helpers feeds a private aggregate device; nothing is recorded.
 ///
+/// The same tap serves the Apple Music and NetEase apps when the page asks for one of them.
+///
 /// The page must never fall silent because of this. macOS may hand out a tap that delivers only zeros when
 /// audio capture is not allowed, so the first tap leaves the page's own sound alone ("probe") and only
 /// listens. The muting tap replaces it after real samples have arrived. Any failure removes everything.
@@ -1571,7 +1724,6 @@ private final class NativeWallAudioStage: @unchecked Sendable {
     private let queue = DispatchQueue(label: "house.wall-audio-stage", qos: .userInitiated)
     private let onState: @Sendable (String, String) -> Void
     private let onLevels: @Sendable ([Float]) -> Void
-    private let responsible: Responsible?
     // Everything below lives on `queue`.
     private var request: WallStageRequest?
     private var link: Link?
@@ -1587,14 +1739,14 @@ private final class NativeWallAudioStage: @unchecked Sendable {
     init(onState: @escaping @Sendable (String, String) -> Void, onLevels: @escaping @Sendable ([Float]) -> Void) {
         self.onState = onState
         self.onLevels = onLevels
-        // Safari's audio helper has the same bundle id as ours. Only the system's own record of who is
-        // responsible for a process tells them apart; without it nothing is tapped at all.
-        if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") {
-            responsible = unsafeBitCast(symbol, to: Responsible.self)
-        } else {
-            responsible = nil
-        }
     }
+
+    /// Safari's audio helper has the same bundle id as ours. Only the system's own record of who is
+    /// responsible for a process tells them apart; without it no web page is tapped at all.
+    private static let responsible: Responsible? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return nil }
+        return unsafeBitCast(symbol, to: Responsible.self)
+    }()
 
     // MARK: from the main thread
 
@@ -1628,6 +1780,12 @@ private final class NativeWallAudioStage: @unchecked Sendable {
         if old == nil || wanted.playing && old?.playing == false { retry(after: 0) }
         if old != wanted { link?.dsp.set(wanted) }
         if timer == nil || quick != wanted.meters { startTimer(quick: wanted.meters) }
+        if let old, old.source != wanted.source {        // never go on tapping the app that was left
+            retry(after: 0)
+            lastState = ""
+            say("waiting")
+            reopen()
+        }
     }
 
     private func halt() {
@@ -1662,8 +1820,8 @@ private final class NativeWallAudioStage: @unchecked Sendable {
         // Once a second for 15 tries; then only a slow look, for players that never report "play".
         tries += 1
         nextScan = now + (tries < 15 ? 1 : 5)
-        guard responsible != nil else { failures = 5; say("unavailable", "process-owner"); return }
-        let sounding = helpers().filter { $0.running }.map { $0.id }
+        guard request.source != "web" || Self.responsible != nil else { failures = 5; say("unavailable", "process-owner"); return }
+        let sounding = Self.helpers(for: request.source).filter { $0.running }.map { $0.id }
         if !sounding.isEmpty { attach(Set(sounding), request, now) }
     }
 
@@ -1695,7 +1853,7 @@ private final class NativeWallAudioStage: @unchecked Sendable {
         }
         guard now >= nextCheck else { return }
         nextCheck = now + 1
-        let present = helpers(), sounding = Set(present.filter { $0.running }.map { $0.id })
+        let present = Self.helpers(for: request.source), sounding = Set(present.filter { $0.running }.map { $0.id })
         if !link.processes.isSubset(of: present.map { $0.id }) || !sounding.isSubset(of: link.processes) { reopen(); return }
         link.idle = sounding.isEmpty ? link.idle + 1 : 0
         if link.idle > 45 { reopen(); return }                   // long paused: let the output device sleep
@@ -1812,10 +1970,20 @@ private final class NativeWallAudioStage: @unchecked Sendable {
         return AudioObjectSetPropertyData(device, &wanted, 0, nil, UInt32(bytes), usage) == noErr
     }
 
-    /// This app's own WebKit helpers that the audio system knows, and whether they are sounding.
-    private func helpers() -> [(id: AudioObjectID, running: Bool)] {
-        guard let responsible else { return [] }
-        let system = AudioObjectID(kAudioObjectSystemObject), mine = responsible(getpid())
+    /// The audio system's processes of one source, and whether they are sounding: this app's own WebKit
+    /// helpers for the wall page; for a music app its own processes and the helpers it is responsible for
+    /// (NetEase plays through helper processes).
+    static func helpers(for source: String) -> [(id: AudioObjectID, running: Bool)] {
+        let web = source == "web"
+        var app = "", pids: Set<pid_t> = []
+        if web {
+            guard responsible != nil else { return [] }
+        } else {
+            app = musicApps[source] ?? ""
+            pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: app).map { $0.processIdentifier })
+            guard !pids.isEmpty else { return [] }
+        }
+        let system = AudioObjectID(kAudioObjectSystemObject), mine = responsible?(getpid()) ?? getpid()
         var address = Self.address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size >= 4 else { return [] }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
@@ -1825,8 +1993,14 @@ private final class NativeWallAudioStage: @unchecked Sendable {
         }
         guard status == noErr else { return [] }
         return ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).compactMap { id -> (id: AudioObjectID, running: Bool)? in
-            guard let bundle = Self.text(id, kAudioProcessPropertyBundleID), bundle.hasPrefix("com.apple.WebKit"),
-                  let pid = Self.read(id, kAudioProcessPropertyPID, pid_t(0)), pid > 0, responsible(pid) == mine else { return nil }
+            guard let pid = Self.read(id, kAudioProcessPropertyPID, pid_t(0)), pid > 0 else { return nil }
+            let bundle = Self.text(id, kAudioProcessPropertyBundleID) ?? ""
+            if web {
+                guard bundle.hasPrefix("com.apple.WebKit"), responsible?(pid) == mine else { return nil }
+            } else {
+                guard bundle == app || bundle.hasPrefix(app + ".") || pids.contains(pid)
+                        || responsible.map({ pids.contains($0(pid)) }) == true else { return nil }
+            }
             return (id, (Self.read(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0) != 0)
         }
     }
@@ -1863,6 +2037,39 @@ private final class NativeWallAudioStage: @unchecked Sendable {
     }
 }
 
+/// One wall owner's page ("stereo", "cinema", "webroom" or "study") and everything known about it. Each
+/// keeps its own WKWebView, so going to another room never costs a film or a song its place.
+@MainActor
+private final class WallSlot {
+    static let owners: Set<String> = ["stereo", "cinema", "webroom", "study"]
+    let owner: String
+    var host: WallHostView?
+    var web: WallWebView?
+    var observations: [NSKeyValueObservation] = []
+    var browserError: String?
+    var commandURL: URL?
+    var parked = false
+    var keepAudio = true
+    var fillVideo = false
+    /// The player left this screen's room (or another screen took over): hidden, all media held.
+    var suspended = false
+    var parkToken = 0
+    var baseSize = NSSize(width: 1120, height: 560)
+    var shownQuad: [String: Double]?
+    /// Last validated playback report from the wall page's main-frame <video>: { t, paused, rate }.
+    var media: [String: Any]?
+    var mediaAt = Date.distantPast
+    var mediaSentAt = Date.distantPast
+    /// The wall page belongs to the private study: it is never captured for Shared TV.
+    var isPrivate = false
+    var privateRequested = false
+    var lastCoverUrl = ""
+    var lastCoverDataUrl = ""
+    var fetchingCoverUrl = ""
+    var lastStereoMeta: [String: Any] = [:]
+    init(owner: String) { self.owner = owner }
+}
+
 /// Web content has no bridge. The script handler is installed exclusively on
 /// the local house view, and accepts only main-frame messages from its origin.
 @MainActor
@@ -1874,34 +2081,38 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var window: NSWindow?
     private var house: WKWebView?
     private var bootOverlay: NSView?
-    private var screenHost: WallHostView?
-    private var screen: WallWebView?
+    /// Every wall owner's slot. `slot` is the one being worked on, `activeOwner` the one on the wall now:
+    /// the two differ only inside withSlot(). The properties below all read and write `slot`.
+    private var slots: [String: WallSlot] = [:]
+    private var slot = WallSlot(owner: "webroom")
+    private var activeOwner = "webroom"
+    private var screenHost: WallHostView? { get { slot.host } set { slot.host = newValue } }
+    private var screen: WallWebView? { get { slot.web } set { slot.web = newValue } }
     private let browserData = WKWebsiteDataStore.default()
-    private var observations: [NSKeyValueObservation] = []
+    private var observations: [NSKeyValueObservation] { get { slot.observations } set { slot.observations = newValue } }
     private var keyMonitor: Any?
-    private var browserError: String?
-    private var commandURL: URL?
-    private var parked = false
-    private var keepAudioActive = true
-    private var fillVideoActive = false
+    private var browserError: String? { get { slot.browserError } set { slot.browserError = newValue } }
+    private var commandURL: URL? { get { slot.commandURL } set { slot.commandURL = newValue } }
+    private var parked: Bool { get { slot.parked } set { slot.parked = newValue } }
+    private var keepAudioActive: Bool { get { slot.keepAudio } set { slot.keepAudio = newValue } }
+    private var fillVideoActive: Bool { get { slot.fillVideo } set { slot.fillVideo = newValue } }
     private var supportsCutout = false
-    private var parkToken = 0
+    private var parkToken: Int { get { slot.parkToken } set { slot.parkToken = newValue } }
     private var wallPerf = WallPerf()
-    private var wallBaseSize = NSSize(width: 1120, height: 560)
+    private var wallBaseSize: NSSize { get { slot.baseSize } set { slot.baseSize = newValue } }
     /// The parked quad now on screen, the one waiting for the next vsync, and the link that delivers it.
-    private var shownWallQuad: [String: Double]?
+    private var shownWallQuad: [String: Double]? { get { slot.shownQuad } set { slot.shownQuad = newValue } }
     private var pendingWallQuad: [String: Double]?
     private var wallDisplayLink: AnyObject?
-    /// Last validated playback report from the wall page's main-frame <video>: { t, paused, rate }.
-    private var screenMedia: [String: Any]?
-    private var screenMediaAt = Date.distantPast
-    private var screenMediaSentAt = Date.distantPast
+    private var screenMedia: [String: Any]? { get { slot.media } set { slot.media = newValue } }
+    private var screenMediaAt: Date { get { slot.mediaAt } set { slot.mediaAt = newValue } }
+    private var screenMediaSentAt: Date { get { slot.mediaSentAt } set { slot.mediaSentAt = newValue } }
     private static let mediaHandler = "houseMedia"
     private static let stereoMetaHandler = "houseStereoMeta"
-    private var lastCoverUrl = ""
-    private var lastCoverDataUrl = ""
-    private var fetchingCoverUrl = ""
-    private var lastStereoMeta: [String: Any] = [:]
+    private var lastCoverUrl: String { get { slot.lastCoverUrl } set { slot.lastCoverUrl = newValue } }
+    private var lastCoverDataUrl: String { get { slot.lastCoverDataUrl } set { slot.lastCoverDataUrl = newValue } }
+    private var fetchingCoverUrl: String { get { slot.fetchingCoverUrl } set { slot.fetchingCoverUrl = newValue } }
+    private var lastStereoMeta: [String: Any] { get { slot.lastStereoMeta } set { slot.lastStereoMeta = newValue } }
     /// The ONE <video> picker shared by the reporter and syncMedia: a playing video always wins,
     /// then the largest. Multi-<video> feeds (Douyin) must report and control the same element.
     private static let videoPicker = """
@@ -1958,9 +2169,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     /// Per-launch secret for the loopback /tv-stream socket; only the local house page sees it.
     private let tvToken = makeTvToken()
     private var tvSharing = false
-    /// The wall page belongs to the private study: it is never captured for Shared TV.
-    private var screenPrivate = false
-    private var privateRequested = false
+    private var screenPrivate: Bool { get { slot.isPrivate } set { slot.isPrivate = newValue } }
+    private var privateRequested: Bool { get { slot.privateRequested } set { slot.privateRequested = newValue } }
     private var tvTimer: Timer?
     private var tvGeneration = 0
     private var tvSnapshotID = 0
@@ -1993,6 +2203,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private let tvEncodeQueue = DispatchQueue(label: "house.tv-encode", qos: .userInitiated)
     private let stereoQueue = DispatchQueue(label: "house.stereo", qos: .userInitiated)
     private let artworkCache = ArtworkCache()
+    private let trackCache = NativeTrackCache()
+    private let mediaRemote = MediaRemoteBridge()
+    /// The play state last sent to the house for each music app: what the stage treats as "playing".
+    private var nativeStates: [String: String] = [:]
+    private var nowPlayingRefresh: DispatchWorkItem?
     private static let tvAudioHandler = "houseTvAudio"
     private static let tvWorldName = "houseTvTap"
     /// The audio tap lives in its own JS world: page scripts can neither see nor post to it.
@@ -2136,6 +2351,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     init(root: URL) { self.root = root }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        watchMusicApps()
         let saved = UInt16(exactly: UserDefaults.standard.integer(forKey: portKey))
             .flatMap { NWEndpoint.Port(rawValue: $0) }
         startServer(port: saved ?? .any)
@@ -2304,7 +2520,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         observations = [
             web.observe(\.url, options: .new) { [weak self] view, _ in
                 // Same-document (SPA) video switches never start a provisional navigation.
-                DispatchQueue.main.async { self?.clearScreenMedia() }
+                DispatchQueue.main.async {
+                    guard let self, let owner = self.slotFor(view) else { return }
+                    self.withSlot(owner) { self.clearScreenMedia() }
+                }
                 sync(view)
             },
             web.observe(\.title, options: .new) { view, _ in sync(view) },
@@ -2315,16 +2534,73 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         return web
     }
 
+    // MARK: Wall slots
+
+    private func slotFor(_ web: WKWebView) -> WallSlot? {
+        slots.values.first { $0.web === web }
+    }
+
+    /// Runs `body` against another owner's slot, then returns to the one that was current.
+    private func withSlot(_ other: WallSlot, _ body: () -> Void) {
+        let previous = slot
+        slot = other
+        body()
+        slot = previous
+    }
+
+    /// Holds or releases every sound and video of the current slot's page; WebKit resumes where it stopped.
+    private func setSuspended(_ held: Bool) {
+        guard slot.suspended != held else { return }
+        slot.suspended = held
+        if #available(macOS 12.0, *) { screen?.setAllMediaPlaybackSuspended(held, completionHandler: nil) }
+    }
+
+    /// The current slot leaves the wall but keeps its page: hidden, silent and out of the pointer's way.
+    private func suspendScreen() {
+        guard let screen, let host = screenHost else { return }
+        parked = true
+        parkToken &+= 1
+        screen.passThrough = true
+        host.passThrough = true
+        shownWallQuad = nil
+        setSuspended(true)
+        setWall(host, hidden: true, opacity: 1)
+    }
+
+    /// Makes `owner` the screen on the wall. The previous owner is suspended, never destroyed: another
+    /// screen is only ever opened from another room.
+    private func activate(_ owner: String) {
+        if owner != activeOwner {
+            stopWallDisplayLink()
+            if tvSharing { setTvTap(false) }
+            suspendScreen()
+            activeOwner = owner
+        }
+        let next = slots[owner] ?? WallSlot(owner: owner)
+        slots[owner] = next
+        guard next !== slot else { return }
+        slot = next
+        if tvSharing { setTvTap(true) }
+    }
+
+    private func closeAllScreens() {
+        for other in Array(slots.values) where other.owner != activeOwner { withSlot(other) { closeScreen() } }
+        closeScreen()
+    }
+
+    /// Destroys the current slot's page.
     private func closeScreen() {
+        let onWall = slot.owner == activeOwner
         // The TV is the screen: no screen, no Shared TV (tell the house page so it ends the share).
-        if tvSharing { stopTvShare(notifyHouse: true) }
+        if tvSharing && onWall { stopTvShare(notifyHouse: true) }
         parked = false
         screenPrivate = false
         privateRequested = false
         fillVideoActive = false
         parkToken &+= 1
         clearScreenMedia()
-        stopWallDisplayLink()
+        if onWall { stopWallDisplayLink() }
+        slots[slot.owner] = nil
         let host = screenHost
         self.screenHost = nil
         guard let screen else { host?.removeFromSuperview(); return }
@@ -2347,7 +2623,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         lastCoverDataUrl = ""
         fetchingCoverUrl = ""
         lastStereoMeta.removeAll()
-        window?.makeFirstResponder(house)
+        slot.suspended = false
+        slot.media = nil
+        if onWall { window?.makeFirstResponder(house) }
     }
 
     /// Closed-form 2D projective homography mapping [0,W]x[0,H] (bottom-left Cocoa coords)
@@ -2630,6 +2908,66 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
           });
           const host = location.hostname || '', path = location.pathname || '';
           const isNetease = /(^|\\.)music\\.163\\.com$/i.test(host);
+          if (isNetease && !window.__houseNeteaseLrc) {
+            const cache = new Map(), inflight = new Set();
+            const parseLrc = raw => {
+              const out = [];
+              for (const line of String(raw || '').split(/\\r?\\n/)) {
+                const tags = [...line.matchAll(/\\[(\\d{1,3}):(\\d{1,2})(?:\\.(\\d{1,3}))?\\]/g)];
+                if (!tags.length) continue;
+                const text = line.replace(/\\[\\d{1,3}:\\d{1,2}(?:\\.\\d{1,3})?\\]/g, '').trim();
+                if (!text) continue;
+                for (const m of tags) {
+                  const ms = m[3] ? Number(m[3].padEnd(3, '0').slice(0, 3)) / 1000 : 0;
+                  out.push({ t: Number(m[1]) * 60 + Number(m[2]) + ms, text });
+                }
+              }
+              out.sort((a, b) => a.t - b.t);
+              return out;
+            };
+            const parseSec = str => {
+              const a = document.querySelector('audio');
+              if (a && Number.isFinite(a.currentTime) && a.currentTime > 0) return a.currentTime;
+              const m = /(\\d{1,3}):(\\d{1,2})/.exec(String(str || ''));
+              return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+            };
+            const songIdNow = () => {
+              const link = document.querySelector('#g_player a[href*="song?id="], .m-playbar a[href*="song?id="]');
+              const m1 = /song\\?id=(\\d{1,16})/.exec(link?.getAttribute('href') || '');
+              if (m1) return m1[1];
+              const m2 = /song\\?id=(\\d{1,16})/.exec(location.hash || location.search || '');
+              return m2 ? m2[1] : '';
+            };
+            const ensure = id => {
+              if (!id || cache.has(id) || inflight.has(id)) return;
+              inflight.add(id);
+              fetch('/api/song/lyric?id=' + id + '&lv=1&kv=1&tv=-1', { credentials: 'same-origin' })
+                .then(r => r.ok ? r.json() : null)
+                .then(data => {
+                  const parsed = parseLrc(data?.lrc?.lyric || '');
+                  cache.set(id, parsed);
+                })
+                .catch(() => {})
+                .finally(() => { inflight.delete(id); });
+            };
+            const read = (id, timeStr) => {
+              if (id) ensure(id);
+              const lrc = id ? cache.get(id) : null;
+              if (lrc && lrc.length) {
+                const sec = parseSec(timeStr) + 0.15;
+                let idx = 0;
+                for (let i = 0; i < lrc.length; i++) { if (lrc[i].t <= sec) idx = i; else break; }
+                return { texts: lrc.map(x => x.text), activeIdx: idx };
+              }
+              const rawLines = [...document.querySelectorAll('#g_playlist .listlyric p, .listlyric p')]
+                .filter(p => (p.textContent || '').trim());
+              if (rawLines.length) {
+                return { texts: rawLines.map(p => (p.textContent || '').trim()), activeIdx: rawLines.findIndex(p => p.classList.contains('z-sel')) };
+              }
+              return { texts: [], activeIdx: -1 };
+            };
+            window.__houseNeteaseLrc = { songIdNow, read };
+          }
           if (!active) {
             document.documentElement.classList.remove('__houseWallFill', '__houseWallParked');
             if (window.__houseNeteaseVinyl) window.__houseNeteaseVinyl.set(false, false);
@@ -2643,29 +2981,29 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 const artNode = document.querySelector('#g_player .by, .m-playbar .by');
                 const imgNode = document.querySelector('#g_player .head img, .m-playbar .head img');
                 const timeNode = document.querySelector('#g_player .time, .m-playbar .time');
-                const link = document.querySelector('#g_player a[href*="song?id="], .m-playbar a[href*="song?id="]');
-                const idm = /song\\?id=(\\d{1,16})/.exec(link?.getAttribute('href') || '');
-                const songUrl = idm ? 'https://music.163.com/#/song?id=' + idm[1] : '';
+                const songId = window.__houseNeteaseLrc?.songIdNow?.() || '';
+                const songUrl = songId ? 'https://music.163.com/#/song?id=' + songId : '';
                 const rawTitle = (nameNode?.textContent || '').trim();
                 const rawArtist = (artNode?.textContent || '').trim();
                 const timeStr = (timeNode?.textContent || '').trim();
+                const lrc = window.__houseNeteaseLrc?.read?.(songId, timeStr) || { texts: [], activeIdx: -1 };
                 let hiCover = (imgNode?.getAttribute('src') || '').trim().replace(/param=\\d+y\\d+/i, 'param=420y420');
                 if (hiCover.startsWith('//')) hiCover = 'https:' + hiCover;
                 else if (/^http:\\/\\//i.test(hiCover)) hiCover = hiCover.replace(/^http:\\/\\//i, 'https://');
                 if (!rawTitle && !songUrl) return;
-                const sig = [rawTitle, rawArtist, isPlaying ? 1 : 0, timeStr, songUrl, hiCover].join('|');
+                const sig = [rawTitle, rawArtist, isPlaying ? 1 : 0, timeStr, songUrl, hiCover, lrc.texts.length, lrc.activeIdx].join('|');
                 if (sig === lastSig) return;
                 lastSig = sig;
                 try {
                   window.webkit.messageHandlers.houseStereoMeta.postMessage({
                     title: rawTitle.slice(0, 120), artist: rawArtist.slice(0, 120),
                     playing: isPlaying, time: timeStr.slice(0, 40),
-                    lyrics: [], activeIdx: -1, coverUrl: hiCover.slice(0, 512), songUrl,
+                    lyrics: lrc.texts.slice(0, 160), activeIdx: lrc.activeIdx, coverUrl: hiCover.slice(0, 512), songUrl,
                   });
                 } catch (_) {}
               };
               pushLite();
-              window.__houseNeteaseMetaTimer = setInterval(pushLite, 900);
+              window.__houseNeteaseMetaTimer = setInterval(pushLite, 500);
             }
             window.dispatchEvent(new Event('resize'));
             return;
@@ -2870,13 +3208,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                   if (cover.src !== hi) cover.src = hi;
                   if (miniImg.src !== rawSrc) miniImg.src = rawSrc;
                 }
-                const rawLines = [...document.querySelectorAll('#g_playlist .listlyric p, .listlyric p')];
-                if (!rawLines.length && !openedList) {
-                  const listBtn = document.querySelector('#g_player .icn-list, .m-playbar .icn-list');
-                  if (listBtn) { openedList = true; listBtn.click(); }
-                }
-                const lines = rawLines.filter(p => (p.textContent || '').trim());
-                const texts = lines.map(p => (p.textContent || '').trim());
+                const songId = window.__houseNeteaseLrc?.songIdNow?.() || '';
+                const songUrl = songId ? 'https://music.163.com/#/song?id=' + songId : '';
+                const lrc = window.__houseNeteaseLrc?.read?.(songId, timeStr) || { texts: [], activeIdx: -1 };
+                const texts = lrc.texts;
                 const sig = texts.join('\\n');
                 if (sig !== lastLyricSig) {
                   lastLyricSig = sig;
@@ -2888,14 +3223,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                     });
                   } else {
                     const d = document.createElement('div'); d.className = 'hv-line active';
-                    d.textContent = isPlaying ? '♪ 正在播放 · 畅听音乐中 ♪' : '点顶部「选歌 / 网易云主页」选择曲目播放';
+                    d.textContent = isPlaying ? '♪ 正在加载歌词 / 纯音乐 ♪' : '点顶部「选歌 / 网易云主页」选择曲目播放';
                     lyricsEl.appendChild(d);
                   }
                   lastActiveIdx = -1;
                 }
                 let curIdx = lastActiveIdx;
-                if (lines.length) {
-                  const activeIdx = lines.findIndex(p => p.classList.contains('z-sel'));
+                if (texts.length) {
+                  const activeIdx = lrc.activeIdx;
                   if (activeIdx >= 0) curIdx = activeIdx;
                   if (activeIdx >= 0 && activeIdx !== lastActiveIdx) {
                     lastActiveIdx = activeIdx;
@@ -2906,9 +3241,6 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                   }
                 }
                 if (metaHandler) {
-                  const sLink = document.querySelector('#g_player a[href*="song?id="], .m-playbar a[href*="song?id="]');
-                  const sidm = /song\\?id=(\\d{1,16})/.exec(sLink?.getAttribute('href') || '');
-                  const songUrl = sidm ? 'https://music.163.com/#/song?id=' + sidm[1] : '';
                   const mSig = [title, artist, isPlaying ? 1 : 0, timeStr, curIdx, hiCover, texts.length, songUrl].join('|');
                   if (mSig !== lastMetaSig) {
                     lastMetaSig = mSig;
@@ -3004,9 +3336,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         guard let screen, let host = screenHost else { return }
         parked = true
         keepAudioActive = keepAudio
+        setSuspended(false)
         syncWallAudio()
         parkToken &+= 1
         let token = parkToken
+        let mine = slot
         host.passThrough = true
         screen.passThrough = true
         applyWallFill(screen, active: fillVideo, isParked: true)
@@ -3020,8 +3354,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             """, completionHandler: nil)
             for delay in [0.08, 0.26] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                    guard let self, self.parked, self.keepAudioActive, self.parkToken == token,
-                          let web = self.screen else { return }
+                    guard self != nil, mine.parked, mine.keepAudio, !mine.suspended, mine.parkToken == token,
+                          let web = mine.web else { return }
                     web.evaluateJavaScript("""
                     (() => {
                       const g = window.__houseParkGuard;
@@ -3445,20 +3779,30 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         request.x = max(-60, min(60, Self.number(data["listenerX"]) ?? 0))
         request.z = max(-60, min(60, Self.number(data["listenerZ"]) ?? 0))
         request.meters = Self.boolean(data["meters"]) ?? false
+        if let source = data["tapSource"] as? String, WallStageRequest.sources.contains(source) { request.source = source }
         stageRequest = request
         syncWallAudio()
     }
 
-    /// The one place that decides: only for a screen that is up (or parked with its sound on), never while
-    /// Shared TV captures the page, and never for the private study.
+    /// The one place that decides. A wall page: only for a screen that is up (or parked with its sound on),
+    /// never for the private study. A music app: only while it runs. Neither while Shared TV captures.
     private func syncWallAudio() {
         guard #available(macOS 14.2, *) else { return }
-        let sounding = screen != nil && !tvSharing && !screenPrivate && !(parked && !keepAudioActive)
-        guard sounding, var request = stageRequest else {
+        guard var request = stageRequest else {
             (wallStage as? NativeWallAudioStage)?.stop()
             return
         }
-        request.playing = (screenMedia?["paused"] as? Bool) == false || (lastStereoMeta["playing"] as? Bool) == true
+        let web = request.source == "web"
+        let onWall = slots[activeOwner] ?? slot
+        let sounding = web ? onWall.web != nil && !tvSharing && !onWall.isPrivate && !onWall.suspended
+                                && !(onWall.parked && !onWall.keepAudio)
+                           : !tvSharing && musicAppPid(request.source) != nil
+        guard sounding else {
+            (wallStage as? NativeWallAudioStage)?.stop()
+            return
+        }
+        request.playing = web ? (onWall.media?["paused"] as? Bool) == false || (onWall.lastStereoMeta["playing"] as? Bool) == true
+                              : nativeStates[request.source] == "playing"
         let stage: NativeWallAudioStage
         if let have = wallStage as? NativeWallAudioStage {
             stage = have
@@ -3579,7 +3923,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private nonisolated func sendStereoStatus(_ payload: [String: Any]) {
         guard let bytes = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: bytes, encoding: .utf8) else { return }
+        let app = payload["app"] as? String ?? "", state = payload["state"] as? String
         DispatchQueue.main.async { [weak self] in
+            if let state, let self, self.nativeStates[app] != state {
+                self.nativeStates[app] = state
+                self.syncWallAudio()
+            }
             self?.house?.evaluateJavaScript("window.houseStereo?.onNativeStatus?.(\(json));", completionHandler: nil)
         }
     }
@@ -3651,6 +4000,114 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
+    // MARK: Apple Music and NetEase, live
+
+    /// Registered once, at launch. Music announces every change itself; the rest comes from the workspace
+    /// and, where macOS still allows it, from Now Playing.
+    private func watchMusicApps() {
+        // AppKit holds distributed notifications back while this app is in the background, which is exactly
+        // when the listener is changing songs over in Music.
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(musicPlayerChanged(_:)),
+            name: NSNotification.Name("com.apple.Music.playerInfo"), object: nil, suspensionBehavior: .deliverImmediately)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(applicationLaunched(_:)), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(applicationQuit(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        mediaRemote.subscribe()
+        for name in MediaRemoteBridge.changes {
+            NotificationCenter.default.addObserver(self, selector: #selector(nowPlayingChanged(_:)), name: NSNotification.Name(name), object: nil)
+        }
+    }
+
+    @objc private func musicPlayerChanged(_ notification: Notification) {
+        guard let info = notification.userInfo, musicAppPid("music") != nil else { return }
+        let state = (info["Player State"] as? String ?? "").lowercased()
+        guard ["playing", "paused", "stopped"].contains(state) else { return }
+        var track = NativeTrack()
+        track.state = state
+        track.title = String((info["Name"] as? String ?? "").prefix(120))
+        track.artist = String((info["Artist"] as? String ?? "").prefix(120))
+        track.dur = max(0, Self.number(info["Total Time"]) ?? 0) / 1000
+        // The notification carries no position: the same song goes on from where it was, a new one from the top.
+        if let old = trackCache["music"], old.title == track.title, old.artist == track.artist {
+            track.pos = old.position
+            track.cover = old.cover
+        }
+        trackCache["music"] = track
+        var payload = Self.payload("music", track, inferred: false)
+        if !track.title.isEmpty {
+            let key = track.title + "\t" + track.artist
+            let (cover, fetch) = artworkCache.cover(for: key)
+            if !cover.isEmpty { payload["coverDataUrl"] = cover }
+            if fetch { fetchArtwork(title: track.title, artist: track.artist, key: key, cache: artworkCache) }
+        }
+        sendStereoStatus(payload)
+    }
+
+    private func musicApp(of notification: Notification) -> String? {
+        let running = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        return musicApps.first { $0.value == running?.bundleIdentifier }?.key
+    }
+
+    @objc private func applicationLaunched(_ notification: Notification) {
+        guard let app = musicApp(of: notification) else { return }
+        sendStereoStatus(["app": app, "running": true, "state": "stopped", "title": "", "artist": ""])
+    }
+
+    @objc private func applicationQuit(_ notification: Notification) {
+        guard let app = musicApp(of: notification) else { return }
+        trackCache[app] = nil
+        sendStereoStatus(["app": app, "running": false, "state": "stopped", "title": "", "artist": ""])
+        syncWallAudio()
+    }
+
+    /// Several notifications arrive for one change: read once, shortly after the last.
+    @objc private func nowPlayingChanged(_ notification: Notification) {
+        nowPlayingRefresh?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            for app in ["music", "netease"] where musicAppPid(app) != nil { self?.handleStereo(["app": app, "cmd": "status"]) }
+        }
+        nowPlayingRefresh = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    private nonisolated static func payload(_ app: String, _ track: NativeTrack, inferred: Bool) -> [String: Any] {
+        var payload: [String: Any] = ["app": app, "running": true, "state": track.state, "title": track.title,
+                                      "artist": track.artist, "pos": track.position, "dur": track.dur, "inferred": inferred]
+        if !track.cover.isEmpty { payload["coverDataUrl"] = track.cover }
+        return payload
+    }
+
+    /// Without Apple Events: what Now Playing, the app's own announcements, Accessibility, a window title and
+    /// the audio system can still tell. `inferred` marks a play state that is a good guess, not a statement.
+    /// Waits on other processes: never on the main thread.
+    private nonisolated func observedTrack(_ app: String, pid: pid_t) -> (track: NativeTrack, inferred: Bool) {
+        if let now = mediaRemote.nowPlaying(), now.app == app {
+            var track = now.track
+            if track.cover.isEmpty, let old = trackCache[app], old.title == track.title { track.cover = old.cover }
+            trackCache[app] = track
+            if !track.state.isEmpty { return (track, false) }
+        }
+        var sounding: Bool?
+        if #available(macOS 14.2, *) { sounding = NativeWallAudioStage.helpers(for: app).contains { $0.running } }
+        var track = NativeTrack()
+        if app == "music" {
+            if let told = trackCache[app] { return (told, false) }
+        } else {
+            let seen = neteaseAccessibility(pid: pid)
+            track.title = seen.title
+            track.artist = seen.artist
+            if track.title.isEmpty, let window = neteaseWindowTrack(pid: pid) {
+                track.title = window.title
+                track.artist = window.artist
+            }
+            if sounding == true || seen.playing == true { track.state = "playing" }
+            else if sounding == false || seen.playing == false { track.state = "paused" }
+            return (track, !(seen.playing == true))
+        }
+        if let sounding { track.state = sounding ? "playing" : "paused" }
+        return (track, true)
+    }
+
     private func handleStereo(_ data: [String: Any]) {
         let app = (data["app"] as? String) ?? "music"
         let cmd = (data["cmd"] as? String) ?? "status"
@@ -3663,24 +4120,30 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             return
         }
 
-        let musicRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.Music" }
-        let neteasePid = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.netease.163music" }?.processIdentifier
+        let pid = musicAppPid(app)
         let artwork = artworkCache
 
         stereoQueue.async { [weak self] in
             guard let self else { return }
 
-            if app == "music" {
-                if cmd == "launch" {
-                    let (rc, _, _) = self.runProcess("/usr/bin/open", ["-b", "com.apple.Music"])
-                    if rc != 0 { _ = self.runProcess("/usr/bin/open", ["-a", "Music"]) }
-                    self.sendStereoStatus(["app": "music", "running": true, "state": "stopped", "hint": "已启动 Apple Music，点播放即可同步"])
-                    return
+            if cmd == "launch" {
+                let bundle = musicApps[app] ?? ""
+                let (rc, _, _) = self.runProcess("/usr/bin/open", ["-b", bundle])
+                if rc != 0 { _ = self.runProcess("/usr/bin/open", ["-a", app == "music" ? "Music" : "NeteaseMusic"]) }
+                // Already open: say nothing about the song, so a playing one is not reported as stopped.
+                if pid == nil {
+                    self.sendStereoStatus(["app": app, "running": true, "state": "stopped",
+                        "hint": app == "music" ? "已启动 Apple Music，点播放即可同步" : "已启动网易云音乐，可直接在网易云或音响面板控制播放"])
                 }
-                if !musicRunning && cmd == "status" {
+                return
+            }
+
+            if app == "music" {
+                guard let pid else {
                     self.sendStereoStatus(["app": "music", "running": false, "state": "stopped", "title": "", "artist": "", "volume": 60])
                     return
                 }
+                let automation = "请在「系统设置 → 隐私与安全性 → 自动化」中允许我的小屋控制「音乐」"
                 var actionScript: String? = nil
                 switch cmd {
                 case "playpause": actionScript = "tell application \"Music\" to playpause"
@@ -3692,12 +4155,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                     if let v = volVal { actionScript = "tell application \"Music\" to set sound volume to \(v)" }
                 default: break
                 }
+                var hint = ""
                 if let s = actionScript {
                     let (rc, _, err) = self.runProcess("/usr/bin/osascript", ["-e", s])
                     if rc != 0 && err.contains("-1743") {
-                        self.sendStereoStatus(["app": "music", "running": true, "permissionDenied": true,
-                            "hint": "请在「系统设置 → 隐私与安全性 → 自动化」中允许我的小屋控制「音乐」"])
-                        return
+                        // Refused: the keyboard's media keys can still carry the transport.
+                        let key: Int32? = cmd == "next" ? 17 : cmd == "prev" ? 18 : cmd == "volume" ? nil : 16
+                        let sent = key.map { self.postMediaKey($0) } ?? false
+                        hint = sent ? "已改用媒体键控制 · " + automation : automation
                     }
                 }
                 let query = """
@@ -3723,38 +4188,41 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 """
                 let (rc, out, err) = self.runProcess("/usr/bin/osascript", ["-e", query])
                 if rc != 0 {
+                    // The song already known stays on the screen.
                     let denied = err.contains("-1743")
-                    self.sendStereoStatus(["app": "music", "running": musicRunning, "permissionDenied": denied,
-                        "state": "stopped", "title": "", "artist": "",
-                        "hint": denied ? "请在「系统设置 → 隐私与安全性 → 自动化」中允许我的小屋控制「音乐」" : "未连接到 Apple Music"])
+                    let seen = self.observedTrack("music", pid: pid)
+                    var payload = Self.payload("music", seen.track, inferred: seen.inferred)
+                    payload["permissionDenied"] = denied
+                    if !hint.isEmpty { payload["hint"] = hint }
+                    else if denied { payload["hint"] = automation }
+                    else if seen.track.title.isEmpty { payload["hint"] = "暂时读不到 Apple Music 的曲目 · " + automation }
+                    self.sendStereoStatus(payload)
                     return
                 }
                 let cols = out.components(separatedBy: "\t")
-                let st = cols.indices.contains(0) ? cols[0] : "stopped"
+                var track = NativeTrack()
+                track.state = cols.indices.contains(0) ? cols[0] : "stopped"
                 let vol = cols.indices.contains(1) ? (Int(cols[1]) ?? 60) : 60
-                let pos = cols.indices.contains(2) ? (Int(cols[2]) ?? 0) : 0
-                let dur = cols.indices.contains(3) ? (Int(cols[3]) ?? 0) : 0
-                let title = cols.indices.contains(4) ? cols[4] : ""
-                let artist = cols.indices.contains(5) ? cols[5] : ""
-                var payload: [String: Any] = ["app": "music", "running": true, "state": st, "volume": vol,
-                                              "title": title, "artist": artist, "pos": pos, "dur": dur]
-                if !title.isEmpty {
-                    let key = title + "\t" + artist
+                track.pos = cols.indices.contains(2) ? Double(Int(cols[2]) ?? 0) : 0
+                track.dur = cols.indices.contains(3) ? Double(Int(cols[3]) ?? 0) : 0
+                track.title = cols.indices.contains(4) ? cols[4] : ""
+                track.artist = cols.indices.contains(5) ? cols[5] : ""
+                var fetchKey = ""
+                if !track.title.isEmpty {
+                    let key = track.title + "\t" + track.artist
                     let (cover, fetch) = artwork.cover(for: key)
-                    if !cover.isEmpty { payload["coverDataUrl"] = cover }
-                    if fetch { self.fetchArtwork(title: title, artist: artist, key: key, cache: artwork) }
+                    track.cover = cover
+                    if fetch { fetchKey = key }
                 }
+                self.trackCache["music"] = track
+                var payload = Self.payload("music", track, inferred: false)
+                payload["volume"] = vol
                 self.sendStereoStatus(payload)
+                if !fetchKey.isEmpty { self.fetchArtwork(title: track.title, artist: track.artist, key: fetchKey, cache: artwork) }
                 return
             }
 
             // NetEase Cloud Music (com.netease.163music)
-            if cmd == "launch" {
-                let (rc, _, _) = self.runProcess("/usr/bin/open", ["-b", "com.netease.163music"])
-                if rc != 0 { _ = self.runProcess("/usr/bin/open", ["-a", "NeteaseMusic"]) }
-                self.sendStereoStatus(["app": "netease", "running": true, "hint": "已启动网易云音乐，可直接在网易云或音响面板控制播放"])
-                return
-            }
             var hint = ""
             if cmd == "volume", let v = volVal {
                 _ = self.runProcess("/usr/bin/osascript", ["-e", "set volume output volume \(v)"])
@@ -3773,13 +4241,16 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             }
             let (_, volOut, _) = self.runProcess("/usr/bin/osascript", ["-e", "output volume of (get volume settings)"])
             let sysVol = Int(volOut) ?? 60
-            var payload: [String: Any] = ["app": "netease", "running": neteasePid != nil, "volume": sysVol, "hint": hint]
-            if let pid = neteasePid, let track = neteaseWindowTrack(pid: pid) {
-                payload["title"] = track.title
-                payload["artist"] = track.artist
-                payload["state"] = "playing"
-                payload["inferred"] = true                 // a title cannot tell playing from paused
+            var payload: [String: Any] = ["app": "netease", "running": false, "state": "stopped", "title": "", "artist": ""]
+            if let pid {
+                let seen = self.observedTrack("netease", pid: pid)
+                payload = Self.payload("netease", seen.track, inferred: seen.inferred)
+                if hint.isEmpty && seen.track.title.isEmpty {
+                    hint = "未读到网易云歌名（macOS 15.4 起限制第三方读取播放信息）· 播放状态与声场不受影响；可在「系统设置 → 隐私与安全性」为我的小屋开启「辅助功能」或「屏幕录制」后重开再试"
+                }
             }
+            payload["volume"] = sysVol
+            payload["hint"] = hint
             self.sendStereoStatus(payload)
         }
     }
@@ -3871,7 +4342,30 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if action == "reading" { handleReading(data); return }
         // A docked screen needs the real cursor.
         if action == "open" { unlockPointer(notifyHouse: true) }
-        if action == "close" { closeScreen(); return }
+        // Each owner has its own page. No owner named: the network room's, as before there were four.
+        let named = data["owner"] as? String ?? ""
+        let owner = WallSlot.owners.contains(named) ? named : "webroom"
+        if action == "close" {
+            if let other = slots[owner] { withSlot(other) { closeScreen() } }
+            if owner == activeOwner { slot = slots[owner] ?? WallSlot(owner: owner) }
+            return
+        }
+        // "The player left this room": hold the page where it is, without taking the wall from anyone.
+        if action == "park" && Self.boolean(data["suspend"]) == true {
+            if let other = slots[owner] { withSlot(other) { suspendScreen() } }
+            syncWallAudio()
+            return
+        }
+        // Only opening, or coming back to a page that exists, puts an owner on the wall.
+        if action == "open" || ((action == "park" || action == "navigate") && slots[owner]?.web != nil) {
+            activate(owner)
+        }
+        if owner != activeOwner {
+            if action == "fill", let other = slots[owner], let web = other.web {
+                withSlot(other) { applyWallFill(web, active: (data["fillVideo"] as? Bool) ?? false) }
+            }
+            return
+        }
         if action == "park" {
             if let bw = data["baseWidth"] as? Double, let bh = data["baseHeight"] as? Double,
                bw.isFinite, bh.isFinite, bw >= 320, bh >= 200 {
@@ -3889,7 +4383,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             return
         }
         if action == "quad" {
-            if screen != nil, parked {
+            if screen != nil, parked, !slot.suspended {
                 if WallPerf.enabled { wallPerf.receive() }
                 applyWallQuad(data["quad"] as? [String: Double])
                 if WallPerf.enabled { wallPerf.apply(sentAt: Self.number(data["sentAt"])) }
@@ -3900,6 +4394,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         guard let web = action == "open" ? (screen ?? makeScreen()) : screen,
               let host = screenHost else { return }
         if action == "open" { host.showSkirt(false) }
+        if action == "open" { setSuspended(false) }
         defer { if action == "open" || action == "navigate" { syncWallAudio() } }
         if action == "open" && parked {
             parked = false
@@ -4099,11 +4594,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             "url": (commandURL ?? web.url)?.absoluteString ?? "",
             "title": web.title ?? "", "loading": web.isLoading,
             "canGoBack": web.canGoBack, "canGoForward": web.canGoForward,
-            "error": browserError ?? ""
+            "error": browserError ?? "", "owner": slot.owner
         ]
         if let screenMedia { state["media"] = screenMedia }
         // Pass JSON as an argument so web-provided strings never become JS source.
-        house.callAsyncJavaScript("window.houseWebRoom?.nativeState(state); window.houseCinema?.nativeState?.(state); window.houseStereo?.nativeState?.(state); window.houseStudy?.nativeState?.(state);", arguments: ["state": state],
+        // A page's address and title go only to the screen that owns it.
+        house.callAsyncJavaScript("({ webroom: window.houseWebRoom, cinema: window.houseCinema, stereo: window.houseStereo, study: window.houseStudy })[state.owner]?.nativeState?.(state);", arguments: ["state": state],
                                   in: nil, in: .page, completionHandler: nil)
     }
 
@@ -4135,7 +4631,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = website(navigationAction.request.url) {
-            if webView === screen { load(url, in: webView) }
+            if let owner = slotFor(webView) { withSlot(owner) { load(url, in: webView) } }
             else { NSWorkspace.shared.open(url) }
         }
         return nil
@@ -4213,11 +4709,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if webView === house { unlockPointer(notifyHouse: false) }
-        if webView === screen { browserError = nil; clearScreenMedia(); sendState(webView) }
+        if let owner = slotFor(webView) { withSlot(owner) { browserError = nil; clearScreenMedia(); sendState(webView) } }
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView === house { unlockPointer(notifyHouse: false) }
-        if webView === screen { screenPrivate = privateRequested; commandURL = nil; sendState(webView); syncWallAudio() }
+        if let owner = slotFor(webView) {
+            withSlot(owner) { screenPrivate = privateRequested; commandURL = nil; sendState(webView) }
+            syncWallAudio()
+        }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // A fallback only: the page's own splashPainted should lift the cover first.
@@ -4226,10 +4725,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.liftSplash() }
         }
         sendState(webView)
-        if let web = screen, webView === web {
-            if fillVideoActive { applyWallFill(web, active: true) }
-            else if let h = web.url?.host?.lowercased(), h == "music.163.com" || h.hasSuffix(".music.163.com") {
-                applyWallFill(web, active: false)
+        if let owner = slotFor(webView), let web = owner.web {
+            withSlot(owner) {
+                if fillVideoActive { applyWallFill(web, active: true) }
+                else if let h = web.url?.host?.lowercased(), h == "music.163.com" || h.hasSuffix(".music.163.com") {
+                    applyWallFill(web, active: false)
+                }
             }
         }
         // A new document gets a fresh, dormant tap: wake it while the Shared TV is live.
@@ -4261,10 +4762,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         showError(error, in: webView)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if webView === house { unlockPointer(notifyHouse: false); closeScreen(); house?.reload() }
-        if webView === screen {
-            browserError = "页面进程已结束 · 请重新加载"
-            sendState(webView)
+        if webView === house { unlockPointer(notifyHouse: false); closeAllScreens(); house?.reload() }
+        if let owner = slotFor(webView) {
+            owner.browserError = "页面进程已结束 · 请重新加载"
+            withSlot(owner) { sendState(webView) }
         }
     }
     private func showError(_ error: Error, in webView: WKWebView) {
@@ -4274,9 +4775,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             FileHandle.standardError.write(Data("HouseDesktop navigation error: \(error.localizedDescription)\n".utf8))
             return
         }
-        guard webView === screen else { return }
-        browserError = error.localizedDescription
-        sendState(webView)
+        guard let owner = slotFor(webView) else { return }
+        owner.browserError = error.localizedDescription
+        withSlot(owner) { sendState(webView) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -4284,7 +4785,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         unlockPointer(notifyHouse: false)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         house?.configuration.userContentController.removeScriptMessageHandler(forName: "houseBrowser")
-        closeScreen()
+        closeAllScreens()
         stopWallDisplayLink()
         if #available(macOS 14.2, *) { (wallStage as? NativeWallAudioStage)?.shutdown() }
         server?.stop()

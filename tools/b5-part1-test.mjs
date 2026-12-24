@@ -178,7 +178,7 @@ test('native web room sends screen bounds and every toolbar action with no ifram
   const { env, get, observer, messages, events, document, previous } = interfaceFixture(true);
   env.houseWebRoom.open('github');
   assert.deepEqual(messages[0], {
-    action: 'open', url: 'https://github.com/',
+    owner: 'webroom', action: 'open', url: 'https://github.com/',
     rect: { x: 41, y: 120, width: 1200, height: 655, viewportHeight: 880 },
   });
   assert.equal(get('webRoomBrowser').src, undefined);

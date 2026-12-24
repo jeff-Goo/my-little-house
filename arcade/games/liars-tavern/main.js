@@ -517,6 +517,12 @@
   const mic = globalThis.TavernVoice?.create({
     send: (to, payload) => table.sendRtc(to, payload), onSpeaking: speaking, onStatus: micSay,
     onChange(state) {
+      if (parentMicOn) {
+        micButton.textContent = '🎙️ 已连入小屋语音';
+        micButton.classList.remove('on');
+        muteMicButton.hidden = true;
+        return;
+      }
       micButton.textContent = state.asking ? '等待麦克风授权…' : state.on ? '🎙️ 麦已开' : '🎤 开麦';
       micButton.classList.toggle('on', state.on);
       muteMicButton.hidden = !state.on;
@@ -527,6 +533,18 @@
   muteMicButton.hidden = true;
   const toggleMicMute = () => { if (mic?.state().on) mic.setMuted(!mic.state().muted); };
   // The mesh is the other humans seated here.
+  // The house microphone is already open: this table's own stays off, or everyone is heard twice.
+  let parentMicOn = false;
+  function setParentMic(on) {
+    parentMicOn = !!on;
+    micButton.disabled = parentMicOn;
+    if (parentMicOn) {
+      if (mic && (mic.state().on || mic.state().asking)) mic.disable();
+      micButton.textContent = '🎙️ 已连入小屋语音';
+      micButton.classList.remove('on');
+      muteMicButton.hidden = true;
+    } else micButton.textContent = mic?.state().on ? '🎙️ 麦已开' : '🎤 开麦';
+  }
   function micPeers() {
     if (!mic) return;
     const online = view.mode !== 'solo' && !view.hostGone && view.mySeat !== null;
@@ -628,6 +646,7 @@
   window.addEventListener('message', e => {
     if (e.source !== window.parent || !EMBEDDED || !e.data) return;
     table.receive(e.data);
+    if (typeof e.data.parentMicOn === 'boolean') setParentMic(e.data.parentMicOn);
   });
   window.addEventListener('resize', () => { stage?.resize(); relayout(); });
   window.addEventListener('pagehide', () => { mic?.close(); table.dispose(); A.stopAll(); });

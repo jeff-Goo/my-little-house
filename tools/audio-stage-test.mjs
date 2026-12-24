@@ -548,7 +548,7 @@ test('18. The Mac app: a muting tap only after real sound was heard, own helpers
 
   const body = name => swift.slice(swift.indexOf(`func ${name}(`), swift.indexOf('\n    }\n', swift.indexOf(`func ${name}(`)));
   for (const name of ['closeScreen', 'startTvShare', 'stopTvShare', 'parkScreen']) assert.match(body(name), /syncWallAudio\(\)/, name);
-  assert.match(body('syncWallAudio'), /screen != nil && !tvSharing && !screenPrivate/);
+  assert.match(body('syncWallAudio'), /onWall\.web != nil && !tvSharing && !onWall\.isPrivate && !onWall\.suspended/);
   assert.match(body('applicationWillTerminate'), /shutdown\(\)/);
   assert.match(swift, /if action == "audioStage" \{ receiveAudioStage\(data\); return \}/);
 
@@ -834,6 +834,78 @@ test('27. No beep: the house claims its keys, held ones too, and the Mac window 
     const at = swift.indexOf(`private func ${name}(`);
     assert.match(swift.slice(at, swift.indexOf('\n    }\n', at)), /\bfocusHouse\(\)/, name);
   }
+});
+
+test('28. Mac music apps: the tap is told whose sound, a switch is sent at once, and the labels name the app', () => {
+  const H = load(), posted = [], S = H.stage;
+  H.window.houseDesktop = { native: true, audioStage: true, postMessage: m => posted.push(plain(m)) };
+  let changes = 0;
+  S.onChange(() => changes++);
+  S.setWebSource('hall', true, 'music');
+  assert.deepEqual([posted.length, posted[0].tapSource, posted[0].room, posted[0].webTapActive], [1, 'music', 'hall', true]);
+  S.setWebSource('hall', true, 'music');
+  assert.equal(posted.length, 1, 'nothing new');
+  S.onNativeTap({ type: 'audioStageTap', state: 'live' });
+  assert.equal(S.webStatus().label, '✨ 6.1 声场已接管 Apple Music');
+  const before = changes;
+  S.setWebSource('hall', true, 'netease');
+  assert.deepEqual([posted.length, posted.at(-1).tapSource, S.webStatus().state, S.webStatus().source], [2, 'netease', 'waiting', 'netease']);
+  assert.ok(changes > before);
+  S.onNativeTap({ type: 'audioStageTap', state: 'permission' });
+  assert.match(S.webStatus().label, /系统设置.*系统音频/);
+  S.onNativeTap({ type: 'audioStageTap', state: 'live' });
+  assert.equal(S.webStatus().label, '✨ 6.1 声场已接管 网易云 App');
+  S.setWebSource('hall', true);
+  assert.equal(posted.at(-1).tapSource, undefined, 'no source means the wall page');
+  assert.equal(S.webStatus().source, 'web');
+  S.setWebSource('hall', true, 'spotify');
+  assert.equal(S.webStatus().source, 'web', 'an unknown source is the page');
+  S.setWebSource('hall', false);
+  assert.equal(posted.at(-1).webTapActive, false);
+  assert.equal(H.log.contexts.length, 0);
+});
+
+test('29. Native levels draw the sixteen bands without any WebAudio, and only while fresh and live', () => {
+  let now = 1000;
+  const H = load({ globals: { Date: { now: () => now } } }), S = H.stage, out = new Float32Array(16);
+  H.window.houseDesktop = { native: true, audioStage: true, postMessage() {} };
+  S.setWebSource('hall', true, 'music');
+  const levels = { type: 'audioStageLevels', levels: [0.2, 0.2, 0, 0.15, 0.03, 0.03, 0] };
+  S.onNativeTap(levels);
+  assert.equal(S.getSpectrum(out), false, 'not live yet');
+  S.onNativeTap({ type: 'audioStageTap', state: 'live' });
+  assert.equal(S.getSpectrum(out), true);
+  assert.ok([...out].every(v => v > 0 && v <= 1), [...out].join());
+  now += 600;
+  assert.equal(S.getSpectrum(out), false, 'stale levels draw nothing');
+  assert.ok(out.every(v => v === 0));
+  S.onNativeTap({ type: 'audioStageLevels', levels: [0, 0, 0, 0, 0, 0, 0] });
+  assert.equal(S.getSpectrum(out), false, 'silence');
+  S.setWebSource('hall', false);
+  assert.equal(H.log.contexts.length, 0);
+});
+
+test('30. The console hands a playing app to the stage, gives way to local music and leaves the cinema alone', () => {
+  const posted = [], H = load({ files: ['arcade/audio-stage.js', 'arcade/stereo.js'] });
+  H.window.houseDesktop = { native: true, stereo: true, audioStage: true, postMessage: m => posted.push(plain(m)) };
+  const S = H.ctx.houseStereo || H.window.houseStereo, A = H.stage;
+  const says = (app, state, extra) => S.onNativeStatus({ app, running: true, state, title: '歌', artist: '人', ...extra });
+  says('music', 'playing');
+  assert.deepEqual([A.webStatus().owner, A.webStatus().source], ['hall', 'music']);
+  says('music', 'paused');
+  assert.equal(A.webStatus().active, false);
+  says('netease', 'playing', { title: '', inferred: true });
+  assert.equal(A.webStatus().source, 'netease', 'no song name is needed to take the sound');
+  assert.equal(S.isPlaying(), true);
+  says('netease', 'paused');
+  assert.equal(A.webStatus().active, false);
+  A.setWebSource('cinema', true);
+  says('music', 'playing');
+  assert.deepEqual([A.webStatus().owner, A.webStatus().source], ['cinema', 'web']);
+  A.setWebSource('cinema', false);
+  says('music', 'playing');
+  assert.equal(A.webStatus().source, 'music');
+  assert.equal(S.connectionStatus().music.title, '歌');
 });
 
 test('13. Wiring: script order, camera, cinema, film share, the Mac bridge, and no blur over the 3D view', () => {
