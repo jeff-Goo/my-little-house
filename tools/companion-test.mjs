@@ -113,6 +113,16 @@ function goRoom(E, room, kx, kz, from = '大厅') {
   E.c.enterRoom(room, from);
 }
 
+// E 只摸得到面前 1.8 m 内的团子：走到它跟前、面向它。
+function approach(E) {
+  const d = E.c.debug(), k = E.env.kid;
+  for (const [ox, oz] of [[0, 1.4], [0, -1.4], [1.4, 0], [-1.4, 0]]) {
+    if (!hostOk(E, d.room, d.x + ox, d.z + oz)) continue;
+    Object.assign(k, { x: d.x + ox, z: d.z + oz, face: Math.atan2(-ox, -oz), moving: false });
+    return;
+  }
+  assert.fail('团子身边没有站位');
+}
 const ROOMS = ['大厅', '游戏室', '照片厅', '音乐室', '日记室', '编程室', '回忆馆', '花园'];
 // 每个房间里小主人的一处站位与一条散步路线（都在真实可走区域内）
 const WALKS = {
@@ -208,16 +218,16 @@ test('enterRoom：约 0.6s 隐身后从门口跑入', () => {
     const sx = d.x, sz = d.z;
     run(E, 0.3);
     d = E.c.debug();
-    assert.ok(Math.hypot(d.x - sx, d.z - sz) > 0.3 || dist(E) <= 2.5, room + ' 应跑起来');
+    assert.ok(Math.hypot(d.x - sx, d.z - sz) > 0.3 || dist(E) <= 4.2, room + ' 应跑起来');
     run(E, 3);
     d = E.c.debug();
     assert.equal(d.entering, false);
-    assert.ok(dist(E) >= 1.2 && dist(E) <= 2.5 || startDist <= 2.5, room + ' 跑入后到达跟随距离: ' + dist(E));
+    assert.ok(dist(E) >= 2.2 && dist(E) <= 4.2 || startDist <= 4.2, room + ' 跑入后到达跟随距离: ' + dist(E));
     assert.ok(hostOk(E, room, d.x, d.z));
   }
 });
 
-test('跟随距离：各房间散步后停下，距离在 1.2–2.5', () => {
+test('跟随距离：各房间散步后停下，距离在 2.2–4.2', () => {
   for (const room of ROOMS) {
     const E = makeEnv();
     const w = WALKS[room];
@@ -230,9 +240,9 @@ test('跟随距离：各房间散步后停下，距离在 1.2–2.5', () => {
         if (room === '大厅') assert.ok(d.z <= 15.1);
       });
       const trail = [];
-      run(E, 1.2, null, null, i => { if (i % 6 === 0) { const d = E.c.debug(); trail.push(`${d.mode}${d.entering ? '*' : ''}@${d.x.toFixed(2)},${d.z.toFixed(2)}/${dist(E).toFixed(2)}`); } });
+      run(E, 3, null, null, i => { if (i % 6 === 0) { const d = E.c.debug(); trail.push(`${d.mode}${d.entering ? '*' : ''}@${d.x.toFixed(2)},${d.z.toFixed(2)}/${dist(E).toFixed(2)}`); } });
       const dd = dist(E);
-      assert.ok(dd >= 1.2 && dd <= 2.5, `${room} → (${x},${z}) 停下后距离 ${dd.toFixed(2)}；kid ${E.env.kid.x.toFixed(2)},${E.env.kid.z.toFixed(2)}；${trail.join(' ')}`);
+      assert.ok(dd >= 2.2 && dd <= 4.2, `${room} → (${x},${z}) 停下后距离 ${dd.toFixed(2)}；kid ${E.env.kid.x.toFixed(2)},${E.env.kid.z.toFixed(2)}；${trail.join(' ')}`);
     }
   }
 });
@@ -258,12 +268,14 @@ test('久站不动：团子去各房间的窝点上演小剧场', () => {
     assert.ok(E.calls.length > 0 && E.calls.length < 55);
     if (room === '日记室') assert.ok(E.calls.some(c => c.color.join() === rgb('#cfe4ff').join()), '日记室 ZZZ');
     // 小主人走开：团子跳下来跟上
+    // 走到离窝点最远的那一站（跟随上限放宽到 4.2 m，近处走动团子不必起身）
     const w = WALKS[room];
-    run(E, 6, { x: w.path[0][0], z: w.path[0][1] }, room);
+    const [fx, fz] = [...w.path].sort((p, q) => Math.hypot(q[0] - sp.x, q[1] - sp.z) - Math.hypot(p[0] - sp.x, p[1] - sp.z))[0];
+    run(E, 6, { x: fx, z: fz }, room);
     run(E, 1.2);
     const after = E.c.debug();
     assert.notEqual(after.mode, 'nest');
-    assert.ok(dist(E) >= 1.2 && dist(E) <= 2.5, room + ' 跳下后重新跟随 ' + dist(E));
+    assert.ok(dist(E) >= 2.2 && dist(E) <= 4.2, room + ' 跳下后重新跟随 ' + dist(E));
     void shows;
   }
 });
@@ -315,7 +327,7 @@ test('第三人称：团子不挡在镜头与小主人之间', () => {
   const f = F.c.debug();
   Object.assign(F.env.kid, { x: f.x + 0.3, z: f.z });
   run(F, 1);
-  assert.ok(dist(F) >= 1.0, '第一人称不贴脸 ' + dist(F));
+  assert.ok(dist(F) >= 1.8, '第一人称不贴脸 ' + dist(F));
 });
 
 // ------------------------------------------------------------------ 抚摸
@@ -331,7 +343,13 @@ test('tryPet：靠近才能摸，冒爱心，惰性 AudioContext 呼噜', () => 
   assert.equal(E.c.tryPet(), false, '太远不能摸');
   assert.equal(E.audios.length, 0);
   run(E, 4);
+  assert.equal(E.c.tryPet(), false, '跟随距离上摸不到');
+  approach(E);
   assert.ok(E.c.near());
+  const face = E.env.kid.face;
+  E.env.kid.face = face + Math.PI;
+  assert.equal(E.c.tryPet(), false, '背对着摸不到');
+  E.env.kid.face = face;
   assert.equal(E.c.tryPet(), true);
   let d = E.c.debug();
   assert.equal(d.hearts, 3);
@@ -349,6 +367,7 @@ test('tryPet：靠近才能摸，冒爱心，惰性 AudioContext 呼噜', () => 
   assert.ok(E.calls.length < 55);
   // 再摸：复用同一个 AudioContext，爱心最多 4 个
   run(E, 1);
+  approach(E);
   assert.equal(E.c.tryPet(), true);
   assert.equal(E.audios.length, 1);
   assert.ok(E.c.debug().hearts <= 4);
@@ -360,6 +379,7 @@ test('tryPet：靠近才能摸，冒爱心，惰性 AudioContext 呼噜', () => 
   const N = makeEnv({ noAudio: true });
   goRoom(N, '大厅', 0, 2);
   run(N, 4);
+  approach(N);
   assert.equal(N.c.tryPet(), true);
   assert.equal(N.c.debug().audioCreated, false);
 });
@@ -437,6 +457,7 @@ test('reduced-motion：静态姿势，单颗爱心，画面逐帧不变', () => 
   hold(0.77);
   const b = JSON.stringify(E.calls.map(c => [...c.model].map(v => v.toFixed(4))));
   assert.equal(a, b, '静止时逐帧完全相同（无呼吸/摇尾/眨眼）');
+  approach(E);
   assert.equal(E.c.tryPet(), true);
   assert.equal(E.c.debug().hearts, 1);
   run(E, 0.3);
@@ -508,7 +529,7 @@ test('inRoom()（看相册）时隐藏、不动、不能摸；退出后恢复', 
   run(E, 2.5);
   assert.ok(E.calls.length > 0);
   const back = E.c.debug();
-  assert.ok(dist(E) >= 1.2 && dist(E) <= 2.5, `退出相册后距离 ${dist(E).toFixed(2)} mode=${back.mode} at ${back.x.toFixed(2)},${back.z.toFixed(2)} kid ${E.env.kid.x.toFixed(2)},${E.env.kid.z.toFixed(2)}`);
+  assert.ok(dist(E) >= 2.2 && dist(E) <= 4.2, `退出相册后距离 ${dist(E).toFixed(2)} mode=${back.mode} at ${back.x.toFixed(2)},${back.z.toFixed(2)} kid ${E.env.kid.x.toFixed(2)},${E.env.kid.z.toFixed(2)}`);
 });
 
 test('菜单 / 小游戏 / 切房 / 大图时暂停，scene 为空时按 x 判断游戏室与照片厅', () => {

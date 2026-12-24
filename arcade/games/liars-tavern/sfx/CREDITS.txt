@@ -1,0 +1,8 @@
+Audio assets in this folder are offline-bundled for personal/non-commercial use:
+- Card & chip SFX: Kenney Casino Audio (CC0 1.0)
+- Door creak / knock / metal cock / hearth fire / heartbeat / gunshot / chuckle / laugh / sigh: OpenGameArt & Kenney RPG Audio (CC0 1.0)
+- revolver-spin.m4a: "Revolver Cylinder Spin - Remington 1875" by Guy_Personface on Freesound (CC0 1.0)
+- revolver-dryfire.m4a: "Empty Weapon Dry Fire" by Qvantor on Freesound (CC0 1.0)
+- revolver-bang.m4a: "357 Magnum Revolver Gunshot with Tail" by Shark_Anthony on Freesound (CC0 1.0)
+- voice-liar.m4a: "liar.wav" by tim.kahn on Freesound (CC-BY 4.0)
+- voice-liar-alt.m4a: "00820 liar voice.wav" by Robinhood76 on Freesound (CC-BY-NC 4.0)

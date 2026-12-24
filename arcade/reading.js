@@ -14,7 +14,7 @@ const readDiary=(()=>{
       && typeof entries[day]==='string').sort();
     if(!days.length) {
       element('p','还没有日记。去书桌写下今天的故事吧。',desk);
-      action('写日记',workstation);
+      action('写日记',()=>{ sheet('书房'); notebook(); });
       return;
     }
     const last=bookmarks.get(world.id);
@@ -55,7 +55,7 @@ const readDiary=(()=>{
     const prev=element('button','上一篇',footer,()=>open(matches[matches.indexOf(selected)-1]));
     const next=element('button','下一篇',footer,()=>open(matches[matches.indexOf(selected)+1]));
     const edit=element('button','去书桌',footer,()=>{
-      sheet('日记室');
+      sheet('书房');
       notebook(selected);
     });
     function calendar() {

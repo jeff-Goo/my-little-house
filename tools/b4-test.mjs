@@ -61,21 +61,26 @@ test('uploaded town geometry clears the indoor footprint and the vane sits above
   const before = app.sim.uploads.length;
   const draws = app.drawsOf('houseTown.draw()');
   const uploads = app.sim.uploads.slice(before);
-  assert.equal(uploads.length, 4);
+  // Town, sails, vane, arrow, then the venues' colour packs and their one flame.
+  // Then the town plan's packs: paving, lamps and trees, out to the perimeter groves.
+  const venueBatches = 5 + app.run('houseTownLandmarks.PACKS.length');
+  const batches = venueBatches + app.run('houseTownPlan.PACKS.length');
+  assert.equal(uploads.length, batches);
   const bounds = app.run('houseTown.bounds()');
-  assert.ok(bounds.minZ > 20.5 && bounds.items > 300);
+  assert.ok(bounds.minZ > 20.5 && bounds.items > 200);
   for (const [i, { data, mesh }] of uploads.entries()) {
     const model = draws.find(d => d.mesh === mesh).model;
     for (let j = 0; j < data.length; j += 8) {
       const [x, y, z] = data.subarray(j, j + 3);
       const worldY = model[1] * x + model[5] * y + model[9] * z + model[13];
       const worldZ = model[2] * x + model[6] * y + model[10] * z + model[14];
-      if (i < 2) assert.ok(worldZ >= bounds.minZ - 1e-5 && worldZ <= bounds.maxZ + 1e-5);
+      if (i >= venueBatches) assert.ok(worldZ > 20.5 || Math.abs(x) > 18, 'the plan clears the house');
+      else if (i < 2 || i > 3) assert.ok(worldZ >= bounds.minZ - 1e-5 && worldZ <= bounds.maxZ + 1e-5);
       else assert.ok(worldY > 9.5, 'finial clears the lantern roof');
     }
   }
   app.drawsOf('houseTown.draw()');
-  assert.equal(app.sim.uploads.length, before + 4, 'batches upload once');
+  assert.equal(app.sim.uploads.length, before + batches, 'batches upload once');
 });
 
 test('windmill hub is framed from 星之厅 and 南门厅, and both towers clear the far planes', () => {
@@ -198,6 +203,10 @@ test('reducedMotion freezes sail and weather vane models, and cutaway hides the 
   assert.ok(!app.drawsOf('houseTown.draw()').some(d => close(d.z, -1) && close(d.y, 12.8)));
 });
 
+// The town limit was 45 while the venues were plain cottages; their five landmarks add up to
+// 26 colour ranges (21 static, 4 glow, 1 flame) and two light pools. The town plan adds 22
+// paving, lamp and tree colour ranges and one pool mesh, and replaces the old lanes, fences
+// and cube trees. The hall total is unchanged.
 test('Hall+Town draw budgets hold in day, dusk and night at x = 0 and ±4', () => {
   const peaks = { '1P': 0, '3P': 0, town: 0 };
   let frames = 0;
@@ -218,7 +227,7 @@ test('Hall+Town draw budgets hold in day, dusk and night at x = 0 and ±4', () =
         const mode = fp ? '1P' : '3P', label = `${hour}h ${mode} (${x}, ${z}) yaw ${yaw}°`;
         assert.equal(total, draws.length, label);
         assert.ok(total < 950, `${label}: ${total} draws`);
-        assert.ok(groups.town.draws > 0 && groups.town.draws <= 45, `${label}: ${groups.town.draws} town draws`);
+        assert.ok(groups.town.draws > 0 && groups.town.draws <= 84, `${label}: ${groups.town.draws} town draws`);
         peaks[mode] = Math.max(peaks[mode], total);
         peaks.town = Math.max(peaks.town, groups.town.draws);
         frames++;

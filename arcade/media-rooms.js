@@ -1,14 +1,14 @@
 'use strict';
 // Dedicated interiors keep room-local coordinates (cinema.js and webroom.js never
-// change). 小屋 2.0: both are real 1F wings behind real swinging doors in the hall
-// walls. 影院 sits west of row 12 (origin (-19, 12), its door at local x = +12,
-// through the 暗光廊道, cinema-foyer.js); 网络房 sits east of row 0 (origin (19, 0),
-// its door at local x = -12, a woven mat and a DIGITAL ATELIER transom inside).
+// change). Both are real 1F rooms behind real doors in the manor's walls. 影院
+// is west of the rotunda (origin (-22, 9), its door at local x = +12, through the
+// 暗光廊道, cinema-foyer.js); 网络房 ends the east wing (origin (30, -3.5), its
+// door at local x = -12, a woven mat and a DIGITAL ATELIER transom inside).
 // The old floating wall portals are gone: nearbyPortal / hitPortal answer null.
 const mediaRooms = (() => {
   const areas = Object.freeze({
-    影院: Object.freeze({name:'影院', id:'cinema', x:-19, y:0, z:12, side:-1, row:12, door:12}),
-    网络房: Object.freeze({name:'网络房', id:'webroom', x:19, y:0, z:0, side:1, row:0, door:-12}),
+    影院: Object.freeze({name:'影院', id:'cinema', x:-22, y:0, z:9, side:-1, row:9, door:12, dx:-10, dz:9}),
+    网络房: Object.freeze({name:'网络房', id:'webroom', x:30, y:0, z:-3.5, side:1, row:-3.5, door:-12, dx:18, dz:-3.5}),
   });
   const DOOR_HALF = 1.84;
   const shell = Object.freeze([
@@ -17,7 +17,7 @@ const mediaRooms = (() => {
     ['south', 0,2.5,6,24,5,.24],
     ['west', -12,2.5,0,.25,5,12],
     ['east', 12,2.5,0,.25,5,12],
-    ['ceil', 0,5.1,0,24,.2,12],
+    ['ceil', 0,5,0,24,.2,12],
   ].map(Object.freeze));
   const engine = name => name==='影院' && typeof houseCinema!=='undefined' ? houseCinema
     : name==='网络房' && typeof houseWebRoom!=='undefined' ? houseWebRoom : null;
@@ -134,11 +134,11 @@ const mediaRooms = (() => {
         for(let k=0;k<11;k++) p.push(part(X+.17,y+.14+(k%3)*.03,f*3.6-1+k*.19,.2,.24+(k%3)*.06,.1,books[(k+Math.round(y*3))%5]));
       }
       p.push(part(X+.04,2.9,f*2.25,.05,.3,.16,brass,.3), part(X+.2,2.92,f*2.25,.2,.2,.2,warm,1));
-      p.push(part(X+.02,2.5,f*(DOOR_HALF+.08),.06,5,.12,walnutHi));
+      p.push(part(X+.035,2.5,f*(DOOR_HALF+.08),.06,5,.12,walnutHi));
     }
     // Woven mat, teal and walnut, just inside the door.
-    p.push(part(-10.9,.012,0,1.6,.016,2.6,'#86634d'), part(-10.9,.022,0,1.44,.012,2.44,teal));
-    for(let k=0;k<6;k++) p.push(part(-10.9,.03,-1.05+k*.42,1.3,.006,.06,'#e0b45a',.2));
+    p.push(part(-10.9,.012,0,1.6,.016,2.6,'#86634d'), part(-10.9,.027,0,1.44,.014,2.44,teal));
+    for(let k=0;k<6;k++) p.push(part(-10.9,.041,-1.05+k*.42,1.3,.014,.06,'#e0b45a',.2));
     // Transom glow over the door (lettering on top).
     p.push(part(X+.04,4.45,0,.06,.62,2.9,walnut), part(X+.08,4.45,0,.02,.5,2.7,'#1f3436'));
     return p;
@@ -156,7 +156,7 @@ const mediaRooms = (() => {
       c.fillStyle='#bff6ff'; c.font='bold 44px "Trebuchet MS",sans-serif';
       c.fillText('DIGITAL ATELIER',w/2,h/2+2,w-30);
     });
-    draw(QUAD,chain(translate(-11.75,4.45,0),rotY(Math.PI/2),scale(2.6,.48,1)),null,transomTex,1);
+    draw(QUAD,chain(translate(-11.72,4.45,0),rotY(Math.PI/2),scale(2.6,.48,1)),null,transomTex,1);
   }
 
   // The floating wall portals are gone (real doors in house.js): kept as no-ops so

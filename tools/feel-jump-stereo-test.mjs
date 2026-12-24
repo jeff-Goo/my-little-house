@@ -86,8 +86,8 @@ test('3. Hall Hi-Fi Stereo: bare-VM safe, console draws, footprint collider clea
   // Collider footprint in house-levels.js: blocks stereo console, leaves 照片厅 doorway & walkway open
   const lvCtx = runBare(['arcade/house-levels.js']);
   const L = get(lvCtx, 'houseLevels');
-  assert.equal(L.walkable(6.1, 8.45, 0), false, 'stereo console footprint blocks walking into it');
-  assert.equal(L.walkable(5.2, 8.45, 0), true, 'plenty of room to walk in front of stereo');
+  assert.equal(L.walkable(6.1, 18.9, 0), false, 'stereo console footprint blocks walking into it');
+  assert.equal(L.walkable(5.0, 18.9, 0), true, 'plenty of room to walk in front of stereo');
   assert.equal(L.walkable(6.1, 10.5, 0), true, '照片厅 doorway approach clear');
   assert.equal(L.walkable(4.5, 6.0, 0), true, 'Arch 2 aisle clear');
 
@@ -105,7 +105,7 @@ test('3. Hall Hi-Fi Stereo: bare-VM safe, console draws, footprint collider clea
     const glCache = { mesh: 1 };
     let silhouetteColor = null, structureLog = null, cutawayState = null, activeGroup = null;
     function emit(b, m, c, t, g, group) { globalThis.__draws++; globalThis.__groups.add(group); }
-    let scene = '大厅', kid = { x: 5.2, y: 0, z: 8.45, level: 0, seated: null }, clock = 1.5;
+    let scene = '大厅', kid = { x: 5.0, y: 0, z: 18.9, level: 0, seated: null }, clock = 1.5;
     const inRoom = () => false;
   `;
   const posted = [];
@@ -343,7 +343,7 @@ function stereoHarness({ houseNet = null, native = false } = {}) {
     const QUAD = {}, reducedMotion = () => calm;
     function emit() {}
     function addLight() {}
-    let scene = '大厅', kid = { x: 5.2, y: 0, z: 8.45, level: 0, seated: null }, clock = 1.5;
+    let scene = '大厅', kid = { x: 5.0, y: 0, z: 18.9, level: 0, seated: null }, clock = 1.5;
     const inRoom = () => false, houseSky = { hourNow: () => 12 };
   ` + src, ctx);
   const S = get(ctx, 'houseStereo');
@@ -401,7 +401,7 @@ test('6. Golden notes rise from the console only while music plays, at no extra 
   const on = items(), notes = on.items.slice(idle.items.length);
   assert.ok(notes.length >= 12, 'notes: ' + notes.length);
   assert.ok(on.d <= 15 && on.d === idle.d, `draws ${idle.d} -> ${on.d}`);
-  assert.ok(notes.every(n => n.y > 0.85 && n.y < 2.8 && Math.abs(n.z - 8.45) < 0.9 && n.x < 6.3 && n.x > 5.6), 'over the console, inside the hall');
+  assert.ok(notes.every(n => n.y > 0.85 && n.y < 2.8 && Math.abs(n.z - S.POS.z) < 0.9 && n.x < S.POS.x + 0.1 && n.x > S.POS.x - 0.7), 'over the console, inside the hall');
   vm.runInContext('calm = true', ctx);
   assert.equal(items().items.length, idle.items.length);
 });

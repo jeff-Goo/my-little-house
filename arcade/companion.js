@@ -12,8 +12,15 @@
 
 const companion = (() => {
   // ---------------------------------------------------------------- 常量
-  const FOLLOW_MIN = 1.2, FOLLOW_MAX = 2.5, FOLLOW_AT = 1.8;
-  const PET_REACH = 2.6, HIT_RADIUS = 0.9;
+  const FOLLOW_MIN = 2.2, FOLLOW_MAX = 4.2, FOLLOW_AT = 2.8;   // personal space
+  const BACKOFF = 1.8, TOO_CLOSE = 0.9;                        // first person: step aside inside BACKOFF
+  const WELCOME_S = 2.2;                                       // how long it waits to be petted
+  const PET_REACH = 1.8, PET_CONE = 0.35, HIT_RADIUS = 0.9;    // cos of the half-angle "in front"
+  // Furniture the player works at. Tuanzi lounges nearby instead of standing between.
+  const KEEP_OUT = Object.freeze({
+    音乐室: [[-10, -3, -2, 2]],                                  // grand piano and bench
+    日记室: [[-0.6, 4.2, 2.6, 6], [-3.2, 1.8, -6, -3.4], [6.9, 9.4, 0.9, 3.1]], // desk; reading screen; wingback
+  });
   const ENTER_WAIT = 0.6, IDLE_BEFORE_NEST = 3.2;
   const HALL_SOUTH = 15.5, HALL_SOUTH_SAFE = 15.1;     // 中心点 ≤ 15.1，身体也碰不到 15.5
   const CAT_BUDGET = 38, TOTAL_BUDGET = 55;
@@ -73,6 +80,7 @@ const companion = (() => {
   }
   const deskOpen = () => { const d = deskEl(); return !!(d && d.open); };
   function pianoPanel() {
+    if (typeof housePiano !== 'undefined' && housePiano.isOpen()) return S.room === '音乐室';
     const d = deskEl();
     try { return !!(d && d.open && d.classList && d.classList.contains('instrument')) && S.room === '音乐室'; } catch { return false; }
   }
@@ -116,6 +124,7 @@ const companion = (() => {
       if (!L && Math.abs(x) > 2.2 && Math.abs(x) < 4.8 && z > -19.3 && z < -8.7) return false;
     }
     if (room === '音乐室' && Math.abs(x) < 2.35 && z < -1.4) return false;   // 钢琴与琴凳四周再留一点
+    if (KEEP_OUT[room]?.some(([x0, x1, z0, z1]) => x > x0 && x < x1 && z > z0 && z < z1)) return false;
     const area = areaOf(room);
     if (typeof interior === 'function' && area) {
       try { return !!interior(area, x, z); } catch { /* 回退到内置规则 */ }
@@ -226,7 +235,7 @@ const companion = (() => {
     const offs = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2, -2, 2.6, -2.6, Math.PI];
     const garden = S.room === '花园';
     for (const strict of garden ? [true, false] : [false]) {
-      for (const R of [FOLLOW_AT, 1.45, 2.2]) {
+      for (const R of [FOLLOW_AT, 2.4, 3.6]) {
         for (const o of offs) {
           const a = base + o, x = k.x + Math.sin(a) * R, z = k.z + Math.cos(a) * R;
           if (strict && Math.abs(x) < 1.2) continue;               // 花园踏石主路让给小主人
@@ -239,8 +248,9 @@ const companion = (() => {
 
   function dodgePoint(k) {
     const side = Math.sign(S.x - k.x) || 1;
-    const cands = [[k.x + side * 1.4, S.z], [k.x + side * 1.4, k.z - 0.2], [k.x - side * 1.4, S.z],
-      [k.x - side * 1.4, k.z - 0.2], [k.x, k.z - 1.6], [k.x + side * 1.6, k.z - 1.2]];
+    // Level with the player first: stepping sideways while falling behind stays in the shot.
+    const cands = [[k.x + side * 2.4, k.z - 0.2], [k.x - side * 2.4, k.z - 0.2], [k.x + side * 2.4, S.z],
+      [k.x - side * 2.4, S.z], [k.x, k.z - 2.6], [k.x + side * 2.4, k.z - 1.4]];
     for (const [x, z] of cands) if (ok(x, z) && !inBand(x, z, k)) return { x, z };
     const sp = SPOTS[S.room];
     return { x: sp.ax, z: sp.az };
@@ -258,7 +268,13 @@ const companion = (() => {
     S.y = 0; S.visible = true;
   }
 
-  const spotUsable = (sp, k) => ok(sp.ax, sp.az) && !inBand(sp.ax, sp.az, k);
+  const spotUsable = (sp, k) => ok(sp.ax, sp.az) && !inBand(sp.ax, sp.az, k) && Math.hypot(sp.ax - k.x, sp.az - k.z) >= FOLLOW_MIN;
+
+  // Is Tuanzi reasonably in front of the player (not behind, not to the far side)?
+  const facing = (k, d) => d < 0.35 ||
+    ((S.x - k.x) * Math.sin(k.face || 0) + (S.z - k.z) * Math.cos(k.face || 0)) / d >= PET_CONE;
+  // The player walked up, stopped and is looking: wait a moment to be petted, then give them room.
+  const welcomed = (k, d) => !k.moving && S.idle < WELCOME_S && d >= TOO_CLOSE && d <= PET_REACH && facing(k, d);
 
   function setSpotPose(sp) {
     // 在落脚点与窝点之间插值（豆袋这种高处会轻轻一跳）
@@ -314,18 +330,19 @@ const companion = (() => {
       return;
     }
 
-    if (fp && d < 1.0) {                                            // 第一人称：离眼太近，轻轻退开
+    // 第一人称：离得太近就轻轻让开（窝着打盹时只要不贴脸就不挪窝）
+    if (fp && d < BACKOFF && !welcomed(k, d) && !(S.mode === 'nest' && d >= TOO_CLOSE)) {
       const ax = d > 0.01 ? (S.x - k.x) / d : Math.sin(k.face || 0), az = d > 0.01 ? (S.z - k.z) / d : Math.cos(k.face || 0);
       if (S.mode === 'nest') S.mode = 'follow';
-      moveToward(k.x + ax * 1.4, k.z + az * 1.4, 2, dt);
-      if (S.stuck > 0.4) { S.stuck = 0; moveToward(k.x - az * 1.4, k.z + ax * 1.4, 2, dt); }
+      moveToward(k.x + ax * FOLLOW_AT, k.z + az * FOLLOW_AT, 2, dt);
+      if (S.stuck > 0.4) { S.stuck = 0; moveToward(k.x - az * FOLLOW_AT, k.z + ax * FOLLOW_AT, 2, dt); }
       return;
     }
     if (!fp && inBand(S.x, S.z, k)) {                              // 第三人称：别挡在镜头与小主人之间
       if (S.mode === 'nest' && S.perch > 0) { S.mode = 'follow'; return; }
       S.mode = 'dodge';
       const p = dodgePoint(k);
-      moveToward(p.x, p.z, 3.2, dt);
+      moveToward(p.x, p.z, 6.5, dt);
       return;
     }
     if (S.mode === 'dodge') { S.mode = 'follow'; S.chasing = false; }
@@ -336,6 +353,7 @@ const companion = (() => {
 
     if (S.mode === 'follow') {
       if (d > FOLLOW_MAX || d < FOLLOW_MIN || !ok(S.x, S.z)) S.chasing = true;
+      if (welcomed(k, d)) S.chasing = false;
       if (S.chasing) {
         const p = followPoint(k);
         if (!p) { S.mode = 'stroll'; S.chasing = false; }
@@ -459,12 +477,16 @@ const companion = (() => {
     return true;
   }
 
-  function tryPet() {
+  // Close enough to the cat for E to reach it.
+  function canPet() {
     const k = theKid();
     if (!k || !canInteract()) return false;
     if (S.room === '大厅' && (k.level === 1 || Math.abs((k.y || 0) - S.y) > 1.8)) return false;
-    if (Math.hypot(S.x - k.x, S.z - k.z) > PET_REACH) return false;
-    return pet();
+    const d = Math.hypot(S.x - k.x, S.z - k.z);
+    return d <= PET_REACH && facing(k, d);
+  }
+  function tryPet() {
+    return canPet() && pet();
   }
 
   // point：home.js hitPlane(e,'y',0) 的地面交点（当前区域局部坐标）。
@@ -494,12 +516,7 @@ const companion = (() => {
     return true;
   }
 
-  function nearKid() {
-    const k = theKid();
-    if (!k || !canInteract()) return false;
-    if (S.room === '大厅' && (k.level === 1 || Math.abs((k.y || 0) - S.y) > 1.8)) return false;
-    return Math.hypot(S.x - k.x, S.z - k.z) <= PET_REACH;
-  }
+  const nearKid = () => canPet();
 
   // ---------------------------------------------------------------- 绘制
   let count = 0;
@@ -675,6 +692,6 @@ const companion = (() => {
     };
   }
 
-  return Object.freeze({ tick, draw: render, enterRoom, tryPet, hit, spot, poke: pet, onNote, near: nearKid, debug,
+  return Object.freeze({ tick, draw: render, enterRoom, canPet, tryPet, hit, spot, poke: pet, onNote, near: nearKid, debug,
     get reducedMotion() { return reduced(); } });
 })();

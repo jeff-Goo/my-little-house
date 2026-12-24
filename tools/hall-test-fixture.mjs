@@ -67,6 +67,7 @@ export function load({ hour = 12, court = true, colliders = true, town = false, 
   run(read('magic.js'), 'magic.js');
   run(read('gameroom-decor.js'), 'gameroom-decor.js');
   run(read('house.js'), 'house.js');
+  if (town) for (const f of ['town-kit.js', 'town-landmarks.js', 'town-plan.js']) run(read(f), f);
   if (court) run(read('hall-court.js'), 'hall-court.js');
   if (town) run(read('town.js'), 'town.js');
   if (withCompanion) run(read('companion.js'), 'companion.js');

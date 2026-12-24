@@ -83,14 +83,14 @@ const houseWebRoom = (() => {
       }
     }
     // Layered woven geometric rug framing the four pedestals.
-    parts.push(part(0,.01,-1.1,15.2,.02,6.6,'#6a3d2c'),part(0,.018,-1.1,14.6,.016,6.0,'#c49a6c'),
-      part(0,.024,-1.1,13.8,.012,5.2,'#a87650'),part(0,.03,1.15,7.2,.01,.06,W.brassHi,.45));
+    parts.push(part(0,.01,-1.1,15.2,.02,6.6,'#6a3d2c'),part(0,.02,-1.1,14.6,.028,6.0,'#c49a6c'),   // 14 mm a layer
+      part(0,.027,-1.1,13.8,.042,5.2,'#a87650'),part(0,.055,1.15,7.2,.014,.06,W.brassHi,.45));
     for(let x=-6.6;x<=6.61;x+=.6) for(const z of [-4.1,1.9])
-      parts.push(part(x,.026,z,.24,.012,.24,'#2f5f66',0,0,Math.PI/4));
+      parts.push(part(x,.041,z,.24,.014,.24,'#2f5f66',0,0,Math.PI/4));
     for(let z=-3.6;z<=1.41;z+=.6) for(const x of [-7.3,7.3])
-      parts.push(part(x,.026,z,.24,.012,.24,'#2f5f66',0,0,Math.PI/4));
-    for(let x=-5.4;x<=5.41;x+=1.8) parts.push(part(x,.032,.75,.5,.01,.5,W.oak,0,0,Math.PI/4),
-      part(x,.036,.75,.22,.01,.22,'#2f5f66',0,0,Math.PI/4));
+      parts.push(part(x,.041,z,.24,.014,.24,'#2f5f66',0,0,Math.PI/4));
+    for(let x=-5.4;x<=5.41;x+=1.8) parts.push(part(x,.055,.75,.5,.014,.5,W.oak,0,0,Math.PI/4),
+      part(x,.069,.75,.22,.014,.22,'#2f5f66',0,0,Math.PI/4));
     return parts;
   }
 
@@ -101,16 +101,16 @@ const houseWebRoom = (() => {
     const parts=[
       part(-2.875,1.95,-5.0,.15,2.96,.09,W.charcoal),part(2.875,1.95,-5.0,.15,2.96,.09,W.charcoal),
       part(0,3.385,-5.0,5.9,.06,.09,W.charcoal),part(0,.53,-5.0,5.9,.08,.09,W.charcoal),
-      part(-2.93,1.95,-4.992,.025,2.9,.09,W.brassHi,.45),part(2.93,1.95,-4.992,.025,2.9,.09,W.brassHi,.45),
+      part(-2.93,1.95,-4.985,.025,2.9,.09,W.brassHi,.45),part(2.93,1.95,-4.985,.025,2.9,.09,W.brassHi,.45),
       part(-3.08,1.95,-4.93,.26,3.8,.14,W.charcoal),part(3.08,1.95,-4.93,.26,3.8,.14,W.charcoal),
-      part(-2.97,1.95,-4.855,.03,3.7,.02,W.brass,.3),part(2.97,1.95,-4.855,.03,3.7,.02,W.brass,.3),
+      part(-2.98,1.95,-4.855,.03,3.7,.02,W.brass,.3),part(2.98,1.95,-4.855,.03,3.7,.02,W.brass,.3),
       part(0,3.9,-4.93,6.42,.08,.14,W.charcoal),                              // header cap
-      part(0,.44,-4.88,6.42,.18,.24,W.walnut),                                // low media ledge
-      part(0,.525,-4.755,6.42,.025,.025,W.brassHi,.45),
-      part(0,.34,-4.77,5.6,.03,.02,W.warm,1),                                  // under-ledge glow
+      part(0,.44,-4.86,6.46,.18,.2,W.walnut),                                // low media ledge
+      part(0,.535,-4.755,6.42,.025,.025,W.brassHi,.45),
+      part(0,.34,-4.755,5.6,.03,.02,W.warm,1),                                  // under-ledge glow
     ];
     for(const s of [-1,1]) {
-      parts.push(part(s*5.35,2.5,-5.135,4.1,4.7,.02,'#ffcf86',.38),           // backlit cove
+      parts.push(part(s*5.35,2.5,-5.135,4.06,4.7,.02,'#ffcf86',.38),           // backlit cove
         part(s*5.35,4.86,-5.0,4.2,.06,.22,W.brass,.3),part(s*5.35,.12,-5.0,4.2,.24,.24,W.walnut));
       for(let k=0;k<21;k++) {
         const x=s*(3.35+k*.2);
@@ -127,17 +127,17 @@ const houseWebRoom = (() => {
   function sideParts(s) {
     const parts=[], X=v=>s*v, books=['#c34339','#4094ac','#e0b45a','#7d5aa6','#f0e2c8'];
     for(const y of [1.7,2.5,3.3]) {
-      parts.push(part(X(11.7),y,-1.6,.35,.05,3.2,W.walnutHi),part(X(11.53),y+.005,-1.6,.02,.06,3.2,W.brassHi,.45));
+      parts.push(part(X(11.7),y,-1.6,.35,.05,3.2,W.walnutHi),part(X(11.518),y+.018,-1.6,.02,.06,3.17,W.brassHi,.45));
       let z=-3.05;
       for(let k=0;z<-.4;k++) {
         const h=.2+((k*7+y*10)%5)*.035, d=.06+(k%3)*.025, lean=k%9===5 ? .25 : 0;
         parts.push(part(X(11.72),y+.025+h/2,z+d/2,.22,h,d,books[(k+Math.round(y*3))%books.length],0,0,0));
-        if(lean) parts[parts.length-1].rx=lean;
+        if(lean) Object.assign(parts[parts.length-1],{rx:lean,x:X(11.705)});
         z+=d+.012;
       }
       parts.push(part(X(11.68),y+.1,-.1,.18,.15,.18,'#b5643e'),                // pot
         part(X(11.63),y+.22,-.1,.2,.14,.24,'#4f7d44'),
-        part(X(11.6),y-.04,-.12,.06,.3,.06,'#4f7d44'),part(X(11.6),y-.12,-.02,.05,.42,.05,'#4f7d44'));
+        part(X(11.6),y-.04,-.12,.06,.3,.06,'#4f7d44'),part(X(11.6),y-.12,-.055,.05,.42,.05,'#4f7d44'));
     }
     for(const z of [-3.15,-.05]) parts.push(part(X(11.78),1.2,z,.18,.08,.04,W.brass,.3),
       part(X(11.84),2.5,z,.04,2.0,.04,W.brass,.3));
@@ -227,14 +227,14 @@ const houseWebRoom = (() => {
     if(canPaint) prints ||= atlasArt.map(paintAtlas);
     for(const s of [-1,1]) mediaRooms.group(s<0?'webroom-west':'webroom-east',()=>{
       scenery(s<0?'west':'east',()=>sideParts(s),{layer:'upper'});
-      if(prints) draw(QUAD,chain(translate(s*11.775,2.6,2.4),rotY(-s*Math.PI/2),scale(1.2,1.5,1)),null,prints[s<0?0:1],1);
+      if(prints) draw(QUAD,chain(translate(s*11.762,2.6,2.4),rotY(-s*Math.PI/2),scale(1.2,1.5,1)),null,prints[s<0?0:1],1);
     });
     if (wallDocked) drawCeiling();
     if (typeof addLight === 'function' && typeof QUAD !== 'undefined' && typeof rgb === 'function') {
       if (wallDocked || wallParked) mediaRooms.group('webroom-north',()=>
         addLight(QUAD, chain(translate(0, 0.04, -3.1), rotX(-Math.PI / 2), scale(7.2, 3.2, 1)), rgb('#b5e3de'), 0.12));
       for(const s of [-1,1]) mediaRooms.group(s<0?'webroom-west':'webroom-east',()=>{
-        for(const z of [.75,4.2]) addLight(QUAD,chain(translate(s*11.81,2.9,z),rotY(-s*Math.PI/2),scale(1.3,1.6,1)),rgb('#ffd9a0'),.09);
+        for(const z of [.75,4.2]) addLight(QUAD,chain(translate(s*11.79,2.9,z),rotY(-s*Math.PI/2),scale(1.3,1.6,1)),rgb('#ffd9a0'),.09);
       });
       mediaRooms.group('webroom-north',()=>addLight(QUAD,chain(translate(0,.3,-4.6),rotX(-Math.PI/2.6),scale(5.6,.5,1)),rgb('#ffe0ab'),.08));
     }
@@ -243,7 +243,7 @@ const houseWebRoom = (() => {
     labels ||= ids.map(paintNameplate);
     const plate=(tex,x,y,z,w,h)=>typeof sign==='function' ? sign(tex,x,y,z,w,h)
       : draw(QUAD,chain(translate(x,y,z),scale(w,h,1)),null,tex,1);
-    pedestals.forEach(({dims:[x,,z]},i)=>plate(labels[i],x,.47,z+.576,1.13,.35));
+    pedestals.forEach(({dims:[x,,z]},i)=>plate(labels[i],x,.47,z+.588,1.13,.35));
   }
   function drawCeiling() {
     if(typeof box!=='function' || typeof mediaRooms==='undefined') return;
@@ -253,12 +253,25 @@ const houseWebRoom = (() => {
     scenery('ceil',ceilingParts);
   }
   const hit=ray=>typeof mediaRooms==='undefined' ? null : mediaRooms.hitTargets(ray,[screen,...pedestals]);
-  const nearest=k=>pedestals.find(p=>Math.hypot(k.x-p.dims[0],k.z-p.dims[2])<2)?.id;
+  const nearest=k=>pedestals.find(p=>Math.hypot(k.x-p.dims[0],k.z-p.dims[2])<1.75)?.id;
+  const atScreen=k=>k.z< -2.2 && Math.abs(k.x)<3.4;
   const prompt=k=>{
     const id=nearest(k);
-    return id ? names[id]+' · E / Enter 打开 · Esc 回大厅' : '网络房 · 点击屏幕或展台 · E 打开 · Esc 回大厅';
+    if(id) return names[id]+' · E / Enter 打开';
+    return atScreen(k) ? '网络房 · E / Enter 上网' : '网络房 · 走近屏幕或展台';
   };
-  const use=k=>open(nearest(k) || 'screen');
+  const verb=k=>!k || k.seated ? null : nearest(k) ? '打开' : atScreen(k) ? '上网' : null;
+  const use=k=>{
+    if(!verb(k)) return;
+    open(nearest(k) || 'screen');
+  };
+  // Arrow keys on the wall page: scroll, page, swipe or seek, parked or docked.
+  function wallKey(code) {
+    if(!/^Arrow(Left|Right|Up|Down)$/.test(code) || !(wallParked || wallDocked) || !bridge || !nativeOpened) return false;
+    if(typeof scene==='undefined' || scene!=='网络房' || (typeof houseStudy!=='undefined' && houseStudy.holdsWall())) return false;
+    bridge.postMessage({ action:'key', url:current, key:code });
+    return true;
+  }
 
   function normalizeURL(value) {
     const text=String(value ?? '').trim();
@@ -319,6 +332,9 @@ const houseWebRoom = (() => {
 
   function sendRect(action, rect, url=current, extra) {
     if(!bridge) return;
+    // open / navigate claim the one native page; close must not destroy the study's.
+    if((action==='open' || action==='navigate') && typeof houseStudy!=='undefined') houseStudy.releaseWall();
+    if(action==='close' && typeof houseStudy!=='undefined' && houseStudy.holdsWall()) return;
     bridge.postMessage(Object.assign({action,url,rect}, extra || {}));
   }
   function send(action,url=current) {
@@ -424,13 +440,16 @@ const houseWebRoom = (() => {
     return { x, y, width, height, viewportHeight: vh };
   }
 
-  function quadChanged(a, b) {
-    if (!a && !b) return false;
-    if (!a || !b) return true;
-    for (const k of ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight']) {
-      if (Math.abs(a[k] - b[k]) >= 0.01) return true;
-    }
-    return false;
+  // A parked quad is re-sent once it is 0.2 px from the last one SENT (so error never builds up),
+  // and once more, exactly, after 100 ms without movement.
+  let seenQuad = null, stillSince = 0;
+  function quadChanged(next, sent) {
+    const at = typeof performance !== 'undefined' ? performance.now() : Date.now(), seen = seenQuad;
+    seenQuad = next;
+    if (!next || !sent) return !!next !== !!sent;
+    const apart = (from, min) => ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight'].some(k => Math.abs(next[k] - from[k]) >= min);
+    if (!seen || apart(seen, 0.001)) stillSince = at;
+    return apart(sent, 0.2 - 1e-9) || (at - stillSince >= 100 && apart(sent, 0.001));
   }
 
   function matrix3dForQuad(w, h, q) {
@@ -753,6 +772,7 @@ const houseWebRoom = (() => {
     renderFallback();
   }
   function nativeState(state) {
+    if(typeof houseStudy!=='undefined' && houseStudy.holdsWall()) return;   // the study's page is private
     if((!isOpen() && !wallParked) || !bridge || !state) return;
     const url=normalizeURL(state.url);
     if(url && url!==current) {
@@ -792,6 +812,21 @@ const houseWebRoom = (() => {
     catch { ui.status.textContent='书签仅在当前会话保留'; refreshBookmarks(); return; }
     refreshBookmarks();
     ui.status.textContent='已添加书签';
+  }
+  // Ownership handoff: the study calls this before it claims the native page. Never posts 'close'.
+  function releaseWall() {
+    if(!bridge || !(wallDocked || wallParked || nativeOpened || ui?.dialog.open)) return false;
+    wallDocked=wallParked=wallOpenSent=nativeOpened=false;
+    nativeTitle='';
+    lastWallRect=lastQuad=null;
+    bridge=undefined;
+    if(ui?.wallBar) ui.wallBar.hidden=true;
+    observer?.disconnect();
+    ui?.dialog.removeEventListener('scroll',resize);
+    window.removeEventListener('resize',resize);
+    window.visualViewport?.removeEventListener('resize',resize);
+    if(ui?.dialog.open) ui.dialog.close();
+    return true;
   }
   function close() {
     const wasOpen = isOpen() || wallParked;
@@ -877,7 +912,7 @@ const houseWebRoom = (() => {
       ui.wallBar.addEventListener('keydown',e=>{ if(e.code==='Escape'){ e.preventDefault(); parkWall(); } });
     }
     window.addEventListener('keydown',e=>{
-      if(wallDocked && e.code==='Escape' && !ui.dialog.open) { e.preventDefault(); parkWall(); }
+      if(wallDocked && e.code==='Escape' && !e.defaultPrevented && !ui.dialog.open) { e.preventDefault(); parkWall(); }
     });
     window.addEventListener('pagehide',close);
   }
@@ -886,6 +921,7 @@ const houseWebRoom = (() => {
     if(!ui) init();
     bridge=window.houseDesktop?.native && typeof window.houseDesktop.postMessage==='function' ? window.houseDesktop : undefined;
     if(bridge && typeof houseStereo!=='undefined') houseStereo?.releaseWall?.();
+    if(bridge && typeof houseStudy!=='undefined') houseStudy.releaseWall();
     focusBefore=document.activeElement;
     if(typeof clearKeys==='function') clearKeys();
     ui.status.textContent='';
@@ -930,6 +966,6 @@ const houseWebRoom = (() => {
     else document.getElementById('webRoomClose').focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,prompt,use,open,close,isOpen,isWallDocked,dockCamera,syncWallViewport,parkWall,handleEscape,normalizeURL,embedURL,nativeState,hasNativeScreen,currentStreamTitle,shareCurrentPage,openRemoteUrl,openLiveStream,closeLiveStream,isLiveStreaming,isLiveMuted,unmuteLive});
+  return Object.freeze({releaseWall,drawRoom,drawCeiling,hit,obstacles,prompt,verb,use,wallKey,open,close,isOpen,isWallDocked,isWallParked:()=>wallParked,dockCamera,syncWallViewport,parkWall,handleEscape,normalizeURL,embedURL,nativeState,hasNativeScreen,currentStreamTitle,shareCurrentPage,openRemoteUrl,openLiveStream,closeLiveStream,isLiveStreaming,isLiveMuted,unmuteLive});
 })();
 if(typeof window!=='undefined') window.houseWebRoom=houseWebRoom;

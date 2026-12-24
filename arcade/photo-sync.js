@@ -261,11 +261,31 @@
     return st;
   }
 
+  // The host's albums are read from disk the first time a guest may see them. True while waiting;
+  // sendManifest() rechecks role, channel and permissions afterwards. A failed read shares nothing.
+  let albumsPending = false, albumsFailed = false;
+  function awaitAlbums() {
+    if (typeof galleryLoaded === 'undefined' || galleryLoaded || typeof ensureGalleryLoaded !== 'function') return false;
+    if (root.houseGalleryRemote && root.houseGalleryRemote()) return false;
+    if (albumsFailed) return false;
+    if (!albumsPending) {
+      albumsPending = true;
+      ensureGalleryLoaded().then(() => {
+        albumsPending = false;
+        albumsFailed = !galleryLoaded;
+        for (const [id, st] of hostPeers) if (st.open) sendManifest(id);
+        albumsFailed = false;                      // the next guest or change tries again
+      });
+    }
+    return true;
+  }
+
   function sendManifest(peerId) {
     const st = hostPeers.get(peerId);
     if (role !== 'host' || !st || !st.open) return;
     const mode = modeFor(peerAllowed(peerId));     // recheck right before every manifest
     if (!mode) { revokePeer(peerId); return; }
+    if (awaitAlbums()) return;                     // every open guest gets its manifest once they are read
     const { message, listed } = buildManifest(mode, controlLimit(peerId));
     st.queue.length = 0;
     if (st.job) st.job.cancelled = true;

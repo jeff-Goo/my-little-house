@@ -4,7 +4,7 @@ import {readFile, writeFile, mkdir} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 const source=await readFile(new URL('../arcade/studio.js',import.meta.url),'utf8');
-const marker='  return {mount,strike,lit,';
+const marker='  return {strike,lit,';
 assert.ok(source.includes(marker));
 const notes=runInNewContext(source.slice(0,source.indexOf(marker))+'  return duet;})();pianoStudio;',{}, {timeout:1000});
 const ticks=480;

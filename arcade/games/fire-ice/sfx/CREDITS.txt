@@ -1,0 +1,7 @@
+All audio assets in this folder are CC0 1.0 Public Domain:
+- fire-sizzle.m4a: "burner-sizzle-ice.AIF" by alienistcog (CC0)
+- gem-chime.m4a: "Gem Sparkle" by Qvantor (CC0)
+- stone-door.m4a: "Stone Slab Door Grinding" by NahuelMartinez (CC0)
+- portal-whoosh.m4a: "Fast Warp In" by GammaGool (CC0)
+- temple-ambience.m4a: "Fantasy Dark Temple Soundscape Ambient" by szegvari (CC0)
+- jump.m4a, water-splash.m4a, victory-fanfare.m4a, door-chime.m4a, lever-clunk.m4a: CC0 from Freesound & OpenGameArt

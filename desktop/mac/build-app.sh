@@ -81,6 +81,74 @@ cp -f "$staging/AppIcon.icns" "$stage_app/Contents/Resources/AppIcon.icns"
 # Copy arcade/ runtime assets without macOS metadata junk or internal dev PDFs
 /usr/bin/rsync -a --exclude='.DS_Store' --exclude='docs/' "$repo/arcade/" "$stage_app/Contents/Resources/arcade/"
 
+# Join the house's scripts and stylesheets in the staged copy only (arcade/ stays as it is).
+# Without node the app ships the separate files and works the same; any other problem fails the build.
+if command -v node >/dev/null 2>&1; then
+  node --input-type=commonjs - "$stage_app/Contents/Resources/arcade" << 'BUNDLE'
+'use strict';
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const root = process.argv[2], page = path.join(root, 'index.html');
+const LIMIT = 2 * 1024 * 1024;                      // HouseDesktop.swift keeps files up to this size in memory
+const fail = why => { throw new Error('bundle: ' + why); };
+const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+let html = read('index.html');
+
+// Scripts: exactly the template's list, in its order.
+const template = html.match(/<template id="houseScripts">\n([\s\S]*?)<\/template>/);
+if (!template) fail('no houseScripts template');
+const names = [...template[1].matchAll(/<script src="([^"?#:]+)"><\/script>/g)].map(m => m[1]);
+if (!names.length || new Set(names).size !== names.length) fail('unexpected script list');
+// The cut must stay between saves.js and touch.js. saves.js opens the menu while it loads and asks
+// `typeof touchPad`: false across two scripts, but a ReferenceError inside one, where the later
+// const already exists. The same goes for functions of home.js, which would be hoisted.
+const cut = names.indexOf('touch.js'), saves = names.indexOf('saves.js');
+if (saves < 0 || cut <= saves || names.indexOf('home.js') < cut) fail('script order changed: choose a new cut');
+
+function bundle(file, list) {
+  const owner = new Map();
+  const parts = list.map(name => {
+    const source = read(name);
+    for (const [, fn] of source.matchAll(/^(?:async )?function\*? (\w+)/gm)) {
+      if (owner.has(fn)) fail(`${fn}() is in both ${owner.get(fn)} and ${name}`);
+      owner.set(fn, name);
+    }
+    return source;
+  });
+  const source = "'use strict';\n" + parts.join('\n;\n') + '\n';
+  new vm.Script(source, { filename: file });          // also catches a name declared twice
+  const size = Buffer.byteLength(source);
+  if (size > LIMIT) fail(`${file} is ${size} bytes`);
+  fs.writeFileSync(path.join(root, file), source);
+  console.log(`Bundled ${list.length} scripts into ${file} (${Math.round(size / 1024)} KB)`);
+}
+bundle('house-part1.js', names.slice(0, cut));
+bundle('house-part2.js', names.slice(cut));
+html = html.replace(template[0], () => '<template id="houseScripts">\n' +
+  '<script src="house-part1.js"></script>\n<script src="house-part2.js"></script>\n</template>');
+
+// Stylesheets: one file where the first link stood.
+const LINK = /<link rel="stylesheet" href="([^"?#:]+)">\n?/g;
+const sheets = [...html.matchAll(LINK)].map(m => m[1]);
+if (!sheets.length) fail('no stylesheets');
+const css = sheets.map(name => {
+  const source = read(name);
+  if (name.includes('/') || /@import|@charset/.test(source)) fail(`${name} cannot be joined`);
+  return source;
+}).join('\n') + '\n';
+fs.writeFileSync(path.join(root, 'house-bundle.css'), css);
+console.log(`Bundled ${sheets.length} stylesheets into house-bundle.css (${Math.round(Buffer.byteLength(css) / 1024)} KB)`);
+let first = true;
+html = html.replace(LINK, () => {
+  const link = first ? '<link rel="stylesheet" href="house-bundle.css">\n' : '';
+  first = false;
+  return link;
+});
+fs.writeFileSync(page, html);
+BUNDLE
+else
+  printf '%s\n' 'Note: node not found; the app ships its scripts unbundled.'
+fi
+
 cat > "$stage_app/Contents/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -103,9 +171,9 @@ cat > "$stage_app/Contents/Info.plist" << 'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>3.3.3</string>
+  <string>1.0.0</string>
   <key>CFBundleVersion</key>
-  <string>333</string>
+  <string>1000</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>

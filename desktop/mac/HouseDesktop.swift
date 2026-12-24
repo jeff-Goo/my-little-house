@@ -165,8 +165,58 @@ private func encodeJpeg(_ image: CGImage) -> Data? {
 /// live on a layer we own (never fighting WKWebView's internal layer geometry).
 private final class WallHostView: NSView {
     var passThrough = false
+    /// TV-bezel colour 48 pt past every edge, behind the page: a frame where the page and its cutout
+    /// disagree shows more bezel instead of the window. Only for the parked, below-the-house screen.
+    let skirt = CALayer()
+    func showSkirt(_ show: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        skirt.frame = bounds.insetBy(dx: -48, dy: -48)
+        skirt.isHidden = !show
+        CATransaction.commit()
+    }
     override func hitTest(_ point: NSPoint) -> NSView? {
         passThrough ? nil : super.hitTest(point)
+    }
+}
+
+/// Frame 0 of the web opening (arcade/index.html #bootSplash): the same sky stops and the same ember
+/// at 50% / 38% from the top, so lifting this cover over the painted page is invisible.
+private final class SplashView: NSView {
+    private let sky = CAGradientLayer()
+    private let ember = CAGradientLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        func color(_ hex: Int, _ alpha: CGFloat = 1) -> CGColor {
+            NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255,
+                    blue: CGFloat(hex & 255) / 255, alpha: alpha).cgColor
+        }
+        // The layer is not flipped: y = 1 is the top.
+        sky.colors = [color(0x171233), color(0x4a2f5e), color(0xd9774f)]
+        sky.locations = [0, 0.55, 1]
+        sky.startPoint = CGPoint(x: 0.5, y: 1)
+        sky.endPoint = CGPoint(x: 0.5, y: 0)
+        ember.type = .radial
+        ember.colors = [color(0xfff6dc), color(0xffd982), color(0xffb85c, 0.45), color(0xff9646, 0)]
+        ember.locations = [0, 0.16, 0.34, 1]
+        ember.startPoint = CGPoint(x: 0.5, y: 0.5)
+        ember.endPoint = CGPoint(x: 1, y: 1)
+        layer?.addSublayer(sky)
+        layer?.addSublayer(ember)
+        needsLayout = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sky.frame = bounds
+        ember.frame = CGRect(x: bounds.midX - 48, y: bounds.height * 0.62 - 48, width: 96, height: 96)
+        CATransaction.commit()
     }
 }
 
@@ -180,13 +230,97 @@ private final class WallWebView: WKWebView {
 
 /// Serves only the bundled web tree, plus one token-protected Shared TV WebSocket.
 /// Every piece of mutable state is confined to its own serial queue.
+/// HOUSE_WALL_PERF=1 prints one line a second about the wall screen (parked or not) to stderr.
+private struct WallPerf {
+    static let enabled = ProcessInfo.processInfo.environment["HOUSE_WALL_PERF"] == "1"
+    /// Added to the house page: stamps each quad with its send time and reports the frame pace.
+    static let script = """
+    (() => {
+      let last = 0, from = 0, gaps = [];
+      const tick = now => {
+        if (last) gaps.push(now - last); else from = now;
+        last = now;
+        if (now - from >= 1000) {
+          gaps.sort((a, b) => a - b);
+          window.webkit.messageHandlers.houseBrowser.postMessage(
+            { action: 'wallPerf', p95: gaps[Math.floor((gaps.length - 1) * 0.95)] || 0 });
+          gaps = []; from = now;
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    })();
+    """
+    private var received = 0
+    private var applied = 0
+    private var ages: [Double] = []
+    private var lastApply: UInt64?
+    private var worstGap = 0.0
+
+    mutating func receive() { received += 1 }
+
+    mutating func apply(sentAt: Double?) {
+        applied += 1
+        if let sentAt { ages.append(Date().timeIntervalSince1970 * 1000 - sentAt) }
+        let now = DispatchTime.now().uptimeNanoseconds
+        if let lastApply {
+            // A second or more without a quad is standing still, not a stall.
+            let gap = Double(now - lastApply) / 1_000_000
+            if gap < 1000 { worstGap = max(worstGap, gap) }
+        }
+        lastApply = now
+    }
+
+    mutating func report(parked: Bool, frameP95: Double) {
+        ages.sort()
+        func age(_ q: Double) -> Double { ages.isEmpty ? 0 : ages[Int(Double(ages.count - 1) * q)] }
+        fputs(String(format: "[wall] %@  quads %d/%d applied  age p50 %.1f p95 %.1f ms  worst gap %.1f ms  house rAF p95 %.1f ms\n",
+                     parked ? "parked    " : "not parked", applied, received, age(0.5), age(0.95), worstGap, frameP95), stderr)
+        received = 0; applied = 0; worstGap = 0; ages.removeAll(keepingCapacity: true)
+    }
+}
+
+/// HOUSE_BOOT_LOG=1 prints start-up timings (milliseconds since launch) to stderr.
+private enum BootLog {
+    static let enabled = ProcessInfo.processInfo.environment["HOUSE_BOOT_LOG"] == "1"
+    static let start = DispatchTime.now()
+    static func note(_ event: String) {
+        guard enabled else { return }
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
+        fputs(String(format: "[boot] %8.1f ms  %@\n", ms, event), stderr)
+    }
+}
+
 private final class ArcadeServer: @unchecked Sendable {
     private let listener: NWListener
     private let root: URL
+    /// True inside the signed .app, whose files never change while it runs; false for run.sh.
+    private let immutableBundle: Bool
     private let tvToken: String
     private let queue = DispatchQueue(label: "house.static-server")
     private var nextConnectionID = 0
     private var idleTimeouts: [Int: DispatchWorkItem] = [:]
+    /// Text assets kept in memory (serial `queue` only); a hit is re-checked with `stat`.
+    private var cache: [String: Asset] = [:]
+    private var cacheBytes = 0
+    private static let cacheTypes: Set<String> = ["html", "js", "css", "json", "svg"]
+    private static let cacheFileLimit = 2 * 1024 * 1024
+    private static let cacheTotalLimit = 24 * 1024 * 1024
+    private static let headerWait = 10.0
+    private static let keepAliveIdle = 15.0
+
+    private struct Asset {
+        let file: URL
+        let mtime: Date
+        let size: Int
+        let type: String
+        let data: Data
+    }
+    /// A connection that stays open after the reply: its id and the bytes already read past the request.
+    private struct KeepAlive {
+        let id: Int
+        let rest: Data
+    }
     /// The one live Shared TV socket (a new one replaces the old one).
     private var tvClient: NWConnection?
     private var tvFrameInFlight = false
@@ -200,11 +334,16 @@ private final class ArcadeServer: @unchecked Sendable {
         "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg",
         "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif",
         "ico": "image/x-icon", "pdf": "application/pdf", "woff2": "font/woff2", "mp3": "audio/mpeg",
+        "m4a": "audio/mp4",
         "ogg": "audio/ogg", "wav": "audio/wav", "mp4": "video/mp4", "webm": "video/webm"
     ]
 
     init(root: URL, port: NWEndpoint.Port = .any, tvToken: String) throws {
-        self.root = root.standardizedFileURL.resolvingSymlinksInPath()
+        let folder = root.standardizedFileURL.resolvingSymlinksInPath()
+        self.root = folder
+        let resources = Bundle.main.resourceURL?.standardizedFileURL.resolvingSymlinksInPath().path
+        immutableBundle = Bundle.main.bundleURL.pathExtension == "app"
+            && (resources.map { folder.path.hasPrefix($0 + "/") } ?? false)
         self.tvToken = tvToken
         let params = NWParameters.tcp
         params.requiredInterfaceType = .loopback
@@ -216,6 +355,8 @@ private final class ArcadeServer: @unchecked Sendable {
         listener.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:
+                // Read the page and its scripts before the window asks for them.
+                self?.prewarm()
                 if let port = self?.listener.port { onReady(.success(port.rawValue)) }
             case .failed(let error): onReady(.failure(error))
             default: break
@@ -225,16 +366,37 @@ private final class ArcadeServer: @unchecked Sendable {
             guard let self else { connection.cancel(); return }
             let id = self.nextConnectionID
             self.nextConnectionID &+= 1
-            let timeout = DispatchWorkItem { [weak self, weak connection] in
-                self?.idleTimeouts[id] = nil
-                connection?.cancel()
+            connection.stateUpdateHandler = { [weak self, weak connection] state in
+                switch state {
+                case .failed:
+                    self?.idleTimeouts.removeValue(forKey: id)?.cancel()
+                    connection?.cancel()
+                case .cancelled:
+                    self?.idleTimeouts.removeValue(forKey: id)?.cancel()
+                default: break
+                }
             }
-            self.idleTimeouts[id] = timeout
             connection.start(queue: self.queue)
-            self.queue.asyncAfter(deadline: .now() + 10, execute: timeout)
+            self.arm(id, connection, Self.headerWait)
             self.receive(connection, id, Data())
         }
         listener.start(queue: queue)
+    }
+
+    /// Connections accepted so far (for the boot log).
+    func connectionCount(_ done: @escaping @Sendable (Int) -> Void) {
+        queue.async { [self] in done(nextConnectionID) }
+    }
+
+    /// (Re)starts the connection's idle timer, replacing the previous one.
+    private func arm(_ id: Int, _ connection: NWConnection, _ seconds: Double) {
+        idleTimeouts[id]?.cancel()
+        let timeout = DispatchWorkItem { [weak self, weak connection] in
+            self?.idleTimeouts[id] = nil
+            connection?.cancel()
+        }
+        idleTimeouts[id] = timeout
+        queue.asyncAfter(deadline: .now() + seconds, execute: timeout)
     }
 
     func stop() {
@@ -244,22 +406,32 @@ private final class ArcadeServer: @unchecked Sendable {
         listener.cancel()
     }
 
+    /// Serves the request already in `prefix` (pipelining) before reading more.
     private func receive(_ connection: NWConnection, _ id: Int, _ prefix: Data) {
+        if consume(connection, id, prefix) { return }
         connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] chunk, _, done, error in
             guard let self, error == nil else { connection.cancel(); return }
             var buffer = prefix
             if let chunk { buffer.append(chunk) }
-            if buffer.count > 16_384 {
-                self.reply(connection, "431 Request Header Fields Too Large")
-            } else if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
-                let header = String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
-                self.handle(connection, id, header, rest: Data(buffer[end.upperBound...]))
-            } else if done {
+            if done && buffer.range(of: Data("\r\n\r\n".utf8)) == nil && buffer.count <= 16_384 {
                 connection.cancel()
             } else {
                 self.receive(connection, id, buffer)
             }
         }
+    }
+
+    /// True once `buffer` holds a whole request header (or too much of one) and it was answered.
+    private func consume(_ connection: NWConnection, _ id: Int, _ buffer: Data) -> Bool {
+        let end = buffer.range(of: Data("\r\n\r\n".utf8))
+        if (end.map { $0.upperBound - buffer.startIndex } ?? buffer.count) > 16_384 {
+            reply(connection, "431 Request Header Fields Too Large")
+            return true
+        }
+        guard let end else { return false }
+        let header = String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
+        handle(connection, id, header, rest: Data(buffer[end.upperBound...]))
+        return true
     }
 
     private func handle(_ connection: NWConnection, _ id: Int, _ header: String, rest: Data) {
@@ -288,37 +460,96 @@ private final class ArcadeServer: @unchecked Sendable {
                       values: values, port: port.rawValue, rest: rest)
             return
         }
+        // Keep the connection only for a plain HTTP/1.1 request without a body.
+        let connectionTokens = values("connection").flatMap { $0.split(separator: ",") }
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        let keep = request[2] == "HTTP/1.1" && !connectionTokens.contains("close")
+            && values("content-length").allSatisfy({ $0 == "0" }) && values("transfer-encoding").isEmpty
+        let next = keep ? KeepAlive(id: id, rest: rest) : nil
+        let headOnly = request[0] == "HEAD"
         guard let path = target.removingPercentEncoding, path.hasPrefix("/arcade/"),
-              !path.contains("\\"), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
-            reply(connection, "404 Not Found"); return
+              !path.contains("\\"), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              let asset = asset(String(path.dropFirst("/arcade/".count)), headOnly: headOnly) else {
+            reply(connection, "404 Not Found", keepAlive: next); return
         }
-        let relative = String(path.dropFirst("/arcade/".count))
+        reply(connection, "200 OK", type: asset.type, length: asset.size,
+              body: headOnly ? Data() : asset.data, keepAlive: next)
+    }
+
+    /// The file behind `/arcade/<relative>`: from memory when unchanged, else checked and read.
+    private func asset(_ relative: String, headOnly: Bool) -> Asset? {
         let components = relative.split(separator: "/", omittingEmptySubsequences: false)
-        guard relative.isEmpty || components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }) else {
-            reply(connection, "404 Not Found"); return
+        guard relative.isEmpty || components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }) else { return nil }
+        if let hit = cache[relative] {
+            if immutableBundle { return hit }
+            let now = try? FileManager.default.attributesOfItem(atPath: hit.file.path)
+            if now?[.type] as? FileAttributeType == .typeRegular,
+               now?[.modificationDate] as? Date == hit.mtime, now?[.size] as? Int == hit.size {
+                return hit
+            }
+            cache[relative] = nil
+            cacheBytes -= hit.size
         }
         let file = root.appendingPathComponent(relative.isEmpty ? "index.html" : relative)
             .standardizedFileURL.resolvingSymlinksInPath()
-        guard file.path.hasPrefix(root.path + "/"),
-              let type = Self.mime[file.pathExtension.lowercased()],
-              let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              values.isRegularFile == true, let size = values.fileSize else {
-            reply(connection, "404 Not Found"); return
+        let kind = file.pathExtension.lowercased()
+        guard file.path.hasPrefix(root.path + "/"), let type = Self.mime[kind],
+              let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let size = attributes[.size] as? Int, let mtime = attributes[.modificationDate] as? Date else { return nil }
+        let cacheable = Self.cacheTypes.contains(kind) && size <= Self.cacheFileLimit
+        var data = Data()
+        // Cached bytes are a private copy; media stays memory-mapped.
+        if !headOnly {
+            guard let read = try? Data(contentsOf: file, options: cacheable ? [] : .mappedIfSafe) else { return nil }
+            data = read
         }
-        let headOnly = request[0] == "HEAD"
-        let body = headOnly ? Data() : (try? Data(contentsOf: file, options: .mappedIfSafe))
-        guard let body else { reply(connection, "404 Not Found"); return }
-        reply(connection, "200 OK", type: type, length: headOnly ? size : body.count, body: body)
+        let asset = Asset(file: file, mtime: mtime, size: headOnly ? size : data.count, type: type, data: data)
+        if cacheable && !headOnly && data.count == size {
+            if cacheBytes + size > Self.cacheTotalLimit {
+                cache.removeAll()
+                cacheBytes = 0
+            }
+            cache[relative] = asset
+            cacheBytes += size
+        }
+        return asset
+    }
+
+    private func prewarm() {
+        guard let page = asset("index.html", headOnly: false) else { return }
+        _ = asset("", headOnly: false)
+        let html = String(decoding: page.data, as: UTF8.self)
+        for source in ["<link rel=\"stylesheet\" href=\"([^\"?#:]+)\">", "<script src=\"([^\"?#:]+)\"></script>"] {
+            guard let pattern = try? NSRegularExpression(pattern: source) else { continue }
+            for match in pattern.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+                if let name = Range(match.range(at: 1), in: html) { _ = asset(String(html[name]), headOnly: false) }
+            }
+        }
     }
 
     private func reply(_ connection: NWConnection, _ status: String,
-                       type: String = "text/plain", length: Int = 0, body: Data = Data(), fields: String = "") {
+                       type: String = "text/plain", length: Int = 0, body: Data = Data(), fields: String = "",
+                       keepAlive: KeepAlive? = nil) {
+        let persistence = keepAlive == nil ? "Connection: close\r\n"
+            : "Connection: keep-alive\r\nKeep-Alive: timeout=15\r\n"
         let header = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(length)\r\n" +
-            "Connection: close\r\nX-Content-Type-Options: nosniff\r\n" +
+            persistence + "X-Content-Type-Options: nosniff\r\n" +
             "Cross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: frame-ancestors 'self'\r\n" +
             fields + "\r\n"
         var payload = Data(header.utf8)
         if !body.isEmpty { payload.append(body) }
+        if let next = keepAlive {
+            // No idle timer while a body is sending. Not .finalMessage: that would half-close TCP.
+            idleTimeouts.removeValue(forKey: next.id)?.cancel()
+            connection.send(content: payload, contentContext: .defaultMessage, isComplete: true,
+                            completion: .contentProcessed { [weak self, connection] error in
+                guard let self, error == nil else { connection.cancel(); return }
+                self.arm(next.id, connection, Self.keepAliveIdle)
+                self.receive(connection, next.id, next.rest)
+            })
+            return
+        }
         connection.send(content: payload, contentContext: .finalMessage, isComplete: true,
                         completion: .contentProcessed { [weak self, connection] error in
             if error != nil { connection.cancel(); return }
@@ -546,6 +777,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var origin: URL?
     private var window: NSWindow?
     private var house: WKWebView?
+    private var bootOverlay: NSView?
     private var screenHost: WallHostView?
     private var screen: WallWebView?
     private let browserData = WKWebsiteDataStore.default()
@@ -557,14 +789,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var keepAudioActive = true
     private var fillVideoActive = false
     private var supportsCutout = false
-    private var supportsPresentationSync = false
     private var parkToken = 0
-    private var quadSeq: UInt64 = 0
-    private var lastAppliedQuadSeq: UInt64 = 0
+    private var wallPerf = WallPerf()
     private var wallBaseSize = NSSize(width: 1120, height: 560)
-    private static let presentationUpdateSel = Selector(("_doAfterNextPresentationUpdate:"))
-    // WebKit's _doAfterNextPresentationUpdate: copies the ObjC block internally (Block_copy).
-    private typealias NextPresentationIMP = @convention(c) (AnyObject, Selector, @convention(block) () -> Void) -> Void
     /// Last validated playback report from the wall page's main-frame <video>: { t, paused, rate }.
     private var screenMedia: [String: Any]?
     private var screenMediaAt = Date.distantPast
@@ -631,6 +858,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     /// Per-launch secret for the loopback /tv-stream socket; only the local house page sees it.
     private let tvToken = makeTvToken()
     private var tvSharing = false
+    /// The wall page belongs to the private study: it is never captured for Shared TV.
+    private var screenPrivate = false
+    private var privateRequested = false
     private var tvTimer: Timer?
     private var tvGeneration = 0
     private var tvSnapshotID = 0
@@ -647,6 +877,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var mouseDisassociated = false
     private var cursorHidden = false
     private var pointerLockId = 0
+    // A cabinet game owns the lock: buttons and wheel are forwarded too.
+    private var pointerGame = false
+    private var heldButtons = Set<Int>()
+    private var lockScroll = 0.0
     private var prevAcceptsMouseMoved = false
     private var mouseMonitor: Any?
     private var lockDeltaX: Double = 0
@@ -837,28 +1071,35 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     private func showHouse(port: UInt16) {
         guard house == nil else { return }
+        BootLog.note("showHouse")
         let url = URL(string: "http://\(loopback):\(port)/arcade/")!
         origin = url
         let config = WKWebViewConfiguration()
         if #available(macOS 12.3, *) { config.preferences.isElementFullscreenEnabled = true }
         let cutoutEnabled = WKWebView.instancesRespond(to: Selector(("_setDrawsBackground:")))
+        // With HOUSE_WALL_PERF each quad carries its send time.
+        let outgoing = WallPerf.enabled ? "value && value.action === 'quad' ? { ...value, sentAt: Date.now() } : value" : "value"
         let bridge = """
         Object.defineProperty(window, 'houseDesktop', {
           value: Object.freeze({native: true, cutout: \(cutoutEnabled ? "true" : "false"),
             tvShare: true, pointerLock: true, stereo: true, tvToken: '\(tvToken)', postMessage(value) {
-            window.webkit.messageHandlers.houseBrowser.postMessage(value);
+            window.webkit.messageHandlers.houseBrowser.postMessage(\(outgoing));
           }}), enumerable: true
         });
+        if (!window.__renderConfig) window.__renderConfig = { maxDpr: 1.5 };
         """
         config.userContentController.addUserScript(WKUserScript(
             source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if WallPerf.enabled {
+            config.userContentController.addUserScript(WKUserScript(
+                source: WallPerf.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         config.userContentController.add(self, name: "houseBrowser")
         let base = WKWebView(frame: .zero, configuration: config)
         if cutoutEnabled {
             base.setValue(false, forKey: "drawsBackground")
         }
         supportsCutout = cutoutEnabled
-        supportsPresentationSync = WKWebView.instancesRespond(to: Self.presentationUpdateSel)
         base.navigationDelegate = self
         base.uiDelegate = self
         // CSS pixels are Cocoa points at this zoom, regardless of Retina scale.
@@ -873,10 +1114,19 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = "我的小屋 · 七扇门"
-        window.backgroundColor = NSColor(calibratedRed: 0.035, green: 0.027, blue: 0.043, alpha: 1)
+        window.backgroundColor = NSColor(calibratedRed: 0.086, green: 0.071, blue: 0.157, alpha: 1)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentMinSize = NSSize(width: 720, height: 540)
         window.contentView = content
+        // Frame 0 of the opening covers WKWebView until the page has painted the same picture.
+        let splash = SplashView(frame: content.bounds)
+        splash.autoresizingMask = [.width, .height]
+        content.addSubview(splash)
+        bootOverlay = splash
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            self?.liftSplash()
+        }
         window.center()
         window.delegate = self
         self.window = window
@@ -885,7 +1135,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             guard let self, event.keyCode == 53, event.window === self.window else { return event }
             // Mouse-look first: Esc only shows the cursor again, it never also leaves the room.
             if self.pointerLocked {
-                if !event.isARepeat { self.unlockPointer(notifyHouse: true) }
+                if !event.isARepeat { self.unlockPointer(notifyHouse: true, reason: "escape") }
                 return nil
             }
             // Holding Esc must never chain from cursor unlock into closing screens or leaving the room.
@@ -893,7 +1143,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             guard self.screen != nil, !self.parked else { return event }
             // Esc from the child content cannot bubble into the house DOM.
             // Respect the same overlay priority as the browser: multiplayer dialogs before cinema/webroom.
-            self.house?.evaluateJavaScript("(window.houseNet?.handleEscape?.() || (window.houseStereo?.isOpen?.() ? (window.houseStereo.handleEscape(), true) : (window.houseCinema?.isOpen?.() ? (window.houseCinema.handleEscape(), true) : (window.houseWebRoom?.handleEscape ? (window.houseWebRoom.handleEscape(), true) : (window.houseWebRoom?.close?.(), true)))))")
+            self.house?.evaluateJavaScript("(window.houseNet?.handleEscape?.() || (window.houseStudy?.isOpen?.() ? (window.houseStudy.handleEscape(), true) : (window.houseStereo?.isOpen?.() ? (window.houseStereo.handleEscape(), true) : (window.houseCinema?.isOpen?.() ? (window.houseCinema.handleEscape(), true) : (window.houseWebRoom?.handleEscape ? (window.houseWebRoom.handleEscape(), true) : (window.houseWebRoom?.close?.(), true))))))")
             return nil
         }
         base.load(URLRequest(url: url))
@@ -919,6 +1169,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         host.wantsLayer = true
         host.layerContentsRedrawPolicy = .never
         host.isHidden = true
+        host.layer?.masksToBounds = false
+        host.skirt.backgroundColor = CGColor(srgbRed: 0x16 / 255.0, green: 0x12 / 255.0, blue: 0x14 / 255.0, alpha: 1)
+        host.skirt.zPosition = -1
+        host.skirt.isHidden = true
+        host.layer?.addSublayer(host.skirt)
         let web = WallWebView(frame: host.bounds, configuration: config)
         web.autoresizingMask = [.width, .height]
         web.wantsLayer = true
@@ -950,10 +1205,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         // The TV is the screen: no screen, no Shared TV (tell the house page so it ends the share).
         if tvSharing { stopTvShare(notifyHouse: true) }
         parked = false
+        screenPrivate = false
+        privateRequested = false
         fillVideoActive = false
         parkToken &+= 1
-        quadSeq &+= 1
-        lastAppliedQuadSeq = quadSeq
         clearScreenMedia()
         let host = screenHost
         self.screenHost = nil
@@ -1028,17 +1283,20 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if visible {
-            host.isHidden = false
-            host.layer?.opacity = 1
+            setWall(host, hidden: false, opacity: 1)
         } else if parked && keepAudioActive {
             // Keep WKWebView non-hidden so WebKit PageVisibility stays active and YouTube/Bilibili/NetEase never pause!
-            host.isHidden = false
-            host.layer?.opacity = 0
+            setWall(host, hidden: false, opacity: 0)
         } else {
-            host.isHidden = true
-            host.layer?.opacity = 1
+            setWall(host, hidden: true, opacity: 1)
         }
         CATransaction.commit()
+    }
+
+    /// A parked wall is placed every frame: touch visibility only when it really changes.
+    private func setWall(_ host: WallHostView, hidden: Bool, opacity: Float) {
+        if host.isHidden != hidden { host.isHidden = hidden }
+        if let layer = host.layer, layer.opacity != opacity { layer.opacity = opacity }
     }
 
     private func placeWallQuad(_ host: WallHostView, quad: [String: Double]) {
@@ -1070,43 +1328,17 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             if layer.anchorPoint != .zero { layer.anchorPoint = .zero }
             if layer.position != .zero { layer.position = .zero }
             layer.transform = t
-            layer.opacity = 1
         }
-        host.isHidden = false
+        setWall(host, hidden: false, opacity: 1)
         CATransaction.commit()
     }
 
-    /// Pairs each parked 3D wall quad with `house`'s next WebKit RemoteLayerTree presentation commit
-    /// so the native TV layer and WebGL wall cutout update in the exact same CoreAnimation transaction.
-    private func scheduleWallQuad(_ quad: [String: Double]?) {
-        guard screenHost != nil, parked else { return }
-        quadSeq &+= 1
-        let seq = quadSeq
-        let token = parkToken
-        let apply: @MainActor () -> Void = { [weak self] in
-            guard let self, self.parked, self.parkToken == token,
-                  seq > self.lastAppliedQuadSeq, let host = self.screenHost else { return }
-            self.lastAppliedQuadSeq = seq
-            if let quad { self.placeWallQuad(host, quad: quad) }
-            else { self.setWallVisible(host, visible: false) }
-        }
-        guard supportsPresentationSync, let house,
-              house.responds(to: Self.presentationUpdateSel),
-              let imp = house.method(for: Self.presentationUpdateSel) else {
-            apply()
-            return
-        }
-        let call = unsafeBitCast(imp, to: NextPresentationIMP.self)
-        let block: @convention(block) () -> Void = {
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { apply() }
-            } else {
-                DispatchQueue.main.async { apply() }
-            }
-        }
-        call(house, Self.presentationUpdateSel, block)
-        // Idempotent 35ms watchdog in case a presentation callback is ever skipped when window is occluded.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) { apply() }
+    /// Messages arrive in order on the main thread, so the newest quad is simply placed. Waiting for the
+    /// house's next presentation made the TV trail its cutout by one or two frames, unevenly.
+    private func applyWallQuad(_ quad: [String: Double]?) {
+        guard parked, let host = screenHost else { return }
+        if let quad { placeWallQuad(host, quad: quad) }
+        else { setWallVisible(host, visible: false) }
     }
 
     /// Full-bleed video mode inside the 3D wall screen (hides YouTube/Bilibili search bar & page chrome
@@ -1615,8 +1847,6 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         parked = true
         keepAudioActive = keepAudio
         parkToken &+= 1
-        quadSeq &+= 1
-        lastAppliedQuadSeq = quadSeq
         let token = parkToken
         host.passThrough = true
         screen.passThrough = true
@@ -1653,6 +1883,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         host.frame = NSRect(origin: .zero, size: wallBaseSize)
         screen.frame = host.bounds
         CATransaction.commit()
+        host.showSkirt(supportsCutout)
         if let quad { placeWallQuad(host, quad: quad) }
         else { setWallVisible(host, visible: false) }
     }
@@ -1748,13 +1979,15 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     /// Hides and freezes the cursor and streams raw mouse deltas into the house page.
     /// Only while the house window is key and no docked screen needs the cursor.
-    private func lockPointer(id: Int) {
+    private func lockPointer(id: Int, game: Bool) {
         guard let window, window.isKeyWindow, NSApp.isActive, screen == nil || parked else {
             house?.evaluateJavaScript("window.housePointerUnlocked?.(\(id));", completionHandler: nil)
             return
         }
         if pointerLocked {
+            releaseGameButtons()
             pointerLockId = id
+            pointerGame = game
             return
         }
         // Only enter mouse-look if Core Graphics actually disassociates the cursor.
@@ -1765,14 +1998,23 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         mouseDisassociated = true
         pointerLocked = true
         pointerLockId = id
+        pointerGame = game
+        lockScroll = 0
         lockDeltaX = 0
         lockDeltaY = 0
         prevAcceptsMouseMoved = window.acceptsMouseMovedEvents
         window.acceptsMouseMovedEvents = true
         if !cursorHidden { cursorHidden = true; NSCursor.hide() }
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .leftMouseDown, .leftMouseUp]) { [weak self] event in
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                                                                  .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                                                                  .otherMouseDown, .otherMouseUp, .scrollWheel]) { [weak self] event in
             guard let self, self.pointerLocked, event.window === self.window else { return event }
+            if self.pointerGame {
+                if self.forwardGameInput(event) { return nil }
+            } else if [.rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel].contains(event.type) {
+                return event
+            }
             // Retarget left clicks while locked to the center crosshair so a HUD bar under
             // the frozen real cursor can never hijack or miss a 3D world click.
             if event.type == .leftMouseDown {
@@ -1801,6 +2043,55 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
+    /// Buttons and wheel for a cabinet game. Returns true when the event was consumed.
+    private func forwardGameInput(_ event: NSEvent) -> Bool {
+        let down: Bool, button: Int
+        switch event.type {
+        case .leftMouseDown, .leftMouseUp: (button, down) = (0, event.type == .leftMouseDown)
+        case .rightMouseDown, .rightMouseUp: (button, down) = (2, event.type == .rightMouseDown)
+        case .otherMouseDown, .otherMouseUp:
+            guard event.buttonNumber == 2 else { return true }
+            (button, down) = (1, event.type == .otherMouseDown)
+        case .scrollWheel:
+            forwardGameScroll(event)
+            return true
+        default: return false
+        }
+        // The newest aim reaches the game before the shot does.
+        flushPointerDeltas()
+        guard pointerLocked else { return true }
+        if down {
+            heldButtons.insert(button)
+        } else if heldButtons.remove(button) == nil {
+            return true
+        }
+        house?.evaluateJavaScript("window.housePointerButton?.(\(button),\(down));", completionHandler: nil)
+        return true
+    }
+
+    private func forwardGameScroll(_ event: NSEvent) {
+        // Trackpad momentum must not spin through the weapons.
+        guard event.momentumPhase.isEmpty else { return }
+        let delta = Double(event.scrollingDeltaY)
+        guard delta.isFinite, delta != 0 else { return }
+        if event.hasPreciseScrollingDeltas {
+            lockScroll += delta
+            guard abs(lockScroll) >= 12 else { return }
+        } else {
+            lockScroll = delta
+        }
+        let step = lockScroll > 0 ? -1 : 1
+        lockScroll = 0
+        house?.evaluateJavaScript("window.housePointerWheel?.(\(step));", completionHandler: nil)
+    }
+
+    private func releaseGameButtons() {
+        for button in heldButtons.sorted() {
+            house?.evaluateJavaScript("window.housePointerButton?.(\(button),false);", completionHandler: nil)
+        }
+        heldButtons.removeAll()
+    }
+
     @objc private func onLockDisplayLink(_ sender: AnyObject) {
         flushPointerDeltas()
     }
@@ -1808,7 +2099,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     /// ~60 fps: one batched JS call per frame instead of one per mouse event.
     private func flushPointerDeltas() {
         guard pointerLocked else { return }
-        guard window?.isKeyWindow == true, NSApp.isActive else { unlockPointer(notifyHouse: true); return }
+        guard window?.isKeyWindow == true, NSApp.isActive else { unlockPointer(notifyHouse: true, reason: "blur"); return }
         let dx = lockDeltaX, dy = lockDeltaY
         lockDeltaX = 0
         lockDeltaY = 0
@@ -1818,10 +2109,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     /// Always safe to call: every step is guarded and reassociation retries until CG succeeds.
-    private func unlockPointer(notifyHouse: Bool) {
+    /// `reason` tells the house why: "escape" (the key monitor only), "blur", or nil.
+    private func unlockPointer(notifyHouse: Bool, reason: String? = nil) {
         let wasLocked = pointerLocked
         let releasedId = pointerLockId
         pointerLocked = false
+        releaseGameButtons()
+        pointerGame = false
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         mouseMonitor = nil
         lockFlushTimer?.invalidate()
@@ -1842,12 +2136,28 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         if cursorHidden { cursorHidden = false; NSCursor.unhide() }
         if notifyHouse && wasLocked {
-            house?.evaluateJavaScript("window.housePointerUnlocked?.(\(releasedId));", completionHandler: nil)
+            let why = reason.map { ",'\($0)'" } ?? ""
+            house?.evaluateJavaScript("window.housePointerUnlocked?.(\(releasedId)\(why));", completionHandler: nil)
         }
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        unlockPointer(notifyHouse: true)
+        unlockPointer(notifyHouse: true, reason: "blur")
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        checkHouseAfterReturn()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        checkHouseAfterReturn()
+    }
+
+    /// WebKit can drop the house's WebGL context while the app is in the background: ask the page to
+    /// recover, and keep a parked wall screen behind the house.
+    private func checkHouseAfterReturn() {
+        house?.evaluateJavaScript("window.houseCheckGl?.()", completionHandler: nil)
+        if parked { setWallBelowHouse(true) }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -1863,7 +2173,16 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     func applicationWillResignActive(_ notification: Notification) {
-        unlockPointer(notifyHouse: true)
+        unlockPointer(notifyHouse: true, reason: "blur")
+    }
+
+    // Full screen dropped the lock on the way in or out: take it back once the window has settled.
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        house?.evaluateJavaScript("window.houseImmersion?.relock();", completionHandler: nil)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        house?.evaluateJavaScript("window.houseImmersion?.relock();", completionHandler: nil)
     }
 
     // MARK: Shared TV
@@ -1942,7 +2261,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     /// One paced frame: per-snapshot IDs prevent expired callbacks from clearing newer guards,
     /// and generation validation happens before sending encoded JPEGs to prevent cross-session leaks.
     private func tvTick() {
-        guard tvSharing, let web = screen else { return }   // no screen yet: just skip this tick
+        guard tvSharing, !screenPrivate, let web = screen else { return }   // no screen yet: just skip this tick
         if tvSnapshotInFlight {
             // A snapshot that never calls back must not freeze the stream.
             guard Date().timeIntervalSince(tvSnapshotStartedAt) > 2 else { return }
@@ -1984,7 +2303,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     private func receiveTvAudio(_ message: WKScriptMessage) {
-        guard tvSharing, !sckAudioActive, let web = screen, message.webView === web, message.frameInfo.isMainFrame,
+        guard tvSharing, !screenPrivate, !sckAudioActive, let web = screen, message.webView === web, message.frameInfo.isMainFrame,
               message.world.name == Self.tvWorldName,
               let frameURL = website(message.frameInfo.request.url), frameURL.host == web.url?.host,
               let body = message.body as? [String: Any], body.count == 2,
@@ -2058,6 +2377,20 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { send(down: false) }
         }
         return true
+    }
+
+    // The study's Apple Books shortcut; nothing else is accepted. WeRead is shown on the wall.
+    private func handleReading(_ data: [String: Any]) {
+        guard let app = data["app"] as? String, let cmd = data["cmd"] as? String else { return }
+        let workspace = NSWorkspace.shared
+        switch (app, cmd) {
+        case ("books", "launch"):
+            let url = workspace.urlForApplication(withBundleIdentifier: "com.apple.iBooksX")
+                ?? URL(fileURLWithPath: "/System/Applications/Books.app")
+            workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        default:
+            return
+        }
     }
 
     private func handleStereo(_ data: [String: Any]) {
@@ -2234,12 +2567,21 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         guard message.name == "houseBrowser", message.webView === house, message.frameInfo.isMainFrame,
               let frameURL = message.frameInfo.request.url, isHouseURL(frameURL),
               let data = message.body as? [String: Any], let action = data["action"] as? String else { return }
+        if action == "splashPainted" {
+            BootLog.note("splashPainted")
+            logConnections(after: 0)
+            logConnections(after: 3)
+            liftSplash()
+            return
+        }
         if action == "startTvShare" { startTvShare(width: Self.tvWidth(data["width"])); return }
         if action == "stopTvShare" { stopTvShare(notifyHouse: false); return }
         if action == "tvQuality" { tvTargetWidth = Self.tvWidth(data["width"]); return }
-        if action == "lockPointer" { lockPointer(id: Int(Self.number(data["id"]) ?? 0)); return }
+        if action == "wallPerf" { if WallPerf.enabled { wallPerf.report(parked: parked, frameP95: Self.number(data["p95"]) ?? 0) }; return }
+        if action == "lockPointer" { lockPointer(id: Int(Self.number(data["id"]) ?? 0), game: Self.boolean(data["game"]) ?? false); return }
         if action == "unlockPointer" { unlockPointer(notifyHouse: false); return }
         if action == "stereo" { handleStereo(data); return }
+        if action == "reading" { handleReading(data); return }
         // A docked screen needs the real cursor.
         if action == "open" { unlockPointer(notifyHouse: true) }
         if action == "close" { closeScreen(); return }
@@ -2261,18 +2603,19 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         if action == "quad" {
             if screen != nil, parked {
-                scheduleWallQuad(data["quad"] as? [String: Double])
+                if WallPerf.enabled { wallPerf.receive() }
+                applyWallQuad(data["quad"] as? [String: Double])
+                if WallPerf.enabled { wallPerf.apply(sentAt: Self.number(data["sentAt"])) }
             }
             return
         }
         let existed = screen != nil
         guard let web = action == "open" ? (screen ?? makeScreen()) : screen,
               let host = screenHost else { return }
+        if action == "open" { host.showSkirt(false) }
         if action == "open" && parked {
             parked = false
             parkToken &+= 1
-            quadSeq &+= 1
-            lastAppliedQuadSeq = quadSeq
             host.passThrough = false
             web.passThrough = false
             setWallBelowHouse(false)
@@ -2286,6 +2629,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if let rect = data["rect"] as? [String: Double] { placeScreen(host, rect: rect) }
         switch action {
         case "open", "navigate":
+            privateRequested = (data["private"] as? Bool) == true
+            if privateRequested {
+                screenPrivate = true
+                if tvSharing { stopTvShare(notifyHouse: true) }
+            }
             if let text = data["url"] as? String, !text.isEmpty {
                 guard let url = website(URL(string: text)) else {
                     browserError = "此网址无法在网络房打开"
@@ -2302,11 +2650,19 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                    || commandURL?.absoluteString == url.absoluteString
                    || (isResume && web.url != nil)
                    || (sameMusicHost && web.url != nil) {
+                    screenPrivate = privateRequested
                     sendState(web)
                 } else {
+                    // A private page stays uncaptured until the next one has replaced it (didCommit).
                     load(url, in: web)
                 }
             } else if action == "open" { sendState(web) }
+        case "key":
+            // The house's arrow keys, played on the wall page. Only these four names ever reach it.
+            if let key = data["key"] as? String, let keyCode = Self.wallKeyCodes[key] {
+                web.callAsyncJavaScript(Self.wallKeyScript, arguments: ["key": key, "keyCode": keyCode],
+                                        in: nil, in: .page, completionHandler: nil)
+            }
         case "back": clearScreenMedia(); browserError = nil; commandURL = nil; web.goBack()
         case "forward": clearScreenMedia(); browserError = nil; commandURL = nil; web.goForward()
         case "reload":
@@ -2394,6 +2750,51 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
+    private static let wallKeyCodes: [String: Int] = [
+        "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40,
+    ]
+    /// `key` and `keyCode` arrive as arguments, never spliced into the source. The page sees a
+    /// keydown / keyup; if nothing claims it, up and down scroll and left and right seek a playing video.
+    private static let wallKeyScript = """
+    let doc = document;
+    let target = doc.activeElement;
+    // Same-origin frames (NetEase, some document viewers) hold the focus themselves.
+    while (target && target.tagName === 'IFRAME') {
+      let inner = null;
+      try { inner = target.contentDocument; } catch (_) {}
+      if (!inner) break;
+      doc = inner;
+      target = inner.activeElement;
+    }
+    // Never type into a search box or a comment field.
+    if (!target || target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(target.tagName)) target = doc.body || doc.documentElement;
+    const videos = [...doc.querySelectorAll('video')].filter(v => !v.paused && !v.ended);
+    const video = videos.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+    const before = video ? video.currentTime : 0;
+    const make = type => {
+      const event = new KeyboardEvent(type, { key, code: key, bubbles: true, cancelable: true, composed: true });
+      Object.defineProperty(event, 'keyCode', { get: () => keyCode });
+      Object.defineProperty(event, 'which', { get: () => keyCode });
+      return event;
+    };
+    const down = make('keydown');
+    target.dispatchEvent(down);
+    target.dispatchEvent(make('keyup'));
+    if (down.defaultPrevented) return;
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      // A player that already moved has handled it: never seek twice.
+      if (video && Math.abs(video.currentTime - before) < 0.5) video.currentTime = Math.max(0, before + (key === 'ArrowRight' ? 5 : -5));
+      return;
+    }
+    const step = key === 'ArrowDown' ? 260 : -260;
+    const scrolls = el => el && el.scrollHeight > el.clientHeight + 4
+      && /(auto|scroll)/.test((el.ownerDocument.defaultView || window).getComputedStyle(el).overflowY);
+    let box = doc.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+    while (box && box !== doc.body && box !== doc.documentElement && !scrolls(box)) box = box.parentElement;
+    if (box && box !== doc.body && box !== doc.documentElement) box.scrollBy({ top: step, behavior: 'smooth' });
+    else (doc.defaultView || window).scrollBy({ top: step, behavior: 'smooth' });
+    """
+
     private func load(_ url: URL, in web: WKWebView) {
         clearScreenMedia()
         browserError = nil
@@ -2412,7 +2813,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         ]
         if let screenMedia { state["media"] = screenMedia }
         // Pass JSON as an argument so web-provided strings never become JS source.
-        house.callAsyncJavaScript("window.houseWebRoom?.nativeState(state); window.houseCinema?.nativeState?.(state); window.houseStereo?.nativeState?.(state);", arguments: ["state": state],
+        house.callAsyncJavaScript("window.houseWebRoom?.nativeState(state); window.houseCinema?.nativeState?.(state); window.houseStereo?.nativeState?.(state); window.houseStudy?.nativeState?.(state);", arguments: ["state": state],
                                   in: nil, in: .page, completionHandler: nil)
     }
 
@@ -2423,7 +2824,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             let main = action.targetFrame?.isMainFrame == true
             let local = isHouseURL(url) && (url.path == "/arcade" || url.path.hasPrefix("/arcade/"))
             // Local game pages and blank frames use the base content tree.
-            if local || (!main && url.absoluteString == "about:blank") {
+            // Local PDFs are shown from a blob: URL of this same origin, in a child frame only.
+            let port = origin?.port ?? 0
+            let localBlob = !main && url.scheme == "blob" && url.absoluteString.hasPrefix("blob:http://\(loopback):\(port)/")
+            if local || localBlob || (!main && url.absoluteString == "about:blank") {
                 decisionHandler(.allow)
             } else {
                 if action.navigationType == .linkActivated, let external = website(url) {
@@ -2523,9 +2927,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView === house { unlockPointer(notifyHouse: false) }
-        if webView === screen { commandURL = nil; sendState(webView) }
+        if webView === screen { screenPrivate = privateRequested; commandURL = nil; sendState(webView) }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // A fallback only: the page's own splashPainted should lift the cover first.
+        if webView === house {
+            BootLog.note("didFinish")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.liftSplash() }
+        }
         sendState(webView)
         if let web = screen, webView === web {
             if fillVideoActive { applyWallFill(web, active: true) }
@@ -2536,10 +2945,28 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         // A new document gets a fresh, dormant tap: wake it while the Shared TV is live.
         if let web = screen, webView === web, tvSharing { setTvTap(true) }
     }
+    private func logConnections(after seconds: Double) {
+        guard BootLog.enabled else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            self?.server?.connectionCount { BootLog.note("connections accepted: \($0)") }
+        }
+    }
+    private func liftSplash() {
+        guard let splash = bootOverlay else { return }
+        bootOverlay = nil
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            splash.animator().alphaValue = 0
+        }, completionHandler: {
+            Task { @MainActor in splash.removeFromSuperview() }
+        })
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if webView === house { liftSplash() }
         showError(error, in: webView)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if webView === house { liftSplash() }
         showError(error, in: webView)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -2574,6 +3001,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 @main
 private enum Main {
     @MainActor static func main() {
+        BootLog.note("launch")
         let root: URL
         if CommandLine.arguments.count >= 2 && !CommandLine.arguments[1].hasPrefix("-") {
             root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)

@@ -74,6 +74,8 @@ function savePosition() {
     x: round(kid.x), z: round(kid.z), face: round(kid.face),
     scene, album: inRoom() ? albums[place].name : null, page, lv: kid.level === 1 ? 1 : 0,
   };
+  // A villa seat is inside the furniture: save where the kid sat down from.
+  if (Number.isFinite(kid.seated?.preX)) Object.assign(spot, { x: round(kid.seated.preX), z: round(kid.seated.preZ) });
   const text = JSON.stringify(spot);
   if (text === lastSpot) return;
   lastSpot = text;
@@ -107,15 +109,17 @@ async function enterWorld(chosen, startInLobby = false) {
   if (switching) return;
   switching = true;
   try {
-    await galleryReady;
     const guestBlocked = r => typeof houseNet !== 'undefined' && houseNet.isGuest() && !houseNet.canEnterRoom(r);
     let spot = startInLobby || !chosen.room ? { scene: '大厅', x: 0, z: 15, face: Math.PI, page: 0, album: null } : chosen.room;
     const wantRoom = scenes.includes(spot?.scene) ? spot.scene : (spot?.album || (spot?.x > WALL) ? '照片厅' : '游戏室');
+    // Only the photo rooms read the albums; every other room opens without touching IndexedDB.
+    const photos = !guestBlocked(wantRoom) && (wantRoom === '照片厅' || wantRoom === '回忆馆' || Boolean(spot?.album));
+    if (photos && !window.houseGalleryRemote?.()) await ensureGalleryLoaded();
     if (guestBlocked(wantRoom)) spot = { scene: '大厅', x: 0, z: 15, face: Math.PI, page: 0, album: null };
     if (typeof mediaRooms !== 'undefined' && scene) mediaRooms.leave(scene); scene = scenes.includes(spot?.scene) ? spot.scene : '';
     const index = spot && spot.album && !guestBlocked('照片厅') ? albums.findIndex(a => a.name === spot.album) : -1;
     const pages = index < 0 ? 1 : Math.ceil(albums[index].photos.length / PER_PAGE);
-    await arrange(index, index < 0 ? 0 : Math.min(spot.page || 0, pages - 1));
+    if (wantRoom === '照片厅' || index >= 0 || place >= 0) await arrange(index, index < 0 ? 0 : Math.min(spot.page || 0, pages - 1));
     if (guestBlocked(scene || (index >= 0 || spot?.x > WALL ? '照片厅' : '游戏室'))) { scene = '大厅'; spot = { scene: '大厅', x: 0, z: 15, face: Math.PI, page: 0, album: null }; if (place >= 0) await arrange(-1, 0); }
     resetDoors();
     Object.assign(kid, { x: place>=0 ? WALL+3 : 0, z: 2, face: Math.PI, moving: false });
@@ -129,10 +133,6 @@ async function enterWorld(chosen, startInLobby = false) {
     cameraRig.setYaw(0);
     if (!(typeof window !== 'undefined' && window.houseGalleryRemote?.())) { world = chosen; world.room = spot; world.games ||= {}; world.played = Date.now(); lastSpot = ''; keepWorld(); }
     closeMenu();
-    // Line-neutral padding comment to keep pinned lines 214-248 byte-identical.
-    // (1)
-    // (2)
-    // (3)
   } finally {
     switching = false;
   }
@@ -254,6 +254,7 @@ function closeMenu() {
   menu.hidden = true;
   document.activeElement?.blur();
   clearKeys();
+  if (typeof houseImmersion !== 'undefined') houseImmersion.enter();   // straight into the house
 }
 
 savesButton.addEventListener('click', () => { savesButton.blur(); showMenu(); });
@@ -261,3 +262,13 @@ document.getElementById('toFile').addEventListener('click', saveToFile);
 document.getElementById('fromFile').addEventListener('click', () => fileInput.click());
 
 showMenu();
+
+// A reload that only brought the 3D picture back (room.js) goes straight to where the player was.
+(() => {
+  let resume = false;
+  try { resume = sessionStorage.getItem('house-quick-resume') === '1'; sessionStorage.removeItem('house-quick-resume'); } catch {}
+  if (!resume) return;
+  const enter = () => { const latest = readSaves().sort((a, b) => (b.played || 0) - (a.played || 0))[0]; if (latest) enterWorld(latest); };
+  if (typeof window !== 'undefined' && window.__houseBooting) window.addEventListener('house:scripts-ready', enter, { once: true });
+  else enter();
+})();

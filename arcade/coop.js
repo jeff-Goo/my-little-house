@@ -99,7 +99,7 @@
   // ------------------------------------------------------------ piano duet
 
   function onPianoNote(event) {
-    if (!event || !Number.isInteger(event.key) || event.key < 0 || event.key > 12) return false;
+    if (!event || !Number.isInteger(event.key) || event.key < -12 || event.key > 24) return false;
     const studio = typeof pianoStudio !== 'undefined' ? pianoStudio : root.pianoStudio;
     if (!studio || typeof studio.playRemoteNote !== 'function') return false;
     if (localRoom() !== '音乐室') return false;      // only friends in the music room hear the duet

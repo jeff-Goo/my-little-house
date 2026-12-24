@@ -9,8 +9,8 @@
 // Also the overhead giant music screen (大厅 north bay): a live vinyl + lyrics stage, and the in-game
 // 网易云音乐 (music.163.com) docked / parked on that 3D screen through the Mac WallWebView bridge.
 const houseStereo = (() => {
-  const POS = Object.freeze({ x: 6.24, y: 0, z: 8.45 });
-  const REACH = 2.1;
+  const POS = Object.freeze({ x: 6.18, y: 0, z: 18.9 });
+  const REACH = 1.8;          // ≤ 1.6 m from the cabinet's long face
   const PROMPT = '🎵 大厅 Hi-Fi 音响 · 按 E / 点击连接 Apple Music / 网易云 / 背景音乐';
   const clamp01 = v => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
 
@@ -41,7 +41,7 @@ const houseStereo = (() => {
       add(x - 0.172, 0.98, z + s * 0.68, 0.02, 0.5, 0.28, CLOTH); // upper grille
       add(x - 0.176, 0.66, z + s * 0.68, 0.02, 0.05, 0.3, BRASS); // brass band
     }
-    add(x - 0.172, 0.7, z, 0.02, 0.03, 0.96, BRASS);               // cabinet top trim
+    add(x - 0.172, 0.69, z, 0.02, 0.03, 0.93, BRASS);               // cabinet top trim
     add(x - 0.172, 0.16, z, 0.02, 0.22, 0.8, CLOTH);               // cloth panel
     for (const k of [-0.3, 0.3]) add(x - 0.18, 0.5, z + k, 0.04, 0.07, 0.07, BRASS);  // knobs
     add(x, 0.735, z, 0.3, 0.025, 0.3, CLOTH);                      // vinyl platter
@@ -367,6 +367,10 @@ const houseStereo = (() => {
   const postWall = (action, extra) => {
     const b = wallBridge();
     if (!b) return false;
+    if (typeof houseStudy !== 'undefined') {
+      if (action === 'open' || action === 'navigate') houseStudy.releaseWall();
+      else if (action === 'close' && houseStudy.holdsWall()) return false;
+    }
     try { b.postMessage(Object.assign({ action, url: wall.url }, extra)); return true; } catch { return false; }
   };
   function lookAt(eye, target) {
@@ -431,11 +435,17 @@ const houseStereo = (() => {
     if (!(cross < -400) || !validHomography(bl, br, tr, tl)) return null;
     return { blx: bl.x, bly: bl.y, brx: br.x, bry: br.y, trx: tr.x, try: tr.y, tlx: tl.x, tly: tl.y, viewportHeight: vh };
   }
-  const quadChanged = (a, b) => {
-    if (!a && !b) return false;
-    if (!a || !b) return true;
-    return ['blx', 'bly', 'brx', 'bry', 'trx', 'try', 'tlx', 'tly', 'viewportHeight'].some(k => Math.abs(a[k] - b[k]) >= 0.01);
-  };
+  // A parked quad is re-sent once it is 0.2 px from the last one SENT (so error never builds up),
+  // and once more, exactly, after 100 ms without movement.
+  let seenQuad = null, stillSince = 0;
+  function quadChanged(next, sent) {
+    const at = typeof performance !== 'undefined' ? performance.now() : Date.now(), seen = seenQuad;
+    seenQuad = next;
+    if (!next || !sent) return !!next !== !!sent;
+    const apart = (from, min) => ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight'].some(k => Math.abs(next[k] - from[k]) >= min);
+    if (!seen || apart(seen, 0.001)) stillSince = at;
+    return apart(sent, 0.2 - 1e-9) || (at - stillSince >= 100 && apart(sent, 0.001));
+  }
   function wallRect(q) {
     if (!q) return null;
     const xs = [q.blx, q.brx, q.trx, q.tlx], ys = [q.bly, q.bry, q.try, q.tly];
@@ -526,6 +536,7 @@ const houseStereo = (() => {
   }
   function nativeState(s) {
     if (!s || typeof s !== 'object' || !(wall.docked || wall.parked)) return;
+    if (typeof houseStudy !== 'undefined' && houseStudy.holdsWall()) return;
     const u = String(s.url || '');
     if (u && /^https?:\/\//i.test(u)) wall.url = u;
     const title = String(s.title || '').replace(/\s*[-–—]\s*网易云音乐\s*$/, '').trim();
@@ -586,6 +597,7 @@ const houseStereo = (() => {
     if (!wall.nativeOpened) wall.vinyl = false;
     stage.key = '';
     if (wall.docked) return true;
+    if (typeof houseStudy !== 'undefined') houseStudy.releaseWall();
     if (typeof houseWebRoom !== 'undefined') houseWebRoom?.close?.();
     if (typeof houseCinema !== 'undefined') houseCinema?.stopWallProjection?.();
     if (typeof desk !== 'undefined' && desk.open) { try { desk.close(); } catch {} }
@@ -601,6 +613,14 @@ const houseStereo = (() => {
     wall.ui.bar.hidden = false;
     broadcastStereo();
     return true;
+  }
+
+  // Arrow keys on the hall's overhead page, parked or docked.
+  function wallKey(code) {
+    if (!/^Arrow(Left|Right|Up|Down)$/.test(code) || !(wall.parked || wall.docked) || !wall.nativeOpened) return false;
+    if (typeof scene === 'undefined' || scene !== '大厅') return false;
+    if (typeof houseStudy !== 'undefined' && houseStudy.holdsWall()) return false;
+    return postWall('key', { key: code });
   }
 
   // ------------------------------------------------------------ picking / prompt
@@ -842,6 +862,20 @@ const houseStereo = (() => {
     albums.forEach((a, i) => { if (a && typeof Blob !== 'undefined' && a.music instanceof Blob) out.push({ i, name: String(a.name || '相册 ' + (i + 1)), blob: a.music }); });
     return out;
   }
+  // The saved albums are read the first time the 相册黑胶 sleeve is opened (once per visit if it fails).
+  let albumsAsked = false;
+  function loadAlbums() {
+    if (albumsAsked || typeof galleryLoaded === 'undefined' || galleryLoaded ||
+        typeof ensureGalleryLoaded !== 'function' || window.houseGalleryRemote?.()) return false;
+    const u = st.ui;
+    albumsAsked = true;
+    ensureGalleryLoaded().then(() => {
+      if (st.ui === u && deckOpen() && st.mode === 'album') showRecord('album');
+      albumsAsked = false;
+      refreshUi();
+    });
+    return true;
+  }
   function playTrack(t, index) {
     if (typeof Audio !== 'function' || typeof URL === 'undefined') return;
     stopAmbient(); st.local.on = false;
@@ -907,7 +941,7 @@ const houseStereo = (() => {
       setText(u.info, ambient ? '▶ 正在播放氛围 BGM' : '⏸ 已暂停');
       setText(u.toggle, ambient ? '⏸ 暂停' : '▶ 播放');
     } else if (st.mode === 'album') {
-      setText(u.info, u.tracks.length ? (st.local.on && st.local.track >= 0 ? '▶ 正在播放相册曲目' : '点一张唱片开始播放') : '还没有唱片 · 给相册添加音乐后，会出现在这里');
+      setText(u.info, u.tracks.length ? (st.local.on && st.local.track >= 0 ? '▶ 正在播放相册曲目' : '点一张唱片开始播放') : albumsAsked ? '正在载入相册…' : '还没有唱片 · 给相册添加音乐后，会出现在这里');
       u.tracks.forEach((b, k) => b.setAttribute('aria-pressed', String(st.local.on && st.local.track === k)));
       if (u.toggle) u.toggle.disabled = !(st.local.on && st.local.track >= 0);
     } else setText(u.info, status(st.mode));
@@ -1010,6 +1044,7 @@ const houseStereo = (() => {
       volume(st.local.volume * 100, 'input', v => setLocalVolume(v / 100));
       mk('p', '影院或网络房开始播放时，会自动暂停。', u.panel, null, 'deck-hint');
     } else if (mode === 'album') {
+      loadAlbums();
       const tracks = albumTracks();
       if (tracks.length) {
         const list = mk('div', '', u.panel, null, 'deck-tracks');
@@ -1055,8 +1090,8 @@ const houseStereo = (() => {
 
   return Object.freeze({
     POS, BOX, REACH, PROMPT, SCREEN_BOX, SCREEN_CENTER: SC, DOCK_TARGET, DOCK_FOV,
-    action, draw, openDesk, openMusicScreen, isOpen, isWallDocked, dockCamera, syncWallViewport,
-    projectWallQuad, parkWall, handleEscape, releaseWall, closeWall, nativeState, onNativeStatus, onWebVinylState, applyRemoteState, broadcastStereo, pauseLocal, isPlaying,
+    action, draw, openDesk, openMusicScreen, isOpen, isWallDocked, isWallParked: () => wall.parked, dockCamera, syncWallViewport,
+    projectWallQuad, parkWall, handleEscape, wallKey, releaseWall, closeWall, nativeState, onNativeStatus, onWebVinylState, applyRemoteState, broadcastStereo, pauseLocal, isPlaying,
     get playing() { return isPlaying(); },
     performAction: () => openDesk(),
   });

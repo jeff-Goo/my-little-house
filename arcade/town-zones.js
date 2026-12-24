@@ -395,6 +395,7 @@ const houseTownZones = (() => {
       enabled: true,
       built: false,
       staticBatch: null,
+      stages: null,
       resources: null,
       state: {},
       lastDraws: 0,
@@ -411,106 +412,10 @@ const houseTownZones = (() => {
     if (e) e.enabled = !!enabled;
   }
 
-  // Promenade polylines [x, z]: fully connected district loop, house courtyard links,
-  // windmill bypass ring, village crossroad, and flush entrance spurs (zero dead ends).
-  const ROADS = [
-    { w: 2.7, pts: [[-2.2, 22.8], [-6.8, 22.8], [-10, 23.6], [-22, 23.6], [-43, 25], [-43, 38.5]] },
-    { w: 2.7, pts: [[-43, 71.5], [-43, 82], [-18, 82]] },
-    { w: 2.7, pts: [[18, 82], [42, 82], [42, 72], [38, 64], [38, 52], [42, 49], [42, 25], [22, 23.6], [10, 23.6], [6.8, 22.8], [2.2, 22.8]] },
-    // Continuous east crossroad from the windmill square straight to Glass Orchard promenade
-    { w: 2.4, pts: [[2.5, 48.4], [9.5, 48.6], [16, 48.6], [41.5, 49]] },
-    // Windmill stone bypass loop (both sides of windmill) connecting village lane -> Star Post boulevard
-    { w: 2.4, pts: [[0, 48.4], [-4.6, 50.4], [-4.6, 55.4], [0, 57.4]] },
-    { w: 2.4, pts: [[0, 48.4], [4.6, 50.4], [4.6, 55.4], [0, 57.4]] },
-    { w: 3.0, pts: [[0, 56.8], [0, 73.2]] },
-    // Flush entrance spurs linking district steps & archways directly to the promenade (no cross-kerb)
-    { w: 3.2, spur: true, pts: [[38.0, 57], [41.2, 57]] },       // Glass Orchard front steps
-    { w: 3.4, spur: true, pts: [[-34, 24.4], [-34, 27.6]] },     // Postal Arcade central arch
-    { w: 3.6, spur: true, pts: [[34, 24.4], [34, 28.8]] },       // Citrus Market terrace
-    { w: 3.0, spur: true, pts: [[36, 82.0], [36, 85.4]] },       // Skyship Yard boarding stair
-  ];
-
-  // Lamps every ~9m along the roads, alternating sides, just clear of the kerb.
-  function lampSites() {
-    const out = [];
-    let side = 1;
-    for (const road of ROADS) {
-      let next = 4.5;
-      for (let i = 0; i + 1 < road.pts.length; i++) {
-        const [ax, az] = road.pts[i], [bx, bz] = road.pts[i + 1];
-        const len = Math.hypot(bx - ax, bz - az);
-        for (; next <= len; next += 9) {
-          const off = (road.w / 2 + 0.55) * side;
-          const x = ax + (bx - ax) * next / len - (bz - az) / len * off;
-          const z = az + (bz - az) * next / len + (bx - ax) / len * off;
-          side = -side;
-          if (Math.abs(x) < 6 && z < 52) continue; // windmill sightline
-          if (x > 38.8 && x < 41.4 && z > 54.5 && z < 59.5) continue; // keep Glass Orchard entrance steps clear
-          if (ROADS.some(r => r !== road && distToRoad(r, x, z) < r.w / 2 + 0.4)) continue;
-          out.push([x, z]);
-        }
-        next -= len;
-      }
-    }
-    return out;
-  }
-  function distToRoad(road, x, z) {
-    let best = Infinity;
-    for (let i = 0; i + 1 < road.pts.length; i++) {
-      const [ax, az] = road.pts[i], [bx, bz] = road.pts[i + 1];
-      const dx = bx - ax, dz = bz - az;
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
-      best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
-    }
-    return best;
-  }
-  const PROMENADE_LAMPS = lampSites();
-  let apronLamps = PROMENADE_LAMPS;
-  let apronMeshes = [];
-
-  // Mitred ribbon between lateral offsets d0 < d1 of a polyline, facing up.
-  function ribbonFaces(pts, d0, d1, y, out) {
-    const normals = [];
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const dx = pts[i + 1][0] - pts[i][0], dz = pts[i + 1][1] - pts[i][1];
-      const l = Math.hypot(dx, dz) || 1;
-      normals.push([-dz / l, dx / l]);
-    }
-    const at = (i, d) => {
-      const a = normals[Math.max(0, i - 1)], b = normals[Math.min(normals.length - 1, i)];
-      const k = d / Math.max(0.3, 1 + a[0] * b[0] + a[1] * b[1]);
-      return [pts[i][0] + (a[0] + b[0]) * k, y, pts[i][1] + (a[1] + b[1]) * k];
-    };
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const q = [at(i, d0), at(i, d1), at(i + 1, d1), at(i + 1, d0)];
-      const up = (q[1][2] - q[0][2]) * (q[2][0] - q[0][0]) - (q[1][0] - q[0][0]) * (q[2][2] - q[0][2]);
-      out.push([[0, 1, 0], up >= 0 ? q : [q[0], q[3], q[2], q[1]]]);
-    }
-    return out;
-  }
-
-  // Round tree clumps (three per grove) as smooth merged meshes.
-  function treeFaces(trunks, crownA, crownB, x, z, s, alt) {
+  // The apron is the outer lawn; warm-up builds it in one step and ensureApron()
+  // finishes it if drawing comes first. Streets, lamps and trees are town-plan.js.
+  function apronSlabs() {
     const G = GROUND_Y;
-    const place = (faces, out, cx, cy, cz, sx, sy, sz) => {
-      for (const [n, v] of faces) {
-        out.push([norm3(n[0] / sx, n[1] / sy, n[2] / sz), v.map(p => [cx + p[0] * sx, cy + p[1] * sy, cz + p[2] * sz])]);
-      }
-    };
-    place(cylinderFaces(8), trunks, x, G + 0.9 * s, z, 0.34 * s, 1.8 * s, 0.34 * s);
-    const crown = alt ? crownB : crownA;
-    const top = domeFaces(12, 5);
-    const cy = G + 2.4 * s;
-    place(top, crown, x, cy, z, 2.5 * s, 2.4 * s, 2.5 * s);
-    // lower hemisphere: mirrored dome with reversed winding
-    place(top.map(([n, v]) => [[n[0], -n[1], n[2]], [v[0], v[3], v[2], v[1]].map(p => [p[0], -p[1], p[2]])]),
-      crown, x, cy, z, 2.5 * s, 1.5 * s, 2.5 * s);
-  }
-
-  function ensureApron() {
-    if (apronBatch || !live()) return;
-    const G = GROUND_Y;
-    const rng = makeRng(20261222);
     const items = [];
     const slab = (x0, x1, z0, z1, top, color, h = 0.3) =>
       items.push({ x: (x0 + x1) / 2, y: top - h / 2, z: (z0 + z1) / 2, w: x1 - x0, h, d: z1 - z0, color });
@@ -538,66 +443,74 @@ const houseTownZones = (() => {
       slab(-70 - i, 70 + i, -25 - o, -25 - i, y, lawn, 0.4);
     }
 
-    // Roadside lamps: stone foot, timber post, one warm glass head, terracotta cap.
-    apronLamps = PROMENADE_LAMPS.filter(([x, z]) => !blocks(x, z, 0.6));
-    for (const [lx, lz] of apronLamps) {
-      items.push(
-        { x: lx, y: G + 0.13, z: lz, w: 0.34, h: 0.28, d: 0.34, color: '#aba192' },
-        { x: lx, y: G + 1.37, z: lz, w: 0.11, h: 2.26, d: 0.11, color: '#a2744a' },
-        { x: lx, y: G + 2.63, z: lz, w: 0.28, h: 0.34, d: 0.28, color: '#ffd88a' },
-        { x: lx, y: G + 2.84, z: lz, w: 0.44, h: 0.12, d: 0.44, color: '#c86c50' }
-      );
-    }
     apronBatch = createStaticBatch(items);
+  }
 
-    if (typeof mesh !== 'function') return;
-    const road = [], kerb = [];
-    ROADS.forEach((r, i) => {
-      const h = r.w / 2, y = G + 0.022 + i * 0.001;
-      ribbonFaces(r.pts, -h, h, y, road);
-      if (!r.spur) {
-        ribbonFaces(r.pts, -h - 0.14, -h, y + 0.012, kerb);
-        ribbonFaces(r.pts, h, h + 0.14, y + 0.012, kerb);
+  const APRON_STAGES = [apronSlabs];
+  let apronStage = 0;
+  function apronStep() {
+    if (apronStage < APRON_STAGES.length && live()) APRON_STAGES[apronStage++]();
+  }
+  function ensureApron() {
+    while (apronStage < APRON_STAGES.length && live()) apronStep();
+  }
+
+  // A zone builds as a list of stages: its static batch, then its meshes (or the
+  // parts def.warmSteps(ctx) lists; the last part returns the resources).
+  function zoneStages(entry) {
+    const ctx = makeContext(entry, 0), def = entry.def;
+    const stages = [() => {
+      if (typeof def.staticItems !== 'function') return;
+      const items = def.staticItems(ctx) || [];
+      if (items.length) {
+        entry.staticBatch = createStaticBatch(items);
+        entry.staticCount = items.length;
       }
-    });
+    }];
+    if (typeof def.warmSteps === 'function') {
+      const parts = def.warmSteps(ctx);
+      parts.forEach((part, i) => stages.push(() => {
+        const made = part();
+        if (i === parts.length - 1) entry.resources = made || {};
+      }));
+    } else if (typeof def.buildMeshes === 'function') {
+      stages.push(() => { entry.resources = def.buildMeshes(ctx) || {}; });
+    }
+    return stages;
+  }
 
-    const trunks = [], crownA = [], crownB = [];
-    const groves = [
-      [-60, -12], [-58, 14], [-61, 36], [-60, 68], [-59, 92],
-      [58, -12], [60, 14], [59, 36], [60, 60], [58, 90],
-      [-46, 102], [-20, 103], [20, 103], [46, 102],
-    ];
-    const shade = typeof houseOutdoorFX !== 'undefined' && houseOutdoorFX.addShadow;
-    groves.forEach(([gx, gz], i) => {
-      [[0, 0, 1.15], [1.9, 1.0, 0.85], [-0.8, 2.1, 0.72]].forEach(([ox, oz, s], k) => {
-        treeFaces(trunks, crownA, crownB, gx + ox, gz + oz, s * (0.9 + rng() * 0.25), (i + k) % 2);
-      });
-      if (shade) houseOutdoorFX.addShadow(gx + 0.4, gz + 1, 3.0, 2.8, 0.22, -1.16, 1.8);
-    });
-
-    apronMeshes = [
-      [road, '#b5ab9c'], [kerb, '#cec4b4'], [trunks, '#a4754d'], [crownA, '#4f8246'], [crownB, '#5e8c4c'],
-    ].map(([faces, color]) => ({ mesh: mesh(faces), color }));
+  function zoneStep(entry) {
+    if (entry.built || !live()) return;
+    try {
+      entry.stages ??= zoneStages(entry);
+      entry.stages.shift()?.();
+      if (!entry.stages.length) entry.built = true;
+    } catch (err) {
+      entry.built = true;
+      console.error(`[town-zones] build failed for ${entry.id}:`, err);
+    }
   }
 
   function buildZone(entry) {
-    if (entry.built || !live()) return;
-    entry.built = true;
-    const ctx = makeContext(entry, 0);
-    try {
-      if (typeof entry.def.staticItems === 'function') {
-        const items = entry.def.staticItems(ctx) || [];
-        if (items.length) {
-          entry.staticBatch = createStaticBatch(items);
-          entry.staticCount = items.length;
-        }
-      }
-      if (typeof entry.def.buildMeshes === 'function') {
-        entry.resources = entry.def.buildMeshes(ctx) || {};
-      }
-    } catch (err) {
-      console.error(`[town-zones] build failed for ${entry.id}:`, err);
+    while (!entry.built && live()) zoneStep(entry);
+  }
+
+  // Warm-up order: nearest the south door first.
+  const WARM_ORDER = ['postal-arcade', 'citrus-market', 'swallow-lock', 'glass-orchard', 'firefly-marsh',
+    'skyship-yard', 'star-post', 'town-atmosphere', 'post-isle'];
+  const warmRank = e => { const i = WARM_ORDER.indexOf(e.id); return i < 0 ? WARM_ORDER.length : i; };
+
+  // { apron: [...], zones: [...] }: closures for warmup.js, one per frame.
+  function warmSteps() {
+    if (!live()) return { apron: [], zones: [] };
+    const steps = [];
+    for (const entry of [...zones].sort((a, b) => warmRank(a) - warmRank(b))) {
+      if (!entry.enabled || entry.built) continue;
+      try { entry.stages ??= zoneStages(entry); }
+      catch (err) { console.error(`[town-zones] build failed for ${entry.id}:`, err); entry.built = true; continue; }
+      for (let i = 0; i < entry.stages.length; i++) steps.push(() => zoneStep(entry));
     }
+    return { apron: APRON_STAGES.map(() => apronStep), zones: steps };
   }
 
   function init() {
@@ -618,34 +531,13 @@ const houseTownZones = (() => {
     const opts = { group: 'town', layer: 'base' };
     let draws = 0;
     if (apronBatch) draws += drawBatch(apronBatch, undefined, 0, opts) || 0;
-    if (apronMeshes.length && typeof translate === 'function') {
-      const I = translate(0, 0, 0);
-      for (const a of apronMeshes) {
-        draw(a.mesh, I, hexToRgb(a.color), null, 0, opts);
-        draws += 1;
-      }
-    }
-    // Warm feathered radial dusk/night light pools under promenade roadside lanterns (Claude Wave 3)
-    const n = currentNight();
-    if (n > 0.04 && typeof addLight === 'function' && typeof translate === 'function' && typeof scale === 'function') {
-      const pm = getPoolMesh();
-      const pt = getPoolTex();
-      if (pm) {
-        const h = currentHour();
-        const isDeepNight = h >= 20.0 || h < 5.5;
-        const col = hexToRgb(PALETTE.emissive.lantern);
-        const a = n * (isDeepNight ? 0.55 : 0.32);
-        const rad = 3.4;
-        for (const [lx, lz] of apronLamps) {
-          addLight(pm, chain(translate(lx, GROUND_Y + 0.05, lz), scale(rad, 1, rad)), col, a, 'town', false, pt);
-        }
-      }
-    }
-
     for (const entry of zones) {
       entry.lastDraws = 0;
       if (!entry.enabled) continue;
-      if (!entry.built) buildZone(entry);
+      if (!entry.built) {
+        if (typeof houseWarm !== 'undefined' && houseWarm.deferring()) continue;
+        buildZone(entry);
+      }
       const ctx = makeContext(entry, dt);
       if (entry.staticBatch) {
         const c = drawBatch(entry.staticBatch, undefined, 0, opts) || 0;
@@ -759,6 +651,7 @@ const houseTownZones = (() => {
     PALETTE,
     registerZone,
     init,
+    warmSteps,
     setEnabled,
     draw: drawAll,
     blocks,

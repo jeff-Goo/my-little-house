@@ -72,9 +72,7 @@
   max-width: min(94vw, 960px);
   padding: 7px 12px;
   border-radius: 999px;
-  background: rgba(28, 20, 24, 0.84);
-  backdrop-filter: blur(16px) saturate(1.15);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  background: rgba(28, 20, 24, 0.95);
   border: 1px solid rgba(255, 206, 144, 0.32);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
   color: #fff3e5;
@@ -115,7 +113,7 @@
   color-scheme: dark;
 }
 #cinemaWallStage[hidden] { display: none !important; }
-#cinemaWallStage.parked { z-index: -1; pointer-events: none; }
+#cinemaWallStage.parked { z-index: -1; pointer-events: none; will-change: transform; }
 #cinemaWallStage video {
   display: block;
   width: 100%;
@@ -246,9 +244,7 @@
   overflow-x: auto;
   padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(29, 19, 24, 0.88);
-  backdrop-filter: blur(18px) saturate(1.2);
-  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  background: rgba(29, 19, 24, 0.95);
   border: 1px solid rgba(255, 206, 144, 0.34);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48);
   color: #fff3e5;
@@ -355,3 +351,15 @@
   cursor: pointer;
 }
 .cinema-embed-actions button:hover { background: rgba(102, 62, 74, 0.94); border-color: #ffdeaa; }
+
+/* Seated: just the film. Alert pills stay, a knock must still be answerable. */
+body.cinema-seated :is(#lookDot, #usePrompt, #viewHint) { visibility: hidden !important; }
+body.cinema-seated.mouse-locked .media-dock { visibility: hidden !important; }
+#cinemaSeatHint, #cinemaOsd { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 44;
+  pointer-events: none; white-space: nowrap; color: #ffffffb3; text-shadow: 0 1px 3px #000, 0 0 8px #000a;
+  font: 13px/1.4 -apple-system, "PingFang SC", sans-serif; }
+#cinemaSeatHint { opacity: 1; transition: opacity .4s ease; }
+#cinemaSeatHint.gone { opacity: 0; }
+#cinemaOsd { bottom: 56px; color: #fff; font-size: 16px; }
+#cinemaSeatHint[hidden], #cinemaOsd[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { #cinemaSeatHint { transition: none; } }

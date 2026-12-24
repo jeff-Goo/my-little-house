@@ -33,6 +33,7 @@ const MIME_TYPES = new Map([
   ['.woff', 'font/woff'],
   ['.woff2', 'font/woff2'],
   ['.mp3', 'audio/mpeg'],
+  ['.m4a', 'audio/mp4'],
   ['.ogg', 'audio/ogg'],
   ['.wav', 'audio/wav'],
   ['.mp4', 'video/mp4'],
@@ -196,15 +197,17 @@ function broadcastRoomAllowed(room, requiredRoom, type, fields, except) {
 function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
   return {
     ws, allowedRooms,
-    presenceBucket: { tokens: 3, last: performance.now() },
+    presenceBucket: { tokens: 6, last: performance.now() },
     pianoBucket: { tokens: 40, last: performance.now() },
-    chatTimes: [], emoteTimes: [], seatTimes: [], petTimes: [], roomsTimes: [], lastSeq: 0,
+    chatTimes: [], emoteTimes: [], tableTimes: [], arenaTimes: [], seatTimes: [], petTimes: [], roomsTimes: [], lastSeq: 0,
     info: {
-      peerId, name, shirt, role, room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null,
-      mic: false, speaking: false, sharing: false,
+      peerId, name, shirt, role, room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, ps: 0, pn: 0, y: 0,
+      mic: false, speaking: false, sharing: false, radio: false,
     },
   };
 }
+
+const FAST_GAMES = new Set(['starlight-arena', 'sunset-circuit']);
 
 function takeRateSlot(times, now, max = 5, windowMs = 5000) {
   while (times.length && now - times[0] >= windowMs) times.shift();
@@ -226,7 +229,7 @@ function visiblePeerInfo(targetPeer, viewerPeer) {
   const info = targetPeer.info;
   if (viewerPeer.info.role === 'host' || viewerPeer.allowedRooms.includes(info.room)) return info;
   // Redact host's location and orientation when inside a room not open to this guest.
-  return { ...info, room: '', sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null };
+  return { ...info, room: '', sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, ps: 0, pn: 0, y: 0 };
 }
 
 // One peer's current position, as each other peer is allowed to see it.
@@ -238,7 +241,7 @@ function broadcastPresence(room, target) {
     const visible = visiblePeerInfo(target, other);
     send(other.ws, 'peer_presence', {
       peerId, seq: target.lastSeq, room: visible.room, sub: visible.sub, x: visible.x, z: visible.z, lv: visible.lv === 1 ? 1 : 0,
-      yaw: visible.yaw, moving: visible.moving, seatId: visible.seatId, serverTime,
+      yaw: visible.yaw, moving: visible.moving, seatId: visible.seatId, ps: visible.ps, pn: visible.pn, y: visible.y || 0, serverTime,
     });
   }
 }
@@ -440,6 +443,11 @@ export function createRelayServer({
       if (!takeToken(session.rtcSdpBucket, now, 6, 12)) return;
     } else if (isAdmitted && raw?.type === 'piano_note') {
       if (!takeToken(session.peer.pianoBucket, now, 25, 40)) return;
+    } else if (isAdmitted && raw?.type === 'table_msg') {
+      // Its own bucket: excess is dropped, never a disconnect. The shooter and the racer need 20 Hz and share
+      // one allowance, so having both open cannot double it; the table games do not need it.
+      const fast = FAST_GAMES.has(raw.game);
+      if (!takeRateSlot(fast ? session.peer.arenaTimes : session.peer.tableTimes, now, fast ? 40 : 12, 2000)) return;
     } else if (!takeToken(session.msgBucket, now, 30, 60)) {
       ws.close(1008, 'Rate limit exceeded');
       return;
@@ -473,8 +481,22 @@ export function createRelayServer({
         send(target.ws, msg.type, { from: peerId, ...payload });
         break;
       }
+      case 'table_msg': {
+        // Identity comes from the session record only. Payloads are never logged.
+        const envelope = {
+          game: msg.game, from: peerId, name, shirt: peer.info.shirt, isHost, payload: msg.payload, ts: Date.now(),
+        };
+        if (msg.to === null) {
+          broadcast(room, 'table_msg', envelope, ws);
+          break;
+        }
+        // A private message with an unknown target is dropped: falling back to broadcast would leak a hand.
+        const target = room.peers.get(msg.to);
+        if (target && target !== peer) send(target.ws, 'table_msg', envelope);
+        break;
+      }
       case 'rtc_state': {
-        const state = { mic: msg.mic, speaking: msg.speaking, sharing: isHost && msg.sharing };
+        const state = { mic: msg.mic, speaking: msg.speaking, sharing: isHost && msg.sharing, radio: msg.radio };
         Object.assign(peer.info, state);
         broadcast(room, 'peer_rtc_state', { peerId, ...state }, ws);
         break;
@@ -511,13 +533,14 @@ export function createRelayServer({
         break;
       case 'presence': {
         if (!isHost && !peer.allowedRooms.includes(msg.room)) break;
-        if (!takeToken(peer.presenceBucket, performance.now(), LIMITS.presenceHz, 3)) break;
+        // 20 Hz walking with a little over, so a start or stop sent at once still fits.
+        if (!takeToken(peer.presenceBucket, performance.now(), 25, 6)) break;
         const { room: roomName, x, z, yaw, moving, seq } = msg;
         // 'lv' (0 = ground floor / town, 1 = upper gallery) only means something in the hall.
         const lv = roomName === '大厅' && msg.lv === 1 ? 1 : 0;
         // 'sub' (the open album) only means something inside the photo gallery.
         const sub = roomName === '照片厅' ? msg.sub : -1;
-        Object.assign(peer.info, { room: roomName, sub, x, z, lv, yaw, moving });
+        Object.assign(peer.info, { room: roomName, sub, x, z, lv, yaw, moving, ps: msg.ps, pn: msg.pn, y: msg.y });
         peer.lastSeq = seq;
         broadcastPresence(room, peer);
         break;
@@ -551,7 +574,7 @@ export function createRelayServer({
             || (!removed.includes(r) && (other.allowedRooms.includes(r) || added.includes(r))));
           other.allowedRooms = updated;
           if (!updated.includes(other.info.room)) {
-            Object.assign(other.info, { room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, lv: 0, moving: false });
+            Object.assign(other.info, { room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, y: 0, lv: 0, moving: false });
             moved.push(other);
           }
         }

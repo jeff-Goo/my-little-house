@@ -571,7 +571,7 @@ if (RUN_E2E) {
         const inputs = document.querySelectorAll('#mpPanel input');
         inputs[0].value = '小房主';
         inputs[1].value = '#e52521';
-        [...document.querySelectorAll('#mpPanel button')].find(b => b.textContent.includes('创建房间')).click();
+        [...document.querySelectorAll('#mpPanel button')].find(b => b.textContent.includes('创建联机房间')).click();
       `);
       const inviteUrl = await cdp.waitFor(
         host.sessionId,
@@ -598,7 +598,7 @@ if (RUN_E2E) {
         'host admit button'
       );
       await cdp.eval(host.sessionId, `
-        [...document.querySelectorAll('#mpPanel button')].find(b => b.textContent === '允许').click();
+        [...document.querySelectorAll('#mpPanel button')].find(b => b.textContent === '开门').click();
       `);
       await cdp.waitFor(guest.sessionId, 'window.houseNet.isGuest() && !document.getElementById("mpKnock")', 'guest admitted');
 

@@ -99,7 +99,7 @@ async function main() {
         let ready = false;
         for (let i = 0; i < 150 && !ready; i++) {
           await wait(100);
-          ready = await run("typeof galleryLoaded!=='undefined' && galleryLoaded && typeof enterWorld==='function'").catch(() => false);
+          ready = await run("typeof enterWorld==='function' && typeof scene!=='undefined' && ensureGalleryArranged().then(()=>galleryLoaded)").catch(() => false);
         }
         if (!ready) throw Error('house did not load');
         await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });

@@ -102,7 +102,8 @@ const cinemaFoyer = (() => {
     const p = [];
     const add = (...a) => p.push(part(...a));
     // Floor: a deep carpet with two amber recessed runner strips down the corridor.
-    add((W1 + DOOR) / 2, .012, (NORTH + BACK) / 2, DOOR - W1 - .1, .024, BACK - NORTH - .1, C.carpet);
+    // It stops at the hall door's brass threshold (x 11.72).
+    add((W1 + DOOR - .25) / 2, .012, (NORTH + BACK) / 2, DOOR - W1 - .35, .024, BACK - NORTH - .1, C.carpet);
     for (const x of [W1 + .42, W2 - .26]) add(x, .03, (-VEST + BACK) / 2 + .2, .05, .012, BACK + VEST - .8, C.amber, 1);
     for (const z of [-1.2, 0, 1.2]) add(W2 + 1.2, .03, z, 1.6, .012, .05, C.amber, .8);
     return p;
@@ -113,7 +114,7 @@ const cinemaFoyer = (() => {
     // Walls: velvet panels over walnut wainscot on every corridor face.
     for (const [x, z0, z1, f] of [[W1 + .17, -VEST, OPEN_Z, 1], [W2 - .01, VEST, BACK, -1]]) {
       add(x + f * .015, .6, (z0 + z1) / 2, .03, 1.2, z1 - z0, C.walnut);
-      add(x + f * .02, 1.22, (z0 + z1) / 2, .04, .05, z1 - z0, C.brass, .3);
+      add(x + f * .02, 1.215, (z0 + z1) / 2, .04, .06, z1 - z0 - .03, C.brass, .3);
       add(x + f * .01, 2.65, (z0 + z1) / 2, .02, 2.85, z1 - z0, C.velvet);
       for (let z = z0 + .5; z < z1 - .3; z += .8) add(x + f * .02, 2.65, z, .03, 2.8, .04, C.velvetHi);
     }
@@ -123,7 +124,7 @@ const cinemaFoyer = (() => {
     add(W1 - .04, 4.82, (NORTH + OPEN_Z) / 2, .05, .06, OPEN_Z - NORTH, C.brass, .3);
     add(W1 - .03, 1.0, (NORTH + OPEN_Z) / 2, .04, .05, OPEN_Z - NORTH, C.walnutHi);
     add(W1 - .03, 4.32, (OPEN_Z + BACK) / 2, .06, .2, .7, '#1f3a24', 0);
-    add(W1 - .06, 4.32, (OPEN_Z + BACK) / 2, .01, .12, .56, '#5cf08a', 1);
+    add(W1 - .068, 4.32, (OPEN_Z + BACK) / 2, .01, .12, .56, '#5cf08a', 1);
     // The curtains' brass tracks; the velvet itself moves (drawCurtains).
     for (const { x, z0, z1, zc, h } of CURTAINS) add(x, h + .07, zc, .14, .1, z1 - z0 + .1, C.brass, .35);
     // Vestibule: walnut walls, a coat hook rail, a small brass bench.
@@ -139,8 +140,8 @@ const cinemaFoyer = (() => {
     // Ceiling: dark, with tiny recessed downlights.
     add((W1 + DOOR) / 2, CEIL - .01, (-VEST + BACK) / 2, DOOR - W1 - .2, .02, BACK + VEST - .2, C.ceiling);
     for (const [x, z] of [[8.1, -1], [8.1, 1], [8.1, 3], [8.1, 5], [10.8, -.9], [10.8, .9]]) {
-      add(x, CEIL - .025, z, .12, .02, .12, C.glow, 1);
-      add(x, CEIL - .02, z, .2, .01, .2, C.brass, .2);
+      add(x, CEIL - .04, z, .12, .028, .12, C.glow, 1);
+      add(x, CEIL - .027, z, .2, .014, .2, C.brass, .2);
     }
     // Brass wall sconces at y 2.2.
     for (const [x, z, f] of [[W1 + .2, -.6, 1], [W1 + .2, 3.2, 1], [W2 - .04, 3.7, -1], [W2 - .04, 5.3, -1]]) {
@@ -150,7 +151,7 @@ const cinemaFoyer = (() => {
     // Poster frames (the art is painted on top): backlit brass light boxes.
     for (const [x, z, f] of POSTERS) {
       add(x + f * .03, 1.85, z, .05, 1.3, .92, C.walnut);
-      add(x + f * .05, 1.85, z, .02, 1.2, .82, C.brassHi, .5);
+      add(x + f * .06, 1.85, z, .02, 1.2, .82, C.brassHi, .5);
     }
     return p;
   }
@@ -189,7 +190,7 @@ const cinemaFoyer = (() => {
           const odd = k % 2, lap = k ? .01 : 0;                 // each fold tucks under the one before
           box(cur.x + (odd ? ripple : -ripple), cur.h / 2 + .015, jamb - s * (pitch * (k + .5) - lap / 2),
             2 * ripple + .004, cur.h - .03, pitch + lap, odd ? C.velvet : C.velvetHi);
-          if (!odd) box(cur.x, cur.h - .02, jamb - s * pitch * (k + 1), 4 * ripple + .04, .05, .025, C.brassHi, .35);
+          if (!odd) box(cur.x, cur.h - .008, jamb - s * pitch * (k + 1), 4 * ripple + .04, .05, .05, C.brassHi, .35);
         }
         box(cur.x, cur.h / 2, jamb - s * (width - .015), 4 * ripple + .02, cur.h - .08, .03, C.brass, .25);   // gold hem
       }
@@ -212,7 +213,7 @@ const cinemaFoyer = (() => {
       drawCurtains();
       if (typeof paint === 'function' && typeof draw === 'function' && typeof QUAD !== 'undefined') {
         posters ||= ART.map(paintPoster);
-        POSTERS.forEach(([x, z, f], i) => draw(QUAD, chain(translate(x + f * .065, 1.85, z), rotY(f * Math.PI / 2),
+        POSTERS.forEach(([x, z, f], i) => draw(QUAD, chain(translate(x + f * .086, 1.85, z), rotY(f * Math.PI / 2),
           scale(.76, 1.08, 1)), null, posters[i], 1));
       }
     });

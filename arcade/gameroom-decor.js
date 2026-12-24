@@ -19,7 +19,7 @@ const gameRoomDecor = (() => {
   const MID = (G.B + G.F) / 2, DEPTH = G.F - G.B;
   const BUDGET = 260;
 
-  // 豆袋懒人沙发：西北角，第 2 排街机（x ≥ -5.35）以西、两排之间的通道（z > -7.4）以北。
+  // 豆袋懒人沙发：西北角，夹在北墙与西墙两列街机之间。
   // face = 0 表示坐着面朝 +z（朝向房间与第三人称镜头）。
   const beanbag = Object.freeze({ x: -G.W + 2.0, z: G.B + 1.9, face: 0, seatY: 0.62, radius: 1.0 });
   // 会发微光的小仙人掌：豆袋沙发东侧靠北墙。
@@ -285,7 +285,7 @@ const gameRoomDecor = (() => {
     dango: [256, 300, (c, w, h) => pixelArt(c, w, h, ART.dango)],
     star: [256, 300, (c, w, h) => pixelArt(c, w, h, ART.star)],
   };
-  const RUG = Object.freeze({ x: 0, z: 2.6, r: 2.7 });
+  const RUG = Object.freeze({ x: 0, z: -2.5, r: 3.6 });
   const cache = {};
   const T = name => cache[name] || (cache[name] = paint(...SPECS[name]));
 
@@ -342,7 +342,7 @@ const gameRoomDecor = (() => {
     // 地板：深色底座 + 星光棋盘木纹纹理（含暖橙圆地毯）
     inGroup('game-floor', () => {
       B_(0, -0.1, MID, 2 * W, 0.2, DEPTH, '#1d1838');
-      D_(QUAD, chain(translate(0, 0.003, MID), rotX(-Math.PI / 2), scale(2 * W, DEPTH, 1)), null, T('floor'), 0.12);
+      D_(QUAD, chain(translate(0, 0.0095, MID), rotX(-Math.PI / 2), scale(2 * W, DEPTH, 1)), null, T('floor'), 0.12);
     });
     // 北墙：深靛蓝 + 手绘星云壁画，霓虹灯带、星星、招牌、挂画都跟着这面墙
     inGroup('game-north', () => {
@@ -395,12 +395,12 @@ const gameRoomDecor = (() => {
     const tex = T(p.art), y = 2.8;
     if (p.side === 'north') {
       B_(p.x, y, p.z + 0.05, 2.3, 2.64, 0.08, '#c99a5b');
-      D_(QUAD, chain(translate(p.x, y, p.z + 0.095), scale(2, 2.34, 1)), null, tex, 0.85);
-      B_(p.x, 4.08, p.z + 0.14, 0.7, 0.07, 0.14, '#ffe2a0', 1);
+      D_(QUAD, chain(translate(p.x, y, p.z + 0.105), scale(2, 2.34, 1)), null, tex, 0.85);
+      B_(p.x, 4.1, p.z + 0.14, 0.7, 0.07, 0.14, '#ffe2a0', 1);
     } else {
       B_(p.x + 0.25, y, p.z, 0.08, 2.64, 2.3, '#c99a5b');
-      D_(QUAD, chain(translate(p.x + 0.295, y, p.z), rotY(Math.PI / 2), scale(2, 2.34, 1)), null, tex, 0.85);
-      B_(p.x + 0.3, 4.08, p.z, 0.14, 0.07, 0.7, '#ffe2a0', 1);
+      D_(QUAD, chain(translate(p.x + 0.305, y, p.z), rotY(Math.PI / 2), scale(2, 2.34, 1)), null, tex, 0.85);
+      B_(p.x + 0.3, 4.1, p.z, 0.14, 0.07, 0.7, '#ffe2a0', 1);
     }
   }
 

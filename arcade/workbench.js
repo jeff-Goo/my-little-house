@@ -80,13 +80,18 @@ const codingBench=(()=>{
   }
   const motion=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):null;
   let codeTex=null,plotTex=null;
+  // The same two canvases, for monitors placed elsewhere (indoor-villa.js).
+  function textures(){
+    if(!codeTex && typeof paint==='function'){codeTex=paint(512,320,paintCode);plotTex=paint(512,320,paintPlot);} // once only
+    return {codeTex,plotTex};
+  }
   function draw(){
-    if(!codeTex){codeTex=paint(512,320,paintCode);plotTex=paint(512,320,paintPlot);} // once only
+    textures();
     for(let i=0;i<parts.length;i++){const b=parts[i];box(b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7]);}
     sign(codeTex,-0.78,1.20+lift,-3.198,1.36,0.85);
     sign(plotTex,0.78,1.20+lift,-3.198,1.36,0.85);
     const still=motion&&motion.matches;
     box(1.42,0.75+lift,-3.20,0.03,0.03,0.01,'#5cf2b0',still?0.8:0.55+0.45*Math.sin(clock*2.4)); // power light
   }
-  return {draw};
+  return {draw,textures};
 })();

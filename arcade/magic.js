@@ -237,7 +237,50 @@ const houseMagic = (() => {
     return tex[p];
   }
 
-  // ---- 花园里的各个小景
+  // ---- 圆润造型：网格只建一次；裸 VM（没有 gl / mesh / houseIndoorFX）退回方块
+  const shapes = new Map();
+  function shape(key, faces) {
+    if (typeof houseIndoorFX === 'undefined' || typeof mesh !== 'function' || typeof draw !== 'function' ||
+        typeof gl === 'undefined' || !gl) return null;
+    let s = shapes.get(key);
+    if (!s) {
+      const list = faces(houseIndoorFX);
+      // 朝南的面心，用来贴花和果子
+      const front = list.filter(f => f[0][2] > .55)
+        .map(f => [0, 1, 2].map(k => (f[1][0][k] + f[1][1][k] + f[1][2][k] + f[1][3][k]) / 4));
+      s = { mesh: mesh(list), front };
+      shapes.set(key, s);
+    }
+    return s;
+  }
+  // 单位圆盘（底面在 y0）和单位球，按尺寸缩放后画出
+  function disc3(x, y0, z, rx, h, rz, color, glow = 0) {
+    const s = shape('disc', F => F.cylinderFaces(0, 0, 0, 1, 1, 14));
+    if (!s) return box(x, y0 + h / 2, z, rx * 2, h, rz * 2, color, glow);
+    draw(s.mesh, mul(translate(x, y0, z), scale(rx, h, rz)), rgb(color), null, glow);
+  }
+  function blob(x, y, z, rx, ry, rz, color) {
+    const s = shape('ball', F => F.sphereFaces(0, 0, 0, 1, 1, 1, 10, 6));
+    if (!s) return box(x, y, z, rx * 2, ry * 2, rz * 2, color);
+    draw(s.mesh, mul(translate(x, y, z), scale(rx, ry, rz)), rgb(color), null, 0);
+  }
+  // 树冠：三团（主冠、顶冠、朝花台一侧的小冠），各自一个缓存网格
+  function crown(x, z, sway, colors) {
+    const inward = -Math.sign(x);
+    const clumps = [[0, 3.55, .15, 1.08, 1], [-.15 * inward, 4.4, .12, .8, 2], [.95 * inward, 2.95, .3, .68, 3],
+      [-.85 * inward, 3.15, .2, .66, 4]];
+    const dots = [];
+    for (let i = 0; i < clumps.length; i++) {
+      const [dx, y, dz, r, seed] = clumps[i];
+      const s = shape('crown' + seed + ':' + r, F => F.treeCanopyFaces(0, 0, 0, r, seed));
+      if (!s) return null;
+      const ox = x + dx + sway * (1 + i * .25);
+      draw(s.mesh, translate(ox, y, z + dz), rgb(colors[i % 3]), null, 0);
+      const p = s.front[(i * 7 + 3) % s.front.length], q = s.front[(i * 13 + 11) % s.front.length];
+      for (const [px, py, pz] of [p, q]) dots.push([ox + px, y + py, z + dz + pz + .02]);
+    }
+    return dots;
+  }
   function tree(x, z, t, live, night, kind) {
     const sway = live ? .06 * Math.sin(t * .8 + x) : 0;
     box(x, 1.45, z, .46, 2.9, .46, '#7a5134');
@@ -245,17 +288,40 @@ const houseMagic = (() => {
     const A = kind === 'blossom'
       ? (night ? ['#b27a9c', '#9c6a8c', '#c48aaa'] : ['#f6bfd2', '#eea4be', '#fbd3e0'])
       : (night ? ['#2f5a3e', '#3a6a46', '#28503a'] : ['#5aa04c', '#4c8f44', '#6cb158']);
-    box(x + sway, 3.3, z, 3.1, 1.5, 1.7, A[0]);
-    box(x + sway * 1.4 - .2, 4.2, z + .05, 2.3, 1, 1.4, A[1]);
-    box(x + sway * 1.7 + .5, 4.85, z, 1.3, .6, 1.1, A[2]);
-    box(x + sway - 1.2, 3.05, z + .25, 1.1, .8, 1.2, A[2]);
+    let dots = crown(x, z, sway, A);
+    if (!dots) {
+      box(x + sway, 3.3, z, 3.1, 1.5, 1.7, A[0]);
+      box(x + sway * 1.4 - .2, 4.2, z + .05, 2.3, 1, 1.4, A[1]);
+      box(x + sway * 1.7 + .5, 4.85, z, 1.3, .6, 1.1, A[2]);
+      box(x + sway - 1.2, 3.05, z + .25, 1.1, .8, 1.2, A[2]);
+      const fx = [-1.1, -.4, .5, 1.2, -.7, .3], fy = [3, 3.6, 3.2, 3.7, 4.3, 4.5];
+      dots = fx.map((dx, k) => [x + sway + dx, fy[k], fy[k] > 3.9 ? z + .77 : z + .87]);
+    }
     if (!live) return;            // 不在花园时省掉果子/花点
-    const fx = [-1.1, -.4, .5, 1.2, -.7, .3], fy = [3, 3.6, 3.2, 3.7, 4.3, 4.5];
-    for (let k = 0; k < 6; k++) {
-      const front = fy[k] > 3.9 ? z + .77 : z + .87;
-      if (kind === 'blossom') box(x + sway + fx[k], fy[k], front, .18, .18, .05, night ? '#e6b7d0' : '#fff0f5');
-      else box(x + sway + fx[k], fy[k] - .05 * Math.sin(t + k), front, .2, .24, .2,
-        night ? '#ffd66b' : '#ffb347', night ? 1 : 0);
+    dots.forEach(([px, py, pz], k) => {
+      if (kind === 'blossom') box(px, py, pz, .14, .14, .05, night ? '#e6b7d0' : '#fff0f5');
+      else box(px, py - .05 * Math.sin(t + k), pz, .18, .22, .18, night ? '#ffd66b' : '#ffb347', night ? 1 : 0);
+    });
+  }
+  // 东侧茶席：木柱凉亭（顶上几道淡色玻璃条）、圆茶桌、两只小凳
+  function teaGarden(night) {
+    const wood = '#8a5a34', glass = night ? '#6f86b5' : '#cfeaf2';
+    for (const x of [7, 9.4]) for (const z of [1.4, 3.8]) {
+      box(x, 1.4, z, .11, 2.8, .11, wood);
+      box(x, .06, z, .24, .12, .24, '#b8ae9c');
+    }
+    for (const z of [1.4, 3.8]) box(8.2, 2.84, z, 2.75, .12, .14, wood);
+    for (const x of [7, 8.2, 9.4]) box(x, 2.94, 2.6, .12, .08, 2.75, wood);
+    for (const x of [7.6, 8.8]) box(x, 2.93, 2.6, .5, .025, 2.4, glass, night ? 0 : .35);
+    disc3(8.2, 0, 2.6, .34, .06, .34, wood);
+    disc3(8.2, .06, 2.6, .09, .6, .09, wood);
+    disc3(8.2, .66, 2.6, .8, .07, .8, '#b9824f');
+    blob(8.2, .87, 2.6, .16, .14, .16, '#4f6d8c');
+    box(8.38, .9, 2.6, .18, .035, .035, '#4f6d8c');
+    for (const [x, z] of [[7.82, 2.85], [8.55, 2.3]]) disc3(x, .73, z, .07, .11, .07, '#fff2d6');
+    for (const [x, z] of [[7.1, 2.6], [9.3, 2.6]]) {
+      disc3(x, 0, z, .12, .4, .12, wood);
+      disc3(x, .4, z, .28, .1, .28, '#d79a4e');
     }
   }
   // 前景小景：都很矮（≤0.6），在主路两侧 x≈±4.4，左右呼应
@@ -303,7 +369,10 @@ const houseMagic = (() => {
       // 地面：三色草地格 + 踏石小径 + 花台下的石板
       for (let i = -6; i < 6; i++) for (let j = 0; j < 3; j++) box(i * 2 + 1, -.1, -4 + j * 4, 2, .2, 4, P.grass[(i + j + 9) % 3]);
     });
-    for (let k = 0; k < 6; k++) box(.28 * Math.sin(k * 1.7), .02, 5.2 - k * 1.2, .95 - .1 * (k % 2), .05, .72, k % 2 ? P.stone : P.path);
+    // 踏石沿一道缓缓的 S 弯，从南门走到花台
+    for (let k = 0; k < 8; k++) {
+      disc3(.62 * Math.sin(k / 7 * Math.PI * 2), 0, 5.4 - k * .95, .46 - .05 * (k % 2), .045, .34, k % 2 ? P.stone : P.path);
+    }
     box(0, .015, -2.75, 4.6, .03, 2.3, P.stone);
     box(0, .03, -2.75, 4.2, .03, 1.9, P.path);
 
@@ -327,14 +396,14 @@ const houseMagic = (() => {
       }
     });
 
-    // 后排绿篱，夹着小花
+    // 后排绿篱：高低两层圆团，夹着小花
     for (let k = 0; k < 10; k++) {
       const x = -10.8 + k * 2.4, hh = .95 + .1 * ((k * 7) % 3);
-      box(x, hh / 2, -4.72, 2.25, hh, .75, P.hedge);
-      box(x, hh + .08, -4.72, 1.9, .18, .6, P.hedgeTop);
+      blob(x, hh * .55, -4.72, 1.15, hh * .6, .4, P.hedge);
+      blob(Math.min(11.1, x + 1.1), hh * .3, -4.45, .7, hh * .42, .32, P.hedgeTop);
       if (live) {
-        box(x - .5, hh * .7, -4.33, .14, .14, .04, PETALS[k % 7]);
-        box(x + .45, hh * .45, -4.33, .14, .14, .04, PETALS[(k + 3) % 7]);
+        box(x - .5, hh * .7, -4.34, .14, .14, .06, PETALS[k % 7]);
+        box(x + .45, hh * .45, -4.33, .14, .14, .06, PETALS[(k + 3) % 7]);
       }
     }
 
@@ -349,7 +418,7 @@ const houseMagic = (() => {
       }
     }
 
-    // 白色花拱门 + 挂牌
+    // 白色花拱门 + 雕花木楣
     inGroup('garden-arch', () => {
       const W = '#f6f1e7';
       for (const s of [-1, 1]) {
@@ -367,15 +436,15 @@ const houseMagic = (() => {
         box(x, 4.62, -4.25, .34, .22, .1, P.leaf);
         box(x + .1, 4.68, -4.2, .15, .15, .06, PETALS[(k * 2) % 7]);
       }
-      const li = typeof rooms !== 'undefined' && rooms && rooms.indexOf ? rooms.indexOf('花园') : -1;
-      if (li >= 0 && typeof panels !== 'undefined' && panels && panels[li] && typeof sign === 'function') {
-        for (const x of [-1.1, 1.1]) box(x, 4.27, -4.4, .03, .4, .03, '#8a6a4a');
-        sign(panels[li], 0, 3.6, -4.38, 2.8, .93);
+      box(0, 4.34, -4.4, 4.7, .14, .14, '#8a5a34');
+      if (typeof sign === 'function' && typeof panels !== 'undefined' && typeof rooms !== 'undefined') {
+        const gi = rooms.indexOf('花园');
+        if (gi >= 0 && panels[gi]) sign(panels[gi], 0, 4.34, -4.31, 1.55, .48);
       }
       // 每赢一局，拱门下多挂一颗露珠灯（只在本次打开页面期间）
       const orbs = Math.min(wins, 7);
       for (let k = 0; k < orbs; k++) {
-        box((k - (orbs - 1) / 2) * .5, 4.25 + .04 * Math.sin(t * 1.5 + k), -4.3, .13, .13, .13,
+        box((k - (orbs - 1) / 2) * .5, 4.14 + .04 * Math.sin(t * 1.5 + k), -4.3, .13, .13, .13,
           ['#bfe9ff', '#ffd6f0', '#fff3a8'][k % 3], 1);
       }
     });
@@ -408,8 +477,13 @@ const houseMagic = (() => {
 
     // 左：小池塘（锦鲤、睡莲、粼光）
     const px = -8, pz = -2.4;
-    box(px, .05, pz, 3.8, .1, 2.4, P.stone);
-    box(px, .08, pz, 3.4, .06, 2, P.water);
+    disc3(px, 0, pz, 1.9, .08, 1.2, P.stone);
+    disc3(px, .05, pz, 1.7, .06, 1, P.water);
+    // 水边一圈圆石，大小错落
+    for (let k = 0; k < 10; k++) {
+      const a = k * Math.PI / 5, s = .17 + .04 * ((k * 5) % 3);
+      blob(px + 1.8 * Math.cos(a), .08, pz + 1.1 * Math.sin(a), s, s * .65, s * .85, k % 3 ? P.stone : '#b8ae9c');
+    }
     const mx = 9.2, mz = -3.3, cap = night ? '#b23a3e' : '#dd4a43';
     if (!live) {
       // 从大厅门口只能远远看到轮廓：池塘、蘑菇屋、风车杆、两侧花圃土，细节都省掉
@@ -423,7 +497,7 @@ const houseMagic = (() => {
     box(px - .8, .115, pz + .3, .5, .015, .4, '#5c9e4a');
     box(px + .9, .115, pz - .4, .42, .015, .36, '#6aa957');
     box(px + .9, .17, pz - .4, .16, .12, .16, '#f7a8c8');
-    for (const [dx, dz, s] of [[-1.9, .9, .34], [1.85, -1, .3], [-1.7, -1.1, .26]]) box(px + dx, .12, pz + dz, s, s * .7, s, '#b8ae9c');
+    for (const [dx, dz, s] of [[-1.9, .9, .34], [1.85, -1, .3], [-1.7, -1.1, .26]]) blob(px + dx, .12, pz + dz, s / 2, s * .35, s / 2, '#b8ae9c');
     for (let k = 0; k < 3; k++) box(px - 1.3 + (t * .25 + k * .9) % 2.6, .115, pz - .6 + k * .55, .5, .01, .05, P.shine);
     for (let k = 0; k < 2; k++) {
       const a = t * .6 + k * Math.PI;
@@ -476,6 +550,8 @@ const houseMagic = (() => {
       }
     }
 
+    if (typeof houseIndoorFX !== 'undefined') teaGarden(night);
+
     // 草地两侧前景：左右呼应的两簇小景（长苔的石头、草丛、铃兰；左边瓢虫绕石头爬，右边蜗牛慢慢散步）
     nook(-1, t, night, P);
     nook(1, t, night, P);
@@ -518,22 +594,36 @@ const houseMagic = (() => {
       return { x: kid.x + (a.x || 0), z: kid.z + (a.z || 0) };
     } catch (e) { return null; }
   }
+  // 一组小方块 [x, y, z, w, h, d, color, glow]：still 只建一次，moving 每帧填同一块缓冲；没有批处理时逐个画。
+  const buffers = {};
+  const canBatch = () => typeof createStaticBatch === 'function' && typeof createDynamicBatch === 'function' &&
+    typeof structureLog !== 'undefined' && !structureLog;
+  const asItem = ([x, y, z, w, h, d, color, glow = 0]) => ({ x, y, z, w, h, d, color, glow });
+  function still(key, build) {
+    if (canBatch() && (buffers[key] ||= createStaticBatch(build().map(asItem)))) return drawBatch(buffers[key]);
+    for (const b of build()) box(...b);
+  }
+  function moving(key, list) {
+    if (canBatch() && (buffers[key] ||= createDynamicBatch())) return drawBatch(updateDynamicBatch(buffers[key], list.map(asItem)));
+    for (const b of list) box(...b);
+  }
   function hall(hour) {
     const p = period(hourOf(hour)), t = now(), night = p === 'night';
-    // 1) 原有盆栽顶上开出小花（朝走道一侧）
-    for (const s of [-1, 1]) for (const z of [-21, -8, 6, 18]) for (let k = 0; k < 3; k++) {
-      box(s * 4.98, 1.4 + k * .3 + .03 * Math.sin(t * 1.2 + z + k), z + (k - 1) * .28, .06, .16, .16, PETALS[(k * 2 + (s > 0 ? 3 : 0) + (z & 3)) % 7]);
+    // 1) 原有盆栽顶上开出小花（仅无 villa 雕塑树时绘制，避免悬浮）
+    if (typeof houseIndoorVilla === 'undefined') {
+      for (const s of [-1, 1]) for (const z of [-21, -8, 6, 18]) for (let k = 0; k < 3; k++) {
+        box(s * 4.98, 1.4 + k * .3 + .03 * Math.sin(t * 1.2 + z + k), z + (k - 1) * .28, .06, .16, .16, PETALS[(k * 2 + (s > 0 ? 3 : 0) + (z & 3)) % 7]);
+      }
     }
-    // 2) 通往花园的花瓣小径（贴在地毯上，平的，不挡路）
-    for (let k = 0; k < 8; k++) {
-      const z = -22.2 + k * 1.45, x = 1.1 * Math.sin(k * 1.4), c = PETALS[k % 7];
-      box(x, .042, z, .34, .012, .12, c);
-      box(x, .042, z, .12, .012, .34, c);
-      box(x, .05, z, .1, .012, .1, '#ffe9a8');
-    }
+    // 2) 通往花园的花瓣小径（贴在地毯上，平的，不挡路）：静态，一批画完
+    still('petals', () => Array.from({ length: 8 }, (_, k) => {
+      const z = -21.05 + k * 1.3, x = 1.1 * Math.sin(k * 1.4), c = PETALS[k % 7];
+      return [[x, .039, z, .34, .014, .12, c], [x, .039, z, .12, .014, .34, c], [x, .0525, z, .1, .014, .1, '#ffe9a8']];
+    }).flat());
     // 3) 侧墙顶部的花环（避开侧门洞）。花环跟着所在的墙一起剖开；
     //    没有剖墙时（独立运行），第三人称贴墙那侧仍然不画，免得挡视线。
-    if (typeof wings !== 'undefined' && Array.isArray(wings)) {
+    //    新庄园大厅宽度已扩至 20 m，仅在无 houseIndoorVilla 时绘制旧走廊侧墙花环。
+    if (typeof houseIndoorVilla === 'undefined' && typeof wings !== 'undefined' && Array.isArray(wings)) {
       const eye = fp() || cutting() ? null : hallEye();
       for (const s of [-1, 1]) {
         if (eye && Math.abs(eye.x - s * 7) < 1.3) continue;
@@ -549,24 +639,27 @@ const houseMagic = (() => {
     }
     // 4) 花之厅门廊（B3，z = -21）：门楣南面垂下一串藤叶和七色花簇，跟门廊一起剖开。
     //    最低的花在 3.8 m 以上，远高于头顶。
+    const manor = typeof houseIndoorVilla !== 'undefined';
     inGroup('hall-portico', () => {
-      box(0, 4.32, -20.74, 11.6, .12, .08, '#62a050');
+      const vine = [[0, 4.32, -20.74, manor ? 8.4 : 11.6, .12, .08, '#62a050']];
       for (let k = 0; k < 7; k++) {
-        const x = -5.4 + k * 1.8, sway = .04 * Math.sin(t * .9 + k);
-        box(x + sway, 4.12 - (k % 2) * .16, -20.72, .17, .17, .17, PETALS[k]);
+        const x = (manor ? -3.6 + k * 1.2 : -5.4 + k * 1.8), sway = .04 * Math.sin(t * .9 + k);
+        vine.push([x + sway, 4.12 - (k % 2) * .16, -20.72, .17, .17, .17, PETALS[k]]);
       }
+      moving('vine', vine);
     });
     // 5) 花园门口附近飞出的蝴蝶 / 萤火（只在人在大厅时）
     if (!inScene('大厅')) return;
+    const wingsNow = [];
     for (let k = 0; k < (night ? 5 : 2); k++) {
       const ph = k * 2.4, x = 2.6 * Math.sin(t * .3 + ph), y = 3.3 + .4 * Math.sin(t * .7 + ph), z = -18 + 3.5 * Math.cos(t * .22 + ph);
-      if (night) box(x, y, z, .08, .08, .08, '#fff2a0', 1);
+      if (night) wingsNow.push([x, y, z, .08, .08, .08, '#fff2a0', 1]);
       else {
         const f = .05 + .18 * Math.abs(Math.sin(t * 8 + ph)), c = PETALS[(k * 3 + 2) % 7];
-        box(x - .04 - f / 2, y, z, f, .18, .03, c);
-        box(x + .04 + f / 2, y, z, f, .18, .03, c);
+        wingsNow.push([x - .04 - f / 2, y, z, f, .18, .03, c], [x + .04 + f / 2, y, z, f, .18, .03, c]);
       }
     }
+    moving('fliers', wingsNow);
   }
 
   // ---------------------------------------------------------------- 花台对话框（desk）
@@ -764,7 +857,7 @@ const houseMagic = (() => {
 
   return Object.freeze({
     garden, hall, open,
-    prompt: '童话花园 · 走到花台按 E / Enter：种花或玩「露珠花圃」 · Esc 回大厅',
+    prompt: '童话花园 · 走到花台按 E / Enter：种花或玩「露珠花圃」',
     logic,
     debug: () => ({ wins, cheerAt, open: !!ui, textures: Object.keys(tex).length, lastLevel }),
   });

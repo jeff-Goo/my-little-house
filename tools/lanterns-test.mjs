@@ -108,7 +108,7 @@ test('3. Day/dusk/night slots, anniversary greeting, stand collider, and <= 10 d
     const desk = { open: false, close() { this.open = false; } };
   `;
   const ctx = runBare([], { gl, __draws: 0, __lights: 0, __groups: new Set() });
-  vm.runInContext(harness + read('arcade/town.js') + read('arcade/lanterns.js'), ctx);
+  vm.runInContext(harness + read('arcade/town-kit.js') + read('arcade/town-landmarks.js') + read('arcade/town-plan.js') + read('arcade/town.js') + read('arcade/lanterns.js'), ctx);
   const run = s => vm.runInContext(s, ctx);
 
   // Stand collider registered in town.blocks()

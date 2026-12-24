@@ -19,7 +19,9 @@
     border-radius: 50%; background: #10b981;
     box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 0 6px rgba(16, 185, 129, .65);
     pointer-events: none; z-index: 70; }
+  #lookDot.still { opacity: .35; transition: opacity .8s ease; }
   #lookDot.idle { opacity: 0; transition: opacity .8s ease; }
+  #lookDot.aim { opacity: 1; transition: none; }
   #lookDot[hidden] { display: none; }
   /* Pure immersive mode: hide clickable corner HUD & docks while mouse-look is locked;
      pressing Esc unlocks immediately and snaps every control back with zero lag. */
@@ -35,14 +37,197 @@
   body.mouse-locked .media-dock {
     opacity: 0 !important;
     pointer-events: none !important;
-    transition: opacity .22s ease;
+    /* Hidden once faded, so the layers are not composited every frame. */
+    visibility: hidden !important;
+    transition: opacity .22s ease, visibility 0s linear .22s;
   }
+  /* immersion.js: walnut, cream and brass. Flat fills only, no backdrop blur. */
+  #usePrompt, #houseAlerts, #houseHub { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #f6e9d2; }
+  #usePrompt { position: fixed; left: 50%; top: calc(50% + 64px); transform: translateX(-50%); z-index: 45;
+    display: flex; align-items: center; gap: 9px; padding: 6px 16px 6px 7px; border-radius: 999px; white-space: nowrap;
+    background: #2b1d17ee; border: 1px solid rgba(201, 162, 74, .45); box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+    font-size: 15px; pointer-events: none; opacity: 0; visibility: hidden;
+    transition: opacity .16s ease, visibility 0s linear .16s; }
+  #usePrompt.show { opacity: 1; visibility: visible; transition: opacity .12s ease; }
+  #usePrompt span:only-child { padding-left: 9px; }
+  #usePrompt kbd, .house-pill kbd, #houseHub kbd { display: inline-flex; align-items: center; justify-content: center;
+    box-sizing: border-box; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 6px; font: 700 13px/1 ui-monospace, Menlo, monospace;
+    color: #33221a; background: #f3e3c3; box-shadow: 0 2px 0 #c9a24a; }
+  #houseAlerts { position: fixed; left: 50%; top: max(12px, env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 75;
+    display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+  .house-pill { display: flex; align-items: center; gap: 12px; max-width: min(92vw, 560px); padding: 9px 18px; border-radius: 999px;
+    background: #2b1d17f2; border: 1px solid rgba(201, 162, 74, .45); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); font-size: 14px; white-space: nowrap; }
+  .house-pill.knock { border-color: #c9a24a; }
+  .house-pill.radio { border-color: #c9a24a; background: #3a2a14f2; }
+  .house-pill-text { overflow: hidden; text-overflow: ellipsis; }
+  .house-pill-more { padding: 1px 7px; border-radius: 999px; background: #c9a24a; color: #33221a; font-weight: 700; font-size: 12px; }
+  .house-pill-key { display: inline-flex; align-items: center; gap: 6px; }
+  .house-pill-note { opacity: .7; font-size: 13px; }
+  #houseHub { position: fixed; inset: 0; z-index: 46; display: flex; align-items: center; justify-content: center; background: rgba(20, 14, 12, .55); }
+  #houseHub[hidden] { display: none; }
+  #houseHubCard { box-sizing: border-box; width: min(560px, 92vw); max-height: 92vh; overflow: auto; padding: 22px 24px 18px; border-radius: 18px;
+    background: #2b1d17; border: 1px solid rgba(201, 162, 74, .45); box-shadow: 0 24px 60px rgba(0, 0, 0, .5); font-size: 15px;
+    animation: hubIn 140ms ease both; }
+  @keyframes hubIn { from { opacity: 0; transform: translateY(6px); } }
+  @media (prefers-reduced-motion: reduce) { #houseHubCard { animation: none; } #usePrompt, #usePrompt.show { transition: none; } }
+  .hub-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .hub-head h2 { margin: 0; font: 700 22px/1.2 "Songti SC", Georgia, serif; letter-spacing: .08em; }
+  .hub-where { opacity: .7; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #houseHub button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px; margin: 0; padding: 0 16px;
+    font: inherit; color: inherit; background: rgba(246, 233, 210, .07); border: 1px solid rgba(201, 162, 74, .25); border-radius: 12px; cursor: pointer; }
+  #houseHub button:hover:not(:disabled) { background: rgba(246, 233, 210, .14); }
+  #houseHub button:focus-visible { outline: 2px solid #c9a24a; outline-offset: 2px; }
+  #houseHub button:disabled { opacity: .4; cursor: default; }
+  #houseHub button.hub-primary { width: 100%; justify-content: center; gap: 14px; margin-bottom: 12px; min-height: 58px; font-size: 18px;
+    font-weight: 700; color: #33221a; background: #f3e3c3; border-color: #c9a24a; }
+  #houseHub button.hub-primary:hover { background: #fbf0d8; }
+  #houseHub button.hub-badge .hub-note { padding: 2px 9px; border-radius: 999px; background: #c9a24a; color: #33221a; font-weight: 700; opacity: 1; }
+  .hub-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  .hub-note { opacity: .85; }
+  .hub-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 6px 6px 6px 16px; border-radius: 12px;
+    border: 1px solid rgba(201, 162, 74, .45); }
+  .hub-row .hub-label { flex: 1; min-width: 0; }
+  #houseHub .hub-row button { min-height: 40px; padding: 0 12px; }
+  .hub-legend { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid rgba(201, 162, 74, .3); text-align: center; font-size: 12px; opacity: .65; }
+  /* With a mouse the hub replaces the corner buttons; touch keeps them. */
+  body.has-mouse #savesButton, body.has-mouse #homeButton, body.has-mouse #lobbyButton,
+  body.has-mouse #viewHint, body.has-mouse #mpTrigger { display: none !important; }
   #room { width: 100%; height: 100%; display: block; position: relative; z-index: 0; background: transparent; }
   #prompt { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
     background: #000b; padding: 10px 22px; border-radius: 30px; font-size: 20px;
     white-space: nowrap; }
   #player { position: fixed; inset: 0; background: #111; display: flex; flex-direction: column; z-index: 70; }
   #player[hidden] { display: none; }
+  /* Stepping through a doorway: two leaves open onto light in that game's colour (--door, set by
+     room.js). It breathes while the game loads, then grows and cross-fades to the first frame.
+     Leaving shows the same light with the leaves swinging shut. */
+  #player.seamless, #doorVeil { --door: #e9a954; background: #160f16; }
+  #player.seamless { inset: 0; border: 0; border-radius: 0; box-shadow: none; animation: seamlessIn 350ms ease both; }
+  #player.seamless #bar { display: none; }
+  #player.seamless #game { opacity: 0; transition: opacity 450ms ease; }
+  #player.seamless.ready #game { opacity: 1; }
+  #doorLoader { display: none; position: absolute; inset: 0; pointer-events: none;
+    flex-direction: column; align-items: center; justify-content: center; gap: 30px;
+    transition: opacity 450ms ease, transform 450ms ease; z-index: 2; }
+  #player.seamless #doorLoader { display: flex; opacity: 1; }
+  #player.seamless.ready #doorLoader { opacity: 0; transform: scale(1.6); }
+  .twinDoor { position: relative; width: 150px; height: 220px; perspective: 600px; }
+  .twinDoor .glow { position: absolute; inset: 0; border-radius: 75px 75px 0 0;
+    background: radial-gradient(ellipse at 50% 60%, #fff6dc, var(--door) 68%);
+    box-shadow: 0 0 90px 24px var(--door); }
+  .twinDoor .leaf { position: absolute; top: 0; bottom: 0; width: 50%; box-sizing: border-box;
+    background: linear-gradient(180deg, #3a2430, #1d121c); border: 2px solid var(--door);
+    transform-origin: 0 50%; }
+  .twinDoor .leaf.l { left: 0; border-radius: 75px 0 0 0; transform: rotateY(78deg); }
+  .twinDoor .leaf.r { right: 0; border-radius: 0 75px 0 0; transform-origin: 100% 50%; transform: rotateY(-78deg); }
+  #player.seamless .leaf { animation: leafOpen 420ms cubic-bezier(.45,0,.25,1) both; }
+  #player.seamless .glow { animation: glowBreathe 2.4s ease-in-out 420ms infinite; }
+  #doorLoader span { font-size: 15px; letter-spacing: .16em; color: #ffebc2; text-shadow: 0 2px 10px #000a; }
+  #doorVeil { position: fixed; inset: 0; z-index: 69; opacity: 0; pointer-events: none;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 50%, var(--door), transparent 72%), #160f16; }
+  #doorVeil.leaving { animation: doorOut 550ms ease both; }
+  #doorVeil.leaving .leaf { animation: leafShut 550ms ease-in both; }
+  @keyframes leafOpen { from { transform: rotateY(0); } }
+  @keyframes leafShut { to { transform: rotateY(0); } }
+  @keyframes glowBreathe { 50% { opacity: .72; } }
+  @keyframes seamlessIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes doorOut { from { opacity: 1; } to { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    #player.seamless, #doorVeil.leaving { animation-duration: 150ms; }
+    #player.seamless #game { transition-duration: 150ms; }
+    #player.seamless .leaf, #player.seamless .glow, #doorVeil.leaving .leaf { animation: none; }
+    #player.seamless.ready #doorLoader { transform: none; }
+  }
+
+  /* 「归家 · Seven Windows」, the opening. It plays while the scripts parse, so every entry beat is a
+     CSS transform/opacity animation with a delay, on at most 16 animated divs. The base styles are
+     the finished picture; each animation starts from the hidden state. Frame 0 (sky and ember) is
+     repeated natively by SplashView in desktop/mac/HouseDesktop.swift: change both together. */
+  #bootSplash { position: fixed; inset: 0; z-index: 95; overflow: hidden;
+    background: linear-gradient(180deg, #171233 0%, #4a2f5e 55%, #d9774f 100%);
+    --k: .6; --fall-at: .05s; --fall: .5s; --rise: .5s; --win-at: .3s; --win-step: .045s; --win: .2s; --title-at: .45s;
+    /* Last resort: even with every script dead, the cover goes away. */
+    animation: bootFail 0s linear 14s forwards; }
+  #bootSplash.quick { --k: .5; --fall-at: .05s; --fall: .35s; --rise: .4s; --win-at: .12s; --win-step: .035s; --win: .18s; --title-at: .2s; }
+  #bootSplash div { position: absolute; }
+  #bootSplash svg { display: block; width: 100%; height: 100%; }
+  #bootSplash .b-scene { inset: 0; transform-origin: 50% calc(72vh - 5.56vmin); }
+  #bootSplash .b-hills { left: 0; right: 0; top: calc(72vh - 22vmin); bottom: -40px;
+    animation: hillsRise var(--rise) ease-out var(--fall-at) both; }
+  #bootSplash .b-hills svg { height: 22vmin; }
+  #bootSplash .b-hills::after { content: ''; position: absolute; left: 0; right: 0; top: calc(22vmin - 1px); bottom: 0;
+    background: linear-gradient(180deg, #2c214a, #171233 45%, #0d0a1c); }
+  /* The manor is 100vmin wide and stands on the waterline at 72% of the height. */
+  #bootSplash .b-manor { left: calc(50% - 50vmin); top: calc(72vh - 55.56vmin); width: 100vmin; height: 55.56vmin;
+    animation: manorRise var(--rise) ease-out var(--fall-at) both; }
+  #bootSplash .b-win { width: 4.45%; height: 11%; border-radius: 45% 45% 8% 8%;
+    background: linear-gradient(90deg, transparent 45%, #9a5220 45% 55%, transparent 55%), #ffd982;
+    animation: winOn var(--win) ease-out calc(var(--win-at) + var(--i) * var(--win-step)) both; }
+  #bootSplash .b-win::before { content: ''; position: absolute; inset: -90% -140%;
+    background: radial-gradient(closest-side, rgba(255,201,110,.55), rgba(255,170,70,0)); }
+  #bootSplash .b-win::after { content: ''; position: absolute; left: 0; right: 0; top: var(--r); height: 100%;
+    background: repeating-linear-gradient(180deg, rgba(255,217,130,.55) 0 2px, transparent 2px 5px);
+    border-radius: 50%; opacity: .6; }
+  #bootSplash .b-door { left: 46.67%; top: 78%; width: 6.66%; height: 22%; perspective: 12vmin;
+    border-radius: 45% 45% 0 0; background: radial-gradient(ellipse at 50% 65%, #fff1c4, #e9a954 55%, #9a5220); }
+  #bootSplash .b-leaf { top: 0; width: 50%; height: 100%; background: linear-gradient(180deg, #33202c, #1b111b); }
+  #bootSplash .b-leaf.l { left: 0; transform-origin: 0 50%; border-radius: 90% 0 0 0 / 40% 0 0 0; }
+  #bootSplash .b-leaf.r { right: 0; transform-origin: 100% 50%; border-radius: 0 90% 0 0 / 0 40% 0 0; }
+  /* 96px ember at 50% / 38%; it lands in the lantern above the door. */
+  #bootSplash .b-ember { left: calc(50% - 48px); top: calc(38% - 48px); width: 96px; height: 96px;
+    background: radial-gradient(circle closest-side, #fff6dc 0%, #ffd982 16%, rgba(255,184,92,.45) 34%, rgba(255,150,70,0) 100%);
+    transform: translate(0, calc(34vh - 14.7vmin)) scale(.78);
+    animation: emberFall var(--fall) linear var(--fall-at) both, emberBreathe 2.4s ease-in-out 1.9s infinite; }
+  #bootSplash .b-title { left: 0; right: 0; top: calc(72vh + 14vmin); text-align: center;
+    font: 700 24px/1.3 "Songti SC", Georgia, serif; letter-spacing: .32em; padding-left: .32em; color: #ffefc7;
+    text-shadow: 0 2px 14px rgba(255,180,70,.4); animation: titleIn .4s ease-out var(--title-at) both; }
+  #bootSplash .b-hint { position: static; display: block; margin-top: 4px; visibility: hidden;
+    font-size: 13px; font-weight: 400; letter-spacing: .14em; color: rgba(246,227,188,.76);
+    animation: hintShow 0s linear 3s forwards; }
+  #bootSplash .b-amber { left: calc(50% - 30vmax); top: calc(72vh - 5.56vmin - 30vmax); width: 60vmax; height: 60vmax;
+    opacity: 0; pointer-events: none;
+    background: radial-gradient(circle closest-side, #fff1c4 0%, #e9a954 38%, #b8702c 64%, rgba(154,82,32,0) 100%); }
+  /* Ready: the doors swing, the camera goes through, amber clears to the live hall. */
+  #bootSplash.open { animation: bootFail 0s linear 14s forwards,
+    bootOut calc(.33s * var(--k)) ease calc(.62s * var(--k)) forwards; }
+  #bootSplash.open .b-leaf.l { animation: doorL calc(.42s * var(--k)) cubic-bezier(.45,0,.25,1) both; }
+  #bootSplash.open .b-leaf.r { animation: doorR calc(.42s * var(--k)) cubic-bezier(.45,0,.25,1) both; }
+  #bootSplash.open .b-scene { animation: dolly calc(.65s * var(--k)) cubic-bezier(.55,0,.8,.45) calc(.1s * var(--k)) both; }
+  #bootSplash.open .b-amber { animation: amberFill calc(.62s * var(--k)) ease-in both; }
+  #bootSplash.open .b-ember { animation: emberFall var(--fall) linear var(--fall-at) both,
+    bootOut calc(.3s * var(--k)) ease both; }
+  #menu.rise { animation: menuRise calc(.33s * var(--k, 1)) ease-out calc(.62s * var(--k, 1)) both; }
+  /* Reloads, skips and reduced motion: the finished picture, then a plain fade. */
+  #bootSplash.still :is(.b-hills, .b-manor, .b-win, .b-ember, .b-title) { animation: none; }
+  #bootSplash.fade { animation: bootFail 0s linear 14s forwards, bootOut var(--fade, .2s) ease forwards; }
+  @media (prefers-reduced-motion: reduce) {
+    #bootSplash :is(.b-hills, .b-manor, .b-win, .b-ember, .b-title) { animation: none; }
+  }
+  @keyframes bootFail { to { opacity: 0; visibility: hidden; } }
+  @keyframes bootOut { to { opacity: 0; } }
+  @keyframes hillsRise { from { opacity: 0; transform: translateY(24px); } }
+  @keyframes manorRise { from { opacity: 0; transform: translateY(40px); } }
+  @keyframes winOn { from { opacity: 0; transform: scale(1.15); } }
+  @keyframes titleIn { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes hintShow { to { visibility: visible; } }
+  /* One layer draws the arc: points sampled along an eased fall with a sideways bow. */
+  @keyframes emberFall {
+    0% { transform: translate(0, 0) scale(1); }
+    16.7% { transform: translate(-3.5vmin, calc(2.5vh - 1.09vmin)) scale(.98); }
+    33.3% { transform: translate(-6vmin, calc(8.8vh - 3.81vmin)) scale(.95); }
+    50% { transform: translate(-7vmin, calc(17vh - 7.35vmin)) scale(.9); }
+    66.7% { transform: translate(-6vmin, calc(25.2vh - 10.89vmin)) scale(.85); }
+    83.3% { transform: translate(-3.5vmin, calc(31.5vh - 13.61vmin)) scale(.8); }
+    100% { transform: translate(0, calc(34vh - 14.7vmin)) scale(.78); }
+  }
+  @keyframes emberBreathe { 50% { opacity: .66; } }
+  @keyframes doorL { to { transform: rotateY(78deg); } }
+  @keyframes doorR { to { transform: rotateY(-78deg); } }
+  @keyframes dolly { to { transform: scale(4.5); } }
+  @keyframes amberFill { 0% { opacity: 0; transform: scale(.08); } 35% { opacity: .7; transform: scale(.3); }
+    100% { opacity: 1; transform: scale(4.2); } }
+  @keyframes menuRise { from { opacity: 0; transform: translateY(12px); } }
   #bar { display: flex; align-items: center; gap: 16px; padding: 8px 12px; }
   #back { font: inherit; font-size: 16px; padding: 6px 16px; border-radius: 20px;
     border: 0; background: #ffd23f; cursor: pointer; }
@@ -97,6 +282,24 @@
   #desk { width:min(660px,85vw); max-height:72vh; background:#fff7e6; border:0; border-radius:22px; color:#392e30; padding:24px }
   #desk::backdrop { background:#151327aa }
   #desk h2 { margin:0 0 16px }
+  #desk.manor-map { box-sizing:border-box; width:min(920px,94vw); height:min(640px,88vh); max-width:none; max-height:none; padding:0; overflow:hidden; background:#2b1d17; color:#f6e9d2; border:1px solid #c9a24a; border-radius:18px }
+  #desk.manor-map[open] { display:flex; flex-direction:column }
+  #desk.manor-map .mm-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px 16px }
+  #desk.manor-map h2 { margin:0; font-size:18px; letter-spacing:.06em }
+  #desk.manor-map .mm-where { padding:2px 12px; border:1px solid rgba(201,162,74,.5); border-radius:999px; color:#b9a489; font-size:13px }
+  #desk.manor-map .mm-floors { display:flex; gap:2px; margin-left:auto; padding:3px; border:1px solid rgba(201,162,74,.5); border-radius:999px }
+  #desk.manor-map button { margin:0; padding:6px 14px; border:0; border-radius:999px; background:transparent; color:#f6e9d2; font-size:13px; cursor:pointer }
+  #desk.manor-map button:hover { background:rgba(246,233,210,.14) }
+  #desk.manor-map button[aria-pressed="true"] { background:#f3e3c3; color:#33221a; font-weight:700 }
+  #desk.manor-map button:focus-visible { outline:2px solid #c9a24a; outline-offset:1px }
+  #desk.manor-map .mm-stage { position:relative; flex:1; min-height:0; margin:0 12px; border-radius:10px; overflow:hidden; background:#f4e7cd }
+  #desk.manor-map canvas { position:absolute; inset:0; display:block; width:100%; height:100%; touch-action:none; cursor:grab }
+  #desk.manor-map canvas:active { cursor:grabbing }
+  #desk.manor-map .mm-tip { position:absolute; transform:translate(-50%,calc(-100% - 14px)); padding:4px 12px; border-radius:8px; background:#f4e7cd; color:#2b1d17; border:1px solid #2b1d17; box-shadow:0 4px 12px rgba(0,0,0,.3); font-size:13px; white-space:nowrap; pointer-events:none }
+  #desk.manor-map .mm-legend { display:flex; flex-wrap:wrap; align-items:center; gap:6px 18px; padding:8px 16px; color:#b9a489; font-size:12px }
+  #desk.manor-map .mm-you::before { content:'▲'; margin-right:6px; color:#e0634e }
+  #desk.manor-map .mm-friend::before { content:'●'; margin-right:6px; color:#5fd39a }
+  #desk.manor-map .mm-wear { margin-left:auto }
   #desk button { background:#e9dfce; margin:4px }
   #desk button:hover, #desk button:focus { background:#ffcc73 }
   #desk textarea { display:block; box-sizing:border-box; width:100%; min-height:160px; padding:16px; margin:14px 0; border:1px solid #d6c6ab; font:17px/1.7 sans-serif; border-radius:10px }
@@ -109,28 +312,19 @@
     #photoButtons { max-width:96vw }
     #caption { white-space:normal }
   }
-  #desk.instrument { margin:auto auto 2vh; padding:14px; width:min(600px,88vw) }
-  #desk.instrument::backdrop { background:#15132733 }
-  .keyboard { position:relative; height:clamp(105px,19vh,154px); background:#302129; border:5px solid #302129; border-radius:9px; touch-action:none; user-select:none }
-  #desk .keyboard button { position:absolute; top:0; width:12.5%; height:100%; margin:0; padding:0 0 7px; border:1px solid #47373a; border-radius:0 0 6px 6px; background:ivory; color:#392e30; font:bold 14px sans-serif; display:flex; flex-direction:column; justify-content:end; align-items:center; box-shadow:inset 0 -5px #0002 }
-  #desk .keyboard .sharp { z-index:1; height:58%; width:8%; color:white; background:#302733 }
-  #desk .keyboard .down, #desk .keyboard .sounding { background:#f6bf55; color:#412617; transform:translateY(4px) }
-  #desk .keyboard small { opacity:.72 }
-  .studioBar { display:flex; flex-wrap:wrap; gap:5px }
-  #desk .studioBar button { margin:0; padding:7px 12px; font-size:14px; border-radius:9px }
-  #desk .studioBar button:first-child { background:#235855; color:white }
-  #desk .studioBar button.recording { background:#a4352e; color:white }
   #desk button:disabled { opacity:.5; cursor:default }
-  .studioLine { font-size:14px; margin:9px 0 5px; color:#65504a }
-  .scoreStrip { display:flex; align-items:end; gap:2px; height:45px; margin:0 0 8px; background:repeating-linear-gradient(#ebe0ca 0 1px, transparent 1px 11px) }
-  .scoreStrip span { flex:1; text-align:center; font:bold 12px/18px sans-serif; color:#674b41; background:#ecdcc1; border-radius:4px; margin-bottom:calc(var(--pitch)*2px) }
-  .scoreStrip span.passed { background:#b3d8c8 }
-  .scoreStrip span.now, #desk .keyboard button.hint:not(.down) { color:white; background:#23786c }
-  @media(max-width:520px) {
-    #desk .studioBar button { flex:auto; padding:8px 4px; font-size:13px }
-    .scoreStrip span { font-size:10px }
-    .studioLine { font-size:12px }
-  }
+  /* The piano's floating toolbar. No backdrop blur: it sits over the live 3D canvas. */
+  #pianoStrip { position:fixed; top:10px; right:10px; z-index:40; max-width:calc(100vw - 20px); transition:opacity .4s; font:14px/1 -apple-system,"PingFang SC",sans-serif }
+  #pianoStrip.idle { opacity:.35 }
+  #pianoStrip .bar { display:flex; align-items:center; gap:4px; height:44px; box-sizing:border-box; padding:5px; overflow-x:auto; background:#1d1420d9; border:1px solid #c99a55; border-radius:14px }
+  #pianoStrip button { flex:none; margin:0; height:32px; min-height:0; padding:0 11px; border:0; border-radius:9px; background:#ffffff14; color:#ffe9bd; font:inherit; cursor:pointer; white-space:nowrap }
+  #pianoStrip button:disabled { opacity:.4; cursor:default }
+  #pianoStrip button.recording { background:#a4352e; color:#fff }
+  #pianoStrip .menu { position:absolute; right:0; top:50px; display:flex; flex-direction:column; gap:4px; min-width:200px; max-height:60vh; overflow:auto; padding:6px; background:#1d1420ee; border:1px solid #c99a55; border-radius:14px }
+  #pianoStrip .menu[hidden] { display:none }
+  #pianoStrip .menu button { text-align:left }
+  body.piano-docked #prompt, body.piano-docked #viewHint, body.piano-docked #homeButton, body.piano-docked #lobbyButton,
+  body.piano-docked #photoButtons { display:none }
   #menu { overflow:auto; justify-content:safe center; padding:16px; }
   #menuFiles { flex-wrap:wrap; justify-content:center }
   #menuNote { max-width:700px; text-align:center; line-height:1.55 }
@@ -144,7 +338,67 @@
     #menu button { font-size:14px; padding:8px 10px }
     #worlds > div > div { min-width:0; overflow-wrap:anywhere }
   }
+  /* 书房: walnut, aged cream and brushed brass. Flat fills and hairlines, no blur. */
+  #studyScreen { position:fixed; z-index:30; box-sizing:border-box; overflow:hidden; background:#f7eeda; color:#35241a; font:15px/1.55 -apple-system,"PingFang SC",sans-serif; border:1px solid #b9924f; box-shadow:inset 0 0 0 5px #f7eeda,inset 0 0 0 6px #c9a86a66 }
+  #studyScreen[hidden], #studyBar[hidden] { display:none !important }
+  #studyScreen.study-shelf { display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:18px; padding:30px 34px; overflow:auto; text-align:center }
+  #studyScreen h2 { margin:0; padding:0 26px 10px; font:700 27px/1.2 "Songti SC","Noto Serif SC",Georgia,serif; letter-spacing:.32em; color:#43291a; border-bottom:1px solid #b9924f }
+  #studyScreen p { max-width:34em; margin:0; line-height:1.8; color:#5c4332 }
+  .study-cards { display:flex; flex-wrap:wrap; justify-content:center; gap:14px; max-width:700px }
+  .study-cards button { display:flex; flex-direction:column; gap:7px; width:206px; margin:0; padding:18px 20px; text-align:left; font:inherit; color:inherit; background:#fffaee; border:1px solid #dcc59a; border-top:3px solid #7a4a2c; border-radius:4px 4px 10px 10px; box-shadow:0 2px 6px #4a2a1a1f; cursor:pointer; transition:transform .14s ease,box-shadow .14s ease,border-color .14s ease }
+  .study-cards button:hover, .study-cards button:focus-visible { transform:translateY(-2px); border-color:#b9924f; border-top-color:#b9924f; box-shadow:0 8px 18px #4a2a1a33; outline:none }
+  .study-cards strong { font:700 18px/1.3 "Songti SC","Noto Serif SC",Georgia,serif; letter-spacing:.06em }
+  .study-cards small { color:#80644c; font-size:12.5px }
+  .study-link { font-weight:700; color:#7a3b16; text-underline-offset:4px }
+  #studyScreen > button { margin:0; padding:8px 18px; font:inherit; color:#43291a; background:transparent; border:1px solid #b9924f; border-radius:999px; cursor:pointer }
+  #studyBar { position:fixed; left:50%; transform:translateX(-50%); z-index:31; display:flex; align-items:center; gap:4px; height:42px; box-sizing:border-box; padding:4px 6px; max-width:calc(100vw - 20px); white-space:nowrap; background:#2a180ff2; color:#f3e3c0; border:1px solid #a8844a; border-radius:999px; box-shadow:0 6px 18px #0006; font:13px/1 -apple-system,"PingFang SC",sans-serif }
+  #studyBar span { overflow:hidden; text-overflow:ellipsis; padding:0 8px; color:#cdb98f }
+  #studyBar span:empty { display:none }
+  #studyBar button { flex:none; margin:0; height:32px; min-width:32px; min-height:0; padding:0 13px; border:0; border-radius:999px; background:transparent; color:inherit; font:inherit; cursor:pointer }
+  #studyBar button:hover, #studyBar button:focus-visible { background:#c9a86a33; outline:none }
+  .study-local > div { height:100% }
+  .reader { position:relative; display:flex; flex-direction:column; height:100%; background:#f7eeda; color:#35241a }
+  .reader.theme-night { background:#1c1d24; color:#c9c6bd }
+  .reader.theme-sepia { background:#e9d6ae; color:#4a3118 }
+  .reader button { margin:0; min-height:0; padding:6px 11px; font-family:inherit; font-size:13px; line-height:1.2; color:inherit; background:transparent; border:1px solid #b9924f55; border-radius:999px; cursor:pointer }
+  .reader button:hover, .reader button:focus-visible { background:#b9924f2e; border-color:#b9924f; outline:none }
+  .reader-head { display:flex; flex-wrap:wrap; align-items:center; gap:7px; padding:12px 16px 10px; border-bottom:1px solid #b9924f66 }
+  .reader-head strong { flex:1; min-width:80px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:700 16px/1.3 "Songti SC","Noto Serif SC",Georgia,serif; letter-spacing:.08em }
+  .reader-head input[type=number] { width:64px }
+  .reader-body { flex:1; min-height:0; display:flex; align-items:stretch }
+  .reader .reader-turn { flex:none; width:34px; align-self:stretch; border:0; border-radius:0; font-size:18px; opacity:.55 }
+  .reader .reader-turn:hover, .reader .reader-turn:focus-visible { opacity:1 }
+  .reader-scroll { flex:1; min-width:0; overflow:auto; padding:6px 22px 0 }
+  .reader-sheet { display:flex; gap:52px; line-height:1.8; font-family:"Songti SC","Noto Serif SC",Georgia,serif }
+  .reader-sheet > div { flex:1; min-width:0; overflow-wrap:anywhere }
+  .reader-sheet .page { white-space:pre-wrap }
+  .reader-sheet pre { overflow:auto; padding:10px; background:#00000014; border-radius:8px }
+  .reader-sheet blockquote { margin:0; padding-left:12px; border-left:2px solid #b9924f }
+  .reader-pdf { flex:1; width:100%; border:0; background:#fff }
+  .reader-drawer { position:absolute; top:52px; bottom:0; left:0; width:min(300px,70%); overflow:auto; display:flex; flex-direction:column; gap:5px; padding:12px; background:inherit; background-color:#f1e4c4; color:#35241a; border-right:1px solid #b9924f; box-shadow:6px 0 22px #0004 }
+  .reader-drawer[hidden] { display:none }
+  .reader .reader-drawer button { text-align:left; flex:none; border-radius:6px }
+  .reader-foot { padding:8px 22px 12px }
+  .reader-progress { height:2px; background:#b9924f40; overflow:hidden }
+  .reader-progress i { display:block; height:100%; width:0; background:#a8782f }
+  .reader-note { margin:8px 16px; font-size:12px; opacity:.75 }
+  .reader-list { list-style:none; margin:0; padding:6px 22px 16px; overflow:auto; flex:1; text-align:left }
+  .reader-list li { display:flex; align-items:center; gap:12px; padding:9px 0; border-bottom:1px solid #b9924f40 }
+  .reader .reader-list li button:first-child { flex:1; text-align:left; overflow-wrap:anywhere; border-color:transparent; border-radius:6px; font:600 15px/1.4 "Songti SC","Noto Serif SC",Georgia,serif }
+  /* 书境: a quiet room of low light around the page. Under the screen (30) and its bar (31). */
+  #studyBookWorld { position:fixed; inset:0; z-index:28; transition:background-color .4s ease }
+  #studyBookWorld[hidden] { display:none }
+  #studyBookWorld.mood-dusk { background:radial-gradient(ellipse 62% 68% at 50% 52%, rgba(226,184,138,.17), rgba(226,184,138,0) 72%), #171a26 }
+  #studyBookWorld.mood-candle { background:radial-gradient(ellipse 62% 68% at 50% 52%, rgba(236,164,78,.19), rgba(236,164,78,0) 72%), #1e1916 }
+  #studyBookWorld.mood-forest { background:radial-gradient(ellipse 62% 68% at 50% 52%, rgba(134,176,148,.17), rgba(134,176,148,0) 72%), #151e1c }
+  body.study-bookworld #lookDot, body.study-bookworld #usePrompt, body.study-bookworld #mpTrigger, body.study-bookworld #mpChatBar { display:none !important }
+  body.study-bookworld #studyBar { opacity:.38; transition:opacity .25s ease }
+  body.study-bookworld #studyBar:hover, body.study-bookworld #studyBar:focus-within { opacity:1 }
+  body.study-docked #prompt, body.study-docked #viewHint, body.study-docked #homeButton, body.study-docked #lobbyButton,
+  body.study-docked #photoButtons { display:none }
   .readingBook { display:grid; grid-template-columns: minmax(210px, 42%) 1fr; gap:20px; font-size:15px; }
+  .readingCard { font:19px/1.9 serif; padding:26px 22px; background:#fffef8; border:1px solid #ead9b9; border-radius:12px }
+  #indoorToast { position:fixed; left:50%; bottom:18%; transform:translateX(-50%); z-index:5; padding:9px 18px; border-radius:18px; background:#fff7e6; color:#392e30; font:15px sans-serif; pointer-events:none; max-width:86vw }
   .readingBook > * { min-width:0 }
   #desk .readingBook input { width:100%; box-sizing:border-box; border:1px solid #d5bd98; cursor:text }
   .readingBook small { color:#785644; display:block; line-height:1.6 }
@@ -179,6 +433,104 @@
 <link rel="stylesheet" href="net.css">
 </head>
 <body>
+<div id="bootSplash" role="status" aria-label="正在加载我的小屋">
+  <div class="b-scene" aria-hidden="true">
+    <div class="b-hills">
+      <svg viewBox="0 0 400 100" preserveAspectRatio="none">
+        <path fill="#241b3d" d="M0 62Q50 18 112 48T232 40Q300 4 400 50V100H0z"/>
+        <path fill="#1a1430" d="M0 80Q70 52 140 82T290 76Q350 58 400 78V100H0z"/>
+      </svg>
+    </div>
+    <div class="b-manor">
+      <svg viewBox="0 0 360 200">
+        <path fill="#120e22" d="M40 200V136L52 118H112L126 134V96L180 58L234 96V134L248 118H308L320 136V200zM66 118V100H76V118zM284 118V100H294V118zM204 75V60H214V82z"/>
+        <path fill="none" stroke="#3a2c58" stroke-width="1.5" d="M52 118H112M248 118H308M126 96L180 58L234 96"/>
+        <path fill="#ffd982" stroke="#c7953c" stroke-width="1.5" d="M175 141H185L183 153H177zM180 136V141"/>
+      </svg>
+      <div class="b-win" style="--i:0;left:18.33%;top:69.5%;--r:273%"></div>
+      <div class="b-win" style="--i:1;left:27.78%;top:69.5%;--r:273%"></div>
+      <div class="b-win" style="--i:2;left:37.78%;top:50.5%;--r:480%"></div>
+      <div class="b-win" style="--i:3;left:47.78%;top:46.5%;--r:524%"></div>
+      <div class="b-win" style="--i:4;left:57.78%;top:50.5%;--r:480%"></div>
+      <div class="b-win" style="--i:5;left:67.78%;top:69.5%;--r:273%"></div>
+      <div class="b-win" style="--i:6;left:77.22%;top:69.5%;--r:273%"></div>
+      <div class="b-door"><div class="b-leaf l"></div><div class="b-leaf r"></div></div>
+    </div>
+    <div class="b-ember"></div>
+  </div>
+  <div class="b-title">我的小屋<span class="b-hint">正在点亮大厅…</span></div>
+  <div class="b-amber" aria-hidden="true"></div>
+</div>
+<script>
+// The opening's controller. home.js calls ready() once the first 3D frame is on screen; nothing
+// here may ever keep the player out of the house.
+(() => {
+  // The Mac app holds a native copy of frame 0 until this page has painted its own.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    window.houseDesktop?.postMessage?.({ action: 'splashPainted' });
+  }));
+  const root = document.getElementById('bootSplash');
+  if (navigator.webdriver || /[?&]nosplash\b/.test(location.search)) { root.remove(); return; }
+  // Recovering a lost 3D picture: no opening, straight back.
+  try {
+    if (sessionStorage.getItem('house-quick-restore') === '1') { sessionStorage.removeItem('house-quick-restore'); root.remove(); return; }
+  } catch {}
+
+  const reduced = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const reload = performance.getEntriesByType?.('navigation')[0]?.type === 'reload';
+  const today = new Date().toDateString(), DAY_KEY = 'arcade.opening.day';
+  let seen = false;
+  try { seen = localStorage.getItem(DAY_KEY) === today; localStorage.setItem(DAY_KEY, today); } catch {}
+  const still = reduced || reload;
+  const mode = still ? 'still' : seen ? 'quick' : 'full';
+  root.classList.add(mode);
+
+  let isReady = false, beat = false, leaving = false, skipped = false;
+  const finish = () => {
+    root.remove();
+    removeEventListener('keydown', skip, true);
+    removeEventListener('pointerdown', skip, true);
+  };
+  function leave(cinematic, ms) {
+    if (leaving) return;
+    leaving = true;
+    clearTimeout(failsafe);
+    removeEventListener('error', dismiss);
+    const menu = document.getElementById('menu');
+    if (cinematic) {
+      root.classList.add('open');
+      if (menu) {
+        menu.style.setProperty('--k', mode === 'quick' ? '.5' : '.6');
+        menu.classList.add('rise');
+        setTimeout(() => menu.classList.remove('rise'), ms + 100);
+      }
+    } else {
+      root.style.setProperty('--fade', ms + 'ms');
+      root.classList.add('fade');
+    }
+    setTimeout(finish, ms + 40);
+  }
+  function open() {
+    if (!isReady || !beat) return;
+    if (skipped || still) leave(false, reload && !skipped ? 250 : 200);
+    else leave(true, mode === 'quick' ? 475 : 570);
+  }
+  const dismiss = () => leave(false, 200);
+  // Any key or click jumps to the exit. The event is left alone, so Enter still presses Continue.
+  function skip() {
+    if (leaving) return finish();
+    skipped = beat = true;
+    root.classList.add('still');       // before the first frame is ready: show the finished picture
+    open();
+  }
+  addEventListener('keydown', skip, true);
+  addEventListener('pointerdown', skip, true);
+  addEventListener('error', dismiss);
+  const failsafe = setTimeout(dismiss, 12000);
+  setTimeout(() => { beat = true; open(); }, mode === 'full' ? 800 : mode === 'quick' ? 200 : 0);
+  window.__houseOpening = Object.freeze({ ready() { isReady = true; open(); } });
+})();
+</script>
 <canvas id="room"></canvas>
 <div id="cinemaWallStage" hidden aria-label="3D 影院墙幕">
   <div id="cinemaWallEmpty" role="region" aria-label="影院片源选择">
@@ -218,6 +570,9 @@
 <div id="prompt"></div>
 <div id="viewHint"></div>
 <div id="lookDot" hidden></div>
+<div id="usePrompt" aria-hidden="true"></div>
+<div id="houseAlerts" aria-live="polite"></div>
+<div id="houseHub" role="dialog" aria-modal="true" aria-label="我的小屋功能菜单" hidden><div id="houseHubCard"></div></div>
 <div id="photoButtons" hidden>
   <button id="pickFolder">📁 Add folder</button>
   <button id="pickFiles">🖼 Add photos</button>
@@ -386,13 +741,18 @@
     <input id="houseInput" type="file" accept=".house" hidden></div>
   <div id="menuNote"></div>
 </div>
+<div id="doorVeil" aria-hidden="true"><div class="twinDoor"><div class="glow"></div><div class="leaf l"></div><div class="leaf r"></div></div></div>
 <div id="player" hidden>
   <div id="bar">
     <button id="back">← Back to the room (Esc)</button>
     <strong id="name"></strong>
   </div>
-  <iframe id="game" title="game" allow="autoplay"></iframe>
+  <div id="doorLoader" aria-hidden="true"><div class="twinDoor"><div class="glow"></div><div class="leaf l"></div><div class="leaf r"></div></div><span id="doorCopy">正在推开木门…</span></div>
+  <iframe id="game" title="game" allow="autoplay; microphone"></iframe>
 </div>
+<!-- The house's scripts sit in an inert template so the splash paints first; the loader
+     below then inserts them, in this order, one task each. -->
+<template id="houseScripts">
 <script src="games.js"></script>
 <script src="world-core.js"></script>
 <script src="sky.js"></script>
@@ -401,9 +761,13 @@
 <script src="house-levels.js"></script>
 <script src="colliders.js"></script>
 <script src="cabinet-art.js"></script>
+<script src="indoor-fx.js"></script>
 <script src="room.js"></script>
+<script src="indoor-villa.js"></script>
+<script src="indoor-interactions.js"></script>
 <script src="photo-depth.js"></script>
 <script src="photo-portal.js"></script>
+<script src="photo-tunnel.js"></script>
 <script src="heic.js"></script>
 <script src="view.js"></script>
 <script src="gallery.js"></script>
@@ -415,6 +779,9 @@
 <script src="windows.js"></script>
 <script src="reading.js"></script>
 <script src="studio.js"></script>
+<script src="piano-stage.js"></script>
+<script src="study-reader.js"></script>
+<script src="study-screen.js"></script>
 <script src="workbench.js"></script>
 <script src="album-library.js"></script>
 <script src="touch.js"></script>
@@ -422,6 +789,9 @@
 <script src="plotter-files.js"></script>
 <script src="plotter.js"></script>
 <script src="magic.js"></script>
+<script src="town-kit.js"></script>
+<script src="town-landmarks.js"></script>
+<script src="town-plan.js"></script>
 <script src="hall-court.js"></script>
 <script src="town.js"></script>
 <script src="town-zones.js"></script>
@@ -434,6 +804,7 @@
 <script src="town-zones/star-post.js"></script>
 <script src="town-zones/town-atmosphere.js"></script>
 <script src="town-zones/post-isle.js"></script>
+<script src="town-games.js"></script>
 <script src="lanterns.js"></script>
 <script src="stereo.js"></script>
 <script src="entry-door.js"></script>
@@ -448,10 +819,41 @@
 <script src="avatars.js"></script>
 <script src="cinema-sync.js"></script>
 <script src="rtc.js"></script>
+<script src="spatial-voice.js"></script>
 <script src="coop.js"></script>
 <script src="tvbridge.js"></script>
 <script src="photo-sync.js"></script>
 <script src="net.js"></script>
+<script src="warmup.js"></script>
 <script src="home.js"></script>
+<script src="immersion.js"></script>
+</template>
+<script>
+(() => {
+  const list = [...document.getElementById('houseScripts').content.querySelectorAll('script[src]')];
+  window.__houseBooting = true;
+  let started = false, left = list.length;
+  const done = () => {
+    if (--left) return;
+    window.__houseBooting = false;
+    dispatchEvent(new Event('house:scripts-ready'));
+  };
+  const start = () => {
+    if (started) return;
+    started = true;
+    for (const t of list) {
+      const s = document.createElement('script');
+      s.src = t.getAttribute('src');
+      s.async = false;                                   // ordered
+      s.onload = done;
+      s.onerror = () => { console.error('script failed: ' + s.src); window.__houseBootFailed = s.src; done(); };
+      document.body.appendChild(s);
+    }
+  };
+  if (navigator.webdriver || !document.getElementById('bootSplash')) return start();   // tests: before `load`
+  requestAnimationFrame(() => requestAnimationFrame(start));
+  setTimeout(start, 150);                                // hidden or occluded window: rAF never fires
+})();
+</script>
 </body>
 </html>

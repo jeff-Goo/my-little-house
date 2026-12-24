@@ -79,8 +79,8 @@ const houseEntry = (() => {
     add(0, .18, 0, 1.84, .02, .075, BRASS, .3);
     for (const f of [-1, 1]) {
       add(0, 1.3, f * .06, .035, .95, .035, BRASS, .45);           // vertical brass pull
-      add(0, .86, f * .045, .07, .03, .05, BRASS, .3);
-      add(0, 1.76, f * .045, .07, .03, .05, BRASS, .3);
+      add(0, .86, f * .045, .07, .03, .04, BRASS, .3);
+      add(0, 1.745, f * .045, .07, .03, .04, BRASS, .3);
     }
     return it;
   }
@@ -119,8 +119,8 @@ const houseEntry = (() => {
         }
       }
       const on = st.want || st.open > .02;
-      box(0, 3.36, Z - .34, .16, .06, .02, on ? '#34d399' : '#ffb547', 1);
-      box(0, 3.36, Z + .34, .16, .06, .02, on ? '#34d399' : '#ffb547', 1);
+      box(0, 3.36, Z - .352, .16, .06, .02, on ? '#34d399' : '#ffb547', 1);
+      box(0, 3.36, Z + .352, .16, .06, .02, on ? '#34d399' : '#ffb547', 1);
       const disc = halfDiscMesh();
       if (disc && !silhouette && typeof addLight === 'function') {
         addLight(disc, chain(translate(0, FANLIGHT.cy, Z), scale(FANLIGHT.r - .02, FANLIGHT.r - .02, 1)), [.97, .9, .74], .3, null, true);
@@ -163,7 +163,7 @@ const houseEntry = (() => {
     add(0, 6.38, F + 1.08, 4.6, .08, .1, OAK);
     for (let i = 0; i <= 10; i++) add(-2.25 + i * .45, 5.86, F + 1.08, .06, .96, .06, OAK);
     for (const s of [-1, 1]) {
-      add(s * 2.28, 5.86, F + .6, .08, 1.0, 1.0, OAK);
+      add(s * 2.28, 5.86, F + .58, .08, 1.0, 1.0, OAK);
       add(s * 1.2, 6.5, F + 1.12, 1.4, .18, .24, '#9a6438');
       for (let k = 0; k < 5; k++) add(s * (.7 + k * .25), 6.64, F + 1.12, .16, .12, .16, k % 2 ? '#f7b8c8' : '#ffd36e');
     }
@@ -174,7 +174,7 @@ const houseEntry = (() => {
       add(s * 4, 6.36, F + .1, 2.3, .1, .2, OAK);
       add(s * 4, 8.42, F + .05, 2.3, .12, .1, OAK);
       add(s * 4, 6.48, F + .18, 1.9, .14, .18, '#9a6438');         // window box
-      for (let k = 0; k < 4; k++) add(s * (3.3 + k * .45), 6.6, F + .18, .18, .12, .18, k % 2 ? '#f7b8c8' : '#c49bff');
+      for (let k = 0; k < 4; k++) add(s * (3.3 + k * .45), 6.6, F + .18, .18, .12, .15, k % 2 ? '#f7b8c8' : '#c49bff');
     }
     // Stone porch apron beside the steps.
     for (const s of [-1, 1]) add(s * 4.6, -.6, Z + .62, 4.6, 1.2, .5, STONE);
@@ -186,12 +186,12 @@ const houseEntry = (() => {
     const it = [], add = (x, y, z, w, h, d, color, more) => it.push({ x, y, z, w, h, d, color, ...more });
     const z0 = 6, z1 = Z + .5, rise = 2.1;
     for (const s of [-1, 1]) {
-      add(s * 3.6, 10.9 + rise / 2, (z0 + z1) / 2, 7.6, rise, z1 - z0, s < 0 ? ROOF : ROOF2, { type: 'roof' });
+      add(s * 3.6, 10.9 + rise / 2, (z0 + z1) / 2, 7.6, rise, z1 - z0 - (s > 0 ? .04 : 0), s < 0 ? ROOF : ROOF2, { type: 'roof' });
       add(s * 3.6, 10.88 + (rise - .2) / 2, Z + .52, 6.9, rise - .2, .06, CREAM, { type: 'roof' });
       add(s * 3.6, 12.2, Z + .56, .5, .5, .05, '#ffe2a1', { glow: .6, rz: Math.PI / 4 });   // gable roundel
       add(s * 3.6, 10.92, Z + .6, 7.6, .1, .14, TIMBER);
     }
-    add(0, 12.0, Z + .45, .2, 2.2, .2, TIMBER);                    // valley post
+    add(0, 11.98, Z + .45, .2, 2.24, .2, TIMBER);                    // valley post
     // 花之厅's pergola keeps its open sky; a timber truss gable frames it at the north end.
     for (const s of [-1, 1]) add(s * 3.6, 11.9, -23.1, 7.6, .16, .2, TIMBER, { rz: s * -.5 });
     add(0, 10.9, -23.1, 14.4, .18, .22, TIMBER);

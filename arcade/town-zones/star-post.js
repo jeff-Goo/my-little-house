@@ -342,10 +342,19 @@
     },
 
     buildMeshes(ctx) {
+      let made;
+      for (const step of this.warmSteps(ctx)) made = step();
+      return made;
+    },
+
+    // Warm-up parts (warmup.js runs one per frame); the last returns the resources.
+    warmSteps(ctx) {
+      let draws, dome;
       const G = ctx.geom, M = ctx.mat;
       const id = M.translate(0, 0, 0);
       const rnd = ctx.random(20261221);
 
+      return [() => {
       const limestone = terrainFaces();
       // step nosings along slope breaks
       limestone.push(...boxFaces(0, 0.03, 80, 20.2, 0.07, 0.22));
@@ -396,7 +405,7 @@
       // copper caps for the terrace edge lanterns
       EDGE_LANTERNS.forEach(p => copper.push(...boxFaces(p[0], 1.02, p[1], 0.22, 0.05, 0.22)));
 
-      const dome = domeFaces(OBS.x, 3.25, OBS.z, 3.4, 32, 10);
+      dome = domeFaces(OBS.x, 3.25, OBS.z, 3.4, 32, 10);
 
       const petrol = [];
       petrol.push(...domeStrip(OBS.x, 3.25, OBS.z, 3.48, SLIT_C, SLIT_H, 10)); // shutter slit
@@ -421,6 +430,17 @@
       const mosaicTex = ctx.paint(512, 512, paintMosaic);
       const mosaicMesh = G.plane();
       const mosaicModel = M.chain(M.translate(MOSAIC.x, 0.015, MOSAIC.z), M.scale(MOSAIC.size, 1, MOSAIC.size));
+      draws = [
+        { mesh: G.merge(limestone), model: id, color: '#b4a997', glow: 0 },
+        { mesh: G.merge(ivory), model: id, color: '#f3e3c2', glow: 0 },
+        { mesh: G.merge(stone), model: id, color: '#9a8f80', glow: 0 },
+        { mesh: G.merge(copper), model: id, color: PAL.copper, glow: 0.04 },
+        { mesh: G.merge(petrol), model: id, color: PAL.petrol, glow: 0 },
+        { mesh: G.merge(walnut), model: id, color: PAL.walnut, glow: 0 },
+        { mesh: mosaicMesh, model: mosaicModel, tex: mosaicTex, glow: 0.03 },
+        { mesh: G.merge(sage), model: id, color: PAL.sage, glow: 0 }
+      ];
+      }, () => {
       // seven identical medallions: layers 0.02 apart, no tilt
       const medalDisc = G.merge(discFaces(0.5, 0.035, 28));
       const medalRing = G.merge(annulusFaces(0, 0, 0.38, 0.44, 0.055, 28));
@@ -471,16 +491,6 @@
       if (ctx.state.mail === undefined) ctx.state.mail = null;
       if (ctx.state.finale === undefined) ctx.state.finale = null;
 
-      const draws = [
-        { mesh: G.merge(limestone), model: id, color: '#b4a997', glow: 0 },
-        { mesh: G.merge(ivory), model: id, color: '#f3e3c2', glow: 0 },
-        { mesh: G.merge(stone), model: id, color: '#9a8f80', glow: 0 },
-        { mesh: G.merge(copper), model: id, color: PAL.copper, glow: 0.04 },
-        { mesh: G.merge(petrol), model: id, color: PAL.petrol, glow: 0 },
-        { mesh: G.merge(walnut), model: id, color: PAL.walnut, glow: 0 },
-        { mesh: mosaicMesh, model: mosaicModel, tex: mosaicTex, glow: 0.03 },
-        { mesh: G.merge(sage), model: id, color: PAL.sage, glow: 0 }
-      ];
 
       return {
         draws, dynamic: batches.glints, batches, items, ringMeshes, sunMesh, swallowMesh,
@@ -488,6 +498,7 @@
         glintAnchors, constStars, constLines, id,
         rgb: { brass: M.rgb(PAL.marigold), copper: M.rgb(PAL.copper), sun: M.rgb(PAL.lantern), bird: M.rgb(PAL.paper), cel: M.rgb(PAL.celestial) }
       };
+      }];
     },
 
     drawLive(ctx, res) {

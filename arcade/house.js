@@ -1,25 +1,30 @@
 'use strict';
 // The hall is the world origin. Local coordinates keep old saves and furniture intact.
-// 小屋 2.0 「七色光庭 · 回廊」: a two-storey atrium villa. 楼下热闹相聚，楼上安静心事:
-//   1F (y 0)    游戏室 (W row 0), 网络房 (E row 0, annex), 影院 (W row 12, annex,
-//               through the 暗光廊道), 照片厅 (E row 12), 花园 (north), and the
+// A multi-wing manor with its rooms scattered round a two-storey rotunda:
+//   1F (y 0)    游戏室 (west wing end), 网络房 (east wing end, annex), 影院 (west,
+//               annex, through the 暗光廊道), 照片厅 (east), 花园 (north), and the
 //               automatic glass door to the storybook town (south)
-//   2F (y 5.4)  音乐室 (W row -17), 日记室 (E row -17), 回忆馆 (W row 12), 编程室 (E row 12)
+//   2F (y 5.4)  音乐室 (NW), 日记室 (NE), 回忆馆 (west), 编程室 (east)
+// plus six reserved rooms: a shut door each, for later.
 // Each wing keeps its own room-local coordinates with y = 0 at its floor; wing.y lifts
 // it into the world. In the hall kid.y / kid.level follow houseLevels (house-levels.js).
 const hall = {name:'大厅',x:0,z:0};
 const Y2 = typeof houseLevels!=='undefined' ? houseLevels.Y2 : 5.4;
+// name, the way its door faces into the room, door anchor (dx, dz), floor, room origin.
 const wings = [
-  ['音乐室',-1,-17,Y2],['日记室',1,-17,Y2],
-  ['游戏室',-1,0,0],['网络房',1,0,0],
-  ['影院',-1,12,0],['照片厅',1,12,0],
-  ['回忆馆',-1,12,Y2],['编程室',1,12,Y2],['花园',0,-23,0]
-].map(([name,side,row,y])=>{
-  const x = name==='游戏室' ? -7-WALL : name==='照片厅' ? 7-WALL : side*19;
+  ['音乐室','W',-15,-21,Y2,-27,-21],['日记室','E',15,-21,Y2,27,-21],
+  ['游戏室','W',-18,-3.5,0,-18-WALL,-3.5],['网络房','E',18,-3.5,0,30,-3.5],
+  ['影院','W',-10,9,0,-22,9],['照片厅','E',10,9,0,10-WALL,9],
+  ['回忆馆','W',-10,9,Y2,-22,9],['编程室','E',10,9,Y2,22,9],['花园','N',0,-23,0,0,-29],
+  ['茶道花室','N',-14,-8,0,-14,-11,true],['手作工坊','N',14,-8,0,14,-11,true],
+  ['温泉庭院','W',-7,-21,0,-11,-19,true],['私家书房','E',7,-21,0,11,-19,true],
+  ['星空阁楼','W',-10,-3.5,Y2,-13.85,-3.5,true],['云端画室','S',11,-19,Y2,11,-15.5,true]
+].map(([name,dir,dx,dz,y,x,z,reserved=false])=>{
+  const side = dir==='W' ? -1 : dir==='E' ? 1 : 0;
   // 影院 and 网络房 are annexes: their rooms are mediaRooms', and their doors only
   // open for someone who may enter. angle is every door's travel: 0 shut .. PI/2 open.
   const annex = name==='影院' || name==='网络房';
-  return {name,side,row,x,y,z:side?row:-29,angle:0,open:false,annex,swing:annex?-1:1,idle:0,hold:0,manual:null,reversals:0};
+  return {name,dir,dx,dz,side,row:dz,x,y,z,reserved,angle:0,open:false,annex,swing:annex?-1:1,idle:0,hold:0,manual:null,reversals:0};
 });
 const levels = () => typeof houseLevels!=='undefined' ? houseLevels : null;
 const wingY = r => r && r.y || 0;
@@ -37,7 +42,13 @@ function currentArea(x=kid.x) {
 const mediaArea = name => typeof mediaRooms!=='undefined' ? mediaRooms.areas[name] : undefined;
 // u runs across a doorway, v points into the room.
 function doorway(r,x,z) {
-  return r.side ? [z-r.row,r.side*x-7] : [x,-23-z];
+  if(r.side) return [z-r.dz,r.side*(x-r.dx)];
+  return [x-r.dx,r.dir==='S' ? z-r.dz : r.dz-z];
+}
+// The inverse: the world (x, z) of a doorway's (u, v).
+function doorPoint(r,u,v) {
+  if(r.side) return [r.dx+r.side*v,r.dz+u];
+  return [r.dx+u,r.dz+(r.dir==='S' ? v : -v)];
 }
 function leafDistance(u,v,a) {
   const c=Math.cos(a),s=Math.sin(a);
@@ -59,7 +70,7 @@ function pointAtDoor(r) {
 // Doors the kid can reach: the ones on the kid's floor (from the hall), or the
 // door of the wing the kid stands in.
 function reachableDoor(r,a=currentArea()) {
-  return a===hall ? wingLevel(r)===kidLevel(a) : r===a || !a.annex && wingLevel(r)===kidLevel(a) && !r.annex;
+  return a===hall ? wingLevel(r)===kidLevel(a) : r===a || !a.annex && !r.reserved && wingLevel(r)===kidLevel(a) && !r.annex;
 }
 function nearbyDoor() {
   if(inRoom()) return;
@@ -68,11 +79,29 @@ function nearbyDoor() {
   return wings.find(r=>{
     if(!reachableDoor(r,a)) return false;
     const [u,v]=pointAtDoor(r);
-    return Math.abs(u)<2 && Math.abs(v)<2.9;
+    return Math.abs(u)<2 && Math.abs(v)<=1.8;
   });
 }
+// Reserved rooms: the door stays shut; it chimes and says what is coming.
+const reservedPreview={
+  茶道花室:'一席茶、一瓶花，慢下来的午后。',手作工坊:'木屑、毛线和还没做完的小东西。',
+  温泉庭院:'热气、石头和一池安静的水。',私家书房:'一盏台灯，一整面墙的书。',
+  星空阁楼:'躺着数星星的小阁楼。',云端画室:'朝着天空支起的画架。',
+};
+const reservedText = r => r.name+' · 敬请期待 · '+(reservedPreview[r.name]||'预留房间');
+// Without a tap or key press the chime only sounds if audio is already running.
+function chimeReserved(gesture) {
+  try {
+    if(typeof pianoStudio==='undefined' || typeof synth==='undefined') return;
+    if(gesture) { synth ||= new AudioContext(); synth.resume(); }
+    if(!synth || !gesture && synth.state!=='running') return;
+    [4,7,12].forEach((n,i)=>pianoStudio.strike(synth,n,synth.currentTime+i*.14,.35));
+  } catch {}
+}
+let chimedDoor=null;
 function toggleDoor(r) {
   destination=null;
+  if(r.reserved) { chimeReserved(true); prompt_.textContent=reservedText(r); return; }
   // 网络房 needs permission: a guest without it never opens (or peeks through) its door.
   if(!r.open && r.annex && !canEnter(r.name)) { if(typeof houseNet!=='undefined') houseNet.notifyRoomLocked?.(); return; }
   r.open=!r.open;
@@ -109,6 +138,7 @@ function updateDoors(dt) {
   if(typeof houseEntry!=='undefined')
     houseEntry.update(dt,people.filter(p=>p.room===hall.name && p.level===0));
   for(const r of wings) {
+    if(r.reserved) continue;
     const spots=people.filter(p=>p.level===wingLevel(r) && (p.room===hall.name || p.room===r.name))
       .map(p=>doorway(r,p.x,p.z));
     const within=(du,dv)=>spots.some(([u,v])=>Math.abs(u)<du && Math.abs(v)<dv);
@@ -128,17 +158,24 @@ function updateDoors(dt) {
       }
     }
     r.angle=clamp(r.angle+(r.open?1:-1)*dt*(Math.PI/2)/DOOR_OPEN_S,0,Math.PI/2);
+    // Walking up to 照片厅 or 回忆馆 starts loading albums during the 0.45 s door slide so entry feels instant.
+    if((r.name==='照片厅' || r.name==='回忆馆') && (r.open || r.angle>.03) &&
+       typeof ensureGalleryLoaded==='function' && !window.houseGalleryRemote?.()) {
+      ensureGalleryLoaded();
+    }
   }
   updateCurtains(dt,people);
   const r=nearbyDoor();
-  if(r) prompt_.textContent=r.name+' · 自动门 · E / Enter '+(r.open?'关门':'开门')+' · 方向键行走';
+  if(r) prompt_.textContent=r.reserved ? reservedText(r) : (r.name==='日记室'?'书房':r.name)+' · 自动门 · E / Enter '+(r.open?'关门':'开门')+' · WASD 行走';
+  if(r?.reserved && chimedDoor!==r) chimeReserved(false);
+  chimedDoor=r?.reserved ? r : null;
 }
 // 影院's velvet curtains follow everyone inside, and anyone at its open door.
 function updateCurtains(dt,people) {
   if(typeof cinemaFoyer==='undefined' || !cinemaFoyer.update) return;
   const cin=wings.find(r=>r.name==='影院');
   cinemaFoyer.update(dt,people.filter(p=>p.room===cin.name ||
-    p.room===hall.name && p.level===0 && cin.angle>.2 && Math.hypot(p.x-cin.side*7,p.z-cin.row)<2.5)
+    p.room===hall.name && p.level===0 && cin.angle>.2 && Math.hypot(p.x-cin.dx,p.z-cin.dz)<2.5)
     .map(p=>({x:p.x-cin.x,z:p.z-cin.z})));
 }
 // Keep kid.y / kid.level true to the floor after any teleport (travel, restore,
@@ -149,7 +186,7 @@ function syncLevel() {
   if(a!==hall) { kid.y=wingY(a); kid.level=wingLevel(a); return; }
   if(!L) { kid.y=0; kid.level=0; return; }
   const lv=kid.level===1 ? 1 : 0;
-  const inDoor=wings.some(r=>wingLevel(r)===lv && (()=>{ const [u,v]=doorway(r,kid.x,kid.z); return Math.abs(u)<1.1 && Math.abs(v)<=.6; })());
+  const inDoor=wings.some(r=>!r.reserved && wingLevel(r)===lv && (()=>{ const [u,v]=doorway(r,kid.x,kid.z); return Math.abs(u)<1.1 && Math.abs(v)<=.6; })());
   const y=L.floorY(kid.x,kid.z,lv);
   if(!Number.isFinite(kid.y) || !inDoor && !L.walkable(kid.x,kid.z,lv) || Math.abs(y-kid.y)>L.MAX_STEP) {
     const settled=L.settle({x:kid.x,z:kid.z,level:lv});
@@ -157,8 +194,15 @@ function syncLevel() {
   }
 }
 function interior(area,x,z) {
-  if(area===hall) return ![-21,-8,6,18].some(row=>Math.abs(z-row)<.85 && Math.abs(Math.abs(x)-5.6)<.85) &&
-    Math.abs(x)<=6.45 && z>=-22.45 && z<=20.45;
+  const villa=typeof houseIndoorVilla!=='undefined' ? houseIndoorVilla : null;
+  if(area===hall) return z<=20.45 && (typeof houseLevels!=='undefined' ? houseLevels.walkable(x,z,0)
+    : Math.abs(x)<=6.05 && z>=-22.45) && !villa?.blocksHall(x,z,0);
+  if(villa && (area.name==='音乐室' || area.name==='编程室' || area.name==='日记室'))
+    return Math.abs(x)<=11.45 && z>=-5.45 && z<=5.45 && !villa.blocksRoom(area.name,x,z);
+  if(villa && area.name==='回忆馆')
+    return Math.abs(x)<=11.45 && z>=-4 && z<=5.45 && !villa.blocksRoom(area.name,x,z);
+  // The garden tea table (magic.js).
+  if(area.name==='花园' && Math.hypot(x-8.2,z-2.6)<1.05) return false;
   if(area.name==='日记室' && inReadingCorner(x,z)) return false;
   if(area.name==='游戏室') return x>=-WALL+.6 && x<=WALL-.55 &&
     z>=BACK+.8 && z<=5.4 && !machineBlocks(x,z) &&
@@ -180,6 +224,8 @@ function walkHouse(dx,dz) {
   const x=kid.x+old.x+dx,z=kid.z+old.z+dz;
   let area=old, passage=false, step=null;
   for(const r of wings) {
+    // A reserved door is just wall: the hall's own outline keeps the kid out.
+    if(r.reserved) continue;
     if(old!==hall && r!==old) continue;
     if(old===hall && wingLevel(r)!==lv) continue;
     const [u,v]=doorway(r,x,z), [,v0]=doorway(r,kid.x+old.x,kid.z+old.z);
@@ -203,6 +249,9 @@ function walkHouse(dx,dz) {
     if(area===hall && L) {
       step=L.step({x:kid.x,z:kid.z,y:kid.y,level:lv},x,z);
       if(!step) return;
+      // Villa furniture is solid; a kid already inside a footprint may still leave.
+      if(typeof houseIndoorVilla!=='undefined' && houseIndoorVilla.blocksHall(x,z,step.level) &&
+        !houseIndoorVilla.blocksHall(kid.x,kid.z,lv)) return;
     } else if(!interior(area,x-area.x,z-area.z)) return;
   }
   if(area!==old) {
@@ -237,6 +286,7 @@ function restorePosition({x,z,face,lv}) {
   const hint=lv===1 ? 1 : lv===0 ? 0 : undefined;
   const level=area===hall ? (L ? L.infer(x,z,hint) : 0) : wingLevel(area);
   for(const r of wings) {
+    if(r.reserved) continue;
     if(area!==hall && area!==r) continue;
     if(area===hall && wingLevel(r)!==(hint ?? 0)) continue;
     const [u,v]=doorway(r,x+area.x,z+area.z);
@@ -268,19 +318,21 @@ function rayEnter(o,d,min,max) {
 }
 // Clickable fittings of each room, area-local: [type, min, max].
 const table=(half=1.9,top=1.15)=>['desk',[-half,0,-3.6],[half,top,-2.05]];
+// The furnished wings read their hitboxes from the villa layout.
+const villaProps=name=>typeof houseIndoorVilla!=='undefined' ? houseIndoorVilla.roomPropsFor(name) : null;
 const roomProps={
-  音乐室:()=>[['desk',[-2,0,-4.55],[2,2.7,-2.65]],['desk',[-.95,0,-2.52],[.95,.72,-1.87]]],
-  编程室:()=>[['screen',[.05,1.1,-3.29],[1.51,2.06,-3.19]],table(),['desk',[-1.55,1,-3.29],[-.05,2.1,-3.19]]],
-  日记室:()=>[['seat',[chairX-1.12,0,chairZ-.85],[chairX+1.12,2,chairZ+.8]],table(),['desk',[-1.05,1,-3.1],[1.05,2.45,-2.85]]],
+  音乐室:()=>villaProps('音乐室') || [['desk',[-2,0,-4.55],[2,2.7,-2.65]],['desk',[-.95,0,-2.52],[.95,.72,-1.87]]],
+  编程室:()=>villaProps('编程室') || [['screen',[.05,1.1,-3.29],[1.51,2.06,-3.19]],table(),['desk',[-1.55,1,-3.29],[-.05,2.1,-3.19]]],
+  日记室:()=>villaProps('日记室') || [['seat',[chairX-1.12,0,chairZ-.85],[chairX+1.12,2,chairZ+.8]],table(),['desk',[-1.05,1,-3.1],[1.05,2.45,-2.85]]],
   花园:()=>[table(1.85,1.4)],
-  回忆馆:()=>[table()],
+  回忆馆:()=>villaProps('回忆馆') || [table()],
 };
 // The floor mat shown in front of a doorway whose wall is cut away, on the kid's
 // side of the door. World space.
 const MAT=1.8;
 function matSpot(r,a) {
-  const v=a===r ? 1.1 : -1.1;
-  return r.side ? {x:r.side*(7+v),z:r.row,y:wingY(r)} : {x:0,z:-23-v,y:0};
+  const [x,z]=doorPoint(r,0,a===r ? 1.1 : -1.1);
+  return {x,z,y:wingY(r)};
 }
 const matShown = r => !firstPerson && !!cutaway()?.hiddenGroups.has(doorGroup(r));
 
@@ -327,13 +379,11 @@ function pickScene(e) {
       offerDoor(plane('y',.045+ry,h=>Math.abs(h.x-m.x)<=MAT/2 && Math.abs(h.z-m.z)<=MAT/2));
     }
     if(!cut) {
-      // The name board over the door, both faces.
-      const s7=r.side*7;
+      // The lintel and its name plaques, both faces.
+      const [ax,az]=doorPoint(r,-1.84,-.25), [bx,bz]=doorPoint(r,1.84,.25);
       offerDoor(rayEnter(from,dir,
-        r.side?{x:s7-.22,y:4.12+ry,z:r.row-1.84}:{x:-1.84,y:4.12,z:-23.22},
-        r.side?{x:s7+.22,y:5+ry,z:r.row+1.84}:{x:1.84,y:5,z:-22.78}));
-      if(bladeShown(r)) offerDoor(plane('z',r.row+.2,
-        h=>Math.abs(h.x-r.side*5.87)<=1.28 && Math.abs(h.y-4.32-ry)<=.43));
+        {x:Math.min(ax,bx),y:4.12+ry,z:Math.min(az,bz)},
+        {x:Math.max(ax,bx),y:5+ry,z:Math.max(az,bz)}));
     }
   }
 
@@ -368,12 +418,20 @@ function pickScene(e) {
   }
 
   if(!album && a.name==='游戏室' && typeof machines!=='undefined')
-    machines.forEach((m,i)=>local('machine',i,[m.x-1.1,0,m.z-.66],[m.x+1.1,3.12,m.z+.86],{target:m}));
+    machines.forEach((m,i)=>{
+      // The ray moves into cabinet space, so any turn uses the same box; t is unchanged.
+      const [x,z]=cabinetGeom.toLocal(m,from.x-a.x,from.z-a.z);
+      const [dx,dz]=cabinetGeom.toLocal({x:0,z:0,rot:m.rot},dir.x,dir.z);
+      offer('machine',i,rayEnter({x,y:from.y-ay,z},{x:dx,y:dir.y,z:dz},
+        {x:-1.1,y:0,z:-.66},{x:1.1,y:3.12,z:.86}),{target:m});
+    });
 
   const inGallery=typeof scene!=='undefined' && !scene && (album || kid.x>WALL);
   if(inGallery && typeof items!=='undefined') items.forEach((it,i)=>{
     if(it.type==='easel')
       local('exhibit',i,[it.x-.75,0,EASEL.z-.1],[it.x+.75,2.25,EASEL.z+.15],{target:it});
+    else if(it.type==='lift')
+      local('exhibit',i,[it.x-1.1,0,LIFT_Z-1.1],[it.x+1.1,3.55,LIFT_Z+1.1],{target:it});
     else if(!hidden('gallery-north')) {
       // Photos answer only on their frame; doors and the story fill their slot.
       const f=it.type==='photo' ? photoFrame(it) : {y:2.1,width:3.3,height:4.2};
@@ -381,8 +439,15 @@ function pickScene(e) {
     }
   });
 
+  // Outdoor signpost, cottage game doorways and trophy plinth (town-games.js).
+  if(a===hall && !album && kidLevel(a)===0 && typeof houseTownGames!=='undefined')
+    houseTownGames.pickBoxes().forEach(([type,min,max,id])=>local(type,id,min,max,{target:id}));
+
   const room=typeof scene!=='undefined' && !album ? scene : '';
   (roomProps[room]?.()||[]).forEach(([type,min,max],i)=>local(type,i,min,max));
+  // Live seats and props (indoor-interactions.js).
+  if(!album && typeof houseIndoorInteractions!=='undefined')
+    houseIndoorInteractions.pickBoxes(a.name,kidLevel(a)).forEach(([type,min,max,id])=>local(type,id,min,max,{target:id}));
   if(room==='回忆馆' && !hidden('memory-north')) [-8.6,-4.3,0,4.3,8.6].forEach((fx,i)=>
     local('frame',i,[fx-1.94,1.39,-5],[fx+1.94,4.45,-4.65]));
 
@@ -400,7 +465,7 @@ function pickScene(e) {
     const flat=(y,inside,level)=>{ const t=plane('y',y,inside); if(t!==null) offer('floor',a.name,t,{level}); };
     const S=L.STAIR, k=-L.Y2/(S.zFoot-S.zTop);
     slope(k,-k*S.zFoot,h=>L.onStair(h.x,h.z),h=>h.y>L.Y2/2 ? 1 : 0);
-    flat(0,h=>Math.abs(h.x)<=7 && h.z>=-23 && h.z<=L.RAMP.z0 && !L.onStair(h.x,h.z),0);
+    flat(0,h=>Math.abs(h.x)<=18 && h.z>=-23 && h.z<=L.RAMP.z0 && !L.onStair(h.x,h.z),0);
     flat(L.Y2,h=>L.walkable(h.x,h.z,1) && !L.onStair(h.x,h.z),1);
     const R=L.RAMP, kr=L.GROUND_Y/(R.z1-R.z0);
     slope(kr,-kr*R.z0,h=>Math.abs(h.x)<=R.half && h.z>R.z0 && h.z<R.z1,()=>0);
@@ -437,7 +502,8 @@ function clickDoor(e) {
 // ---------------------------------------------------------------- cut-away
 // Wall groups are named '<area>-<side>' (colliders.js). These helpers fall back
 // to plain drawing when room.js is not there (geometry verifier, bare VMs).
-const areaIds = {大厅:'hall',游戏室:'game',照片厅:'gallery',回忆馆:'memory',日记室:'diary',编程室:'code',音乐室:'music',花园:'garden',影院:'cinema',网络房:'webroom'};
+const areaIds = {大厅:'hall',游戏室:'game',照片厅:'gallery',回忆馆:'memory',日记室:'diary',编程室:'code',音乐室:'music',花园:'garden',影院:'cinema',网络房:'webroom',
+  茶道花室:'tea',手作工坊:'craft',温泉庭院:'spa',私家书房:'study',星空阁楼:'loft',云端画室:'atelier'};
 const inGroup = (group,fn) => typeof cutGroup==='function' ? cutGroup(group,fn) : fn();
 const drawingAt = (x,z,y=0) => { if(typeof setDrawOrigin==='function') setDrawOrigin(x,z,y); };
 const cutaway = () => typeof getCutawayState==='function' ? getCutawayState() : null;
@@ -448,6 +514,7 @@ const roofShown = group => firstPerson || !!cutaway() && !cutaway().hiddenGroups
 // shows; an annex shows from the hall only through its open door (and 网络房
 // never to someone it is locked for).
 function roomShown(r,a) {
+  if(r.reserved) return false;
   if(r.annex && r!==a && !(a===hall && r.angle>0 && canEnter(r.name))) return false;
   if(typeof houseColliders!=='undefined' && !houseColliders.areaVisible(areaIds[r.name],areaIds[a.name])) return false;
   if(r!==a && wingLevel(r)!==kidLevel(a)) return false;
@@ -455,7 +522,7 @@ function roomShown(r,a) {
   // The third-person camera looks north. Sibling rooms on the same side sit
   // behind solid walls.
   if(a.side && r.side===a.side && r!==a) return false;
-  if(a===hall && !r.angle && r.side && Math.abs(kid.x-r.side*7)>5) return false;
+  if(a===hall && !r.angle && r.side && Math.abs(kid.x-r.dx)>5) return false;
   return r===a || Math.abs(kid.z+a.z-r.z)<=29;
 }
 
@@ -469,6 +536,37 @@ function sealedOff(r,a) {
   const top=typeof houseLevels!=='undefined' ? houseLevels.HALL_TOP : 5;
   const upper=r.side ? doorGroup(r).replace(/2$/,'')+'2' : doorGroup(r);
   return cut.eye.y<top && !cut.hiddenGroups.has(doorGroup(r)) && !cut.hiddenGroups.has(upper);
+}
+
+// The wings drawHouse() would draw now; warmup.js releases them one per frame.
+function visibleWings() {
+  const a=currentArea();
+  return wings.filter(r=>roomShown(r,a) && !sealedOff(r,a)).map(r=>r.name);
+}
+
+// A room's place in the world (the hall is the origin); null for an unknown name.
+function roomOrigin(name) {
+  if(name===hall.name) return {x:0,y:0,z:0};
+  const r=wings.find(r=>r.name===name);
+  return r ? {x:r.x,y:wingY(r),z:r.z} : null;
+}
+// How far a room's sliding door stands open, 0..1. The hall has no door of its own.
+function doorOpenFactor(name) {
+  if(name===hall.name) return 1;
+  const r=wings.find(r=>r.name===name);
+  return r ? clamp(r.angle/(Math.PI/2),0,1) : 0;
+}
+// The rooms whose occupants can be seen from here: the one the kid is in, and what an
+// open door connects to it (never through a shut one, never an unrendered one).
+function visibleRooms() {
+  if(typeof inRoom==='function' && inRoom()) return ['照片厅'];
+  const a=currentArea(), inHall=a===hall, out=[a.name];
+  if(!inHall) {
+    if(!(a.angle>0)) return out;
+    out.push(hall.name);
+  }
+  for(const r of wings) if(r!==a && r.angle>0 && roomShown(r,a) && !sealedOff(r,a)) out.push(r.name);
+  return out;
 }
 
 // Cut-away and spring arm for each frame (room.js calls apply() before drawing).
@@ -491,41 +589,15 @@ const houseCutaway = (() => {
     return cache.layout;
   }
 
-  // Orbiting can carry the eye behind a wall that is not between it and the kid
-  // (it sees over the top), and that wall would fill the foreground. A wall the
-  // eye has gone behind comes down, as on any dollhouse.
-  function wallsBehind(eye,a,album) {
-    // Outdoors in the storybook town: never dollhouse-cut the villa facade or automatic door.
-    if(!album && a===hall && kid.z>21) return [];
-    let x0=-7,x1=7,z0=-23,z1=21, names=['hall-west','hall-east','hall-north','hall-south'];
-    if(a!==hall) {
-      const id=album ? 'gallery' : areaIds[a.name], [u0,u1,v0,v1]=footprint(a);
-      x0=a.x+u0; x1=a.x+u1; z0=a.z+(v0===-6 ? -5.3 : v0+.4); z1=a.z+v1;
-      names=['west','east','north','south'].map(side=>id+'-'+side);
-      // The wall shared with the hall belongs to the hall (an annex keeps its own too).
-      if(!album && a.side && !a.annex) names[a.side<0?1:0]=doorGroup(a);
-      if(!album && !a.side && !mediaArea(a.name)) names[3]='hall-north';
-    }
-    const behind=[eye.x<x0,eye.x>x1,eye.z<z0,eye.z>z1];
-    const out=names.filter((_,i)=>behind[i]);
-    if(!album && a.annex && behind[a.side<0?1:0]) out.push(doorGroup(a));
-    // Upstairs, the hall's 2F walls are the ones the eye goes behind.
-    if(!album && a===hall && kidLevel(a)===1) {
-      if(eye.x<x0) out.push('hall-west2');
-      if(eye.x>x1) out.push('hall-east2');
-    }
-    return out;
-  }
-
   // The hall's arches (B3) stand across the walkway. One with the eye on one side
-  // and the kid on the other comes down to its plinths, like a wall in between:
-  // arches beyond the kid frame the view, never the one the camera looks through.
+  // and the kid on the other comes down to its plinths: arches beyond the kid
+  // frame the view, never the one the camera looks through.
   function archesBetween(eye,target,album) {
     const plan=!album && !mediaArea(currentArea().name) && houseColliders.hallPlan ? houseColliders.hallPlan() : null;
     return plan ? Object.keys(plan.arches).filter(g=>(eye.z-plan.arches[g])*(target.z-plan.arches[g])<0) : [];
   }
 
-  // One frame's solution. prior = the previous frame's {cut, arm}, or null.
+  // One frame's solution. prior = the previous frame's {arm}, or null.
   function solve(cam,dt,prior) {
     const C=houseColliders, album=inRoom(), a=currentArea();
     const area=album ? 'gallery' : areaIds[a.name];
@@ -540,32 +612,31 @@ const houseCutaway = (() => {
     const layout=layoutFor(a,album);
     const settings={layout,area,dt,aspect:cam.aspect,fov:cam.fov,near:cam.near};
     const target=at(cam.target), wanted=at(cam.eyeWorld);
-    const asked=C.solveCutaway(wanted,target,person,{...settings,previous:prior?.cut});
-    for(const group of [...wallsBehind(wanted,a,album),...archesBetween(wanted,target,album)]) asked.hiddenGroups.add(group);
-    const keepFloorSlabs=!album && a===hall && (kidLevel(a)===1 || !!levels()?.onStair(kid.x,kid.z));
-    const FLOOR_SLABS=['hall-balc-w','hall-balc-e','hall-bridge-n','hall-bridge-s','hall-stair-w','hall-stair-e'];
-    if(keepFloorSlabs) for(const g of FLOOR_SLABS) asked.hiddenGroups.delete(g);
+    // The arm is solved first, against every wall and ceiling: the eye stays in
+    // the room with the kid, so no wall ever has to be cut away for it.
     const dir={x:wanted.x-target.x,y:wanted.y-target.y,z:wanted.z-target.z};
-    const safe=C.solveSpringArm(target,dir,cam.armLength,asked.hiddenGroups,settings);
-    const arm=C.stepSpringArm(prior?.arm,safe,dt,{reducedMotion:cam.reduced});
+    const safe=C.solveSpringArm(target,dir,cam.armLength,new Set(),settings);
+    // A villa seat backed by a wall leaves no room behind: look from the seat
+    // instead of from inside the back of the kid's head.
+    const cramped=Number.isFinite(kid.seated?.preX) && safe<1.6;
+    const arm=cramped ? .15 : C.stepSpringArm(prior?.arm,safe,dt,{reducedMotion:cam.reduced});
     const out=cameraRig.withArm(cam,arm);
     const eye=at(out.eyeWorld);
-    // Check again from the eye that is really used, and keep both cuts.
-    const cut=C.solveCutaway(eye,target,person,{...settings,previous:asked,dt:0});
-    for(const group of asked.hiddenGroups) cut.hiddenGroups.add(group);
     // Seen from above the house has no roofs: each roof goes once the eye rises past
     // its own room's ceiling (wings: floor + 5 m; the hall: its 10.6 m roof line), so
     // walking the 2F balcony never strips the hall's roof.
-    const hiddenGroups=new Set(cut.hiddenGroups);
-    if(keepFloorSlabs) for(const g of FLOOR_SLABS) hiddenGroups.delete(g);
+    const hiddenGroups=new Set(archesBetween(eye,target,album));
     const floorOf=new Map(layout.areas.map(area=>[area.id,area.y || 0]));
     const roofLine=typeof houseLevels!=='undefined' ? houseLevels.HALL_TOP-.2 : 5;
     for(const b of layout.boxes) if(b.group.endsWith('-ceil')) {
       const line=b.area==='hall' ? roofLine : (floorOf.get(b.area) || 0)+5;
       if(eye.y>=line) hiddenGroups.add(b.group);
     }
-    return {cam:out,history:{cut,arm},state:{...base,hiddenGroups,nearHidden:cut.nearHidden,
-      furnitureOccluded:cut.furnitureOccluded,desiredArm:cam.armLength,effectiveArm:arm,eye,target}};
+    const samples=C.kidSamples(person.x,person.z,person.face,person.bob,person.y);
+    const furnitureOccluded=C.checkFurnitureOcclusion(eye,samples,{layout,area,hiddenGroups});
+    // Backed tight against a wall, the kid steps out of the picture.
+    return {cam:out,history:{arm},state:{...base,hiddenGroups,nearHidden:arm<.7,
+      furnitureOccluded,desiredArm:cam.armLength,effectiveArm:arm,eye,target}};
   }
 
   function apply(cam,dt) {
@@ -693,25 +764,23 @@ if(typeof window!=='undefined') Object.defineProperty(window,'houseDebug',{enume
 })});
 
 const IDENTITY = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
-const doorGroup = r => 'hall-'+(r.side<0?'west':r.side>0?'east':'north')+(wingY(r)>0 ? '2' : '');
+const doorGroup = r => 'hall-'+({W:'west',E:'east',N:'north',S:'south'})[r.dir]+(wingY(r)>0 ? '2' : '');
 function drawEntrance(r,cut=false) {
   inGroup(doorGroup(r),()=>entrance(r,cut));
 }
-// The hanging board is seen from the front or back; near edge-on it would only
-// slice across the lintel, and right in front of the eye it would fill the screen.
+// No hanging boards reach into the hall: the flush lintel plaques name the doors.
 function bladeShown(r) {
-  if(!r.side || firstPerson || Math.abs(Math.cos(cameraRig.yaw))<.8) return false;
-  const eye=cutaway()?.eye;
-  return !eye || Math.hypot(eye.x-r.side*5.87,eye.y-4.32-wingY(r),eye.z-r.row-.2)>4.5;
+  return false;
 }
 // Name boards of the two annexes (the seven rooms have theirs in home.js).
 const annexColors={影院:'#864b43',网络房:'#326364'};
 let annexPanels;
 function panelOf(r) {
-  if(!r.annex) return panels[rooms.indexOf(r.name)];
+  if(!r.annex && !r.reserved) return panels[rooms.indexOf(r.name)];
   annexPanels ||= new Map();
   if(!annexPanels.has(r.name)) annexPanels.set(r.name,paint(384,128,(c,w,h)=>
-    label(c,w,h,[[r.name,65,58],[r.name==='影院'?'PRIVATE CINEMA':'DIGITAL ATELIER',20,104]],annexColors[r.name])));
+    label(c,w,h,[[r.name,65,58],[r.reserved?'敬请期待':r.name==='影院'?'PRIVATE CINEMA':'DIGITAL ATELIER',20,104]],
+      r.reserved?'#7a5636':annexColors[r.name])));
   return annexPanels.get(r.name);
 }
 // Door styles: the seven rooms' warm oak, 影院's oxblood padded leather with brass
@@ -720,56 +789,143 @@ const DOOR_STYLE={
   影院:{wood:'#3e2418',panel:'#7a2232',inset:'#5a1622',studs:'#e8c27a'},
   网络房:{wood:'#5a3a2a',panel:'#3f8f8a',inset:'#2f6f73',studs:null},
 };
-function entrance(r,cut) {
-  // Map the same door model onto either side wall or the garden end.
-  // Frame, leaf, handles and label go down with the wall they sit in.
-  const s=r.side, style=DOOR_STYLE[r.name];
-  const frame=s ? new Float32Array([0,0,1,0, 0,1,0,0, s,0,0,0, s*7,wingY(r),r.row,1])
-                : chain(translate(0,0,-23),scale(1,1,-1));
-  const part=(base,u,y,v,w,h,d,color,light=0)=>
-    draw(CUBE,chain(base,translate(u,y,v),scale(w,h,d)),rgb(color),null,light);
+// Every box of one door in doorway space: u runs across the doorway, v into the room.
+// moves: the leaves and the sensor light; everything else never changes.
+function doorParts(r,cut) {
+  const s=r.side, style=r.reserved ? {wood:'#6b4128',panel:'#8a5a34',inset:'#a8754a',studs:null} : DOOR_STYLE[r.name];
+  const parts=[], frame=false, moves=true;
+  const part=(moving,u,y,v,w,h,d,color,glow=0)=>parts.push({moving,u,y,v,w,h,d,color,glow});
   const wood=style ? style.wood : '#865736', brass='#efbb63';
-  for(const u of (cut?[-1.72]:[-1.72,1.72])) part(frame,u,2,0,.24,4,.54,wood);
+  for(const u of (cut?[-1.72]:[-1.72,1.72])) part(frame,u,1.99,0,.24,4.02,.54,wood);          // 2 cm into the floor
   if(!cut) part(frame,0,4.03,0,3.68,.22,.55,wood);
   if(!cut) part(frame,0,4.56,0,3.68,.88,.36,'#ffe7c4');
   part(frame,0,.015,0,3.2,.03,.56,brass);
   if(!cut) {
     part(frame,0,3.89,0,3.24,.06,.16,brass,.25);
     // Through-lintel motion sensor visible on both faces: red = locked, green = open, amber = ready.
-    const led=r.annex && !canEnter(r.name) ? '#ef4444' : r.open || r.angle>.03 ? '#34d399' : '#ffb547';
+    const led=r.reserved ? '#ffb547' : r.annex && !canEnter(r.name) ? '#ef4444' : r.open || r.angle>.03 ? '#34d399' : '#ffb547';
     part(frame,0,4.03,0,.34,.12,.61,brass,.25);
-    part(frame,0,4.03,0,.14,.045,.63,led,1);
+    part(moves,0,4.03,0,.14,.045,.64,led,1);
   }
   // Two leaves slide into the walls. Whatever passes the jamb (|u| = 1.60) is clipped.
   // Through-leaf relief cuts draw count in half while matching on both hall and room faces.
   const slide=doorSlide(r), visW=Math.max(0,1.6-slide);
   if(visW>.02) for(const s2 of [-1,1]) {
-    part(frame,s2*(slide+visW/2),1.93,0,visW,3.86,.13,wood);
+    part(moves,s2*(slide+visW/2),1.9375,0,visW,3.845,.13,wood);   // foot inside the threshold plate
     // A strip of the leaf between two distances from the middle of the doorway.
-    const strip=(u0,u1,y,h,d,color)=>{ if(u1-u0>.04) part(frame,s2*(u0+u1)/2,y,0,u1-u0,h,d,color); };
+    const strip=(u0,u1,y,h,d,color)=>{ if(u1-u0>.04) part(moves,s2*(u0+u1)/2,y,0,u1-u0,h,d,color); };
     strip(slide+.1,1.54,1.95,3.55,.165,style ? style.panel : '#d7a674');
     for(const y of [1,2.9]) {
       strip(slide+.18,1.46,y,1.46,.188,style ? style.inset : s?'#ba8052':'#749c8b');
       // Padded leather: a diamond of brass studs that rides with the leaf.
       if(style?.studs) for(const [du,dy] of [[.37,0],[.82,-.5],[.82,.5],[1.27,0]])
-        if(slide+du<=1.5) part(frame,s2*(slide+du),y+dy,0,.05,.05,.21,style.studs,.5);
+        if(slide+du<=1.5) part(moves,s2*(slide+du),y+dy,0,.05,.05,.21,style.studs,.5);
     }
-    if(visW>=.16) part(frame,s2*(slide+.11),1.5,0,.035,.85,.235,brass,.6);
+    if(visW>=.18) part(moves,s2*(slide+.132),1.5,0,.035,.85,.235,brass,.6);
   }
-  const tex=panelOf(r);
-  const blade=bladeShown(r);
-  if(blade) {
-    // A hanging board reaching into the hall, lettered on both faces.
-    part(IDENTITY,s*5.87,4.32+wingY(r),r.row+.2,2.63,.93,.04,wood);
-    for(const face of [0,1]) draw(QUAD,chain(translate(s*5.87,4.32+wingY(r),r.row+.2+(face?-.025:.025)),
-      rotY(face*Math.PI),scale(2.55,.85,1)),null,tex,1);
+  // A frosted amber transom, lit from behind: somebody is getting the room ready.
+  if(r.reserved) {
+    part(frame,0,3.77,0,2.9,.2,.2,'#f2b45c',.75);
+    for(const u of [-.75,0,.75]) part(frame,u,3.77,0,.04,.22,.23,wood);
   }
-  // Lettering on both faces of the lintel. The hanging board covers the front
-  // view; as the camera swings round, these take over.
-  if(!blade || Math.abs(Math.sin(cameraRig.yaw))>.35) {
-    const turn=s?-s*Math.PI/2:0;
-    for(const side of [-1,1]) draw(QUAD,chain(translate(s*7-s*side*.21,4.53+wingY(r),s?r.row:-23+side*.21),
-      rotY(turn+(side<0?Math.PI:0)),scale(2.5,.82,1)),null,tex,1);
+  // A plaque flush on each face of the lintel: a 1.6 x .38 wooden plate; the name board
+  // goes on top (drawPlaques).
+  if(!cut) for(const side of [-1,1]) part(frame,0,4.35,-side*.21,1.6,.38,.06,wood);
+  return parts;
+}
+function entrance(r,cut) {
+  // Map the same door model onto a wall facing any of the four ways.
+  // Frame, leaf, handles and label go down with the wall they sit in.
+  const s=r.side, into=r.dir==='E' || r.dir==='S' ? 1 : -1;
+  const frame=s ? new Float32Array([0,0,1,0, 0,1,0,0, into,0,0,0, r.dx,wingY(r),r.dz,1])
+                : new Float32Array([1,0,0,0, 0,1,0,0, 0,0,into,0, r.dx,wingY(r),r.dz,1]);
+  for(const p of doorParts(r,cut)) draw(CUBE,chain(frame,translate(p.u,p.y,p.v),scale(p.w,p.h,p.d)),rgb(p.color),null,p.glow);
+  if(!cut) drawPlaques(r,[-1,1]);
+}
+// The name boards (3:1, so the lettering keeps its shape), just proud of their plates.
+// side 1 faces the hall (v < 0), side -1 faces the room.
+function drawPlaques(r,sides) {
+  const tex=panelOf(r), turn={W:Math.PI/2,E:-Math.PI/2,N:0,S:Math.PI}[r.dir];
+  for(const side of sides) {
+    const [x,z]=doorPoint(r,0,-side*.255);
+    draw(QUAD,chain(translate(x,4.35+wingY(r),z),
+      rotY(turn+(side<0?Math.PI:0)),scale(1.08,.36,1)),null,tex,1);
+  }
+}
+
+// ---------------------------------------------------------------- hall batches
+// The hall's still geometry lives in a few vertex buffers. Box by box it took some 750 draw
+// calls and thousands of small matrices a frame. A cut-away wall, a structure log or a bare
+// VM still gets every box on its own.
+const batching = () => typeof createStaticBatch==='function' && typeof drawBatch==='function' &&
+  typeof structureLog!=='undefined' && !structureLog && typeof silhouetteColor!=='undefined' && !silhouetteColor;
+const hallBatch = {};
+// Draw a fixed list of boxes from one batch; false when it has to be drawn piece by piece.
+function drawStill(key,items) {
+  if(!batching()) return false;
+  hallBatch[key] ||= createStaticBatch(items());
+  if(!hallBatch[key]) return false;
+  drawBatch(hallBatch[key]);
+  return true;
+}
+// A door part in hall space.
+function placedPart(r,p) {
+  const into=r.dir==='E' || r.dir==='S' ? 1 : -1, y=p.y+wingY(r);
+  return r.side ? {x:r.dx+into*p.v,y,z:r.dz+p.u,w:p.d,h:p.h,d:p.w,color:p.color,glow:p.glow}
+    : {x:r.dx+p.u,y,z:r.dz+into*p.v,w:p.w,h:p.h,d:p.d,color:p.color,glow:p.glow};
+}
+// All frames are one batch, all shut doors' leaves another (rebuilt when one starts to
+// move, a few kept), and a door on the move refills its own small buffer.
+const shutLeaves=new Map(), leafBuffers=new Map(), SHUT_KEPT=8;
+function drawDoors() {
+  const cut=cutaway();
+  if(!batching() || typeof createDynamicBatch!=='function' || cut && wings.some(r=>cut.hiddenGroups.has(doorGroup(r)))) {
+    for(const r of wings) drawEntrance(r,false);
+    return;
+  }
+  drawStill('frames',()=>wings.flatMap(r=>doorParts(r,false).filter(p=>!p.moving).map(p=>placedPart(r,p))));
+  // Shut and amber: the resting look. The key names the doors that are not.
+  const ready=r=>!r.open && !(r.angle>0);
+  const locked=r=>!r.reserved && r.annex && !canEnter(r.name);
+  let key='';
+  for(const r of wings) key+=ready(r) ? locked(r) ? 'x' : '-' : 'o';
+  let shut=shutLeaves.get(key);
+  if(!shut) {
+    const items=wings.filter(ready).flatMap(r=>doorParts(r,false).filter(p=>p.moving).map(p=>placedPart(r,p)));
+    shut=items.length ? createStaticBatch(items) : null;
+    if(shutLeaves.size>=SHUT_KEPT) {
+      const [old,batch]=shutLeaves.entries().next().value;
+      if(batch) gl.deleteBuffer?.(batch.buf);
+      shutLeaves.delete(old);
+    }
+    shutLeaves.set(key,shut);
+  }
+  if(shut) drawBatch(shut);
+  for(const r of wings) {
+    if(!ready(r)) {
+      let leaf=leafBuffers.get(r.name);
+      if(!leaf) leafBuffers.set(r.name,leaf={batch:createDynamicBatch(),key:''});
+      const now=r.angle+'|'+r.open+'|'+locked(r);
+      if(leaf.key!==now) { updateDynamicBatch(leaf.batch,doorParts(r,false).filter(p=>p.moving).map(p=>placedPart(r,p))); leaf.key=now; }
+      drawBatch(leaf.batch);
+    }
+    // The board over the room side shows only to someone who can see into the room.
+    inGroup(doorGroup(r),()=>drawPlaques(r,r.reserved || ready(r) && currentArea()!==r ? [1] : [1,-1]));
+  }
+}
+// The plan's groups that are never taken down share one batch; the roof and the two
+// arches the camera may look through keep their own.
+const ALONE=new Set(['hall-ceil','hall-arch1','hall-arch2']);
+function drawPlan(plan,open) {
+  const cut=cutaway(), groups=Object.entries(plan.byGroup);
+  const whole=open && groups.every(([g,parts])=>ALONE.has(g) || !cut?.hiddenGroups.has(g) && !parts.some(p=>p.tint)) &&
+    drawStill('plan',()=>groups.filter(([g])=>!ALONE.has(g)).flatMap(([,parts])=>parts.filter(p=>!p.proxy)));
+  for(const [group,parts] of groups) {
+    if(whole && !ALONE.has(group)) continue;
+    if(group==='hall-ceil' && !(open && roofShown(group))) continue;
+    // No cut state: the south walls would stand between the camera and the kid.
+    if(!open && group.startsWith('hall-south')) continue;
+    inGroup(group,()=>drawParts(parts));
   }
 }
 
@@ -807,9 +963,10 @@ function drawMats() {
 // The house sits on a plinth, like a table-top model, so cut walls frame warm
 // wood and not the dark. All of it is below the floors (y < -.24), outside every
 // wall group and every collider: decoration only.
+const baseBoxes=(x0,x1,z0,z1)=>[[.42,-.25,-.4,'#c9925c'],[.28,-.4,-1.02,'#865736'],[.46,-1.02,-1.2,'#5e3b27']]
+  .map(([lip,top,bottom,color])=>({x:(x0+x1)/2,y:(top+bottom)/2,z:(z0+z1)/2,w:x1-x0+2*lip,h:top-bottom,d:z1-z0+2*lip,color}));
 function drawBase(x0,x1,z0,z1) {
-  for(const [lip,top,bottom,color] of [[.42,-.25,-.4,'#c9925c'],[.28,-.4,-1.02,'#865736'],[.46,-1.02,-1.2,'#5e3b27']])
-    box((x0+x1)/2,(top+bottom)/2,(z0+z1)/2,x1-x0+2*lip,top-bottom,z1-z0+2*lip,color);
+  for(const b of baseBoxes(x0,x1,z0,z1)) box(b.x,b.y,b.z,b.w,b.h,b.d,b.color);
 }
 // Under an upstairs wing (room-local): warm stone piers and timber posts down to the
 // ground, with a lantern-lit arcade between them. Below the floor: no collider.
@@ -828,7 +985,10 @@ function drawUndercroft() {
 function footprint(r) {
   if(r.name==='游戏室') return [-WALL,WALL,BACK-.4,6];
   if(r.name==='照片厅') return [WALL,galleryEnd()+.4,GZ-.4,6];
-  return [-12,12,-6,6];
+  // An upstairs plinth hangs at the height of the hall's 1F cornice: its lip (.46) must
+  // end inside the hall wall, not come out through it.
+  const back=wingY(r)>0 ? .66 : 0;
+  return [-12+(r.side>0 ? back : 0),12-(r.side<0 ? back : 0),-6,6];
 }
 // Parts of the hall plan. Turned parts go through draw(); their bounds are the
 // plan's axis-aligned boxes. Proxies are colliders only (hall-court.js draws them).
@@ -879,69 +1039,45 @@ function drawAnnex(r,a) {
     if(typeof cinemaFoyer!=='undefined') cinemaFoyer.drawFromHall();
   } else drawScene(r.name);
 }
+// Steam and the turning record; never part of the recorded structure.
+function drawIndoorEffects(name) {
+  if(typeof houseIndoorInteractions==='undefined' || typeof structureLog!=='undefined' && structureLog) return;
+  houseIndoorInteractions.drawEffects(name,box,typeof reducedMotion==='function' && reducedMotion());
+}
 // Upstairs wings with nothing beneath stand on a stone-and-timber undercroft.
 const UNDERCROFT=new Set(['音乐室','日记室']);
 function drawHall(xEye,zEye) {
-  // With a cut state the walls come down in layers (groups). Without one, keep
-  // the old whole-piece culling.
-  const cut=cutaway();
-  const cutGarden=!cut && !firstPerson && zEye< -22.45;
-  const cutSide=s=>!cut && !firstPerson && Math.abs(xEye-s*7)<.85;
-  inGroup('hall-floor',()=>{
-    for(let i=0;i<14;i++) box(i-6.5,-.11,-1,1,.22,44,i%2?'#dca978':'#d5a171');
-    box(0,.01,-1,5,.02,40,'#ffdea3');
-    box(0,.025,-1,4.72,.02,39.7,world?.rug || '#42736c');
-    // The court medallion (hall-court.js) carries these lines across 光之庭 itself.
-    const spans=typeof hallCourt!=='undefined' ? [[-20.65,-8],[6,18.65]] : [[-20.65,18.65]];
-    for(const x of [-2.14,2.14]) for(const [z0,z1] of spans) box(x,.04,(z0+z1)/2,.04,.01,z1-z0,'#f1cb92');
-  });
-  for(const s of [-1,1]) {
-    const side=s<0?'hall-west':'hall-east';
-    let start=-23;
-    for(const end of [...wings.filter(r=>r.side===s && !wingY(r)).map(r=>r.row-1.84),21]) {
-      const z=(start+end)/2,d=end-start;
-      if(cutSide(s) && start>zEye) {start=end+3.68;continue;}
-      inGroup(side,()=>{
-        box(s*7,2.5,z,.36,5,d,'#ffeace');
-        box(s*6.79,.19,z,.1,.38,d,'#895737');
-        box(s*6.79,4.84,z,.14,.32,d,'#ae774c');
-      });
-      start=end+3.68;
-    }
-    if(!cutGarden) inGroup('hall-north',()=>box(s*4.42,2.5,-23,5.16,5,.36,'#fce0b9'));
-    for(const z of [-21,-8,6,18]) {
-      const x=s*5.6;
-      box(x,.43,z,.85,.86,.85,'#ad6245');
-      box(x,.84,z,.98,.14,.98,'#d79063');
-      for(let j=0;j<4;j++) box(x+.25*Math.sin(j*2),1.25+j*.24,z+.24*Math.cos(j*2),
-        .73,.72,.72,j%2?'#62874c':'#416845');
-    }
-  }
-  // B3 「七色光庭」: arches, ceilings, lantern and the oculus wall come from the
-  // shared plan (colliders.js), so they are drawn exactly where they collide.
-  // Without it (bare VM) the old flat ceiling and plain south wall stand in.
+  // Floors, walls, archways, ceilings, the cupola, 2F and the stairs come from
+  // the shared plan (colliders.js), so they are drawn exactly where they collide.
+  // Without it (bare VM) a plain floor, ceiling and south wall stand in.
+  const cut=cutaway(), open=firstPerson || !!cut;
   const plan=typeof houseColliders!=='undefined' && houseColliders.hallPlan ? houseColliders.hallPlan() : null;
-  if(plan) for(const [group,row] of Object.entries(plan.arches)) {
-    // No cut state: arches between the camera (south) and the kid stay out.
-    if(cut || firstPerson || row<zEye-1) inGroup(group,()=>drawParts(plan.byGroup[group]));
+  // One-metre oak planks over each rectangle of the ground floor.
+  const planks=()=>(plan?.floors[0] || [[-7,7,-23,21]]).flatMap(([x0,x1,z0,z1])=>{
+    const row=[];
+    for(let x=x0,i=Math.floor(x0);x<x1-1e-6;i++) {
+      const w=Math.min(1,x1-x);
+      row.push({x:x+w/2,y:-.11,z:(z0+z1)/2,w,h:.22,d:z1-z0,color:i&1?'#dca978':'#d5a171'});
+      x+=w;
+    }
+    return row;
+  });
+  inGroup('hall-floor',()=>{
+    if(!drawStill(plan ? 'floor' : 'plainFloor',planks)) for(const p of planks()) box(p.x,p.y,p.z,p.w,p.h,p.d,p.color);
+  });
+  if(plan) drawPlan(plan,open);
+  else if(open) {
+    if(roofShown('hall-ceil')) inGroup('hall-ceil',()=>ceiling(-7,7,-23,21,'#ffeace'));
+    inGroup('hall-south',()=>box(0,2.5,21,14,5,.36,'#ffeace'));
   }
-  if(firstPerson || cut) {
-    if(roofShown('hall-ceil')) inGroup('hall-ceil',()=>plan ? drawParts(plan.byGroup['hall-ceil']) : ceiling(-7,7,-23,21,'#ffeace'));
-    inGroup('hall-south',()=>plan ? drawParts(plan.byGroup['hall-south']) : box(0,2.5,21,14,5,.36,'#ffeace'));
-    // The automatic glass door and the two-storey south facade (entry-door.js).
-    if(typeof houseEntry!=='undefined') { houseEntry.draw(); houseEntry.drawFacade(); }
+  // The automatic glass door and the two-storey south facade (entry-door.js).
+  if(open && typeof houseEntry!=='undefined') { houseEntry.draw(); houseEntry.drawFacade(); }
+  if(typeof houseIndoorVilla!=='undefined') {
+    const hour=typeof houseSky!=='undefined' && houseSky.hourNow ? houseSky.hourNow() : 12;
+    houseIndoorVilla.drawHall1F(hour);
+    houseIndoorVilla.drawHall2F(hour);
   }
-  // 小屋 2.0: 2F walls, the 回廊 balcony ring and bridges, the twin oak staircases.
-  if(plan?.upperGroups) for(const group of [...plan.upperGroups,'hall-north']) {
-    const parts=plan.byGroup[group];
-    if(!parts) continue;
-    if(group==='hall-north' && cutGarden) continue;
-    inGroup(group,()=>drawParts(parts));
-  }
-  for(const r of wings) {
-    if(r.side || !cutGarden) drawEntrance(r,r.side && cutSide(r.side) && Math.abs(zEye-r.row)<1.8);
-    else inGroup('hall-north',()=>box(0,.04,-23,3.2,.08,.54,'#efbb63'));
-  }
+  drawDoors();
   drawMats();
   if(typeof hallCourt!=='undefined') hallCourt.draw(xEye,zEye);
   houseMagic.hall(houseSky.hourNow());
@@ -966,9 +1102,20 @@ function drawHouse() {
   const cut=cutaway();
   gl.uniformMatrix4fv(U.viewProj,false,base);
   drawingAt(0,0);
-  drawHall(kid.x+a.x,kid.z+a.z);
-  drawBase(-7,7,-23,21);
-  if(typeof hallCourt!=='undefined') hallCourt.plaque();
+  const outHour=typeof houseSky!=='undefined' && houseSky.hourNow ? houseSky.hourNow() : 12;
+  const hallLit=typeof beginIndoor==='function' && beginIndoor(outHour,'hall');
+  try {
+    drawHall(kid.x+a.x,kid.z+a.z);
+    drawIndoorEffects('大厅');
+    // The wooden plinth under every part of the hall; its lip ends where the
+    // old one did at the south door.
+    const rects=[[-10,10,-11,11],[-6.5,6.5,11,21],[-18,-10,-8,1],[10,18,-8,1],
+      [-7,7,-23,-11],[-15,-7,-23,-19],[7,15,-23,-19]];
+    if(!drawStill('base',()=>rects.flatMap(rect=>baseBoxes(...rect)))) for(const rect of rects) drawBase(...rect);
+    if(typeof hallCourt!=='undefined') hallCourt.plaque();
+  } finally {
+    if(hallLit) endIndoor();
+  }
   if(typeof setSkyTint==='function' && typeof houseSky!=='undefined' && houseSky.hourNow) {
     const h=houseSky.hourNow();
     const sm=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
@@ -980,19 +1127,24 @@ function drawHouse() {
     const w=Math.max(dusk,night);
     setSkyTint(r,g,b, mix(1,1.15,w), mix(1,1.04,w), mix(1,0.87,w));
   }
-  const outHour=typeof houseSky!=='undefined' && houseSky.hourNow ? houseSky.hourNow() : 12;
-  const outdoors=typeof beginOutdoor==='function' && beginOutdoor(base,outHour);
-  try {
-    if(typeof houseTown!=='undefined') houseTown.draw();
-    if(typeof houseTownZones!=='undefined') houseTownZones.draw();
-  } finally {
-    if(outdoors) endOutdoor(base,outHour);
+  // Start-up warm-up (warmup.js) holds back what is not built yet.
+  const warm=typeof houseWarm!=='undefined' ? houseWarm : null;
+  if(!warm || warm.outdoor(kid.x+a.x,kid.z+a.z)) {
+    const outdoors=typeof beginOutdoor==='function' && beginOutdoor(base,outHour);
+    try {
+      if(typeof houseTown!=='undefined') houseTown.draw();
+      if(typeof houseTownZones!=='undefined') houseTownZones.draw();
+      if(typeof houseTownGames!=='undefined' && (!warm || warm.games())) houseTownGames.draw();
+    } finally {
+      if(outdoors) endOutdoor(base,outHour);
+    }
   }
   if(typeof setSkyTint==='function') setSkyTint(1,1,1,1,1,1);
   if(typeof houseLanterns!=='undefined') houseLanterns.draw();
   if(typeof houseStereo!=='undefined') houseStereo.draw();
   for(const r of wings) {
     if(!roomShown(r,a) || sealedOff(r,a)) continue;
+    if(warm && !warm.wing(r.name)) continue;
     const id=areaIds[r.name];
     gl.uniformMatrix4fv(U.viewProj,false,mul(base,translate(r.x,wingY(r),r.z)));
     drawingAt(r.x,r.z,wingY(r));
@@ -1001,17 +1153,19 @@ function drawHouse() {
     if(UNDERCROFT.has(r.name)) drawUndercroft();
     if(r.name==='游戏室') {
       drawRoom();
-      machines.forEach(drawMachine);
+      const cabinets=warm ? warm.cabinets(machines.length) : machines.length;
+      (cabinets<machines.length ? machines.slice(0,cabinets) : machines).forEach(drawMachine);
       if(roofShown('game-ceil')) inGroup('game-ceil',()=>typeof gameRoomDecor!=='undefined' ? gameRoomDecor.drawCeiling() : ceiling(-WALL,WALL,BACK,6,'#6874ac'));
     } else if(r.name==='照片厅') {
       drawGallery();
       if(firstPerson || cut) drawIndoors();
       continue;
     } else {
-      drawScene(r.name);
-      // The garden arch's name board, readable from behind too.
-      if(r.name==='花园') inGroup('garden-arch',()=>draw(QUAD,chain(translate(0,3.6,-4.42),
-        rotY(Math.PI),scale(2.8,.93,1)),null,panels[rooms.indexOf(r.name)],1));
+      // Villa rooms bring their own four cut-away walls and indoor light.
+      const villa=typeof houseIndoorVilla!=='undefined' && !!houseIndoorVilla.roomPropsFor(r.name);
+      const lit=villa && typeof beginIndoor==='function' && beginIndoor(outHour,id);
+      try { drawScene(r.name); drawIndoorEffects(r.name); } finally { if(lit) endIndoor(); }
+      if(villa) continue;
       for(const side of [-1,1]) if(side!==-r.side || !r.side)
         inGroup(id+(side<0?'-west':'-east'),()=>box(side*12,2.5,0,.25,5,12,'#e1ba91'));
       if(!r.side) continue;
@@ -1023,6 +1177,7 @@ function drawHouse() {
   gl.uniformMatrix4fv(U.viewProj,false,projection);
 }
 if(typeof window!=='undefined') Object.defineProperty(window,'houseWings',{enumerable:true,value:Object.freeze({
-  wings:()=>wings.map(({name,side,row,x,y,z,annex,angle,open})=>({name,side,row,x,y,z,annex,angle,open})),
+  wings:()=>wings.map(({name,side,row,x,y,z,dx,dz,dir,reserved,annex,angle,open})=>({name,side,row,x,y,z,dx,dz,dir,reserved,annex,angle,open})),
   kidLevel,syncLevel,avatarsWorld,
+  roomOrigin,visibleRooms,doorOpenFactor,
 })});

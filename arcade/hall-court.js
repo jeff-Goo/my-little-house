@@ -14,20 +14,25 @@ const hallCourt = (() => {
     游戏室: '#ff7a6b', 音乐室: '#ffa04d', 回忆馆: '#ffc94f', 花园: '#8fdc6a',
     照片厅: '#56d0c4', 编程室: '#7fb2ff', 日记室: '#c49bff', 网络房: '#ff8fd0',
   });
+  // 影院 has a mat but no petal or window.
+  const CINEMA_JEWEL = '#d9667a';
+  const matJewel = name => name === '影院' ? CINEMA_JEWEL : JEWEL[name];
   // Seven petals clockwise from north, each pointing at a door round the court. In the
   // two-storey hall 编程室 sits right above 照片厅 (E12), so the E0 petal goes to 网络房,
   // the real door on that bearing; 编程室 keeps its jewel mat up on the gallery.
   const COMPASS = Object.freeze(['花园', '日记室', '网络房', '照片厅', '回忆馆', '游戏室', '音乐室']);
   const ANGLE = name => COMPASS.indexOf(name) * 2 * Math.PI / 7;
-  const COURT = Object.freeze({ cx: 0, cz: -1, size: 14, petalIn: 1.05, petalOut: 4.55, petalWidth: 1.9, field: 4.95 });
-  const WINDOWS = (() => {
-    const out = [];
-    for (const s of [-1, 1]) for (const z of [-5.968, -2.656, .656, 3.968]) out.push({ x: s * 7, z, normal: [s, 0, 0] });
-    for (const z of [-8, 6]) for (const x of [-3.96, 0, 3.96]) out.push({ x, z, normal: [0, 0, z < -1 ? -1 : 1] });
-    return Object.freeze(out.map((w, i) => Object.freeze({ ...w, color: JEWEL[COMPASS[i % 7]] })));
-  })();
+  const COURT = Object.freeze({ cx: 0, cz: 0, r: 3, size: 6.4, petalIn: .7, petalOut: 2.75, petalWidth: 1.15, field: 3.05 });
+  // The rotunda cupola, matching LANTERN and the drum's glazing in colliders.js hallPlan.
+  const CUPOLA = Object.freeze({ cz: 0, apothem: 4, glassY: 11.9, glassH: 1.3, capY: 13.05,
+    pane: 8 * Math.tan(Math.PI / 8) - .2 });
+  // One stained pane in each face of the octagonal drum; turn = its rotY.
+  const WINDOWS = Object.freeze(Array.from({ length: 8 }, (_, k) => {
+    const turn = k * Math.PI / 4, nx = Math.sin(turn), nz = Math.cos(turn), r = CUPOLA.apothem - .06;
+    return Object.freeze({ x: r * nx, z: CUPOLA.cz + r * nz, turn, normal: Object.freeze([nx, 0, nz]),
+      color: JEWEL[COMPASS[k % 7]] });
+  }));
 
-  // Two-storey hall: the lantern rises LIFT, the star-hall roof ROOF_LIFT (colliders.js hallPlan).
   const LIFT = 3, ROOF_LIFT = 5.5, CHANDELIER_Y = 7.2;
   const mix = (a, b, t) => a + (b - a) * t;
   const clamp01 = v => Math.max(0, Math.min(1, v));
@@ -52,9 +57,9 @@ const hallCourt = (() => {
     sameWorld();
     if (typeof menuOpen !== 'undefined' && menuOpen) return;
     const a = typeof currentArea === 'function' ? currentArea() : null;
-    if (a && JEWEL[a.name]) seen.add(a.name);
+    if (a && matJewel(a.name)) seen.add(a.name);
   }
-  function markVisited(name) { sameWorld(); if (JEWEL[name]) seen.add(name); return seen.has(name); }
+  function markVisited(name) { sameWorld(); if (matJewel(name)) seen.add(name); return seen.has(name); }
 
   // ------------------------------------------------------------ light of the hour
   // A storybook table: soft morning pastels, noon gold, amber dusk, silver-indigo
@@ -160,83 +165,29 @@ const hallCourt = (() => {
   }
   function paintCourt(c, W, H, rug) {
     const S = W / COURT.size, cx = W / 2, cy = H / 2;
-    const X = x => (x + 7) * S;
-    // The hall floor (house.js): 1 m planks, the cream band, the rug and its lines.
-    for (let i = 0; i < 14; i++) { c.fillStyle = i % 2 ? '#dca978' : '#d5a171'; c.fillRect(i * S, 0, S + 1, H); }
-    c.fillStyle = '#ffdea3'; c.fillRect(X(-2.5), 0, 5 * S, H);
-    c.fillStyle = rug; c.fillRect(X(-2.36), 0, 4.72 * S, H);
-    c.fillStyle = '#f1cb92';
-    for (const x of [-2.14, 2.14]) c.fillRect(X(x - .02), 0, .04 * S, H);
+    const X = x => (x + COURT.size / 2) * S;
+    // The rotunda floor round the medallion, plank for plank as house.js lays it.
+    for (let i = -4; i < 4; i++) { c.fillStyle = i & 1 ? '#dca978' : '#d5a171'; c.fillRect(X(i), 0, S + 1, H); }
     const ring = (r, color, width) => { c.beginPath(); c.arc(cx, cy, r * S, 0, 2 * Math.PI); c.lineWidth = width * S; c.strokeStyle = color; c.stroke(); };
     const disc = (r, color) => { c.beginPath(); c.arc(cx, cy, r * S, 0, 2 * Math.PI); c.fillStyle = color; c.fill(); };
-    // Brass rim and a cream mosaic band.
-    disc(6.62, '#c98f3c');
-    disc(6.5, '#f8ead0');
-    ring(6.38, '#e3b25a', .05);
-    ring(5.02, '#e3b25a', .05);
-    const tiles = 70;
-    for (let k = 0; k < tiles; k++) {
-      const a = k * 2 * Math.PI / tiles, r = 5.72;
-      c.save();
-      c.translate(cx + Math.sin(a) * r * S, cy - Math.cos(a) * r * S);
-      c.rotate(a);
-      c.fillStyle = JEWEL[COMPASS[k % 7]];
-      c.globalAlpha = .82;
-      c.fillRect(-.17 * S, -.17 * S, .34 * S, .34 * S);
-      c.globalAlpha = 1;
-      c.fillStyle = '#fff8e8';
-      c.fillRect(-.06 * S, -.06 * S, .12 * S, .12 * S);
-      c.restore();
-      c.fillStyle = '#d9a64a';
-      c.beginPath(); c.arc(cx + Math.sin(a + Math.PI / tiles) * r * S, cy - Math.cos(a + Math.PI / tiles) * r * S, .05 * S, 0, 7); c.fill();
-    }
-    // Compass points: long ones to the four sides, short ones between.
-    for (let k = 0; k < 8; k++) {
-      const a = k * Math.PI / 4, long = k % 2 === 0, r1 = long ? 6.95 : 6.3, half = long ? .42 : .26;
-      for (const side of [-1, 1]) {
-        c.beginPath();
-        c.moveTo(cx + Math.sin(a) * 4.9 * S, cy - Math.cos(a) * 4.9 * S);
-        c.lineTo(cx + Math.sin(a) * r1 * S, cy - Math.cos(a) * r1 * S);
-        c.lineTo(cx + (Math.sin(a) * 5.4 + Math.cos(a) * half * side) * S, cy + (-Math.cos(a) * 5.4 + Math.sin(a) * half * side) * S);
-        c.closePath();
-        c.fillStyle = long ? (side > 0 ? '#f2c55f' : '#c98f3c') : (side > 0 ? '#fff1d4' : '#d8b78a');
-        c.fill();
-      }
-    }
-    // Little signs at the tips: a flower to the garden (north), a star to the star
-    // hall (south), the rising sun east and the moon west.
     const tip = (a, r) => [cx + Math.sin(a) * r * S, cy - Math.cos(a) * r * S];
-    {
-      const [nx, ny] = tip(0, 6.72);
-      for (let k = 0; k < 5; k++) {
-        const a = k * 2 * Math.PI / 5;
-        c.fillStyle = '#ff9fc0'; c.beginPath(); c.arc(nx + Math.cos(a) * .1 * S, ny + Math.sin(a) * .1 * S, .085 * S, 0, 7); c.fill();
-      }
-      c.fillStyle = '#ffe066'; c.beginPath(); c.arc(nx, ny, .06 * S, 0, 7); c.fill();
-      const [sx, sy] = tip(Math.PI, 6.72);
-      star(c, sx, sy, .2 * S); c.fillStyle = '#ffd34d'; c.fill();
-      const [ex, ey] = tip(Math.PI / 2, 6.72);
-      c.fillStyle = '#ff9a3c'; c.beginPath(); c.arc(ex, ey, .14 * S, 0, 7); c.fill();
-      const [wx, wy] = tip(-Math.PI / 2, 6.72);
-      c.fillStyle = '#8f9cff'; c.beginPath(); c.arc(wx, wy, .15 * S, 0, 7); c.fill();
-      c.fillStyle = '#f8ead0'; c.beginPath(); c.arc(wx + .07 * S, wy - .04 * S, .13 * S, 0, 7); c.fill();
-    }
-    // The rug pools into a round field: whatever rug the child chose stays the heart.
-    disc(COURT.field, '#fff1d6');
-    disc(COURT.field - .1, '#e3b25a');
-    disc(COURT.field - .15, rug);
-    ring(3.05, 'rgba(255,241,214,.35)', .03);
+    // Brass rim, a cream band, and the rug the child chose as the heart.
+    disc(COURT.field, '#c98f3c');
+    disc(COURT.field - .06, '#f8ead0');
+    disc(COURT.petalOut + .04, '#e3b25a');
+    disc(COURT.petalOut, rug);
+    ring(1.9, 'rgba(255,241,214,.35)', .03);
     // Leaves between the petals, a jewel dot at each tip.
     for (let k = 0; k < 7; k++) {
       const a = (k + .5) * 2 * Math.PI / 7;
       c.save();
-      c.translate(...tip(a, 2.55)); c.rotate(a);
-      c.beginPath(); c.ellipse(0, 0, .2 * S, .55 * S, 0, 0, 7); c.fillStyle = '#7cc46a'; c.fill();
-      c.beginPath(); c.moveTo(0, .5 * S); c.lineTo(0, -.5 * S); c.strokeStyle = '#b9eaa0'; c.lineWidth = .03 * S; c.stroke();
+      c.translate(...tip(a, 1.6)); c.rotate(a);
+      c.beginPath(); c.ellipse(0, 0, .12 * S, .34 * S, 0, 0, 7); c.fillStyle = '#7cc46a'; c.fill();
+      c.beginPath(); c.moveTo(0, .3 * S); c.lineTo(0, -.3 * S); c.strokeStyle = '#b9eaa0'; c.lineWidth = .02 * S; c.stroke();
       c.restore();
       const b = k * 2 * Math.PI / 7;
       c.fillStyle = JEWEL[COMPASS[k]];
-      c.beginPath(); c.arc(...tip(b, 4.72), .1 * S, 0, 7); c.fill();
+      c.beginPath(); c.arc(...tip(b, 2.89), .08 * S, 0, 7); c.fill();
     }
     // Seven petals, each pointing at its room's door.
     COMPASS.forEach((name, k) => {
@@ -248,10 +199,12 @@ const hallCourt = (() => {
       c.fillStyle = g; c.fill();
       c.lineWidth = .07 * S; c.strokeStyle = '#fff1d6'; c.stroke();
       c.lineWidth = .025 * S; c.strokeStyle = '#c98f3c'; c.stroke();
-      c.beginPath(); c.moveTo(...tip(a, COURT.petalIn + .3)); c.lineTo(...tip(a, COURT.petalOut - .5));
+      c.beginPath(); c.moveTo(...tip(a, COURT.petalIn + .2)); c.lineTo(...tip(a, COURT.petalOut - .3));
       c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = .05 * S; c.stroke();
     });
-    // A smiling sun in the middle.
+    // A smiling sun in the middle, drawn at .65 so it sits inside the petals.
+    c.save();
+    c.translate(cx, cy); c.scale(.65, .65); c.translate(-cx, -cy);
     for (let k = 0; k < 14; k++) {
       const a = k * Math.PI / 7;
       c.beginPath();
@@ -266,6 +219,7 @@ const hallCourt = (() => {
     c.beginPath(); c.arc(cx, cy + .02 * S, .38 * S, .2 * Math.PI, .8 * Math.PI); c.lineWidth = .06 * S; c.strokeStyle = '#7a4a1e'; c.stroke();
     c.fillStyle = 'rgba(255,140,120,.55)';
     for (const s of [-1, 1]) { c.beginPath(); c.arc(cx + s * .52 * S, cy + .14 * S, .11 * S, 0, 7); c.fill(); }
+    c.restore();
   }
   function courtTexture() {
     const rug = typeof world !== 'undefined' && world && world.rug || '#42736c';
@@ -312,18 +266,6 @@ const hallCourt = (() => {
       c.font = 'bold 78px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
       c.fillText(text, w / 2, h / 2 + 4, w - 150);
       for (const s of [-1, 1]) { star(c, w / 2 + s * 196, h / 2, 22); c.fillStyle = accent; c.fill(); }
-    });
-  }
-  // The slender side banners of the open atrium arches: the same name, one character above the other.
-  function bannerTexture(text, accent) {
-    return tex['banner' + text] ||= paint(176, 544, (c, w, h) => {
-      c.fillStyle = '#c98f3c'; c.fillRect(0, 0, w, h);
-      c.fillStyle = '#fff3dc'; c.fillRect(7, 7, w - 14, h - 14);
-      c.strokeStyle = '#e3b25a'; c.lineWidth = 4; c.strokeRect(17, 17, w - 34, h - 34);
-      c.fillStyle = '#5a3418'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.font = 'bold 104px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
-      [...text].forEach((ch, i, all) => c.fillText(ch, w / 2, h / 2 + (i - (all.length - 1) / 2) * 122 + 4));
-      for (const s of [-1, 1]) { star(c, w / 2, h / 2 + s * 216, 21); c.fillStyle = accent; c.fill(); }
     });
   }
   function plaqueTexture(name) {
@@ -395,18 +337,20 @@ const hallCourt = (() => {
   // ------------------------------------------------------------ pieces
   function drawMats(L, t) {
     for (const r of typeof wings !== 'undefined' ? wings : []) {
-      const col = JEWEL[r.name];
-      if (!col) continue;
-      const m = matSpot(r, hall), along = r.side ? [1.06, 2.7] : [2.7, 1.06], lit = seen.has(r.name);
-      const [w, d] = along, my = m.y || 0;
-      // Inlaid between the court floor (.038) and the cut-away name mat (.045);
-      // upstairs doors get theirs on the gallery floor (my = Y2).
+      const col = matJewel(r.name);
+      if (!col || r.reserved) continue;
+      // 1.1 m out from the door, on the hall side (dir points into the room).
+      const across = r.dir === 'W' || r.dir === 'E', out = r.dir === 'E' || r.dir === 'S' ? -1.1 : 1.1;
+      const m = { x: r.dx + (across ? out : 0), z: r.dz + (across ? 0 : out) }, lit = seen.has(r.name);
+      const [w, d] = across ? [1.06, 2.7] : [2.7, 1.06], my = r.y || 0;
+      // Three steps of 14 mm: thinner layers shimmer from across the hall. Upstairs
+      // doors get theirs on the gallery floor (my = Y2).
       box(m.x, my + .0395, m.z, w, .001, d, col, lit ? .6 : .15);
-      box(m.x, my + .0415, m.z, w - .16, .001, d - .16, lit ? '#ffd98a' : '#f4e4c4', lit ? 1 : 0);
-      draw(CUBE, chain(translate(m.x, my + .043, m.z), rotY(Math.PI / 4), scale(.3, .001, .3)), hex3(col), null, lit ? 1 : .3);
+      box(m.x, my + .047, m.z, w - .16, .014, d - .16, lit ? '#ffd98a' : '#f4e4c4', lit ? 1 : 0);
+      draw(CUBE, chain(translate(m.x, my + .061, m.z), rotY(Math.PI / 4), scale(.3, .014, .3)), hex3(col), null, lit ? 1 : .3);
       if (lit && meshes()) {
         // A warm halo round the mat and a thread of light toward its petal.
-        addLight(OCT, chain(translate(m.x, my + .05, m.z), scale(w * .72, 1, d * .72)), mix3(hex3(col), [1, .9, .6], .45),
+        addLight(OCT, chain(translate(m.x, my + .085, m.z), scale(w * .72, 1, d * .72)), mix3(hex3(col), [1, .9, .6], .45),
           .3 + .08 * Math.sin(t * 1.6 + COMPASS.indexOf(r.name)));
       }
     }
@@ -431,125 +375,120 @@ const hallCourt = (() => {
     const angle = Math.atan2(-oz, ox), stretch = Math.min(1.7, 1 / Math.sqrt(L.dir[1]));
     const k = L.strength;
     // The skylight's octagon of light and the coloured rosette inside it.
-    addLight(OCT, chain(translate(cx, .062, cz), rotY(angle), scale(3.1 * stretch, 1, 3.1)), L.tint, .15 * k);
+    addLight(OCT, chain(translate(cx, .088, cz), rotY(angle), scale(2.4 * stretch, 1, 2.4)), L.tint, .15 * k);
     COMPASS.forEach((name, i) => addLight(PETAL,
-      chain(translate(cx, .064, cz), rotY(angle), scale(stretch, 1, 1), rotY(-angle),
-        petalModel(0, 0, 0, i * 2 * Math.PI / 7, .45, 2.35, 1.25)),
+      chain(translate(cx, .09, cz), rotY(angle), scale(stretch, 1, 1), rotY(-angle),
+        petalModel(0, 0, 0, i * 2 * Math.PI / 7, .35, 1.8, 1)),
       mix3(hex3(JEWEL[name]), L.tint, .45 - .3 * L.pastel), (.08 + .12 * L.pastel) * k));
     // Stained windows throw their colour onto the floor where the slant lands them.
+    const half = CUPOLA.glassH / 2;
     for (const w of WINDOWS) {
       const facing = w.normal[0] * L.dir[0] + w.normal[2] * L.dir[2];
       if (facing < .12) continue;
-      const lo = landing(L.dir, 6.3 + LIFT), hi = landing(L.dir, 8.7 + LIFT);
+      const lo = landing(L.dir, CUPOLA.glassY - half), hi = landing(L.dir, CUPOLA.glassY + half);
       const px = w.x + (lo[0] + hi[0]) / 2, pz = w.z + (lo[1] + hi[1]) / 2;
-      if (Math.abs(px) > 6.4 || pz < -7.8 || pz > 5.8) continue;
-      const span = w.normal[0] ? [0, 0, 2.2] : [2.2, 0, 0], slant = [hi[0] - lo[0], 0, hi[1] - lo[1]];
-      addLight(QUAD, M(span, slant, [0, 1, 0], [px, .066, pz]), mix3(hex3(w.color), L.tint, .35),
+      // Only the open floor under the void: elsewhere the mezzanine is in the way.
+      if (Math.abs(px) > 6.4 || Math.abs(pz) > 7.8) continue;
+      const span = [w.normal[2] * CUPOLA.pane, 0, -w.normal[0] * CUPOLA.pane], slant = [hi[0] - lo[0], 0, hi[1] - lo[1]];
+      addLight(QUAD, M(span, slant, [0, 1, 0], [px, .092, pz]), mix3(hex3(w.color), L.tint, .35),
         Math.min(.3, .26 * facing + .06) * k);
     }
-    // Night: lamplight pools under the star chandelier and every arch lamp.
+    // Night: lamplight pools under the chandelier, by the hearth, the tea table and in the foyer.
     if (L.lamp > .05) {
-      addLight(OCT, chain(translate(0, .062, 12), scale(2.5, 1, 2.5)), [1, .72, .38], .14 * L.lamp);
-      for (const z of [-8, 6, 18]) for (const s of [-1, 1])
-        addLight(OCT, chain(translate(s * 5.3, .062, z), scale(1.1, 1, 1.5)), [1, .74, .4], .16 * L.lamp);
+      addLight(OCT, chain(translate(0, .088, 0), scale(2.5, 1, 2.5)), [1, .72, .38], .14 * L.lamp);
+      for (const [x, z] of [[-8.4, 4.2], [7.6, 4.2], [0, 16]])
+        addLight(OCT, chain(translate(x, .115, z), scale(1.3, 1, 1.5)), [1, .74, .4], .16 * L.lamp);
     }
   }
   function drawLantern(L, t) {
-    // Stained glass in the clerestory, the skylight's muntins, boss, rosette and
-    // clear glass. Everything here goes with the hall's ceiling.
-    for (const w of WINDOWS) addLight(QUAD, chain(translate(w.x, 7.5 + LIFT, w.z), rotY(w.normal[0] ? Math.PI / 2 : 0),
-      scale(2.2, 2.4, 1)), hex3(w.color), .5, null, true);
-    const y = 9.6 + LIFT, cz = -1;
-    for (let k = 0; k < 8; k++) {
-      const phi = k * Math.PI / 4, r = 2.05;
-      draw(CUBE, chain(translate(r * Math.sin(phi), y, cz + r * Math.cos(phi)), rotY(phi - Math.PI / 2), scale(3.1, .1, .08)),
-        hex3('#8a5a34'), null, 0);
-    }
-    draw(CUBE, chain(translate(0, y - .02, cz), rotY(Math.PI / 8), scale(.7, .16, .7)), hex3('#f3c25a'), null, .5);
+    // Stained glass round the drum, the skylight's rosette and clear glass (the
+    // muntins and boss are the plan's). Everything here goes with the hall's ceiling.
+    for (const w of WINDOWS) addLight(QUAD, chain(translate(w.x, CUPOLA.glassY, w.z), rotY(w.turn),
+      scale(CUPOLA.pane, CUPOLA.glassH, 1)), hex3(w.color), .5, null, true);
+    const cz = CUPOLA.cz, y = CUPOLA.capY;
     if (!meshes()) return;
-    COMPASS.forEach((name, i) => addLight(PETAL, petalModel(0, 9.64 + LIFT, cz, i * 2 * Math.PI / 7, .5, 2.85, 1.6),
+    COMPASS.forEach((name, i) => addLight(PETAL, petalModel(0, y - .08, cz, i * 2 * Math.PI / 7, .5, 3.2, 1.8),
       hex3(JEWEL[name]), .62, null, true));
-    addLight(OCT, chain(translate(0, 9.66 + LIFT, cz), scale(3.6, 1, 3.6)), [.8, .9, 1], .04);
+    addLight(OCT, chain(translate(0, y - .06, cz), scale(CUPOLA.apothem, 1, CUPOLA.apothem)), [.8, .9, 1], .04);
     // Sunbeams: one through the skylight, one slanting slab through each lit window.
     if (L.night > .85) return;
     const k = L.strength * (1 - L.night), [ox, oz] = poolOffset(L);
-    addLight(CUBE, M([4.2, 0, 0], [-ox, 9.4 + LIFT, -oz], [0, 0, 4.2], [ox / 2, 4.76 + LIFT / 2, cz + oz / 2]), L.tint, .045 * k);
+    addLight(CUBE, M([4.2, 0, 0], [-ox, y, -oz], [0, 0, 4.2], [ox / 2, y / 2, cz + oz / 2]), L.tint, .045 * k);
     for (const w of WINDOWS) {
       const facing = w.normal[0] * L.dir[0] + w.normal[2] * L.dir[2];
       if (facing < .12) continue;
-      const len = Math.min(19, (8.7 + LIFT) / L.dir[1]), travel = L.dir.map(v => -v * len);
-      const span = w.normal[0] ? [0, 0, 2.2] : [2.2, 0, 0];
-      addLight(CUBE, M(span, [0, 2.4, 0], travel, [w.x + travel[0] / 2, 7.5 + LIFT + travel[1] / 2, w.z + travel[2] / 2]),
+      const len = Math.min(19, CUPOLA.glassY / L.dir[1]), travel = L.dir.map(v => -v * len);
+      const span = [w.normal[2] * CUPOLA.pane, 0, -w.normal[0] * CUPOLA.pane];
+      addLight(CUBE, M(span, [0, CUPOLA.glassH, 0], travel,
+        [w.x + travel[0] / 2, CUPOLA.glassY + travel[1] / 2, w.z + travel[2] / 2]),
         mix3(hex3(w.color), L.tint, .6), Math.min(.06, .05 * facing + .01) * k);
     }
   }
-  // Eight warm lamps on the lantern's base cornice: they wake at dusk.
-  function drawLanternLamps(L) {
-    const on = Math.max(L.lamp, L.night * .8);
-    for (let k = 0; k < 8; k++) {
-      const s = k < 4 ? -1 : 1, z = [-6.6, -3.2, 1.2, 4.6][k % 4];
-      box(s * 6.6, 5.28 + LIFT, z, .24, .3, .24, on > .15 ? '#ffe2a1' : '#f3e2c0', on > .15 ? 1 : .2);
+  // Small moving pieces share one buffer a frame; without batches they are drawn one by one.
+  let spinning = null;
+  function drawPieces(items) {
+    if (typeof createDynamicBatch === 'function' && typeof drawBatch === 'function' && typeof structureLog !== 'undefined' && !structureLog) {
+      spinning ||= createDynamicBatch();
+      if (spinning) { drawBatch(updateDynamicBatch(spinning, items)); return; }
     }
+    for (const p of items) draw(CUBE, chain(translate(p.x, p.y, p.z), rotY(p.ry || 0), rotX(p.rx || 0), scale(p.w, p.h, p.d)), hex3(p.color), null, p.glow);
+  }
+  // Eight warm lamps round the drum's lower band: they wake at dusk.
+  function lanternLamps(L) {
+    const on = Math.max(L.lamp, L.night * .8);
+    return Array.from({ length: 8 }, (_, k) => {
+      const a = k * Math.PI / 4, r = CUPOLA.apothem - .26;
+      return { x: r * Math.sin(a), y: 11.05, z: CUPOLA.cz + r * Math.cos(a), w: .2, h: .26, d: .2,
+        color: on > .15 ? '#ffe2a1' : '#f3e2c0', glow: on > .15 ? 1 : .2 };
+    });
   }
   function drawStarHall(L, t) {
-    // Coffer panels of night sky with gold stars, under the slab and its beams.
-    // The coffers sit at the two-storey roof line (ROOF_LIFT above the old 1F slab).
-    const R = ROOF_LIFT, H = CHANDELIER_Y - 4.13;
-    draw(QUAD, chain(translate(0, 4.99 + R, 12.09), rotX(Math.PI / 2), scale(14, 11.82, 1)), null, cofferTexture(), .55 + .35 * L.night);
-    // The star chandelier hangs on a long chain to ~7.2 m, between the two floors,
-    // and four little star lamps under the coffers, all inside their proxies.
-    const gold = hex3('#e9b84a'), warm = hex3('#ffd36e'), bulb = hex3('#fff2b8'), spin = t * .12;
-    const top = 4.76 + H, ceilY = 4.76 + R;
-    draw(CUBE, chain(translate(0, ceilY - .04, 12), scale(.5, .08, .5)), gold, null, .3);
-    draw(CUBE, chain(translate(0, (ceilY + top) / 2, 12), scale(.05, ceilY - top, .05)), gold, null, .3);
-    for (let y = top + .25; y < ceilY - .2; y += .5)
-      draw(CUBE, chain(translate(0, y, 12), rotY(y * 2), scale(.12, .16, .04)), gold, null, .4);
-    draw(CUBE, chain(translate(0, 4.72 + H, 12), scale(.5, .08, .5)), gold, null, .3);
-    draw(CUBE, chain(translate(0, 4.45 + H, 12), scale(.05, .5, .05)), gold, null, .3);
-    draw(CUBE, chain(translate(0, 4.13 + H, 12), rotY(spin + Math.PI / 4), scale(.42, .3, .42)), warm, null, .9);
+    // Coffer panels of night sky with gold stars over the library and terrace,
+    // under the 10.6 m roof.
+    draw(QUAD, chain(translate(0, 10.57, 16), rotX(Math.PI / 2), scale(12.6, 9.6, 1)), null, cofferTexture(), .55 + .35 * L.night);
+    // The star chandelier hangs from the cupola's cap to ~7.2 m, over the medallion.
+    const GOLD = '#e9b84a', WARM = '#ffd36e', BULB = '#fff2b8', spin = t * .12;
+    const y = CHANDELIER_Y, z = CUPOLA.cz, top = y + .63, ceilY = CUPOLA.capY - .08, items = lanternLamps(L);
+    const add = (x, py, pz, w, h, d, color, glow, ry = 0, rx = 0) => items.push({ x, y: py, z: pz, w, h, d, color, glow, ry, rx });
+    add(0, (ceilY + top) / 2, z, .05, ceilY - top, .05, GOLD, .3);
+    for (let h = top + .25; h < ceilY - .2; h += .5) add(0, h, z, .12, .16, .04, GOLD, .4, h * 2);
+    add(0, y + .59, z, .5, .08, .5, GOLD, .3);
+    add(0, y + .32, z, .05, .5, .05, GOLD, .3);
+    add(0, y, z, .42, .3, .42, WARM, .9, spin + Math.PI / 4);
     for (let k = 0; k < 5; k++) {
-      const a = spin + k * 2 * Math.PI / 5;
-      draw(CUBE, chain(translate(0, 4.13 + H, 12), rotY(a), translate(.55, 0, 0), scale(1.0, .16, .2)), warm, null, .85);
-      draw(CUBE, chain(translate(0, 4.13 + H, 12), rotY(a), translate(1.06, 0, 0), rotY(Math.PI / 4), scale(.14, .14, .14)), bulb, null, 1);
+      const a = spin + k * 2 * Math.PI / 5, out = r => [r * Math.cos(a), z - r * Math.sin(a)];
+      const [ax, az] = out(.55), [bx, bz] = out(1.06);
+      add(ax, y, az, 1.0, .16, .2, WARM, .85, a);
+      add(bx, y, bz, .14, .14, .14, BULB, 1, a + Math.PI / 4);
     }
-    draw(CUBE, chain(translate(0, 3.98 + H, 12), rotY(-spin), rotX(Math.PI / 4), scale(.13, .13, .13)), bulb, null, 1);
-    for (const x of [-3.5, 3.5]) for (const z of [9, 15]) {
-      draw(CUBE, chain(translate(x, 4.69 + R, z), scale(.04, .14, .04)), gold, null, .3);
-      draw(CUBE, chain(translate(x, 4.5 + R, z), rotY(spin * 2 + x + z), rotX(Math.PI / 4), scale(.22, .22, .22)), warm, null, 1);
+    add(0, y - .15, z, .13, .13, .13, BULB, 1, -spin, Math.PI / 4);
+    for (const x of [-3.5, 3.5]) for (const sz of [13.8, 18.8]) {
+      add(x, 10.34, sz, .04, .44, .04, GOLD, .3);
+      add(x, 10.0, sz, .22, .22, .22, WARM, 1, spin * 2 + x + sz, Math.PI / 4);
     }
-    // 南门厅: a round warm lamp.
-    box(0, 4.97 + R, 19.5, .9, .06, .9, '#e9c98f');
-    box(0, 4.9 + R, 19.5, .6, .1, .6, '#fff0c0', 1);
+    // 南门厅: a round warm lamp under the library floor.
+    add(0, 5.07, 16, .9, .06, .9, '#e9c98f', 0);
+    add(0, 5.0, 16, .6, .1, .6, '#fff0c0', 1);
+    drawPieces(items);
   }
-  const SIGNS = [['hall-arch1', -8, '花之厅', '光之庭', '#8fdc6a'], ['hall-arch2', 6, '光之庭', '星之厅', '#ffd34d'],
-    ['hall-arch3', 18, '星之厅', '南门厅', '#7fb2ff']];
+  // [arch, z, name read from the south, name read from the north, accent]
+  const SIGNS = [['hall-arch1', -11, '花之厅', '光之庭', '#8fdc6a'], ['hall-arch2', 11, '光之庭', '南门厅', '#ffd34d']];
   function drawSigns() {
-    const plan = typeof houseColliders !== 'undefined' && houseColliders.hallPlan ? houseColliders.hallPlan() : null;
     for (const [group, z, south, north, accent] of SIGNS) inGroup(group, () => {
-      if (plan?.openArches?.includes(group)) {
-        // Open atrium arch: a banner each side, readable both ways, nothing across the middle.
-        const B = plan.banner, w = B.w - .05, h = B.h - .05, off = B.d / 2 + .006;
-        for (const s of [-1, 1]) {
-          draw(QUAD, chain(translate(s * B.x, B.y, z + off), scale(w, h, 1)), null, bannerTexture(south, accent), .35);
-          draw(QUAD, chain(translate(s * B.x, B.y, z - off), rotY(Math.PI), scale(w, h, 1)), null, bannerTexture(north, accent), .35);
-        }
-        return;
-      }
-      // Mounted on the keystone: the name of the bay beyond, on each face.
-      draw(QUAD, chain(translate(0, 4.62, z + .315), scale(1.9, .54, 1)), null, signTexture(south, accent), .35);
-      draw(QUAD, chain(translate(0, 4.62, z - .315), rotY(Math.PI), scale(1.9, .54, 1)), null, signTexture(north, accent), .35);
+      // Mounted on the keystone: the name of the hall beyond, on each face.
+      draw(QUAD, chain(translate(0, 4.66, z + .325), scale(1.9, .54, 1)), null, signTexture(south, accent), .35);
+      draw(QUAD, chain(translate(0, 4.66, z - .325), rotY(Math.PI), scale(1.9, .54, 1)), null, signTexture(north, accent), .35);
     });
   }
   function drawSecrets() {
-    // 1) Chalk Tuanzi on the north side of the east foyer planter: only an orbit sees it.
-    draw(QUAD, chain(translate(5.6, .45, 18 - .43), rotY(Math.PI), scale(.62, .62, 1)), null, doodleTexture(), 0);
-    // 2) A smiling star on the back (north face) of arch 1's west pilaster.
-    inGroup('hall-arch1', () => draw(QUAD, chain(translate(-6.525, 1.35, -8 - .315), rotY(Math.PI), scale(.34, .34, 1)),
+    // 1) Chalk Tuanzi on the north end of the foyer's post console: only an orbit sees it.
+    draw(QUAD, chain(translate(6.1, .45, 14.53), rotY(Math.PI), scale(.4, .4, 1)), null, doodleTexture(), 0);
+    // 2) A smiling star on the back (north face) of the passage arch's west post.
+    inGroup('hall-arch1', () => draw(QUAD, chain(translate(-4.32, 1.35, -11 - .265), rotY(Math.PI), scale(.22, .22, 1)),
       null, emblemTexture(), .2));
-    // 3) Paw prints on the ledge of arch 2's west pilaster capital (y 3.42): Tuanzi's secret
-    // path, seen from above, e.g. looking down across the atrium from the 2F east gallery.
-    inGroup('hall-arch2', () => draw(QUAD, chain(translate(-6.28, 3.424, 6), rotY(Math.PI / 2), rotX(-Math.PI / 2), scale(.7, .32, 1)),
-      null, pawTexture(), .1));
+    // 3) Paw prints along the hearth's mantel: Tuanzi's secret path.
+    draw(QUAD, chain(translate(-9.27, 1.694, 4.2), rotY(Math.PI / 2), rotX(-Math.PI / 2), scale(.7, .28, 1)),
+      null, pawTexture(), .1);
   }
 
   // ------------------------------------------------------------ entry points
@@ -565,7 +504,7 @@ const hallCourt = (() => {
     drawPools(L, t);
     drawSigns();
     drawSecrets();
-    if (ceilShown()) inGroup('hall-ceil', () => { drawLantern(L, t); drawLanternLamps(L); drawStarHall(L, t); });
+    if (ceilShown()) inGroup('hall-ceil', () => { drawLantern(L, t); drawStarHall(L, t); });
   }
   // The museum plaque on the south face of the wooden base (house.js drawBase), west of
   // the entry ramp (|x| <= 2.17) so nothing hangs across the glass door's path.
@@ -575,7 +514,7 @@ const hallCourt = (() => {
     const name = typeof world !== 'undefined' && world && world.name || '';
     const P = PLAQUE;
     box(P.x, P.y, P.z, P.w, P.h, .02, '#b98a3e', .2);
-    draw(QUAD, chain(translate(P.x, P.y, P.z + .012), scale(P.w - .14, (P.w - .14) * 112 / 1024, 1)), null, plaqueTexture(name), .3);
+    draw(QUAD, chain(translate(P.x, P.y, P.z + .024), scale(P.w - .14, (P.w - .14) * 112 / 1024, 1)), null, plaqueTexture(name), .3);
   }
 
   return Object.freeze({

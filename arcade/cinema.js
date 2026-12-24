@@ -1,7 +1,7 @@
 'use strict';
 
 const houseCinema = (() => {
-  const screen={id:'screen',group:'cinema-north',dims:[0,2.12,-4.99,6.4,3.0,.09]};
+  const screen={id:'screen',group:'cinema-north',dims:[0,2.67,-4.99,7.44,4.22,.09]};
   // Private screening lounge: six sittable velvet seats on three tiers, so
   // every eye clears the row in front (tools/b6-sightline-test.mjs). Seat (x, z)
   // is the cushion centre where the kid sits facing the screen (-z); y is the
@@ -167,52 +167,41 @@ const houseCinema = (() => {
       for(const fz of [-.34,.44]) parts.push(part(s*1.42,b+.025,z+fz,.08,.05,.08,C.brass,.35));
     }
     // Stage apron under the screen: shallow, top at y .50 below the opening.
-    parts.push(part(0,.25,-4.97,10.6,.5,.36,'#2a141c'),
-      part(0,.485,-4.79,10.6,.03,.05,C.brass,.35),
-      part(0,.25,-4.785,10.2,.04,.02,C.amber,1));
+    parts.push(part(0,.25,-4.97,11.4,.5,.36,'#2a141c'),
+      part(0,.485,-4.79,11.4,.03,.05,C.brass,.35),
+      part(0,.25,-4.785,11.0,.04,.02,C.amber,1));
     return parts;
   }
 
-  // North: proscenium hugging the eye-level screen (|x| < 3.2, .62 < y < 3.62).
-  // Nothing stands in front of the opening; the inner bevel sits flush behind
-  // its glass, and curtains, pelmet and crest frame it from y .5 to 4.6.
+  // North: proscenium hugging the 7.36 × 4.14 m aperture (|x| < 3.68, .60 < y < 4.74).
+  // Nothing stands in front of the opening; the inner bevel sits flush behind its glass.
+  // The screen leaves no room above for a valance: one brass light strip sits on the header.
   function northParts(dim) {
     const B=shine(dim,.35,.15);
     const parts=[
-      part(-3.31,2.12,-5.0,.2,3.3,.09,C.brass,B),                              // flush inner bevel
-      part(3.31,2.12,-5.0,.2,3.3,.09,C.brass,B),
-      part(0,3.705,-5.0,6.82,.12,.09,C.brass,B),
-      part(0,.59,-5.0,6.82,.06,.09,C.brass,B),
-      part(-3.58,2.17,-4.93,.26,3.34,.2,C.walnut),part(3.58,2.17,-4.93,.26,3.34,.2,C.walnut),
-      part(0,3.8,-4.93,7.42,.08,.2,C.walnut),part(0,.53,-4.93,7.42,.06,.2,C.walnut),
-      part(-3.45,2.17,-4.83,.03,3.26,.03,C.brassHi,shine(dim,.6)),part(3.45,2.17,-4.83,.03,3.26,.03,C.brassHi,shine(dim,.6)),
-      part(0,4.07,-4.77,9.9,.46,.14,C.velvetDeep),                             // valance band
-      part(0,3.86,-4.69,9.9,.03,.02,C.brassHi,shine(dim,.6)),
-      part(0,4.07,-4.69,3.2,.05,.02,C.brassHi,shine(dim,.9,.5)),              // marquee strip
+      part(-3.83,2.67,-5.0,.2,4.3,.09,C.brass,B),                              // flush inner bevel
+      part(3.83,2.67,-5.0,.2,4.3,.09,C.brass,B),
+      part(0,4.80,-5.0,7.86,.05,.09,C.brass,B),
+      part(0,.53,-5.0,7.86,.06,.09,C.brass,B),
+      part(-4.08,2.69,-4.93,.26,4.36,.2,C.walnut),part(4.08,2.69,-4.93,.26,4.36,.2,C.walnut),
+      part(0,4.87,-4.93,8.42,.08,.2,C.walnut),part(0,.50,-4.93,8.42,.06,.2,C.walnut),
+      part(-3.95,2.69,-4.83,.03,4.28,.03,C.brassHi,shine(dim,.6)),part(3.95,2.69,-4.83,.03,4.28,.03,C.brassHi,shine(dim,.6)),
+      part(0,4.87,-4.82,3.2,.025,.02,C.brassHi,shine(dim,.9,.5)),             // header light strip
     ];
-    // Marquee crest above the valance: walnut lozenge, brass rays, amber jewel.
-    parts.push(part(0,4.6,-5.08,.4,.4,.06,C.walnut,0,Math.PI/4));
-    for(const a of [-1.2,-.6,0,.6,1.2]) parts.push(part(Math.sin(a)*.16,4.6+Math.cos(a)*.16,-5.04,.04,.26,.03,C.brassHi,shine(dim,.6),-a));
-    parts.push(part(0,4.6,-5.03,.12,.12,.04,C.amber,shine(dim,1,.6),Math.PI/4));
     for(const s of [-1,1]) {
       // Pleated curtains: alternating depth and tone read as deep folds.
       for(let i=0;i<9;i++) {
-        const x=s*(3.8+i*.13), deep=i%2;
-        parts.push(part(x,2.15,deep?-4.9:-4.98,.15,4.3,deep?.22:.16,i%3===1?C.velvetHi:deep?C.velvet:C.velvetDeep));
+        const x=s*(4.33+i*.13), deep=i%2;
+        parts.push(part(x,2.455,deep?-4.9:-4.98,.15,4.91,deep?.22:.16,i%3===1?C.velvetHi:deep?C.velvet:C.velvetDeep));
       }
-      parts.push(part(s*4.32,1.3,-4.78,1.18,.11,.06,C.brass,shine(dim,.5,.2)),      // tieback
-        part(s*4.86,1.17,-4.76,.08,.28,.08,C.brassHi,shine(dim,.6)),
-        part(s*4.86,.99,-4.76,.12,.1,.1,C.brass,shine(dim,.5,.2)));
-      // Stepped scalloped pelmet over each curtain, flush with the valance top.
-      [[.36,3.68],[.52,3.98],[.66,4.28],[.52,4.58],[.36,4.84]].forEach(([h,x])=>{
-        parts.push(part(s*x,4.3-h/2,-4.76,.3,h,.16,C.velvetDeep),
-          part(s*x,4.3-h-.015,-4.68,.28,.03,.02,C.brassHi,shine(dim,.6)));
-      });
-      // Art-deco sunburst beside each curtain, level with the screen top.
-      parts.push(part(s*5.6,3.4,-5.08,.6,.6,.06,C.walnut,0,Math.PI/4));
-      for(const a of [-.9,-.45,0,.45,.9]) parts.push(part(s*5.6+Math.sin(a)*.18,3.4+Math.cos(a)*.18,-5.04,.04,.36,.03,C.brassHi,shine(dim,.6),-a));
-      parts.push(part(s*5.6,3.4,-5.03,.14,.14,.04,C.amber,shine(dim,1,.6),Math.PI/4));
-      // Poster frame + picture light, centred on the screen's height.
+      parts.push(part(s*4.85,1.3,-4.78,1.18,.11,.06,C.brass,shine(dim,.5,.2)),      // tieback
+        part(s*5.39,1.17,-4.76,.08,.28,.08,C.brassHi,shine(dim,.6)),
+        part(s*5.39,.99,-4.76,.12,.1,.1,C.brass,shine(dim,.5,.2)));
+      // Art-deco sunburst beside each curtain.
+      parts.push(part(s*5.9,3.4,-5.08,.45,.45,.06,C.walnut,0,Math.PI/4));
+      for(const a of [-.9,-.45,0,.45,.9]) parts.push(part(s*5.9+Math.sin(a)*.135,3.4+Math.cos(a)*.135,-5.04,.03,.27,.03,C.brassHi,shine(dim,.6),-a));
+      parts.push(part(s*5.9,3.4,-5.03,.105,.105,.04,C.amber,shine(dim,1,.6),Math.PI/4));
+      // Poster frame + picture light.
       parts.push(...posterFrame(s*7.2,2.12,-5.1,0,dim));
     }
     return parts;
@@ -392,7 +381,7 @@ const houseCinema = (() => {
       north: dimmed ? '#120e16' : '#241d26',
     });
     mediaRooms.group('cinema-north',()=>{
-      box(0,2.12,-5.074,6.8,3.33,.15,'#85583f');
+      box(0,2.67,-5.074,7.84,4.5,.15,'#85583f');
       if (wallDocked || wallParked) {
         box(...screen.dims,'#09070b',0);
       } else {
@@ -443,12 +432,15 @@ const houseCinema = (() => {
     scenery ||= mediaRooms.sceneryCache();
     scenery('ceil'+(dimmed?'-dim':''),()=>ceilingParts(dimmed));
   }
-  const hit=ray=>typeof mediaRooms==='undefined' ? null : mediaRooms.hitTargets(ray,[screen,...seatTargets]);
-  const near=k=>Math.abs(k.x)<5 && k.z< -1.6;
+  const seatedNow=()=>typeof kid!=='undefined' && !!kid?.seated;
+  // While seated the screen is not a click target: a stray click must not open the panel mid-film.
+  const hit=ray=>typeof mediaRooms==='undefined' ? null
+    : mediaRooms.hitTargets(ray,seatedNow() ? seatTargets : [screen,...seatTargets]);
+  const near=k=>Math.abs(k.x)<4.2 && k.z< -1.8;
   const hasKid=()=>typeof kid!=='undefined' && !!kid;
   const nearSeat=k=>{
     if(!k) return null;
-    let best=null, bestD=2.1;
+    let best=null, bestD=1.45;
     for(const s of seats) {
       const d=Math.hypot(k.x-s.x,k.z-s.z);
       if(d<bestD) { best=s; bestD=d; }
@@ -474,6 +466,7 @@ const houseCinema = (() => {
     Object.assign(kid,{x:s.x,z:s.z,face:faceToScreen,moving:false,
       seated:{id:s.id,y:s.y,eyeY:s.eyeY,standX:s.standX,standZ:s.standZ}});
     if(typeof destination!=='undefined') destination=null;
+    enterSeatView(s);
     return true;
   }
   function standUp(keepDestination=false) {
@@ -482,23 +475,176 @@ const houseCinema = (() => {
     const {standX,standZ}=kid.seated;
     if(Number.isFinite(standX) && Number.isFinite(standZ)) { kid.x=standX; kid.z=standZ; }
     kid.seated=null;
+    leaveSeatView();
     if(!keepDestination && typeof destination!=='undefined') destination=null;
     return true;
   }
   const prompt=k=>{
-    if(k?.seated) return isWallProjecting() ? '影院 · 观影就座中 · E 控屏 · F 4K 全屏 · 移动或 Esc 起身'
-      : '影院 · 已就座 · E 选片/控屏 · 移动或 Esc 起身';
+    if(k?.seated) return '';
     const s=nearSeat(k);
-    if(s) return '影院 · '+s.label+' · 点击或按 E 坐下 · 点击银幕放片';
-    return near(k) ? '影院 · E / Enter 打开银幕 · 点击座椅可入座 · Esc 回大厅'
-      : '影院 · 点击银幕放片 · 点击任意丝绒沙发可坐下 · Esc 回大厅';
+    if(s) return '影院 · '+s.label+' · 点击或按 E 坐下';
+    return k && near(k) ? '影院 · E / Enter 打开银幕' : '影院 · 走近银幕放片 · 走近丝绒座椅入座';
   };
+  // The short word for what use() does from here; null means E does nothing.
+  const verb=k=>!k || k.seated ? null : nearSeat(k) ? '坐下' : near(k) ? '放映' : null;
   const use=k=>{
-    if(k?.seated) return open('screen');
+    if(!k || k.seated) return;
     const s=nearSeat(k);
     if(s) return sitIn(s.id);
     if(near(k)) open('screen');
   };
+
+  // ------------------------------------------------------------ seated IMAX framing
+  const FILL_KEY='house-cinema-fill', FILL_MIN=.58, FILL_MAX=.88, FILL_DEFAULT=.72;
+  const validFill=v=>Number.isFinite(v) && v>=FILL_MIN && v<=FILL_MAX;
+  let fill=FILL_DEFAULT;
+  try { const saved=Number.parseFloat(localStorage.getItem(FILL_KEY)); if(validFill(saved)) fill=saved; } catch {}
+  let rememberedView=null, rememberedPitch=null, seatEase=null, fillTimer=0, hintTimer=0, readoutTimer=0, hintEl=null;
+  const SEAT_HINT='滚轮 调巨幕大小 · 空格/移动 起身 · Esc 遥控放映';
+  const later=(fn,ms)=>typeof setTimeout==='function' ? setTimeout(fn,ms) : 0;
+  const cancel=id=>{ if(id && typeof clearTimeout==='function') clearTimeout(id); };
+
+  function hintNode() {
+    if(typeof document==='undefined' || !document.body || typeof document.createElement!=='function') return null;
+    if(!hintEl) {
+      hintEl=document.createElement('div');
+      hintEl.id='cinemaSeatHint';
+      hintEl.setAttribute?.('role','status');
+      hintEl.hidden=true;
+      document.body.appendChild(hintEl);
+    }
+    return hintEl;
+  }
+  function showSeatText(text,ms) {
+    const el=hintNode();
+    if(!el) return;
+    cancel(hintTimer); cancel(readoutTimer);
+    el.textContent=text;
+    el.hidden=false;
+    el.classList?.remove('gone');
+    hintTimer=later(()=>{ el.classList?.add('gone'); readoutTimer=later(()=>{ el.hidden=true; },400); },ms);
+  }
+  function hideSeatText() {
+    cancel(hintTimer); cancel(readoutTimer);
+    if(hintEl) hintEl.hidden=true;
+  }
+
+  // Where the viewer's eye sits: leaned toward the centre line and raised toward the screen.
+  // Only the camera moves; the body, the seat and the network pose stay put.
+  const SCREEN_Z=-4.936;
+  function leanEye(s) {
+    const cy=screen.dims[1];
+    return { x:s.x*.25, z:s.z, y:s.eyeY+.45*(cy-s.eyeY) };
+  }
+  // The vertical half-angle tangent that makes the mean width of the screen `share` of the viewport,
+  // never cropping a corner.
+  function solveTanHalf(eye,aspect,share) {
+    const cy=screen.dims[1], hw=(screen.dims[3]-.08)/2, hh=(screen.dims[4]-.08)/2;
+    let fx=-eye.x, fy=cy-eye.y, fz=SCREEN_Z-eye.z;
+    const fl=Math.hypot(fx,fy,fz); fx/=fl; fy/=fl; fz/=fl;
+    const rl=Math.hypot(fx,fz), rx=-fz/rl, rz=fx/rl;
+    const ux=-rz*fy, uy=rz*fx-rx*fz, uz=rx*fy;
+    const at=(sx,sy)=>{
+      const dx=sx*hw-eye.x, dy=cy+sy*hh-eye.y, dz=SCREEN_Z-eye.z, depth=dx*fx+dy*fy+dz*fz;
+      return [(dx*rx+dz*rz)/depth,(dx*ux+dy*uy+dz*uz)/depth];
+    };
+    const bl=at(-1,-1), br=at(1,-1), tr=at(1,1), tl=at(-1,1), all=[bl,br,tr,tl];
+    const meanW=(tr[0]-tl[0]+br[0]-bl[0])/4;
+    return Math.max(meanW/(aspect*share),
+      Math.max(...all.map(p=>Math.abs(p[0])))/(aspect*.98),
+      Math.max(...all.map(p=>Math.abs(p[1])))/.98);
+  }
+  function enterSeatView(s) {
+    seatEase=null;
+    if(typeof firstPerson!=='undefined') {
+      if(rememberedView===null) {
+        rememberedView=firstPerson;
+        rememberedPitch=typeof cameraRig!=='undefined' ? cameraRig.pitch : null;
+      }
+      firstPerson=true;                                        // never written to gameroom-view
+      if(typeof describeView==='function' && typeof viewHint!=='undefined' && viewHint) describeView();
+    }
+    const eye=leanEye(s);
+    if(typeof cameraRig!=='undefined') cameraRig.setPitch?.(Math.atan2(screen.dims[1]-eye.y, Math.hypot(eye.x, SCREEN_Z-eye.z)));
+    showSeatText(SEAT_HINT,2800);
+  }
+  function leaveSeatView() {
+    seatEase=null;
+    hideSeatText();
+    if(rememberedView!==null && typeof firstPerson!=='undefined') {
+      firstPerson=rememberedView;
+      if(typeof describeView==='function' && typeof viewHint!=='undefined' && viewHint) describeView();
+      if(rememberedPitch!==null && typeof cameraRig!=='undefined') cameraRig.setPitch?.(rememberedPitch);
+    }
+    rememberedView=rememberedPitch=null;
+  }
+  // V while seated is the viewer's own choice: nothing to restore afterwards.
+  function forgetView() { if(seatedNow()) rememberedView=rememberedPitch=null; }
+  const seatOfKid=()=>seatedNow() && typeof scene!=='undefined' && scene==='影院'
+    ? seats.find(s=>s.id===kid.seated.id) || null : null;
+  // Called every frame by room.js. Null unless a viewer is seated here in first person.
+  function seatView(aspect,dt) {
+    if(!seatedNow() && rememberedView!==null) leaveSeatView();   // stood up by another path
+    const s=seatOfKid();
+    if(!s || (typeof firstPerson!=='undefined' && !firstPerson) || !(aspect>0)) { seatEase=null; return null; }
+    const eye=leanEye(s);
+    const yaw=(x,z)=>Math.atan2(-x,SCREEN_Z-z);
+    const turn=Math.atan2(Math.sin(yaw(eye.x,eye.z)-yaw(s.x,s.z)), Math.cos(yaw(eye.x,eye.z)-yaw(s.x,s.z)));
+    const goal={ x:eye.x, z:eye.z, eyeY:eye.y, turn, logT:Math.log(solveTanHalf(eye,aspect,fill)) };
+    const reduced=typeof cameraRig!=='undefined' && cameraRig.reducedMotion;
+    if(!seatEase || seatEase.id!==s.id) {
+      const fov=typeof cameraRig!=='undefined' && cameraRig.firstPersonFov ? cameraRig.firstPersonFov(aspect) : 1.1;
+      seatEase={ id:s.id, x:s.x, z:s.z, eyeY:s.eyeY, turn:0, logT:Math.log(Math.tan(fov/2)) };
+    }
+    const k=reduced ? 1 : 1-Math.exp(-(Number.isFinite(dt) ? Math.max(0,dt) : 0)/.28);
+    for(const key of Object.keys(goal)) seatEase[key]+=(goal[key]-seatEase[key])*k;
+    return { x:seatEase.x, z:seatEase.z, eyeY:seatEase.eyeY, turn:seatEase.turn, tanHalf:Math.exp(seatEase.logT) };
+  }
+  // The wheel (and pinch) resize the screen for a seated viewer. True = the event is spent.
+  function seatWheel(deltaPx) {
+    if(!seatOfKid() || wallDocked || (typeof firstPerson!=='undefined' && !firstPerson) || !Number.isFinite(deltaPx)) return false;
+    fill=Math.max(FILL_MIN,Math.min(FILL_MAX,fill*Math.exp(-deltaPx*.0011)));
+    cancel(fillTimer);
+    fillTimer=later(()=>{ try { localStorage.setItem(FILL_KEY,fill.toFixed(3)); } catch {} },300);
+    const end=fill<=FILL_MIN+.001 ? ' · 影院氛围' : fill>=FILL_MAX-.001 ? ' · 巨幕沉浸' : '';
+    showSeatText(Math.round(fill*100)+'%'+end,700);
+    return true;
+  }
+
+  // ------------------------------------------------------------ arrow keys as a remote
+  let osdEl=null, osdTimer=0;
+  function osd(text) {
+    if(typeof document==='undefined' || !document.body) return;
+    if(!osdEl) { osdEl=document.createElement('div'); osdEl.id='cinemaOsd'; document.body.appendChild(osdEl); }
+    cancel(osdTimer);
+    osdEl.textContent=text;
+    osdEl.hidden=false;
+    osdTimer=later(()=>{ osdEl.hidden=true; },900);
+  }
+  // True when the screen took the key: a parked film, or the native site (parked or docked).
+  function wallKey(code) {
+    if(!ARROWS.has(code) || (!wallParked && !wallDocked)) return false;
+    if(typeof scene==='undefined' || scene!=='影院') return false;
+    if(streamMode && streamBridge) {
+      if(!streamNativeOpened || (typeof houseStudy!=='undefined' && houseStudy.holdsWall())) return false;
+      streamBridge.postMessage({ action:'key', url:streamURL, key:code });
+      return true;
+    }
+    if(wallDocked || !ui?.video || !hasVideo()) return false;   // docked film: keyboard() has it
+    const video=ui.video;
+    if(code==='ArrowLeft' || code==='ArrowRight') {
+      if(!Number.isFinite(video.duration)) return false;
+      const step=code==='ArrowLeft' ? -5 : 5;
+      video.currentTime=Math.max(0,Math.min(video.duration,video.currentTime+step));
+      osd(step<0 ? '« 5 秒' : '5 秒 »');
+    } else {
+      video.volume=Math.max(0,Math.min(1,video.volume+(code==='ArrowUp' ? .1 : -.1)));
+      if(code==='ArrowUp') video.muted=false;
+      osd('音量 '+Math.round(video.volume*100)+'%');
+      syncDock();
+    }
+    return true;
+  }
 
   function resolutionBadge(width,height) {
     if(!(width>0 && height>0)) return '';
@@ -598,16 +744,17 @@ const houseCinema = (() => {
   let lastStreamRect=null, lastStreamQuad=null, lastVP=null, lastVW=0, lastVH=0;
   // Site opened by the multiplayer host (never echoed back), and the in-page YouTube/Bilibili embed state.
   let streamFromRemote=false, parkAfterOpen=false, siteEmbedMuted=false, siteEmbedKind='', siteClock=null, ytListening=false;
+  const ARROWS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
   const YT_ORIGIN = 'https://www.youtube-nocookie.com';
   const VIMEO_ORIGIN = 'https://player.vimeo.com';
   const YT_COMMANDS = new Set(['playVideo', 'pauseVideo', 'seekTo', 'mute', 'unMute', 'setPlaybackRate']);
   // Live WebRTC screen share from the host (multiplayer). Lives in #cinemaVideo.srcObject.
   let liveStream=null, liveTitle='', liveMutedBefore=false;
-  const DOCK_EYE = { x: 0, y: 2.12, z: 0.25 };
-  const DOCK_TARGET = { x: 0, y: 2.12, z: -4.94 };
+  const DOCK_EYE = { x: 0, y: 2.67, z: 1.05 };
+  const DOCK_TARGET = { x: 0, y: 2.67, z: -4.94 };
   const DOCK_FOV = 0.85;
-  const FRAME_TOP = 3.84;   // walnut header bar over the screen (northParts)
-  const WALL_BASE_W = 1280, WALL_BASE_H = 592;  // = inner screen 6.32 × 2.92 m (no horizontal stretch)
+  const FRAME_TOP = 4.91;   // walnut header bar over the screen (northParts)
+  const WALL_BASE_W = 1280, WALL_BASE_H = 720;  // = inner screen 7.36 × 4.14 m (16:9, no stretch)
   const WALL_FILL_BASE_W = WALL_BASE_W, WALL_FILL_BASE_H = WALL_BASE_H;
   const isOpen=()=>!!ui?.dialog.open || wallDocked;
   const isWallDocked=()=>wallDocked;
@@ -940,13 +1087,16 @@ const houseCinema = (() => {
       viewportHeight: vh,
     };
   }
-  function streamQuadChanged(a, b) {
-    if (!a && !b) return false;
-    if (!a || !b) return true;
-    for (const k of ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight']) {
-      if (Math.abs(a[k] - b[k]) >= 0.01) return true;
-    }
-    return false;
+  // A parked quad is re-sent once it is 0.2 px from the last one SENT (so error never builds up),
+  // and once more, exactly, after 100 ms without movement.
+  let seenQuad = null, stillSince = 0;
+  function streamQuadChanged(next, sent) {
+    const at = typeof performance !== 'undefined' ? performance.now() : Date.now(), seen = seenQuad;
+    seenQuad = next;
+    if (!next || !sent) return !!next !== !!sent;
+    const apart = (from, min) => ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight'].some(k => Math.abs(next[k] - from[k]) >= min);
+    if (!seen || apart(seen, 0.001)) stillSince = at;
+    return apart(sent, 0.2 - 1e-9) || (at - stillSince >= 100 && apart(sent, 0.001));
   }
   function positionWallBar(vp, y, vw, vh) {
     if (!ui?.wallBar) return;
@@ -992,6 +1142,7 @@ const houseCinema = (() => {
           streamOpenSent = true;
           streamNativeOpened = true;
           lastStreamRect = rect;
+          if (typeof houseStudy !== 'undefined') houseStudy.releaseWall();
           streamBridge.postMessage({ action: 'open', url: streamURL, rect, fillVideo: streamFill });
         } else if (changed) {
           lastStreamRect = rect;
@@ -1161,6 +1312,7 @@ const houseCinema = (() => {
     if (liveStream) closeLiveStream();
     if (videoURL || ui?.video?.src) releaseVideo();
     if (native && typeof houseStereo !== 'undefined') houseStereo?.releaseWall?.();
+    if (native && !opts.fromRemote && typeof houseStudy !== 'undefined') houseStudy.releaseWall();
     streamBridge = native;
     streamMode = true;
     streamFromRemote = !!opts.fromRemote;
@@ -1170,6 +1322,7 @@ const houseCinema = (() => {
     if (ui?.streamURL) ui.streamURL.value = url;
     if (wallDocked) {
       if (streamOpenSent) {
+        if (typeof houseStudy !== 'undefined') houseStudy.releaseWall();
         streamBridge.postMessage({ action: 'navigate', url, rect: lastStreamRect || undefined });
       } else {
         lastStreamRect = null;
@@ -1248,7 +1401,7 @@ const houseCinema = (() => {
   function switchToLocal() {
     clearBrowserEmbed();
     resetSiteEmbed();
-    if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
+    if (streamMode && streamBridge) closeNative();
     streamMode = false;
     streamURL = ''; streamLastMedia = null;
     streamTitle = '';
@@ -1266,6 +1419,7 @@ const houseCinema = (() => {
     syncDock();
   }
   function nativeState(state) {
+    if (typeof houseStudy !== 'undefined' && houseStudy.holdsWall()) return;   // the study's page is private
     if (!streamMode || (!wallDocked && !wallParked) || !streamBridge || !state) return;
     const u = normalizeStreamURL(state.url);
     const urlChanged = !!u && u !== streamURL;
@@ -1313,7 +1467,7 @@ const houseCinema = (() => {
     resetSiteEmbed();
     if (streamMode) {
       clearBrowserEmbed();
-      if (streamBridge) streamBridge.postMessage({ action: 'close' });
+      if (streamBridge) closeNative();
       streamMode = false; streamURL = ''; streamLastMedia = null; streamTitle = '';
       streamOpenSent = false; streamNativeOpened = false;
       lastStreamRect = null; lastStreamQuad = null;
@@ -1458,11 +1612,31 @@ const houseCinema = (() => {
     localClear();
     syncDock();
   }
+  // Never destroys a page the study owns.
+  function closeNative() {
+    if (typeof houseStudy !== 'undefined' && houseStudy.holdsWall()) return;
+    streamBridge?.postMessage({ action: 'close' });
+  }
+  // Ownership handoff: the study claims the native page. Local film playback is left alone.
+  function releaseWall() {
+    if (!(streamMode && streamBridge)) return false;
+    streamMode = false; streamBridge = null;
+    streamURL = ''; streamTitle = ''; streamLastMedia = null;
+    streamOpenSent = streamNativeOpened = false;
+    lastStreamRect = lastStreamQuad = null;
+    wallDocked = wallParked = false;
+    lastDockKey = lastQuadKey = '';
+    if (ui?.dock) ui.dock.hidden = true;
+    if (ui?.wallBar) ui.wallBar.hidden = true;
+    syncDock();
+    if (typeof window !== 'undefined') window.houseCinemaSync?.broadcastStop?.();
+    return true;
+  }
   function stopWallProjection() {
     clearBrowserEmbed();
     resetSiteEmbed();
     if (liveStream) closeLiveStream();
-    if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
+    if (streamMode && streamBridge) closeNative();
     streamMode = false;
     streamURL = ''; streamLastMedia = null;
     streamTitle = '';
@@ -1496,7 +1670,7 @@ const houseCinema = (() => {
     clearBrowserEmbed();
     resetSiteEmbed();
     const wasActive = isOpen() || wallParked || streamMode;
-    if (streamMode && streamBridge) streamBridge.postMessage({ action: 'close' });
+    if (streamMode && streamBridge) closeNative();
     streamMode = false;
     streamURL = ''; streamLastMedia = null;
     streamTitle = '';
@@ -1548,6 +1722,7 @@ const houseCinema = (() => {
       if (typeof window !== 'undefined') window.houseNet?.releaseSeat?.();
       kid.seated = null;
     }
+    leaveSeatView();
   }
   function handleEscape() {
     if (wallDocked) { parkWall(); return; }
@@ -1788,7 +1963,8 @@ const houseCinema = (() => {
     button('cinemaDockConsole',()=>open());
     button('cinemaDockStop',stopWallProjection);
     window.addEventListener('keydown',e=>{
-      if(wallDocked && !ui.dialog.open) { keyboard(e); return; }
+      // room.js may already have spent this Esc.
+      if(wallDocked && !ui.dialog.open) { if(!(e.code==='Escape' && e.defaultPrevented)) keyboard(e); return; }
       if(!isWallProjecting() || isOpen()) return;
       if(e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName || '')) return;
       if(e.code==='KeyF' && !e.repeat) { e.preventDefault(); fullscreen(); }
@@ -1836,6 +2012,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({seatView,seatWheel,forgetView,wallKey,releaseWall,drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,verb,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;

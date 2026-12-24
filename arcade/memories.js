@@ -60,7 +60,23 @@ const memoryWall = (() => {
     }
   }
 
+  // The albums are read when the wall first needs them. Called every frame, so a failed read is
+  // not repeated here; opening 照片厅 or the timeline tries again.
+  let waiting=false, gaveUp=false;
+  const loading=()=>typeof galleryLoaded!=='undefined' && !galleryLoaded && !window.houseGalleryRemote?.() &&
+    typeof ensureGalleryLoaded==='function';
+  function load() {
+    if(waiting || gaveUp) return;
+    waiting=true;
+    ensureGalleryLoaded().then(()=>{
+      waiting=false;
+      gaveUp=loading();
+      if(scene==='回忆馆') refresh();
+    });
+  }
+
   function refresh() {
+    if(loading()) { load(); return; }
     // commitAlbums replaces the array after a successful save, including F.
     if(source===albums) return;
     source=albums;
@@ -162,12 +178,12 @@ const memoryWall = (() => {
       box(side*1.42,.48,-2.8,.24,.96,1.08,'#895837');
       box(side*.48,1.1,-2.8,.94,.13,.9,'#fff1c8');
     }
-    sign(panels[rooms.indexOf('回忆馆')],0,.7,-2.22,1.8,.6);
   }
 
   function hint() {
     refresh();
     const remote=!!window.houseGalleryRemote?.();
+    if(waiting && !remote) return '回忆馆 · 正在载入相册…';
     if(remote && !entries.length) return '回忆馆 · 房主还没有精选回忆 · Enter 时间轴';
     if(!entries.length) return '回忆馆 · 在照片厅打开照片按 F 标星 · Enter 时间轴';
     const pageText=pages()>1 ? ' · [ ] 翻页 '+(pageIndex+1)+' / '+pages() : '';
@@ -178,7 +194,8 @@ const memoryWall = (() => {
 
   function click(point) {
     refresh();
-    if(!point || Math.abs(point.y-2.92)>1.53) return false;
+    if(waiting && !window.houseGalleryRemote?.()) return false;
+    if(!point ||Math.abs(point.y-2.92)>1.53) return false;
     const slot=slots.find(s=>Math.abs(s.x-point.x)<1.94);
     if(!slot) return false;
     if(slot.entry) {

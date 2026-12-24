@@ -92,7 +92,7 @@ const albumLibrary = (() => {
     return btn;
   }
 
-  function open(today, offset) {
+  function open(today, offset, retried = false) {
     revokeAll();
     sheet('回忆时间轴');
     const desk = document.getElementById('desk');
@@ -107,6 +107,19 @@ const albumLibrary = (() => {
         desk.querySelector('.albumLibrary')?.remove();
       });
       closeHooked = true;
+    }
+
+    // The saved albums are read the first time they are wanted; the dialog waits with a note.
+    if (typeof galleryLoaded !== 'undefined' && !galleryLoaded && !window.houseGalleryRemote?.() &&
+        typeof ensureGalleryLoaded === 'function' && !retried) {
+      const note = element('p', '正在载入相册…', desk);
+      note.className = 'albumLibrary-status';
+      note.setAttribute('role', 'status');
+      ensureGalleryLoaded().then(() => {
+        // Closed, or showing something else by now: leave it alone.
+        if (desk.open && desk.dataset.mode === 'timeline' && note.isConnected) open(today, offset, true);
+      });
+      return;
     }
 
     const list = typeof albums !== 'undefined' && Array.isArray(albums) ? albums : [];
@@ -229,7 +242,8 @@ const albumLibrary = (() => {
 
       empty.hidden = found.length > 0;
       if (!entries.length) {
-        element('p', '相册里还没有照片。', empty);
+        element('p', typeof galleryLoaded !== 'undefined' && !galleryLoaded && !window.houseGalleryRemote?.()
+          ? '相册暂时无法读取，请关闭后重试。' : '相册里还没有照片。', empty);
       } else if (!found.length) {
         element('p', '没有匹配的照片。', empty);
         button('清除筛选', empty, reset);

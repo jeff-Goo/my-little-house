@@ -1,0 +1,518 @@
+// Global immersion: one mouse-look state machine, one "what does E do here", the Esc hub and the
+// live alert pills. Loaded after home.js. All text goes through textContent.
+'use strict';
+
+// ---------------------------------------------------------------- what E does here
+// The one place that decides it: the E key runs current().run(), #usePrompt draws current().verb.
+const houseInteract = (() => {
+  const TOWN = { directory: '看地图', 'star-trophy': '看奖杯', 'sunset-circuit': '去飙车', 'liars-tavern': '进酒馆',
+    'splash-dash': '打水仗', 'fire-ice': '去冒险', 'starlight-arena': '进入砂城' };
+  const ZONE = { 'postal-arcade': '寄晚霞信', 'citrus-market': '调橘花香', 'swallow-lock': '敲水闸铃',
+    'glass-orchard': '唤醒月果', 'firefly-marsh': '放飞萤灯', 'skyship-yard': '试航云帆', 'star-post': '寄往星空' };
+  const PROP = { seat: '坐下', fire: '添柴', tea: '斟茶', guitar: '拨弦', vinyl: '放唱片', library: '抽书签' };
+  const WORK = { 音乐室: '弹钢琴', 编程室: '写笔记', 花园: '种花' };
+  const act = (id, verb, run) => ({ id, key: 'E', verb: String(verb).slice(0, 6), run });
+  const propVerb = at => !at.target ? '起身' : PROP[at.target.kind] || at.target.verb;
+
+  // Nothing answers E while a menu, dialog, screen or game has the keyboard.
+  const busy = () => menuOpen || playing || switching || desk.open || shown >= 0 ||
+    typeof mediaRooms !== 'undefined' && mediaRooms.overlayOpen() ||
+    typeof housePiano !== 'undefined' && housePiano.isOpen() ||
+    typeof houseStudy !== 'undefined' && houseStudy.isOpen();
+
+  // Within reach of the grand piano or its bench. Without the villa layout anywhere in the room counts.
+  const gap = ([x0, x1, z0, z1]) => Math.hypot(Math.max(x0 - kid.x, 0, kid.x - x1), Math.max(z0 - kid.z, 0, kid.z - z1));
+  const footprints = room => typeof houseIndoorVilla !== 'undefined' ? houseIndoorVilla.LAYOUT?.footprints?.[room] : null;
+  const byPiano = () => {
+    const f = footprints('音乐室');
+    return !f || gap(f.piano) <= 1.4 || gap(f.bench) <= 1.4;
+  };
+  // The study's writing desk, its chair, or the floor in front of the north-wall reading screen.
+  const atStudy = () => {
+    const f = footprints('日记室');
+    return !!f && (gap(f.desk) <= 1.2 || gap(f.deskChair) <= 1.2) || kid.z < -3.4 && kid.x > -2.9 && kid.x < 1.5;
+  };
+
+  // In the order the E key has always tried them.
+  function current() {
+    if (typeof kid === 'undefined' || busy()) return null;
+    if (scene === '影院' && kid.seated) return null;       // the pure seated view: nothing answers E
+    const door = typeof nearbyDoor === 'function' ? nearbyDoor() : null;
+    if (door) return act(`door:${door.name}:${!!door.open}`, door.reserved ? '看看门' : door.open ? '关上门' : '推开门', () => toggleDoor(door));
+    const wish = typeof houseLanterns !== 'undefined' ? houseLanterns?.action?.() : null;
+    const lantern = () => houseLanterns.performAction();
+    if (wish?.kind === 'release') return act('lantern:release', '放飞灯', lantern);
+    if (typeof houseStereo !== 'undefined' && houseStereo.action?.()) return act('stereo', '听音乐', () => houseStereo.openDesk());
+    if (scene === '大厅' && kid.z > 21.5) {
+      const spot = typeof houseTownGames !== 'undefined' ? houseTownGames.nearest(kid.x, kid.z) : null;
+      if (spot) return act('town:' + spot.id, TOWN[spot.id] || '看看', () => houseTownGames.activate(spot.id));
+      const zone = typeof houseTownZones !== 'undefined' ? houseTownZones.nearestAction?.(kid.x, kid.z) : null;
+      if (zone) return act('zone:' + zone.id, ZONE[zone.id] || zone.label.zh, () => houseTownZones.activate(zone.id));
+    }
+    const at = typeof indoorFocus === 'function' ? indoorFocus() : null;
+    const media = typeof mediaRooms !== 'undefined' ? mediaRooms.engine(scene) : null;
+    const portal = typeof mediaRooms !== 'undefined' && scene === '大厅' && mediaRooms.nearbyPortal(kid.x, kid.z);
+    if (media || portal) {
+      const verb = at ? propVerb(at) : portal ? '进房间'
+        : media.verb ? media.verb(kid) : (scene === '网络房' ? '上网' : '放映');
+      if (verb) return act(`media:${scene}:${verb}`, verb, () => useScene());
+    }
+    const prop = () => act(`prop:${at.target?.id || 'stand'}`, propVerb(at), () => indoorUse());
+    if (kid.seated && at) return prop();
+    if (scene === '日记室' && !at && !byChair() && atStudy()) return act('room:日记室:study', '阅读', () => useScene());
+    if (WORK[scene] && (scene !== '音乐室' || at || byPiano()) || byChair()) {
+      const verb = at ? propVerb(at) : byChair() ? '读日记' : WORK[scene];
+      return act(`room:${scene}:${at?.target?.id || verb}`, verb, () => useScene());
+    }
+    if (at) return prop();
+    if (typeof inRoom === 'function' && inRoom() && typeof focus !== 'undefined' && focus?.type === 'lift') {
+      return act('lift', '乘电梯', () => openLiftSelector());
+    }
+    if (wish) return act('lantern:' + wish.kind, wish.kind === 'stand' ? '写心愿' : '看心愿', lantern);
+    if (typeof companion !== 'undefined' && companion.canPet?.()) return act('pet', '摸团子', () => companion.tryPet());
+    if (!scene && typeof near !== 'undefined' && near?.game && !(typeof inRoom === 'function' && inRoom())) {
+      const machine = near;
+      return act('cabinet:' + machine.game.id, '开始游戏', () => open(machine));
+    }
+    return null;
+  }
+  return Object.freeze({ current, byPiano });
+})();
+
+// ---------------------------------------------------------------- alerts
+// Top-centre pills, above games too. push() is for anyone (chat today, calls later):
+// { text, ms, keys: [{ code, label, run }], urgent }. An item with keys or `urgent` stays until dismissed.
+const houseAlerts = (() => {
+  const MAX = 2, GUARD = 400, items = [];
+  let nextId = 0, painted = '';
+  const now = () => performance.now();
+  const box = () => typeof document !== 'undefined' ? document.getElementById('houseAlerts') : null;
+  const inGame = () => typeof playing !== 'undefined' && !!playing;
+  const immersed = () => !!(typeof window !== 'undefined' && window.houseLook?.locked());
+  // Outside immersion and games the house's own toast and panel already say it.
+  const onScreen = () => immersed() || inGame();
+  const typing = target => {
+    const a = target?.tagName ? target : document.activeElement;
+    return !!(a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable));
+  };
+
+  function push({ text, ms = 3000, ttl = ms, keys = null, urgent = false, id = null, kind = '' } = {}) {
+    const key = id ?? 'alert' + ++nextId;
+    const item = { id: key, kind, text: String(text ?? ''), keys, urgent: urgent || !!keys, until: urgent || keys ? Infinity : now() + ttl, since: 0 };
+    const at = items.findIndex(i => i.id === key);
+    if (at >= 0) items[at] = item; else items.push(item);
+    paint();
+    return Object.freeze({ id: key, dismiss: () => dismiss(key) });
+  }
+  function dismiss(id) {
+    const at = items.findIndex(i => i.id === id);
+    if (at < 0) return false;
+    items.splice(at, 1);
+    paint();
+    return true;
+  }
+  // Knocks follow net.js's own list, so an answer from the panel or the hub clears the pill too.
+  function knocks() {
+    return typeof window !== 'undefined' ? window.houseNet?.pendingKnocks?.() || [] : [];
+  }
+  function syncKnocks() {
+    const waiting = knocks(), first = waiting[0], at = items.findIndex(i => i.knock);
+    if (at >= 0 && (!first || items[at].knock !== first.id)) items.splice(at, 1);
+    if (!first) return;
+    let item = items.find(i => i.knock === first.id);
+    if (!item) {
+      const answer = type => () => window.houseNet.answerKnock(first.id, type);
+      item = { id: 'knock:' + first.id, knock: first.id, urgent: true, until: Infinity, since: 0,
+        keys: [{ code: 'KeyY', label: '开门', run: answer('admit') }, { code: 'KeyN', label: '拒绝', run: answer('deny') }] };
+      items.unshift(item);
+    }
+    item.text = `🔔 ${first.name} 正在敲门`;
+    item.more = waiting.length - 1;
+  }
+  // Knocks first, then calls and other urgent items, then the newest. A walkie-talkie call
+  // is shown with a map or a panel open too: nothing else would say it.
+  function visible() {
+    const rank = i => i.knock ? 2 : i.urgent || i.kind === 'radio' ? 1 : 0;
+    return [...items].reverse().filter(i => onScreen() || i.kind === 'radio').sort((a, b) => rank(b) - rank(a)).slice(0, MAX);
+  }
+  function paint() {
+    const root = box();
+    if (!root) return;
+    const show = visible(), game = inGame(), at = now();
+    for (const item of items) {
+      if (!show.includes(item)) item.since = 0;
+      else if (!item.since) item.since = at;
+    }
+    const sig = JSON.stringify([game, show.map(i => [i.id, i.text, i.more || 0])]);
+    if (sig === painted) return;
+    painted = sig;
+    root.replaceChildren();
+    const make = (tag, parent, cls, text) => {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text !== undefined) node.textContent = text;
+      parent.appendChild(node);
+      return node;
+    };
+    for (const item of show) {
+      const pill = make('div', root, 'house-pill' + (item.keys ? ' knock' : item.kind === 'radio' ? ' radio' : ''));
+      if (item.keys) pill.setAttribute('role', 'alert');
+      make('span', pill, 'house-pill-text', item.text);
+      if (item.more > 0) make('span', pill, 'house-pill-more', '+' + item.more);
+      if (!item.keys) continue;
+      // A running game owns the keyboard: say so, and offer no keys.
+      if (game) make('span', pill, 'house-pill-note', '退出游戏后处理');
+      else for (const k of item.keys) {
+        const hint = make('span', pill, 'house-pill-key');
+        make('kbd', hint, '', k.code.replace('Key', ''));
+        make('span', hint, '', k.label);
+      }
+    }
+  }
+  function tick() {
+    const at = now();
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].until <= at) items.splice(i, 1);
+    syncKnocks();
+    paint();
+  }
+  // Y / N and friends: only while immersed, on a pill that has been in view long enough to read.
+  function key(e) {
+    if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
+    if (!immersed() || inGame() || typing(e.target)) return false;
+    for (const item of visible()) {
+      const k = item.keys?.find(k => k.code === e.code);
+      if (!k || !item.since || now() - item.since < GUARD) continue;
+      e.preventDefault();
+      e.stopImmediatePropagation?.();
+      if (!item.knock) dismiss(item.id);
+      k.run();
+      tick();
+      return true;
+    }
+    return false;
+  }
+  function onNotice(n) {
+    if (!n || !onScreen() || n.type === 'knock') return tick();
+    const name = n.name || '朋友';
+    if (n.type === 'chat') push({ text: `${name}：${n.text}`.slice(0, 40), ms: 5000 });
+    else push({ text: n.type === 'emote' ? `${name} ${n.icon}` : n.type === 'join' ? `${name} 👋 进来了` : `${name} 👋 离开了`, ms: 3000 });
+  }
+  return Object.freeze({ push, dismiss, tick, key, onNotice, typing });
+})();
+
+// ---------------------------------------------------------------- the state machine and the hub
+// MENU → IMMERSED ⇄ HUB / SURFACE. `want` = the player should be immersed. When it is true and whatever
+// blocked the mouse goes away, the mouse is locked once.
+const houseImmersion = (() => {
+  let want = false, hubOpen = false, wasBlocked = true, soundOpen = false, promptId = null, retriedAt = -1e9, hudSig = '', cardSig = '';
+  const doc = () => typeof document !== 'undefined' ? document : null;
+  const byId = id => doc()?.getElementById(id) || null;
+  const look = () => typeof window !== 'undefined' ? window.houseLook : null;
+  const finePointer = () => !window.matchMedia || window.matchMedia('(any-pointer: fine)').matches;
+  // A mouse is what immersion is for; a touch screen keeps its own HUD.
+  let mouse = typeof window !== 'undefined' && finePointer() && !window.matchMedia?.('(pointer: coarse)').matches;
+  const surface = () => !!look()?.surface();
+  const locked = () => !!look()?.locked();
+  const playingGame = () => typeof playing !== 'undefined' && !!playing;
+
+  function state() {
+    if (menuOpen) return 'MENU';
+    if (hubOpen) return 'HUB';
+    return locked() ? 'IMMERSED' : 'SURFACE';
+  }
+  function lock() {
+    const l = look();
+    return !!l && mouse && l.lock() !== false;
+  }
+  // The house was entered, or 继续漫游 was chosen.
+  function enter() {
+    want = mouse;                                         // touch is never immersed
+    closeHub();
+    lock();
+    wasBlocked = !!look()?.blocked();
+  }
+  function openHub() {
+    if (hubOpen || menuOpen || playingGame() || !byId('houseHub')) return false;
+    want = false;
+    hubOpen = true;
+    soundOpen = false;
+    if (typeof clearKeys === 'function') clearKeys();
+    look()?.unlock();
+    wasBlocked = true;
+    renderHub(true);
+    return true;
+  }
+  function closeHub() {
+    if (!hubOpen) return false;
+    hubOpen = false;
+    const hub = byId('houseHub');
+    if (hub) hub.hidden = true;
+    doc()?.body?.classList.remove('hub-open');
+    doc()?.activeElement?.blur?.();
+    return true;
+  }
+  // The native lock was lost without the page asking: 'escape', 'blur', or nothing (a sheet, full screen).
+  function lost(reason) {
+    if (playingGame()) return;
+    if (reason === 'escape') return void openHub();
+    if (reason === 'blur') { if (want && !surface()) openHub(); return; }
+    // Retry once; a second loss within two seconds waits for the next focus instead of looping.
+    if (!want || performance.now() - retriedAt < 2000) return;
+    retriedAt = performance.now();
+    setTimeout(relock, 300);
+  }
+  function relock() {
+    if (want && !hubOpen && !locked() && !look()?.blocked()) lock();
+  }
+  // The window lost focus (and not to a screen or game of our own).
+  function blur() {
+    if (want && !surface() && !playingGame()) openHub();
+  }
+
+  // ------------------------------------------------------------ hub
+  const roomName = () => (typeof currentRoomName === 'function' && currentRoomName()) || scene || '游戏室';
+  const albumRoom = () => typeof inRoom === 'function' && inRoom();
+  function dayPart(h) {
+    return h < 5 ? '深夜' : h < 11 ? '早晨' : h < 13 ? '中午' : h < 17 ? '下午' : h < 19 ? '傍晚' : '夜里';
+  }
+  // The wall screen left playing in one of the rooms, with what can be done to it.
+  function onScreenNow() {
+    const click = id => byId(id)?.click();
+    const visit = async (room, run) => {
+      enterSurface(async () => { if (scene !== room) await travel(room); run(); });
+    };
+    if (typeof houseCinema !== 'undefined' && houseCinema.isWallProjecting?.()) {
+      const play = byId('cinemaDockPlay');
+      return { title: '影院', play: play && !play.hidden ? () => click('cinemaDockPlay') : null,
+        back: () => visit('影院', () => houseCinema.open('screen')), stop: () => houseCinema.stopWallProjection() };
+    }
+    if (typeof houseStereo !== 'undefined' && houseStereo.isWallParked?.()) {
+      return { title: '大厅音乐屏', play: null, back: () => visit('大厅', () => houseStereo.openMusicScreen()), stop: () => houseStereo.closeWall() };
+    }
+    if (typeof houseWebRoom !== 'undefined' && houseWebRoom.isWallParked?.()) {
+      return { title: '网络房', play: null, back: () => visit('网络房', () => houseWebRoom.open('screen')), stop: () => houseWebRoom.close() };
+    }
+    return null;
+  }
+  // Leave the hub for something that takes the screen; immersion returns when it closes.
+  function enterSurface(open) {
+    want = mouse;
+    closeHub();
+    wasBlocked = true;
+    return open();
+  }
+  const hubActions = {
+    resume: () => enter(),
+    map: () => enterSurface(() => houseMap()),
+    online: () => enterSurface(() => window.houseNet?.openPanel?.(true)),
+    view: () => { toggleView(); renderHub(); },
+    saves: () => { closeHub(); want = false; showMenu(); },
+    hall: () => {
+      if (albumRoom()) return enterSurface(() => galleryEscape());
+      if (scene !== '大厅') return enterSurface(() => travel('大厅'));
+    },
+    sound: () => { soundOpen = !soundOpen; renderHub(); },
+    music: () => { toggleMusic(); renderHub(); },
+    gameSound: () => { window.houseGameSound?.setOff(!window.houseGameSound.isOff()); renderHub(); },
+    radio: () => { window.houseNet?.toggleRadio?.(); renderHub(); },
+    radioFilter: () => { window.houseNet?.toggleRadioFilter?.(); renderHub(); },
+  };
+  // Everything the card shows, so it is rebuilt only when something changes.
+  function hubModel() {
+    const knocks = window.houseNet?.pendingKnocks?.() || [], online = window.houseNet?.onlineCount?.() || 0;
+    const d = new Date(), pad = n => String(n).padStart(2, '0');
+    const where = albumRoom() ? '返回相册走廊' : '回到中央大厅';
+    return {
+      header: `${roomName()} · ${dayPart(d.getHours())} ${pad(d.getHours())}:${pad(d.getMinutes())}`,
+      knocks: knocks.map(k => [k.id, k.name]),
+      online, person: typeof firstPerson !== 'undefined' && firstPerson ? '第一人称' : '第三人称',
+      where, atHall: !albumRoom() && scene === '大厅',
+      music: typeof musicOn === 'undefined' ? true : !!musicOn, game: !window.houseGameSound?.isOff(), soundOpen,
+      voice: window.houseNet?.isOnline?.()
+        ? { radio: !!window.houseNet.radioOn?.(), filter: window.houseSpatialVoice?.radioFilter?.() !== false } : null,
+    };
+  }
+  function renderHub(focusResume) {
+    const card = byId('houseHubCard'), hub = byId('houseHub');
+    if (!hubOpen || !card || !hub) return;
+    const m = hubModel(), playingWall = onScreenNow();
+    const sig = JSON.stringify([m, playingWall?.title, !!playingWall?.play]);
+    hub.hidden = false;
+    doc().body?.classList.add('hub-open');
+    if (sig === cardSig && !focusResume) return;
+    cardSig = sig;
+    const focused = focusResume ? 'resume' : doc().activeElement?.dataset?.act;
+    card.replaceChildren();
+    const make = (tag, parent, cls, text) => {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text !== undefined) node.textContent = text;
+      parent.appendChild(node);
+      return node;
+    };
+    let resumeButton = null, again = null;
+    const button = (parent, name, label, note, run, cls = '') => {
+      const b = make('button', parent, cls);
+      b.type = 'button';
+      b.dataset.act = name;
+      make('span', b, 'hub-label', label);
+      if (note) make(/^([A-Z]|Esc)$/.test(note) ? 'kbd' : 'span', b, 'hub-note', note);
+      b.addEventListener('click', run);
+      if (name === 'resume') resumeButton = b;
+      if (name === focused) again = b;
+      return b;
+    };
+    const head = make('div', card, 'hub-head');
+    make('h2', head, '', '我的小屋');
+    make('span', head, 'hub-where', m.header);
+    button(card, 'resume', '继续漫游', 'Esc', hubActions.resume, 'hub-primary');
+    for (const [id, name] of m.knocks) {
+      const row = make('div', card, 'hub-row hub-knock');
+      make('span', row, 'hub-label', `🔔 ${name} 正在敲门`);
+      button(row, 'admit:' + id, '开门', '', () => { window.houseNet.answerKnock(id, 'admit'); renderHub(); });
+      button(row, 'deny:' + id, '拒绝', '', () => { window.houseNet.answerKnock(id, 'deny'); renderHub(); });
+    }
+    if (playingWall) {
+      const row = make('div', card, 'hub-row hub-playing');
+      make('span', row, 'hub-label', '正在放映 · ' + playingWall.title);
+      if (playingWall.play) button(row, 'play', '播放/暂停', '', () => { playingWall.play(); renderHub(); });
+      button(row, 'back', '回到屏幕', '', playingWall.back);
+      button(row, 'stop', '停止', '', () => { playingWall.stop(); renderHub(); });
+    } else if (scene === '影院' && typeof houseCinema !== 'undefined') {
+      const row = make('div', card, 'hub-row hub-playing');
+      make('span', row, 'hub-label', '影院 · 未放映');
+      button(row, 'pick', '选片', '', () => enterSurface(() => houseCinema.open('screen')));
+    }
+    const grid = make('div', card, 'hub-grid');
+    button(grid, 'map', '小镇地图', 'M', hubActions.map);
+    const online = button(grid, 'online', '联机与好友', m.knocks.length ? `敲门 ${m.knocks.length}` : m.online ? `● ${m.online}` : '', hubActions.online);
+    make('kbd', online, '', 'O');
+    if (m.knocks.length) online.className = 'hub-badge';
+    button(grid, 'view', m.person, 'V', hubActions.view);
+    button(grid, 'saves', '存档与备份', '', hubActions.saves);
+    button(grid, 'hall', m.where, '', hubActions.hall).disabled = m.atHall;
+    button(grid, 'sound', '声音', m.soundOpen ? '▾' : '▸', hubActions.sound).setAttribute('aria-expanded', String(m.soundOpen));
+    if (m.soundOpen) {
+      const row = make('div', card, 'hub-grid');
+      for (const [name, label, on] of [['music', '相册音乐', m.music], ['gameSound', '游戏音效', m.game]]) {
+        const b = button(row, name, label, on ? '开' : '关', hubActions[name]);
+        b.setAttribute('role', 'switch');
+        b.setAttribute('aria-checked', String(on));
+      }
+      if (m.voice) {
+        const voice = make('div', card, 'hub-grid');
+        button(voice, 'radio', '语音模式', m.voice.radio ? '📻对讲机' : '3D空间', hubActions.radio);
+        button(voice, 'radioFilter', '对讲电台滤镜', m.voice.filter ? '开' : '原声', hubActions.radioFilter);
+      }
+    }
+    make('p', card, 'hub-legend', 'WASD 走动 · 空格 跳 · C 蹲 · X 趴 · F 出拳 · E 交互 · M 地图 · O 联机 · T 聊天 · R 对讲');
+    (again || resumeButton)?.focus?.();
+  }
+  // Arrows and Tab move, Enter and Space press, M / O / V are direct. Esc is room.js's (its step 6).
+  function hubKey(e) {
+    if (e.code === 'Escape' || e.metaKey || e.ctrlKey) return;
+    e.stopImmediatePropagation?.();
+    if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') return;
+    e.preventDefault();
+    if (e.repeat && (e.code === 'KeyM' || e.code === 'KeyO' || e.code === 'KeyV')) return;
+    if (e.code === 'KeyM') return hubActions.map();
+    if (e.code === 'KeyO') return hubActions.online();
+    if (e.code === 'KeyV') return hubActions.view();
+    const step = e.code === 'ArrowDown' || e.code === 'ArrowRight' || e.code === 'Tab' && !e.shiftKey ? 1
+      : e.code === 'ArrowUp' || e.code === 'ArrowLeft' || e.code === 'Tab' ? -1 : 0;
+    if (!step) return;
+    const buttons = [...(byId('houseHubCard')?.querySelectorAll('button') || [])].filter(b => !b.disabled);
+    const at = buttons.indexOf(doc().activeElement);
+    buttons[at < 0 ? 0 : (at + step + buttons.length) % buttons.length]?.focus();
+  }
+
+  // ------------------------------------------------------------ arrows: the wall-screen remote
+  // Arrows never walk. In a room with a screen or book left on the wall they drive it instead.
+  function wallKey(e) {
+    if (!/^Arrow(Left|Right|Up|Down)$/.test(e.code) || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
+    if (menuOpen || hubOpen || playingGame() || switching || desk.open || shown >= 0 || houseAlerts.typing(e.target)) return false;
+    if (typeof inRoom === 'function' && inRoom()) return false;
+    if (typeof housePiano !== 'undefined' && housePiano.isOpen()) return false;
+    if (doc()?.querySelector?.('dialog[open]')) return false;
+    for (const id of ['mpPanel', 'mpKnock']) if (byId(id)?.hidden === false) return false;
+    const owner = scene === '影院' ? typeof houseCinema !== 'undefined' && houseCinema
+      : scene === '网络房' ? typeof houseWebRoom !== 'undefined' && houseWebRoom
+      : scene === '大厅' ? typeof houseStereo !== 'undefined' && houseStereo
+      : scene === '日记室' ? typeof houseStudy !== 'undefined' && houseStudy : null;
+    if (!owner || !owner.wallKey?.(e.code)) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation?.();
+    return true;
+  }
+
+  // ------------------------------------------------------------ prompt
+  function paintPrompt() {
+    const el = byId('usePrompt');
+    if (!el) return;
+    const act = locked() ? houseInteract.current() : null;
+    // A browser only locks on a click or key press: say so while one is owed.
+    const owed = !act && want && mouse && !hubOpen && !locked() && !look()?.native() && look() && !look().blocked();
+    const id = act ? act.id : owed ? 'resume-hint' : null;
+    if (id === promptId) return;
+    promptId = id;
+    byId('lookDot')?.classList.toggle('aim', !!act);
+    el.classList.toggle('show', !!id);
+    if (!id) return;                                      // the old text stays while it fades out
+    el.replaceChildren();
+    if (act) {
+      const cap = document.createElement('kbd');
+      cap.textContent = act.key;
+      el.appendChild(cap);
+    }
+    const verb = document.createElement('span');
+    verb.textContent = act ? act.verb : '点击画面继续';
+    el.appendChild(verb);
+  }
+
+  function tick() {
+    if (menuOpen) { want = false; closeHub(); }
+    if (locked()) want = true;                            // a click on the floor counts too
+    const blocked = !!look()?.blocked();
+    if (want && wasBlocked && !blocked) lock();
+    wasBlocked = blocked;
+    const hud = mouse && !menuOpen && !!look()?.lockable();   // the save menu keeps its corner buttons
+    if (String(hud) !== hudSig) { hudSig = String(hud); doc()?.body?.classList.toggle('has-mouse', hud); }
+    doc()?.body?.classList.toggle('cinema-seated',
+      typeof scene !== 'undefined' && scene === '影院' && !!(typeof kid !== 'undefined' && kid?.seated) && !menuOpen && !hubOpen);
+    if (hubOpen) renderHub();
+    houseAlerts.tick();
+    paintPrompt();
+  }
+
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    // Capture: the hub and the pills answer before the room, the piano or a wall screen.
+    window.addEventListener('keydown', e => {
+      if (hubOpen) return hubKey(e);
+      if (houseAlerts.key(e)) return;
+      if (wallKey(e)) return;
+      // R: spatial voice <-> walkie-talkie.
+      if (e.code === 'KeyR' && !e.defaultPrevented && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+        && locked() && !playingGame() && !houseAlerts.typing(e.target)) {
+        if (window.houseNet?.toggleRadio?.()) { e.preventDefault(); e.stopImmediatePropagation?.(); }
+        return;
+      }
+      // In a browser the next movement key takes the lock that Esc could not.
+      if (want && !e.repeat && !locked() && /^Key[WASD]$/.test(e.code) && !e.metaKey && !e.ctrlKey && !look()?.blocked()) lock();
+    }, true);
+    window.addEventListener('blur', blur);
+    window.addEventListener('focus', relock);
+    window.addEventListener('pointerdown', e => {
+      if (e.pointerType) { mouse = e.pointerType === 'mouse'; }
+    }, true);
+    // net.js finishes its own start before this script runs.
+    window.houseNet?.onNotice?.(houseAlerts.onNotice);
+    if (typeof requestAnimationFrame === 'function') {
+      const frame = () => { tick(); requestAnimationFrame(frame); };
+      requestAnimationFrame(frame);
+    }
+  }
+
+  return Object.freeze({ enter, openHub, closeHub, resume: enter, lost, relock, tick, state,
+    immersed: locked, get hubOpen() { return hubOpen; }, get want() { return want; } });
+})();
+if (typeof window !== 'undefined') Object.assign(window, { houseInteract, houseAlerts, houseImmersion });

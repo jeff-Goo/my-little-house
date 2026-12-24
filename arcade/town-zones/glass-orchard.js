@@ -295,11 +295,20 @@
     },
 
     buildMeshes(ctx) {
+      let made;
+      for (const step of this.warmSteps(ctx)) made = step();
+      return made;
+    },
+
+    // Warm-up parts (warmup.js runs one per frame); the last returns the resources.
+    warmSteps(ctx) {
+      let glassMesh, wallQuad, verdMesh, o0, westModels, eastModels, tex;
       const P = PAL;
       const E = ctx.palette.emissive;
       const M = ctx.mat;
       const rnd = ctx.random(20261221);
       const ID = M.translate(0, 0, 0);
+      return [() => {
       const arc = arcPoints();
       const vaultCtr = [CX, EY - 0.6, CZ];
 
@@ -323,7 +332,7 @@
         }
         return p;
       };
-      const o0 = oct(DR, DZ0), o1 = oct(DR, DZ1), o2 = oct(DR * 0.55, DZ2), o3 = oct(DR * 0.18, DZ3);
+      o0 = oct(DR, DZ0); const o1 = oct(DR, DZ1), o2 = oct(DR * 0.55, DZ2), o3 = oct(DR * 0.18, DZ3);
       const domeCtr = [CX, RY + 0.6, CZ];
       for (let k = 0; k < 8; k++) {
         const j = (k + 1) % 8;
@@ -332,14 +341,14 @@
         glass.push(face(o2[k], o2[j], o3[j], o3[k], domeCtr));
         glass.push(face([CX, DZ3, CZ], o3[k], o3[j], o3[j], domeCtr));
       }
-      const glassMesh = ctx.mesh(glass);
+      glassMesh = ctx.mesh(glass);
 
-      const tex = ctx.paint(320, 200, paintBay);
-      const wallQuad = ctx.geom.quad();
+      tex = ctx.paint(320, 200, paintBay);
+      wallQuad = ctx.geom.quad();
       const wallH = EY - FY;
-      const westModels = WINGS.map(([z0, z1]) => M.chain(
+      westModels = WINGS.map(([z0, z1]) => M.chain(
         M.translate(HX0 + 0.06, FY + wallH / 2, (z0 + z1) / 2), M.rotY(-Math.PI / 2), M.scale(z1 - z0, wallH, 1)));
-      const eastModels = [[HZ0 + 0.5, PZ0], [PZ0, PZ1], [PZ1, HZ1 - 0.5]].map(([z0, z1]) => M.chain(
+      eastModels = [[HZ0 + 0.5, PZ0], [PZ0, PZ1], [PZ1, HZ1 - 0.5]].map(([z0, z1]) => M.chain(
         M.translate(HX1 - 0.06, FY + wallH / 2, (z0 + z1) / 2), M.rotY(Math.PI / 2), M.scale(z1 - z0, wallH, 1)));
 
       // Verdigris ribs, one over each bay edge.
@@ -364,7 +373,8 @@
         verd.push(...box(HX1 - 0.04, FY, z - 0.09, HX1 + 0.2, EY + 0.06, z + 0.09));
         verd.push(...box(HX0 - 0.2, FY, z - 0.09, HX0 + 0.08, EY + 0.06, z + 0.09));
       }
-      const verdMesh = ctx.mesh(verd);
+      verdMesh = ctx.mesh(verd);
+      }, () => {
 
       const cream = portalFaces();
       for (const sx of [HX0 + 0.28, HX1 - 0.28]) {
@@ -477,6 +487,7 @@
         colFruitLit: M.rgb(E.paper),
         emissive: E
       };
+      }];
     },
 
     drawLive(ctx, r) {

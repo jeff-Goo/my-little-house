@@ -56,7 +56,8 @@ async function openPage() {
   await send('Page.navigate',{url:new URL('../arcade/index.html',import.meta.url).href});
   for(let i=0;i<60;i++) {
     await wait(120);
-    if(await run("typeof galleryLoaded!=='undefined' && galleryLoaded && typeof desk!=='undefined'")) return;
+    // Albums load on demand now, so ask for them.
+    if(await run("typeof ensureGalleryLoaded==='function' && typeof desk!=='undefined' && ensureGalleryArranged().then(()=>galleryLoaded)")) return;
   }
   throw Error('House did not load');
 }

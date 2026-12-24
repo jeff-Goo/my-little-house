@@ -25,6 +25,7 @@ const IMAGES = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
 const VIDEOS = /\.(mov|mp4|m4v)$/i;
 const MUSIC = /\.(mp3|m4a|aac|wav|flac)$/i;
 const EASEL = { x: WALL + 2.2, z: GZ + 1.1 };
+const LIFT_Z = GZ + 1.3;                 // the Starlight Lift's centre; walkable, no collider
 const COLORS = [                         // [door, wall] for each album in turn
   ['#c0563c', '#f6dfd3'], ['#2f7f74', '#d9ede6'], ['#46649e', '#dde5f4'],
   ['#a8782a', '#f5e9c8'], ['#7d4f8c', '#ecdff0'], ['#5d7f3a', '#e4edd4'],
@@ -202,8 +203,17 @@ async function coverFrom(blob, depth) {
 const depthWallSize = max => Math.max(max, Math.min(maxWallTexture, 2048));
 
 // Decide what stands along the wall, and load its pictures.
-async function arrange(newPlace, newPage) {
-  const startGen = remoteGen;
+async function arrange(newPlace, newPage, opts) {
+  const turn = ++arrangeTurn;            // a newer call wins over one still loading pictures
+  // Already standing there, built from these very albums: keep the pictures.
+  if (newPlace === place && newPage === page && items.length > 0 && arrangedSource === albums &&
+      arrangedRemote === remoteMode && !opts?.force) {
+    focus = null;
+    hallYaw = 0;
+    updateMusic();
+    return;
+  }
+  const startGen = remoteGen, source = albums;
   const list = [], made = [];
   const keep = tex => (made.push(tex), tex);
   const door = async (x, to, toPage, title, note, color, cover, coverPhoto) => {
@@ -242,7 +252,6 @@ async function arrange(newPlace, newPage) {
       title = a.name;
       const next = wallPlacer(WALL + 2.4);
       await door(next(), -1, 0, 'Hallway', 'all the stories', '#6b4423');
-      if (newPage > 0) await door(next(), newPlace, newPage - 1, '⬅ Earlier', `part ${newPage}`, color);
       if (newPage === 0 && a.story) {
         list.push({ type: 'story', x: next(), tex: keep(paint(512, 512, storyBoard(a.story))) });
       }
@@ -271,8 +280,11 @@ async function arrange(newPlace, newPage) {
         if (portal) Object.assign(extra, { portal, portalAspect: portalAspectOf(p.portalAspect), portalBlob: isPortalBlob(p.blob) ? p.blob : null });
         list.push({ type: 'photo', x: next(!!portal), i: first + k, video: p.video, pid: p.id, ...extra, ...picture });
       }
-      if (a.photos.length > first + PER_PAGE) {
-        await door(next(), newPlace, newPage + 1, 'Later ➜', `part ${newPage + 2}`, color);
+      // The Starlight Lift goes to every other part, so it stands on every page.
+      if (a.photos.length > PER_PAGE) {
+        const numeral = roman(newPage + 1);
+        list.push({ type: 'lift', x: next(), pages: Math.ceil(a.photos.length / PER_PAGE), current: newPage, color,
+          dial: keep(paint(256, 256, (c, w, h) => label(c, w, h, [[numeral, 110, h / 2 + 6]], '#4A2E1E'))) });
       }
     }
     head = keep(paint(1024, 128, (c, w, h) =>
@@ -282,8 +294,8 @@ async function arrange(newPlace, newPage) {
     throw error;
   }
 
-  if (startGen !== remoteGen) {
-    // Session or permissions changed while decoding textures: discard stale results immediately.
+  if (startGen !== remoteGen || turn !== arrangeTurn) {
+    // Session, permissions or destination changed while decoding: discard stale results immediately.
     made.forEach(t => gl.deleteTexture(t));
     return;
   }
@@ -293,11 +305,14 @@ async function arrange(newPlace, newPage) {
   const enteredAlbum = newPlace >= 0 && newPlace !== place;
   items = list; textures = made; roomSign = head;
   place = newPlace; page = newPage; focus = null;
+  arrangedSource = source; arrangedRemote = remoteMode;
   hallYaw = 0;                           // a jump or a loaded world has no angle to give back
   updateMusic();
   if (remoteMode) fillArrivedPictures();
   else if (enteredAlbum) nudgeHostView(newPlace, -1);
 }
+// The albums array (every commit makes a new one) and mode the wall was last built from.
+let arrangedSource = null, arrangedRemote = false, arrangeTurn = 0;
 
 // ---------------------------------------------------------------- guest: the host's albums
 
@@ -311,6 +326,7 @@ function dropTexture(tex) {
 function dropScene() {
   textures.forEach(t => gl.deleteTexture(t));
   textures = []; items = []; roomSign = null; focus = null;
+  arrangedSource = null;
   if (typeof housePhotoPortal !== 'undefined' && housePhotoPortal.disposeCache) housePhotoPortal.disposeCache(gl);
 }
 
@@ -415,7 +431,7 @@ function closeViewer() {
 function closePhotoOverlays() {
   closeViewer();
   const d = typeof document !== 'undefined' ? document.getElementById('desk') : null;
-  if (d && d.open && d.dataset.mode === 'timeline') {
+  if (d && d.open && (d.dataset.mode === 'timeline' || d.dataset.mode === 'lift')) {
     try { d.close(); } catch {}
   }
 }
@@ -475,7 +491,7 @@ function updateRemote(remoteAlbums) {
   if (!remoteMode || !Array.isArray(remoteAlbums)) return false;
   // Close timeline on manifest replacement so revoked albums/photos never remain indexed.
   const d = typeof document !== 'undefined' ? document.getElementById('desk') : null;
-  if (d && d.open && d.dataset.mode === 'timeline') { try { d.close(); } catch {} }
+  if (d && d.open && (d.dataset.mode === 'timeline' || d.dataset.mode === 'lift')) { try { d.close(); } catch {} }
   const viewed = !viewer.hidden && storyText.hidden ? viewedPhoto() : null;
   if (!viewer.hidden && !viewed) hide();
   remoteGen++;
@@ -603,37 +619,301 @@ function setBigImage(blob, depth) {
 const fade = document.getElementById('fade');
 const pause = ms => new Promise(ok => setTimeout(ok, ms));
 
-// Fade out, change rooms, put the kid by the door they came through, fade in.
-async function go(newPlace, newPage) {
+// ---------------------------------------------------------------- changing rooms
+// One transition at a time: { kind, t0, commitAt, duration, committed, ... }.
+// The room is arranged once, at commitAt or as soon as finish() cuts it short.
+// kind: 'tunnel' hallway -> album, 'lift' another part of the same album (both
+// drawn by photo-tunnel.js), 'fade' everything else and all reduced motion.
+const FADE_MS = 220, REDUCED_FADE_MS = 200;
+const GLIDES = Object.freeze({ tunnel: { commitAt: 1300, duration: 1500 }, lift: { commitAt: 350, duration: 700 } });
+const CHORD = [146.83, 220, 369.99];       // D3, A3, F#4
+let transition = null, chordContext = null;
+
+function transitionKind(from, fromPage, to, toPage, refresh) {
+  if (from >= 0 && to === from && toPage === fromPage) return refresh ? 'fade' : null;
+  const drawn = !reducedMotion() && typeof housePhotoTunnel !== 'undefined' && typeof galleryFx === 'function';
+  if (from < 0 && to >= 0) return drawn ? 'tunnel' : 'fade';
+  return from >= 0 && to === from && drawn ? 'lift' : 'fade';
+}
+
+// Soft sine voices [{ frequency, delay, peak, attack, release }] in seconds; returns
+// how to hush them. Silent when music is off or there is no WebAudio.
+function playTones(voices) {
+  try {
+    const Context = typeof AudioContext === 'function' ? AudioContext
+      : typeof webkitAudioContext === 'function' ? webkitAudioContext : null;
+    if (!musicOn || !Context) return null;
+    const audio = chordContext ||= new Context();
+    audio.resume?.()?.catch?.(() => {});
+    const t0 = audio.currentTime, out = audio.createGain();
+    out.connect(audio.destination);
+    const tones = voices.map(({ frequency, delay, peak, attack, release }) => {
+      const tone = audio.createOscillator(), level = audio.createGain(), at = t0 + delay;
+      tone.type = 'sine';
+      tone.frequency.value = frequency;
+      level.gain.setValueAtTime(0, t0);
+      level.gain.setValueAtTime(0, at);
+      level.gain.linearRampToValueAtTime(peak, at + attack);
+      level.gain.linearRampToValueAtTime(0, at + attack + release);
+      tone.connect(level);
+      level.connect(out);
+      tone.start(at);
+      tone.stop(at + attack + release + 0.02);
+      return tone;
+    });
+    return () => {
+      const now = audio.currentTime;
+      out.gain.cancelScheduledValues(now);
+      out.gain.setValueAtTime(1, now);
+      out.gain.linearRampToValueAtTime(0, now + 0.08);
+      for (const tone of tones) tone.stop(now + 0.09);
+    };
+  } catch (error) { console.warn(error); return null; }
+}
+const tunnelChord = () => playTones(CHORD.map((frequency, i) =>
+  ({ frequency, delay: i * 0.12, peak: 0.016, attack: 0.1, release: 1.2 })));
+const liftBell = () => playTones([{ frequency: 440, delay: 0, peak: 0.04, attack: 0.012, release: 0.9 }]);
+
+// Any key or press skips the glide; a hidden page or a lost canvas ends it too.
+function watchTransition(tr) {
+  const listen = (target, type, fn, capture) => {
+    target.addEventListener(type, fn, capture);
+    tr.off.push(() => target.removeEventListener(type, fn, capture));
+  };
+  const end = () => { finishTransition(tr); };
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    listen(document, 'visibilitychange', () => { if (document.hidden) end(); });
+  }
+  if (typeof canvas !== 'undefined' && canvas.addEventListener) listen(canvas, 'webglcontextlost', end);
+  if (!GLIDES[tr.kind]) return;
+  const skip = e => {
+    if (e.repeat) return;
+    e.preventDefault();
+    e.stopPropagation();
+    end();
+  };
+  requestAnimationFrame(() => {             // not the key or tap that opened the door
+    if (transition !== tr || tr.finishing) return;
+    listen(window, 'keydown', skip, true);
+    listen(window, 'pointerdown', skip, true);
+  });
+}
+
+// Fade or glide, change rooms, put the kid by the door they came through.
+// Resolves once the new room is arranged and input is free again.
+async function go(newPlace, newPage, { refresh = false } = {}) {
   if (switching) return;
+  if (typeof galleryLoaded !== 'undefined' && !galleryLoaded && !remoteMode) {
+    await ensureGalleryLoaded();
+    if (switching) return;                               // something else began meanwhile
+  }
+  const kind = transitionKind(place, page, newPlace, newPage, refresh);
+  if (!kind) return;
   switching = true;
   clearKeys();
-  fade.style.opacity = 1;
-  await pause(220);
-  const from = place, fromPage = page, keptYaw = hallYaw;
+  const glide = GLIDES[kind];
+  const commitAt = glide ? glide.commitAt : reducedMotion() ? REDUCED_FADE_MS : FADE_MS;
+  let resolve;
+  const done = new Promise(ok => { resolve = ok; });
+  const tr = transition = { kind, to: newPlace, toPage: newPage, refresh, t0: performance.now(), commitAt,
+    duration: glide ? glide.duration : commitAt * 2, dir: newPage > page ? 1 : -1, committed: false, revealAt: 0, timer: 0,
+    off: [], echo: [], hush: null, commit: null, finishing: false, done, resolve };
   try {
-    await arrange(newPlace, newPage);
-    let at = items[0];                                     // the Hallway door
-    if (newPlace < 0) at = items.find(d => d.to === from) || items[0];
-    else if (from === newPlace) {
-      // Turning to another part: arrive by the door that leads back.
-      at = items.find(d => d.type === 'door' && d.to === newPlace && d.page === fromPage) || at;
-    }
-    // Seen from behind the kid faces us; through their eyes they look along the wall.
-    const along = from === newPlace && newPage < fromPage ? -2 : 2;
-    Object.assign(kid, { x: at.x, z: GZ + 2.2, face: firstPerson ? along : 0, moving: false });
-    cameraRig.resetHistory();                            // album rooms are not walked into
-    if (cameraRig.setFovScale) cameraRig.setFovScale(1, true);   // a new room starts without telephoto
-    // An album opens facing its picture wall; leaving gives back the angle you had.
-    if (from < 0 && newPlace >= 0) { hallYaw = cameraRig.yaw; cameraRig.setYaw(0); }
-    else if (from >= 0 && newPlace < 0) cameraRig.setYaw(keptYaw);
-    else hallYaw = keptYaw;                                // turning to another part
-  } catch (err) {
-    console.error(err);
-    say('Those pictures could not be opened. Choose the folder again.', 6000);
+    if (kind === 'lift') tr.hush = liftBell();
+    else if (kind === 'tunnel') {
+      // Only a texture already on the hallway wall; never wait for a photo.
+      const cover = items.find(d => d.type === 'door' && d.to === newPlace)?.cover;
+      if (cover) tr.echo = [cover];
+      tr.hush = tunnelChord();
+    } else fade.style.opacity = 1;
+    watchTransition(tr);
+    tr.timer = setTimeout(() => commitTransition(tr).then(() => revealRoom(tr)), commitAt);
+  } catch (error) {
+    console.warn(error);
+    finishTransition(tr);
   }
-  fade.style.opacity = 0;
-  switching = false;
+  return done;
+}
+
+// Arranges the new room. Every caller shares the one run.
+function commitTransition(tr) {
+  return tr.commit ||= (async () => {
+    tr.committed = true;
+    const from = place, fromPage = page, keptYaw = hallYaw;
+    try {
+      // The album or part may have gone while we were on the way.
+      let newPlace = tr.to, newPage = tr.toPage;
+      if (newPlace >= 0 && !albums[newPlace]) { newPlace = -1; newPage = 0; }
+      if (newPlace >= 0) {
+        const last = Math.max(0, Math.ceil(albums[newPlace].photos.length / PER_PAGE) - 1);
+        newPage = Math.max(0, Math.min(newPage, last));
+      }
+      await arrange(newPlace, newPage, { force: tr.refresh });
+      let at = items[0];                                     // the Hallway door
+      if (newPlace < 0) at = items.find(d => d.to === from) || items[0];
+      else if (from === newPlace) {
+        // Riding to another part: step out of the lift, ready to ride again.
+        at = items.find(d => d.type === 'lift') || at;
+      }
+      // Seen from behind the kid faces us; through their eyes they look along the wall.
+      const along = from === newPlace && newPage < fromPage ? -2 : 2;
+      Object.assign(kid, { x: at.x, z: GZ + 2.2, face: firstPerson ? along : 0, moving: false });
+      cameraRig.resetHistory();                            // album rooms are not walked into
+      if (cameraRig.setFovScale) cameraRig.setFovScale(1, true);   // a new room starts without telephoto
+      // An album opens facing its picture wall; leaving gives back the angle you had.
+      if (from < 0 && newPlace >= 0) { hallYaw = cameraRig.yaw; cameraRig.setYaw(0); }
+      else if (from >= 0 && newPlace < 0) cameraRig.setYaw(keptYaw);
+      else hallYaw = keptYaw;                                // turning to another part
+    } catch (err) {
+      console.error(err);
+      say('Those pictures could not be opened. Choose the folder again.', 6000);
+    }
+  })();
+}
+
+function revealRoom(tr) {
+  if (tr.finishing) return;
+  if (!GLIDES[tr.kind]) { finishTransition(tr); return; }
+  tr.revealAt = performance.now();
+  tr.timer = setTimeout(() => {
+    if (tr.kind === 'lift') tr.hush = null;            // an unskipped ride lets its bell ring out
+    finishTransition(tr);
+  }, tr.duration - tr.commitAt);
+}
+
+// Safe to call any number of times, at any moment.
+function finishTransition(tr = transition) {
+  if (!tr) return Promise.resolve();
+  if (tr.finishing) return tr.done;
+  tr.finishing = true;
+  clearTimeout(tr.timer);
+  for (const off of tr.off.splice(0)) off();
+  try { tr.hush?.(); } catch (error) { console.warn(error); }
+  (async () => {
+    try { await commitTransition(tr); }
+    finally {
+      fade.style.opacity = 0;
+      if (transition === tr) transition = null;
+      switching = false;
+      tr.resolve();
+    }
+  })();
+  return tr.done;
+}
+
+// What room.js draws while a glide is running. The tunnel replaces the room until
+// the album is ready; the lift moves the eye and lays its veil over the room.
+const galleryTransitionActive = () => !!transition && !!GLIDES[transition.kind];
+const galleryTransitionScene = () => transition?.kind === 'tunnel' && !transition.revealAt;
+// Seconds into the glide; waits at the commit point while the room is still being arranged.
+const glideSeconds = tr => (tr.revealAt ? tr.commitAt + performance.now() - tr.revealAt
+  : Math.min(tr.commitAt, performance.now() - tr.t0)) / 1000;
+function galleryTransitionCamera(cam, aspect) {
+  if (galleryTransitionScene()) {
+    const glide = housePhotoTunnel.cameraAt(glideSeconds(transition), aspect);
+    return { ...cam, viewProj: glide.viewProj, eye: glide.eye };
+  }
+  if (transition?.kind !== 'lift') return cam;
+  const { y } = housePhotoTunnel.rideAt(glideSeconds(transition), transition.dir);
+  const down = translate(0, -y, 0);                       // the eye rising is the world sinking
+  return { ...cam, viewProj: mul(cam.viewProj, down), view: cam.view && mul(cam.view, down),
+    eye: cam.eye && { ...cam.eye, y: cam.eye.y + y } };
+}
+function galleryTransitionDraw(aspect) {
+  const tr = transition, fx = tr && galleryFx();
+  if (!fx) return;
+  const t = glideSeconds(tr);
+  if (tr.kind === 'lift') housePhotoTunnel.drawTunnel(fx, { t, ride: tr.dir }, aspect);
+  else if (tr.revealAt) housePhotoTunnel.drawTunnel(fx, { t, veilOnly: true }, aspect);
+  else {
+    // Cover textures may be freed once the room is being arranged; skipping goes straight to ivory.
+    housePhotoTunnel.drawTunnel(fx, { t, echoTextures: tr.committed ? [] : tr.echo,
+      veil: tr.finishing ? 1 : undefined }, aspect);
+  }
+}
+
+// ---------------------------------------------------------------- the lift's chapters
+function roman(n) {
+  let out = '';
+  for (const [value, mark] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+    [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) {
+    while (n >= value) { out += mark; n -= value; }
+  }
+  return out;
+}
+
+// "2024年3–5月" from the photos that know when they were taken, or ''.
+function chapterDates(photos) {
+  const times = photos.map(p => p.taken).filter(t => Number.isFinite(t) && t > 0).sort((a, b) => a - b);
+  if (!times.length) return '';
+  const [a, b] = [times[0], times[times.length - 1]].map(t => new Date(t));
+  const [y0, m0, y1, m1] = [a.getFullYear(), a.getMonth() + 1, b.getFullYear(), b.getMonth() + 1];
+  if (y0 !== y1) return `${y0}年${m0}月–${y1}年${m1}月`;
+  return m0 === m1 ? `${y0}年${m0}月` : `${y0}年${m0}–${m1}月`;
+}
+
+function chapterTitle(album, k) {
+  const first = k * PER_PAGE, photos = album.photos.slice(first, first + PER_PAGE);
+  return [roman(k + 1), `第 ${first + 1}–${first + photos.length} 张`, chapterDates(photos)].filter(Boolean).join(' · ');
+}
+
+// Every chapter of this album in #desk; picking another one rides there.
+function openLiftSelector() {
+  const album = inRoom() ? albums[place] : null;
+  const desk = document.getElementById('desk');
+  if (!album || switching || desk.open || album.photos.length <= PER_PAGE) return;
+  const openedIn = place, pages = Math.ceil(album.photos.length / PER_PAGE);
+  const make = (tag, text) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+  };
+  const choose = k => {
+    desk.close();
+    if (place === openedIn && k !== page) go(place, k);
+  };
+  clearKeys();
+  desk.replaceChildren();
+  desk.oncancel = null;
+  desk.dataset.mode = 'lift';
+  const exit = make('button', '关闭 ×');
+  exit.style.float = 'right';
+  exit.onclick = () => desk.close();
+  desk.append(exit, make('h2', '✦ 星光观景浮梯'));
+  const buttons = Array.from({ length: pages }, (_, k) => {
+    const button = make('button', chapterTitle(album, k));
+    button.style.display = 'block';
+    button.style.width = '100%';
+    button.style.textAlign = 'left';
+    if (k === page) {
+      button.setAttribute('aria-current', 'true');
+      button.style.background = '#ffcc73';
+      button.style.fontWeight = 'bold';
+      button.style.boxShadow = 'inset 0 0 0 2px #a8741f';
+    }
+    button.onclick = () => choose(k);
+    desk.append(button);
+    return button;
+  });
+  let at = page;
+  const keys = e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+      const held = buttons.indexOf(document.activeElement);
+      at = ((held < 0 ? at : held) + (e.code === 'ArrowUp' ? -1 : 1) + pages) % pages;
+      buttons[at].focus();
+    } else if (/^[1-9]$/.test(e.key) && !e.repeat && Number(e.key) <= pages) choose(Number(e.key) - 1);
+    else return;                             // Enter presses the focused button, Esc closes the dialog
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  desk.addEventListener('keydown', keys);
+  desk.addEventListener('close', () => {
+    desk.removeEventListener('keydown', keys);
+    delete desk.dataset.mode;
+  }, { once: true });
+  desk.showModal();
+  buttons[page]?.focus();
 }
 
 // ---------------------------------------------------------------- drawing
@@ -704,8 +984,34 @@ function tintHex(a, b, t) {
   return '#' + c.map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
 }
 
+// A hallway theme door: an open brass-and-walnut arch (photo-tunnel.js paints the
+// passage inside it), the album's cover on a plaque and its name above.
+function drawArchDoor(d, active) {
+  const x = d.x, walnut = '#4A2E1E', brass = active ? '#fff27a' : '#C89B4A', glow = active ? 1 : 0.25;
+  for (const side of [-1, 1]) {
+    box(x + side * 1.02, 0.95, GZ + 0.12, 0.2, 1.9, 0.14, walnut);
+    box(x + side * 0.918, 0.95, GZ + 0.13, 0.035, 1.9, 0.14, brass, glow);
+  }
+  for (let k = 0; k < 10; k++) {
+    const a = Math.PI * (k + 0.5) / 10, c = Math.cos(a - Math.PI / 2), s = Math.sin(a - Math.PI / 2);
+    const turn = new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]);
+    for (const [r, w, h, z, color, shine] of [[1.02, 0.34, 0.2, 0.12, walnut, 0], [0.918, 0.3, 0.035, 0.13, brass, glow]]) {
+      draw(CUBE, mul(translate(x + Math.cos(a) * r, 1.9 + Math.sin(a) * r, GZ + z), mul(turn, scale(w, h, 0.14))),
+        rgb(color), null, shine);
+    }
+  }
+  box(x, 2.94, GZ + 0.17, 0.18, 0.18, 0.1, d.color, 0.35);
+  const picture = d.cover ? d.cover.tex : blankCard;
+  const [w, h] = d.cover ? fit(d.cover, 0.9, 0.42) : [0.5, 0.42];
+  box(x, 3.25, GZ + 0.18, w + 0.08, h + 0.06, 0.04, '#fbf6ea', 0.6);
+  sign(picture, x, 3.25, GZ + 0.21, w, h);
+  sign(d.sign, x, 3.95, GZ + 0.2, 2.8, 0.875);
+  floorStrip(x - 1, x + 1, GZ + 0.2, GZ + 1.3, active ? '#fff27a' : d.color, -0.08);
+}
+
 function drawDoor(d) {
   const active = d === focus, x = d.x;
+  if (place < 0 && d.to !== null && d.to >= 0) { drawArchDoor(d, active); return; }
   box(x, 1.7, GZ + 0.06, 2.6, 3.4, 0.1, active ? '#fff27a' : '#f1d9a0', active ? 1 : 0);
   box(x, 1.6, GZ + 0.12, 2.2, 3.2, 0.1, d.color);
   box(x + 0.8, 1.15, GZ + 0.24, 0.16, 0.16, 0.14, '#ffd23f', 1);
@@ -866,6 +1172,7 @@ function drawStand(it) {
 }
 
 function drawGallery() {
+  if (typeof wakeGallery === 'function') wakeGallery();
   const end = galleryEnd();
   const tagged = typeof cutGroup === 'function' ? cutGroup : (group, fn) => fn();
   const wallColor = inRoom() ? COLORS[place % COLORS.length][1] : '#f3e6cc';
@@ -888,6 +1195,7 @@ function drawGallery() {
     if (it.type === 'door') tagged('gallery-north', () => drawDoor(it));
     else if (it.type === 'photo') tagged('gallery-north', () => drawPicture(it));
     else if (it.type === 'story') tagged('gallery-north', () => drawStand(it));
+    else if (it.type === 'lift') continue;                  // last: its glass blends over the rest
     else drawStand(it);
   }
   // The museum balustrades and viewing runners stand on the floor (never cut away with the
@@ -903,6 +1211,21 @@ function drawGallery() {
     box(x, 0.35, 4.6, 0.6, 0.7, 0.6, '#b5533c');
     box(x, 1.0, 4.6, 0.9, 0.7, 0.9, '#3f8f4f');
     box(x, 1.55, 4.6, 0.55, 0.5, 0.55, '#52a862');
+  }
+
+  const lift = inRoom() && items.find(it => it.type === 'lift');
+  if (lift && typeof housePhotoTunnel !== 'undefined' && typeof galleryFx === 'function') {
+    const fx = galleryFx();
+    if (fx) housePhotoTunnel.drawLift(fx, lift, { active: lift === focus, z: LIFT_Z });
+  }
+
+  // The passages inside the hallway arches, after the scenery so it can hide them.
+  if (place < 0 && typeof housePhotoTunnel !== 'undefined' && typeof galleryFx === 'function') {
+    const fx = galleryFx();
+    if (fx && !fx.hidden('gallery-north')) {
+      housePhotoTunnel.drawPortal(fx, items.filter(d => d.type === 'door' && d.to !== null && d.to >= 0),
+        { x: kid.x, z: kid.z }, { z: GZ + 0.08, reducedMotion: reducedMotion() });
+    }
   }
 }
 
@@ -999,6 +1322,7 @@ function galleryPrompt() {
     return albums.length ? 'Walk up into a door to open its story.'
       : 'Go to the 📁 easel to hang your own photos';
   }
+  if (focus.type === 'lift') return liftPrompt();
   if (focus.type === 'easel') return 'Press ENTER to add a photo folder';
   if (focus.type === 'story') return 'Press ENTER to read the story';
   if (focus.type === 'photo') {
@@ -1015,18 +1339,22 @@ function galleryPrompt() {
   return focus.to < 0 ? 'Walk up to go back to the hallway' : `Walk up to enter: ${focus.title}`;
 }
 
+const liftPrompt = () =>
+  `✦ 星光观景浮梯 · 按 E / 点击直达任意章节（当前 第 ${page + 1} / ${focus.pages} 章）`;
+
 function remotePrompt() {
   if (!focus) {
-    if (inRoom()) return '房主的相册（只读）· 走到照片前按 Enter · P 放映 · Esc 回相册走廊';
+    if (inRoom()) return '房主的相册（只读）· 走到照片前按 Enter · P 放映';
     return albums.length ? '走进一扇门，看看房主的相册（只读）' : '正在接收房主的相册…（只读）';
   }
+  if (focus.type === 'lift') return liftPrompt();
   if (focus.type === 'story') return '按 Enter 阅读相册故事（房主相册只读）';
   if (focus.type === 'photo') {
     const a = albums[place], p = a && a.photos[focus.i];
     let words = p ? captionOf(a, p) : '';
     if (words.length > 40) words = words.slice(0, 39) + '…';
     const dTag = p && portalOf(p.portal) ? '🌀 3D 魔法窗封面（真 3D 仅房主本机可看）  ·  ' : p && depthOf(p.depth) ? '✨ 3D · 左右走动看纵深  ·  ' : '';
-    const action = dTag + '按 Enter 查看大图 · Esc 回相册走廊（房主相册只读）';
+    const action = dTag + '按 Enter 查看大图（房主相册只读）';
     return words ? `“${words}”  ·  ${action}` : action;
   }
   return focus.to < 0 ? 'Walk up to go back to the hallway' : `Walk up to enter: ${focus.title}`;
@@ -1034,6 +1362,7 @@ function remotePrompt() {
 
 function galleryEnter() {
   if (!focus || switching) return;
+  if (focus.type === 'lift') { openLiftSelector(); return; }
   if (remoteMode && (focus.type === 'easel' || focus.to === null)) return;
   if (focus.type === 'easel' || focus.to === null) folderInput.click();
   else if (focus.type === 'door') go(focus.to, focus.page);
@@ -1048,6 +1377,11 @@ function galleryEscape() {
 // Keys that only mean something inside a room. Returns true if the key was used.
 function galleryKey(e) {
   if (!inRoom() || switching || e.metaKey || e.ctrlKey) return false;
+  if (e.code === 'KeyE' && focus?.type === 'lift') {
+    e.preventDefault();
+    if (!e.repeat) openLiftSelector();
+    return true;
+  }
   if (e.code === 'KeyP') {
     startSlides(focus && focus.type === 'photo' ? focus.i : 0);
     return true;
@@ -1552,7 +1886,13 @@ const doorKeys = new Map();
 let galleryLoaded = false;
 async function commitAlbums(next) {
   if (remoteMode) throw new Error('guest_read_only');   // a guest never writes the host's albums
-  if (!galleryLoaded) throw Error('Gallery unavailable');
+  if (!galleryLoaded) {
+    // `next` was worked out before the saved doors were known. Writing it could delete them, so
+    // callers load first; one that did not may only write when there was nothing to lose.
+    await ensureGalleryLoaded();
+    if (remoteMode) throw new Error('guest_read_only');
+    if (!galleryLoaded || albums.length) throw Error('Gallery unavailable');
+  }
   const opGen = remoteGen;
   const snapshot = albums.slice();
   const remaining = new Set(next.map(a => a.name));
@@ -1694,6 +2034,7 @@ async function choose(fileList, picked) {
   if (switching) return;
   const groups = group(fileList);
   if (!groups.length) { say('No pictures found there.', 5000); return; }
+  if (!await galleryReadyToEdit()) return;
   switching = true;
   const next = [];
   let skipped = 0, left = 0, count = 0;
@@ -1755,6 +2096,7 @@ async function choose(fileList, picked) {
 
 async function removeDoor() {
   if (switching || !inRoom() || remoteMode) return;
+  if (!await galleryReadyToEdit() || !inRoom()) return;
   const { name } = albums[place];
   if (!confirm(`Remove the door “${name}”? Your own files are not touched.`)) return;
   switching = true;
@@ -1767,7 +2109,8 @@ async function removeDoor() {
 }
 
 async function takeDown() {
-  if (switching || !albums.length || remoteMode) return;
+  if (switching || remoteMode) return;
+  if (!await galleryReadyToEdit() || !albums.length) return;
   if (!confirm('Remove every door? Your own files are not touched.')) return;
   switching = true;
   try { await commitAlbums([]); }
@@ -1783,6 +2126,7 @@ async function takeDown() {
 const DEMO_ALBUM = '3D 空间相框';
 async function addDemo3d() {
   if (switching || remoteMode || typeof housePhotoDepth === 'undefined') return;
+  if (!await galleryReadyToEdit()) return;
   const inside = inRoom();
   const album = inside ? albums[place] : albums.find(a => a.name === DEMO_ALBUM);
   if (!album && albums.length >= MAX_ALBUMS) { say(`All ${MAX_ALBUMS} doors are taken. Remove one first.`, 6000); return; }
@@ -1809,7 +2153,7 @@ async function addDemo3d() {
     return;
   } finally { switching = false; }
   if (target < 0 || remoteMode) return;
-  await go(target, Math.max(0, Math.floor(index / PER_PAGE)));
+  await go(target, Math.max(0, Math.floor(index / PER_PAGE)), { refresh: true });
   const it = items.find(x => x.type === 'photo' && x.i === index);
   if (it) {
     // A portal photo is looked at from its viewing runner, behind the balustrade.
@@ -1847,27 +2191,81 @@ for (const [id, action] of [['pickFolder', () => folderInput.click()],
   button.addEventListener('click', () => { button.blur(); clearKeys(); action(); });
 }
 
-// Put back the albums from last time, then start the whole world.
-const galleryReady = store('readonly', s => {
-  const keys = s.getAllKeys(), values = s.getAll();
-  return { get result() { return values.result.map((a,i) => {
-    doorKeys.set(a.name, keys.result[i]);
-    return a;
-  }); } };
-}).then(list => {
-  const sorted = list.sort((a,b) => a.name.localeCompare(b.name, undefined, { numeric:true }));
-  galleryLoaded = true;
-  if (remoteMode) {
-    // Guest joined before IndexedDB finished opening: keep local albums safely in the stash!
-    if (localStash) localStash.albums = sorted;
-    else localStash = { albums: sorted, place: -1, page: 0 };
-    return;
-  }
-  albums = sorted;
-  return arrange(-1, 0);
-}).catch(() => say('Gallery unavailable. Reload before editing.', 10000));
+// The albums from last time are read once, when something first needs them: the house opens
+// without touching IndexedDB. Resolves even when reading failed (then galleryLoaded stays false);
+// calling again after a failure tries again.
+let galleryLoading = null, galleryFailed = false;
+function ensureGalleryLoaded() {
+  if (galleryLoaded) return Promise.resolve();
+  return galleryLoading ||= store('readonly', s => {
+    const rows = [], cursor = s.openCursor();
+    cursor.onsuccess = () => {
+      const at = cursor.result;
+      if (!at) return;
+      rows.push([at.primaryKey, at.value]);
+      at.continue();
+    };
+    return { result: rows };
+  }).then(rows => {
+    for (const [key, a] of rows) doorKeys.set(a.name, key);
+    const sorted = rows.map(row => row[1])
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    galleryLoaded = true;
+    galleryFailed = false;
+    if (remoteMode) {
+      // Guest joined before IndexedDB finished reading: keep local albums safely in the stash!
+      if (localStash) localStash.albums = sorted;
+      else localStash = { albums: sorted, place: -1, page: 0 };
+    } else albums = sorted;
+  }).catch(error => {
+    console.warn(error);
+    galleryFailed = true;
+    say('Gallery unavailable. Reload before editing.', 10000);
+  }).finally(() => { galleryLoading = null; });
+}
+// Awaiting this loads the albums; nothing happens until someone does.
+const galleryReady = Object.freeze({
+  then(ok, no) { return ensureGalleryLoaded().then(ok, no); },
+  catch(no) { return ensureGalleryLoaded().catch(no); },
+  finally(fn) { return ensureGalleryLoaded().finally(fn); },
+});
+
+// Before an edit: true once the saved doors are known and nothing else is going on.
+async function galleryReadyToEdit() {
+  if (!galleryLoaded && !remoteMode) await ensureGalleryLoaded();
+  return galleryLoaded && !remoteMode && !switching;
+}
+
+// The hallway wall, built from the current albums (at once when it already stands).
+function ensureGalleryArranged() {
+  return ensureGalleryLoaded().then(() => {
+    if (!remoteMode && !switching && place < 0) return arrange(-1, 0);
+  });
+}
+
+// drawGallery() calls this every frame: the first look into 照片厅 loads and hangs the doors.
+// From the hall that means an open door; a shut one never reads the albums.
+const GALLERY_WAIT = '正在载入相册…';
+let galleryWaking = false, galleryStuck = null;      // the albums whose wall could not be built
+function wakeGallery() {
+  if (galleryWaking || remoteMode || switching || place >= 0) return;
+  if (galleryLoaded ? arrangedSource === albums || galleryStuck === albums : galleryFailed) return;
+  if (typeof currentRoomName === 'function' && currentRoomName() !== '照片厅' &&
+      !(typeof wings !== 'undefined' && wings.find(w => w.name === '照片厅')?.angle > 0)) return;
+  galleryWaking = true;
+  say(GALLERY_WAIT);
+  ensureGalleryArranged().catch(error => {
+    console.warn(error);
+    galleryStuck = albums;
+    say('Those pictures could not be opened. Choose the folder again.', 6000);
+  }).finally(() => {
+    galleryWaking = false;
+    if (notice === GALLERY_WAIT) say('');
+  });
+}
 
 if (typeof window !== 'undefined') {
+  window.ensureGalleryLoaded = ensureGalleryLoaded;
   window.houseGalleryRemote = () => remoteMode;
   window.houseGallerySync = Object.freeze({
     enterGuestIsolation, clearRemote, enterRemote, updateRemote, applyPhotoBlob, leaveRemote, showMemoryPhoto,

@@ -152,14 +152,25 @@
     },
 
     buildMeshes(ctx) {
-      const I = ctx.mat.translate(0, 0, 0);
+      let made;
+      for (const step of this.warmSteps(ctx)) made = step();
+      return made;
+    },
+
+    // Warm-up parts (warmup.js runs one per frame); the last returns the resources.
+    warmSteps(ctx) {
+      let I, draws, oranges;
+      return [() => {
+      I = ctx.mat.translate(0, 0, 0);
       const col = h => ctx.mat.rgb(h);
-      const draws = [
+      draws = [
         { mesh: ctx.mesh(awningFaces(0)), model: I, color: col(C.cream) },
         { mesh: ctx.mesh(awningFaces(1)), model: I, color: col(C.crimson) },
         { mesh: ctx.mesh(crownFaces()), model: I, color: col(C.foliage) }
       ];
-
+      }, () => {
+      oranges = ctx.mesh(fruitFaces(0).concat(treeFruitFaces()));
+      }, () => {
       const petals = ctx.createDynamicBatch();
       const fx = ctx.createDynamicBatch();
       const lanterns = ctx.createDynamicBatch();
@@ -177,10 +188,11 @@
 
       return {
         draws,
-        oranges: ctx.mesh(fruitFaces(0).concat(treeFruitFaces())),
+        oranges,
         lemons: ctx.mesh(fruitFaces(1)),
         petals, fx, lanterns, petalSeeds, I
       };
+      }];
     },
 
     drawLive(ctx, res) {

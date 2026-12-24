@@ -14,7 +14,7 @@
   const CINEMA_SEATS = Object.freeze(Array.from({ length: 6 }, (_, index) => 'seat-' + index));
   const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄', tvlive: '📡' });
   const LIMITS = Object.freeze({
-    maxName: 24, maxChat: 140, maxTitle: 120, maxUrl: 512, maxRoomGuests: 6, presenceHz: 10,
+    maxName: 24, maxChat: 140, maxTitle: 120, maxUrl: 512, maxRoomGuests: 6, presenceHz: 20,
   });
 
   function containsLocalReference(value) {
@@ -23,13 +23,34 @@
 
   // TextEncoder is unavailable in a bare VM. Count UTF-8 bytes by code point.
   function fitsSignal(value, limit) {
-    if (typeof value !== 'string' || value.length > limit || containsLocalReference(value)) return false;
+    return typeof value === 'string' && !containsLocalReference(value) && fitsBytes(value, limit);
+  }
+
+  function fitsBytes(value, limit) {
+    if (value.length > limit) return false;
     for (const char of value) {
       const code = char.codePointAt(0);
       limit -= code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
       if (limit < 0) return false;
     }
     return true;
+  }
+
+  const TABLE_GAMES = Object.freeze(['liars-tavern', 'splash-dash', 'fire-ice', 'starlight-arena', 'sunset-circuit']);
+  const TABLE_LIMITS = Object.freeze({ maxBytes: 2048, maxDepth: 5, maxTo: 64 });
+
+  // A plain JSON tree from any realm: bounded depth, finite numbers, no prototype keys or local paths.
+  function safeTree(value, depth) {
+    if (value === null || typeof value === 'boolean') return true;
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (typeof value === 'string') return !containsLocalReference(value);
+    if (typeof value !== 'object' || depth > TABLE_LIMITS.maxDepth) return false;
+    if (!Array.isArray(value)) {
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== null && Object.getPrototypeOf(proto) !== null) return false;
+    }
+    return Object.keys(value).every(key => !['__proto__', 'constructor', 'prototype'].includes(key)
+      && !containsLocalReference(key) && safeTree(value[key], depth + 1));
   }
 
   function sanitizeText(value, maxLen) {
@@ -157,7 +178,10 @@
           || !finite(raw.x) || !finite(raw.z) || !finite(raw.yaw) || typeof raw.moving !== 'boolean'
           || (raw.seatId !== null && !CINEMA_SEATS.includes(raw.seatId))
           || (raw.sub !== undefined && !Number.isInteger(raw.sub))
-          || (raw.lv !== undefined && raw.lv !== 0 && raw.lv !== 1)) return invalid;
+          || (raw.lv !== undefined && raw.lv !== 0 && raw.lv !== 1)
+          || (raw.ps !== undefined && raw.ps !== 0 && raw.ps !== 1 && raw.ps !== 2)
+          || (raw.pn !== undefined && raw.pn !== 0 && raw.pn !== 1)
+          || (raw.y !== undefined && !finite(raw.y))) return invalid;
         Object.assign(msg, {
           seq: raw.seq, room: sanitizeText(raw.room, 24),
           // x is wide enough for a 20-door photo gallery hallway; z reaches from the
@@ -167,6 +191,10 @@
           sub: raw.sub === undefined ? -1 : Math.max(-1, Math.min(MAX_SUB, raw.sub)),
           // 小屋 2.0: the hall floor a peer stands on (0 = 1F / stairs / town, 1 = 2F).
           lv: raw.lv === 1 ? 1 : 0,
+          // Posture (0 standing, 1 crouched, 2 prone) and whether an arm is punching right now.
+          ps: raw.ps === 1 || raw.ps === 2 ? raw.ps : 0, pn: raw.pn === 1 ? 1 : 0,
+          // Jump height above the floor under the player.
+          y: raw.y === undefined ? 0 : Math.max(0, Math.min(8, raw.y)),
         });
         break;
       case 'claim_seat':
@@ -208,11 +236,12 @@
         break;
       case 'rtc_state':
         if (typeof raw.mic !== 'boolean' || typeof raw.speaking !== 'boolean'
-          || typeof raw.sharing !== 'boolean') return invalid;
-        Object.assign(msg, { mic: raw.mic, speaking: raw.speaking, sharing: raw.sharing });
+          || typeof raw.sharing !== 'boolean'
+          || (raw.radio !== undefined && typeof raw.radio !== 'boolean')) return invalid;
+        Object.assign(msg, { mic: raw.mic, speaking: raw.speaking, sharing: raw.sharing, radio: raw.radio === true });
         break;
       case 'piano_note':
-        if (!Number.isInteger(raw.key) || raw.key < 0 || raw.key > 12) return invalid;
+        if (!Number.isInteger(raw.key) || raw.key < -12 || raw.key > 24) return invalid;
         msg.key = raw.key;
         msg.vel = raw.vel === undefined ? 0.9 : raw.vel;
         if (!finite(msg.vel) || msg.vel < 0.1 || msg.vel > 1) return invalid;
@@ -264,6 +293,17 @@
           lyricWindow,
           lyricActive: lyricActive < lyricWindow.length ? lyricActive : -1,
         });
+        break;
+      }
+      case 'table_msg': {
+        const { game, to, payload } = raw;
+        if (!TABLE_GAMES.includes(game)) return invalid;
+        if (to !== undefined && to !== null && (typeof to !== 'string' || !to.length
+          || to.length > TABLE_LIMITS.maxTo || /[\x00-\x1f\x7f-\x9f]/.test(to))) return invalid;
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !safeTree(payload, 1)) return invalid;
+        const json = JSON.stringify(payload);
+        if (!fitsBytes(json, TABLE_LIMITS.maxBytes)) return invalid;
+        Object.assign(msg, { game, to: to ?? null, payload: JSON.parse(json) });
         break;
       }
       case 'ping':

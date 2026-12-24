@@ -37,6 +37,7 @@
   let screenStream = null, sharing = false, sharePending = null;
   let external = null;             // { kind, onStop } while a ready-made stream (Shared TV) is shared
   let speaking = false, speakUntil = 0;
+  let radio = false;               // walkie-talkie mode: heard everywhere, never on by itself
   let audioCtx = null, localMeter = null, meterTimer = 0;
   let lastSentState = '';
   let duck = { factor: 1, userVolume: null, lastSet: null, video: null, timer: 0, at: 0 };
@@ -83,7 +84,7 @@
   function remoteOf(peerId) {
     let r = remote.get(peerId);
     if (!r) {
-      r = { mic: false, speaking: false, sharing: false, muted: false, volume: 1, localSpeaking: false, speakUntil: 0 };
+      r = { mic: false, speaking: false, sharing: false, radio: false, muted: false, volume: 1, localSpeaking: false, speakUntil: 0 };
       remote.set(peerId, r);
     }
     return r;
@@ -95,12 +96,12 @@
       micSupported: !!(media() && typeof media().getUserMedia === 'function'),
       shareSupported: !!(media() && typeof media().getDisplayMedia === 'function'),
       mic: !!(micTrack && micTrack.enabled),
-      micOpen, ptt, speaking, sharing, relayOnly: relayOnly && hasTurn, hasTurn,
+      micOpen, ptt, speaking, sharing, radio, relayOnly: relayOnly && hasTurn, hasTurn,
       shareKind: sharing ? (film ? 'film' : (external ? external.kind : 'screen')) : '',
       videoQuality,
       remotePeers: [...remote].map(([peerId, r]) => ({
         peerId, mic: !!r.mic, speaking: !!(r.speaking || r.localSpeaking), sharing: !!r.sharing,
-        muted: !!r.muted, volume: r.volume, connected: conns.has(peerId),
+        muted: !!r.muted, volume: r.volume, connected: conns.has(peerId), radio: !!r.radio,
       })),
     };
   }
@@ -112,11 +113,46 @@
   }
 
   function publishState() {
-    const s = { mic: !!(micTrack && micTrack.enabled), speaking, sharing };
-    const key = `${s.mic}|${s.speaking}|${s.sharing}`;
+    const s = { mic: !!(micTrack && micTrack.enabled), speaking, sharing, radio };
+    spatialCall('setLocal', { radio, speaking });
+    const key = `${s.mic}|${s.speaking}|${s.sharing}|${s.radio}`;
     if (key === lastSentState) return;
     lastSentState = key;
     signal({ type: 'rtc_state', ...s });
+  }
+
+  function setRadio(on) {
+    if (!opts) return false;
+    radio = !!on;
+    refreshVoiceGate();
+    publishState();
+    changed();
+    return radio;
+  }
+  const toggleRadio = () => setRadio(!radio);
+
+  // ------------------------------------------------------------ spatial voice (spatial-voice.js)
+
+  function spatialCall(name, ...args) {
+    try { return root.houseSpatialVoice?.[name]?.(...args); } catch { return false; }
+  }
+
+  const voiceState = r => ({ muted: !!r.muted, volume: r.volume, radio: !!r.radio, speaking: !!(r.speaking || r.localSpeaking) });
+
+  // The <audio> element stays on the stream either way (WebKit and Chromium only decode WebRTC
+  // audio that something plays); it is silent while the Web Audio graph is what you hear.
+  function applyAudio(peerId, entry) {
+    if (!entry || !entry.audio) return;
+    const r = remoteOf(peerId);
+    const muted = !!(entry.spatial && spatialCall('live', peerId) === true) || !!r.muted;
+    if (entry.audio.muted !== muted) entry.audio.muted = muted;
+    if (entry.audio.volume !== r.volume) entry.audio.volume = r.volume;
+  }
+
+  function voiceSync(peerId) {
+    const entry = conns.get(peerId);
+    if (entry && entry.spatial) entry.spatial = spatialCall('setPeer', peerId, voiceState(remoteOf(peerId))) === true;
+    applyAudio(peerId, entry);
   }
 
   // ------------------------------------------------------------ audio meters
@@ -167,7 +203,8 @@
         if (entry.meter.level() > SPEAK_LEVEL) r.speakUntil = t + SPEAK_HANG_MS;
         next = t < r.speakUntil;
       }
-      if (next !== r.localSpeaking) { r.localSpeaking = next; dirty = true; }
+      if (next !== r.localSpeaking) { r.localSpeaking = next; dirty = true; voiceSync(peerId); }
+      else applyAudio(peerId, entry);       // the AudioContext may have woken or gone to sleep
     }
     if (dirty) changed();
     updateDuck();
@@ -262,6 +299,7 @@
     conns.delete(peerId);
     clearTimeout(entry.iceTimer);
     if (entry.meter) entry.meter.stop();
+    if (entry.spatial) spatialCall('detach', peerId);
     if (entry.audio) {
       try { entry.audio.pause(); entry.audio.srcObject = null; } catch {}
       if (entry.audio.remove) entry.audio.remove();
@@ -403,7 +441,7 @@
     const buffered = prePeerIce.get(peerId) || [];
     prePeerIce.delete(peerId);
     const entry = {
-      pc, makingOffer: false, ignoreOffer: false, isSettingRemoteAnswerPending: false,
+      pc, peerId, spatial: false, sent: null, makingOffer: false, ignoreOffer: false, isSettingRemoteAnswerPending: false,
       pendingIce: buffered.slice(0, 64), iceOut: [], iceTimer: 0,
       audioSender: null, screenSenders: [], audio: null, meter: null, screen: null, streams: new Map(),
       scaleDown: 1, statPrev: null, badTicks: 0, healthySince: 0, dc: null, dcRetries: 0, dcRetryTimer: 0,
@@ -466,12 +504,28 @@
     return n;
   }
 
+  // Who may receive this microphone. The voice goes peer to peer, so a private room can only be
+  // kept private here, by not sending. The walkie-talkie is the player's own choice to be heard.
+  function mayHear(peerId) {
+    if (radio || !opts || typeof opts.mayHear !== 'function') return true;
+    try { return opts.mayHear(peerId) === true; } catch { return false; }
+  }
+
   function addMicTrack(entry) {
-    if (!entry.audioSender && countMediaPeers('mic') >= limits().maxVoicePeers) return;
+    const allowed = mayHear(entry.peerId);
+    if (!entry.audioSender && (!allowed || countMediaPeers('mic') >= limits().maxVoicePeers)) return;
+    const track = allowed ? micTrack : null;
+    if (entry.audioSender && entry.sent === track) return;
     try {
-      if (entry.audioSender) entry.audioSender.replaceTrack(micTrack).catch(() => {});
-      else entry.audioSender = entry.pc.addTrack(micTrack, micStream);
+      if (entry.audioSender) entry.audioSender.replaceTrack(track).catch(() => {});
+      else entry.audioSender = entry.pc.addTrack(track, micStream);
+      entry.sent = track;
     } catch {}
+  }
+
+  function refreshVoiceGate() {
+    if (!micTrack) return;
+    for (const entry of conns.values()) addMicTrack(entry);
   }
 
   // Motion first: under pressure the encoder lowers resolution, never the frame rate
@@ -810,6 +864,8 @@
         entry.audio.srcObject = voice;
         entry.audio.muted = !!r.muted;
         entry.audio.volume = r.volume;
+        entry.spatial = spatialCall('attach', peerId, voice, voiceState(r)) === true;
+        applyAudio(peerId, entry);
         const p = entry.audio.play && entry.audio.play();
         if (p && p.catch) p.catch(() => {
           if (typeof document === 'undefined' || !document.addEventListener) return;
@@ -911,9 +967,11 @@
     const r = remoteOf(peerId);
     r.mic = !!state.mic;
     r.speaking = !!state.speaking && r.mic;
+    r.radio = !!state.radio;
     const wasSharing = r.sharing;
     r.sharing = !!state.sharing;
     if (wasSharing && !r.sharing) endRemoteScreen(peerId, conns.get(peerId));
+    voiceSync(peerId);
     updateDuck();
     changed();
   }
@@ -1014,6 +1072,7 @@
     for (const entry of conns.values()) {
       if (entry.audioSender) {
         try { entry.audioSender.replaceTrack(null).catch(() => {}); } catch {}
+        entry.sent = null;
       }
     }
     micOpen = false;
@@ -1074,8 +1133,7 @@
     if (!remote.has(peerId)) return;
     const r = remoteOf(peerId);
     r.muted = !!muted;
-    const entry = conns.get(peerId);
-    if (entry && entry.audio) entry.audio.muted = r.muted;
+    voiceSync(peerId);
     updateDuck();
     changed();
   }
@@ -1084,8 +1142,7 @@
     if (!remote.has(peerId)) return;
     const r = remoteOf(peerId);
     r.volume = Math.max(0, Math.min(1, Number.isFinite(Number(vol)) ? Number(vol) : 1));
-    const entry = conns.get(peerId);
-    if (entry && entry.audio) entry.audio.volume = r.volume;
+    voiceSync(peerId);
     changed();
   }
 
@@ -1532,7 +1589,7 @@
       peerId: typeof o.peerId === 'string' ? o.peerId : '',
       hostPeerId: typeof o.hostPeerId === 'string' ? o.hostPeerId : '',
       role: o.role === 'host' ? 'host' : 'guest',
-      send: o.send, onStateChange: o.onStateChange,
+      send: o.send, onStateChange: o.onStateChange, mayHear: o.mayHear,
       onRemoteStream: o.onRemoteStream, onRemoteStreamEnd: o.onRemoteStreamEnd,
       onDataOpen: o.onDataOpen, onDataMessage: o.onDataMessage, onDataClose: o.onDataClose,
     };
@@ -1556,6 +1613,8 @@
     if (meterTimer) clearInterval(meterTimer);
     meterTimer = 0;
     restoreVolume();
+    spatialCall('reset');
+    radio = false;
     if (audioCtx && audioCtx.close) audioCtx.close().catch(() => {});
     audioCtx = null;
     speaking = false;
@@ -1574,6 +1633,7 @@
     setRelayOnly, startScreenShare, startVideoElementShare, startExternalStream, stopScreenShare,
     setVideoQuality, setContentHint, adaptPolicy, debugStats,
     setDataPeer, sendData, dataChannel, dataMaxMessageSize,
+    setRadio, toggleRadio, refreshVoiceGate, getAudioContext: ctx,
     state: snapshot, reset,
   });
 })();

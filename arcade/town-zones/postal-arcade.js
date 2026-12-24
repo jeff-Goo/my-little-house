@@ -490,10 +490,19 @@
   }
 
   function buildMeshes(ctx) {
+    let made;
+    for (const step of warmSteps(ctx)) made = step();
+    return made;
+  }
+
+  // Warm-up parts (warmup.js runs one per frame); the last returns the resources.
+  function warmSteps(ctx) {
     const M = ctx.mat;
     const ident = M.translate(0, 0, 0);
+    return [() => {
     archMesh = ctx.geom.merge(BAYS.map(archBayFaces));
     archRingMesh = ctx.geom.merge(BAYS.map(archRingFaces));
+    }, () => {
     roofMesh = ctx.mesh(gableRoofFaces());
     gableMesh = ctx.mesh(gableEndFaces());
     const glowFaces = [];
@@ -516,7 +525,9 @@
     perchMesh = ctx.mesh(swallowFaces(false));
     letterMesh = ctx.mesh(envelopeFaces(0.34, 0.24, 0.012));
     flyMesh = ctx.mesh(swallowFaces(true));
+    }, () => {
     boardTex = ctx.paint(512, 384, paintAtlas);
+    }, () => {
     crestTex = ctx.paint(256, 176, paintCrest);
 
     batchLetters = ctx.createDynamicBatch();
@@ -558,6 +569,7 @@
       ],
       dynamic: [batchLetters, batchFlames, batchSpark]
     };
+    }];
   }
 
   const FLIGHT = [[-34, 2.0, 27.5], [-38, 2.5, 28.6], [-43, 3.0, 29.6], [-48, 3.4, 30.9], [-52, 3.7, 32.2]];
@@ -666,6 +678,7 @@
     bounds: BOUNDS,
     staticItems,
     buildMeshes,
+    warmSteps,
     drawLive,
     blocks(x, z, radius) {
       if (x < BOUNDS.x0 - radius || x > BOUNDS.x1 + radius || z < BOUNDS.z0 - radius || z > BOUNDS.z1 + radius) return false;

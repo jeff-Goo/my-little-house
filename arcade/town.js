@@ -2,9 +2,9 @@
 // B4 「山脚下的绘本小镇」: the storybook town at the foot of the house's hill.
 // Everything south of the hall (z > 21.2), below or beside the door's sightline:
 // a walkable stone-step ramp off the automatic glass door (y 0 .. -1.2, z 21.2 ..
-// 23.9), a softly curving cobble lane, six pastel
+// 23.9), six pastel
 // cottages and the striped-awning 「团子面包店」, streetlamps that wake at dusk,
-// a blossom tree, a hilltop bell tower and, framed by the 南门厅 oculus on x = 0,
+// a hilltop bell tower on its round knoll and, framed by the 南门厅 oculus on x = 0,
 // a red-capped windmill whose sails turn slowly (still under reduced motion), seen
 // from the hall through the glass door and the half-round fanlight above it.
 // Seven cottage windows carry the seven room jewels and light up once their
@@ -13,8 +13,9 @@
 // steps and over the bakery roof for the orbit camera.
 // Static geometry goes through createStaticBatch / drawBatch (room.js): a shared
 // palette keeps the whole town to a few dozen draws (window.__perf.groups.town).
+// Streets, plazas, kerbs, street furniture, lamp posts and trees are town-plan.js.
 // blocks(x, z) gives the walkable town its footprints (cottages, bakery, lamps,
-// trees, windmill, fences, bench, mailbox, mounds, the wish stand of lanterns.js). No storage, network or timers.
+// windmill, the wish stand of lanterns.js, and the plan's). No storage, network or timers.
 // Bare VM (no gl / createStaticBatch): every entry point is a harmless no-op.
 const houseTown = (() => {
   // ------------------------------------------------------------ palette (shared)
@@ -23,12 +24,17 @@ const houseTown = (() => {
     cream: '#f6e6c8', apricot: '#f3bf8e', sage: '#b5cba0', sky: '#a9c3dc', rose: '#efb7b0',
     roof: '#c0614b', roof2: '#a8524a', wood: '#9a6438', trim: '#fff6e6', leaf: '#5f8f4e', blossom: '#f7b8c8',
   });
-  const PAW = '#7a4f34';            // paw prints: shares the dark trim of the fences? no - its own tone
+  const BEAM = '#5b3a26', AMBER = '#ffd28a';       // shared with the venues
+  const PAW = BEAM;                 // paw prints share the venues' dark timber tone (one range)
   const GOLD = '#e9b84a';
   const JEWEL_FALLBACK = Object.freeze({
     游戏室: '#ff7a6b', 音乐室: '#ffa04d', 回忆馆: '#ffc94f', 花园: '#8fdc6a',
     照片厅: '#56d0c4', 编程室: '#7fb2ff', 日记室: '#c49bff',
   });
+  // The five game venues (town-landmarks.js) stand on cottages 1..5; without it they stay cottages.
+  const landmarks = typeof houseTownLandmarks !== 'undefined' ? houseTownLandmarks : null;
+  const venueOf = i => landmarks ? landmarks.idOfCottage(i) : null;
+  const plan = typeof houseTownPlan !== 'undefined' ? houseTownPlan : null;
   const jewels = () => typeof hallCourt !== 'undefined' && hallCourt.JEWEL ? hallCourt.JEWEL : JEWEL_FALLBACK;
 
   // ------------------------------------------------------------ layout (world metres)
@@ -39,9 +45,8 @@ const houseTown = (() => {
   const RAMP = Object.freeze({ z0: 21.2, z1: 23.9, half: 2, steps: 9 });
   const WINDMILL = Object.freeze({ x: 0, z: 52, hubY: 8.6, hubZ: 49.35, sail: 4.6 });
   const BELL = Object.freeze({ x: -24, z: 62 });
-  // Lane centre line: leaves the steps straight, swings east round the tree, back to x 0.
-  const laneX = z => z < 24 ? 0 : 2.1 * Math.sin((z - 24) / 22 * Math.PI) * (z < 46 ? 1 : 0);
-  const LANE = Object.freeze({ z0: 23.9, z1: 46, half: 1.55 });
+  // The promenade runs straight down x = 0 (town-plan.js); paw prints follow it.
+  const laneX = () => 0;
   // Cottages: x, z, width, depth, wall colour, roof colour; jewel = room for its window.
   const COTTAGES = Object.freeze([
     { x: -9, z: 27.5, w: 4.2, d: 3.6, wall: 'apricot', roof: 'roof', room: '音乐室' },
@@ -52,7 +57,8 @@ const houseTown = (() => {
     { x: 15, z: 43, w: 4, d: 3.4, wall: 'apricot', roof: 'roof2', room: '照片厅' },
   ].map(c => Object.freeze(c)));
   const BAKERY = Object.freeze({ x: 9, z: 26.5, w: 5, d: 3.8, room: '花园' });
-  const LAMPS = Object.freeze([[-2.4, 25], [3.9, 29.5], [-1.1, 34], [4.6, 38.5], [-1.9, 43], [2.6, 47.5]]
+  // The six live lamps of the spine, in facing pairs from north to south.
+  const LAMPS = Object.freeze((plan ? plan.PLAN.lamps : [[-2.75, 28.4], [2.75, 28.4], [-2.75, 38.8], [2.75, 38.8], [-2.75, 45.2], [2.75, 45.2]])
     .map(([x, z]) => Object.freeze({ x, z })));
   const TREE = Object.freeze({ x: -3.6, z: 36.5 });
 
@@ -84,14 +90,20 @@ const houseTown = (() => {
   const visited = () => typeof hallCourt !== 'undefined' && hallCourt.visited ? hallCourt.visited() : [];
 
   // ------------------------------------------------------------ static town
+  // The lantern every building of the village hangs, on a wall at x facing `out`.
+  function villageLantern(add, x, out, y, z) {
+    add(BEAM, x + out * .08, y + .19, z, .16, .03, .03);
+    add('roof2', x + out * .15, y + .13, z, .2, .07, .2);
+    add(AMBER, x + out * .15, y, z, .12, .18, .12, { glow: .6 });
+    add(BEAM, x + out * .15, y - .11, z, .15, .04, .15);
+  }
   function townItems() {
     const it = [];
     const add = (color, x, y, z, w, h, d, extra) => it.push({ x, y, z, w, h, d, color: P[color] || color, ...extra });
     const G = GROUND_Y;
-    // Ground: a broad lawn south of the plinth, and gentle mounds toward the hills.
+    // Ground: a broad lawn south of the plinth.
     add('grass', 0, G - .15, 46, 76, .3, 50);
-    for (const [x, z, w, h, d] of [[-20, 60, 22, 2.2, 14], [18, 62, 26, 1.6, 12], [0, 58, 18, 1.2, 12], [-26, 46, 10, .9, 14]])
-      add('grass', x, G + h / 2 - .05, z, w, h, d);
+    if (plan) it.push(...plan.knoll(P.grass));          // the round knoll under the bell tower
     // Front steps: nine shallow warm stone treads from the door sill (0) down to the
     // lawn (-1.2). Each tread top sits on the walkable ramp line at its middle.
     const run = (RAMP.z1 - RAMP.z0) / RAMP.steps;
@@ -106,31 +118,6 @@ const houseTown = (() => {
       add('stone', s * 2.17, (top + G) / 2, z, .34, top - G, (RAMP.z1 - RAMP.z0) / 3 + .002);
       add('trim', s * 2.17, top + .03, z, .4, .06, (RAMP.z1 - RAMP.z0) / 3 - .04);
     }
-    // Cobble lane: rows of stones along the curve, with verge strips each side.
-    for (let z = LANE.z0; z < LANE.z1; z += .5) {
-      const x0 = laneX(z), slope = (laneX(z + .25) - laneX(z - .25)) / .5, ry = Math.atan(slope);
-      const nx = Math.cos(ry), nz = -Math.sin(ry), row = Math.round((z - LANE.z0) / .5);
-      add('stone', x0, G + .02, z, LANE.half * 2 + .2, .04, .54, { ry });
-      for (let k = -2; k <= 2; k++) {
-        const o = k * .6 + (row % 2 ? .3 : 0);
-        if (Math.abs(o) > 1.35) continue;
-        add(row % 3 === k % 3 ? 'cobble2' : 'cobble', x0 + nx * o, G + .06, z + nz * o, .52, .06, .42, { ry });
-      }
-      for (const s of [-1, 1]) add('verge', x0 + s * nx * (LANE.half + .45), G + .03, z + s * nz * (LANE.half + .45), .7, .06, .54, { ry });
-    }
-    // A little square where the lane ends, at the windmill's foot.
-    add('stone', 0, G + .02, 48.2, 7, .04, 4.4);
-    for (let i = 0; i < 9; i++) add(i % 2 ? 'cobble2' : 'cobble', -3 + i * .75, G + .06, 47.4 + (i % 3) * .7, .6, .06, .5);
-    // Low wooden fences along the verges (posts + two rails), broken for each garden gate.
-    const fence = (x0, z0, x1, z1) => {
-      const len = Math.hypot(x1 - x0, z1 - z0), ry = Math.atan2(-(z1 - z0), x1 - x0), n = Math.max(1, Math.round(len / 1.2));
-      for (let i = 0; i <= n; i++) add('wood', x0 + (x1 - x0) * i / n, G + .36, z0 + (z1 - z0) * i / n, .1, .72, .1);
-      for (const y of [.28, .56]) add('wood', (x0 + x1) / 2, G + y, (z0 + z1) / 2, len, .06, .05, { ry });
-    };
-    fence(-3.2, 24.5, -3.2, 31); fence(-3.4, 39.5, -3.0, 45.5);
-    fence(5.4, 32, 5.6, 35); fence(4.6, 40.5, 3.6, 45.5);
-    fence(-6.5, 24, -3.2, 24.5); fence(3.2, 24.5, 6, 24);
-
     // Cottages: walls, a darker plinth, door, white trim and window frames, pitched roof, chimney.
     const cottage = (c, wall, roof) => {
       const H = 2.6, base = G;
@@ -147,11 +134,36 @@ const houseTown = (() => {
       add('trim', fx, base + 1.72, c.z - .7, .07, .1, .96);
       add('trim', fx, base + 1.55, c.z + .8, .07, 1.05, 1.15);   // window frame (jewel pane drawn live)
       add('wood', fx + dir * .08, base + .98, c.z + .8, .2, .06, 1.2);  // sill / window box
-      add('blossom', fx + dir * .12, base + 1.06, c.z + .8, .16, .1, 1.05);
+      add('apricot', fx + dir * .12, base + 1.06, c.z + .8, .16, .1, 1.05);
       // A north window toward the house, frame only.
       add('trim', c.x, base + 1.6, c.z - c.d / 2 - .02, 1, 1, .06);
     };
-    for (const c of COTTAGES) cottage(c, c.wall, c.roof);
+    COTTAGES.forEach((c, i) => { if (!venueOf(i)) cottage(c, c.wall, c.roof); });
+    // Village DNA on the first cottage: eaves with a fascia and ridge cap, a chimney pot, a
+    // framed door under a porch hood, shutters and the amber lantern of the venues.
+    {
+      const c = COTTAGES[0], H = 2.6, fx = c.x + c.w / 2, top = G + H + .08, half = (c.d + .5) / 2, long = c.w + .6;
+      const pitch = Math.atan2(1.4, half), run = Math.hypot(1.4, half);
+      for (const s of [-1, 1]) {
+        add(BEAM, c.x, top, c.z + s * half, long + .06, .11, .08);
+        for (const e of [-1, 1])                                       // bargeboards up both gables
+          add(BEAM, c.x + e * long / 2, top + .67, c.z + s * half / 2, .08, .1, run, { rx: s * pitch });
+      }
+      add('roof2', c.x, top + 1.39, c.z, long + .1, .12, .2);
+      add('roof2', c.x + c.w * .25, G + H + 2.08, c.z + c.d * .2, .22, .24, .22);
+      for (const s of [-1, 1]) add(BEAM, fx + .06, G + .92, c.z - .7 + s * .47, .11, 1.84, .1);
+      add(BEAM, fx + .06, G + 1.86, c.z - .7, .11, .1, 1.04);
+      for (const y of [.5, 1.2]) add(BEAM, fx + .055, G + y, c.z - .7, .03, .06, .62);
+      add(GOLD, fx + .08, G + .95, c.z - .46, .06, .06, .06);
+      add('roof2', fx + .26, G + 2.08, c.z - .7, .56, .07, 1.3, { rz: -.3 });
+      for (const s of [-1, 1]) add(BEAM, fx + .15, G + 1.92, c.z - .7 + s * .52, .36, .05, .05, { rz: .55 });
+      for (const s of [-1, 1]) {                                       // shutters
+        add('leaf', fx + .07, G + 1.55, c.z + .8 + s * .72, .05, 1.0, .24);
+        for (const y of [1.25, 1.55, 1.85]) add('trim', fx + .1, G + y, c.z + .8 + s * .72, .02, .045, .2);
+      }
+      for (let i = 0; i < 5; i++) add('leaf', fx + .16, G + 1.08, c.z + .42 + i * .19, .12, .11, .12, { ry: i });
+      villageLantern(add, fx, 1, G + 1.72, c.z - 1.42);
+    }
 
     // 「团子面包店」: cream walls, terracotta roof, chimney, a big shop window toward the lane
     // and a striped awning in apricot and cream.
@@ -172,42 +184,55 @@ const houseTown = (() => {
       // A barrel and bread crates by the door.
       add('wood', fx - .5, G + .35, b.z + 1.85, .55, .7, .55);
       add('apricot', fx - .5, G + .74, b.z + 1.85, .45, .08, .45);
-    }
 
-    // Red mailbox and park bench by the lane bend.
-    add('wood', -2.6, G + .45, 27.2, .08, .9, .08);
-    add('roof', -2.6, G + 1.05, 27.2, .4, .38, .32);
-    add('roof2', -2.6, G + 1.28, 27.2, .4, .16, .32, { type: 'roof', ry: Math.PI / 2 });
-    add('trim', -2.39, G + 1.1, 27.2, .02, .05, .2);
-    {
-      const bx = 5.2, bz = 33.6;
-      add('wood', bx, G + .45, bz, .45, .06, 1.7);
-      add('wood', bx + .2, G + .8, bz, .06, .5, 1.7, { rz: .15 });
-      for (const dz of [-.7, .7]) add('roof2', bx, G + .22, bz + dz, .45, .44, .07);
-    }
-
-    // The blossom tree at the bend: trunk, branches and puffs of pink.
-    {
-      const { x, z } = TREE;
-      add('wood', x, G + 1.1, z, .34, 2.2, .34);
-      add('wood', x + .35, G + 2.1, z, .14, .9, .14, { rz: -.6 });
-      add('wood', x - .3, G + 2.2, z + .1, .14, .8, .14, { rz: .55 });
-      for (const [dx, dy, dz, s] of [[0, 3.2, 0, 1.9], [.9, 2.8, .3, 1.3], [-.9, 2.9, -.2, 1.35], [.2, 3.8, -.4, 1.2], [-.3, 2.6, .8, 1.1]])
-        add('blossom', x + dx, G + dy, z + dz, s, s * .8, s, { ry: dx + dz });
-      for (let i = 0; i < 6; i++) add('blossom', x - 1 + i * .45, G + .02, z + 1.3 - (i % 2) * .5, .3, .02, .3);  // petals
-    }
-    // Round green trees dotted about, and hedges behind the cottages.
-    for (const [x, z, s] of [[-18, 26, 1.6], [-20, 39, 2], [19.5, 34, 1.8], [20, 25, 1.4], [-6, 46.5, 1.5], [7, 47.5, 1.6], [-13, 47, 1.8], [13, 50, 1.7]]) {
-      add('wood', x, G + .7, z, .24, 1.4, .24);
-      add('leaf', x, G + 1.4 + s * .5, z, s, s, s, { ry: .5 });
-      add('leaf', x, G + 1.5 + s * .95, z, s * .65, s * .6, s * .65, { ry: 1.2 });
-    }
-    // Streetlamp posts (lanterns are drawn live).
-    for (const l of LAMPS) {
-      add('stone', l.x, G + .1, l.z, .36, .2, .36);
-      add('wood', l.x, G + 1.25, l.z, .1, 2.3, .1);
-      add('wood', l.x, G + 2.5, l.z, .38, .06, .38);
-      add('roof', l.x, G + 2.98, l.z, .42, .22, .42, { type: 'roof' });
+      // Stone quoins at the four corners.
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (let i = 0; i < 7; i++) {
+        const long = i % 2 ? .24 : .38;
+        add('stone', b.x + sx * (b.w / 2 + .012 - long / 2), G + .48 + i * .34, b.z + sz * (b.d / 2 + .012 - .07), long, .3, .17);
+      }
+      // Eave fascia and ridge cap on the same roof pitch.
+      for (const s of [-1, 1]) add(BEAM, b.x + s * (b.w + .6) / 2, G + H + .07, b.z, .09, .11, b.d + .56);
+      add('roof2', b.x, G + H + 1.57, b.z, .22, .13, b.d + .56);
+      // A round head over the shop window.
+      for (let i = 0; i < 9; i++) {
+        const a = (i + .5) / 9 * Math.PI;
+        add('wood', fx - .05, G + 2.0 + .34 * Math.sin(a), b.z - .5 + 1.02 * Math.cos(a), .09, .09, .42,
+          { rx: Math.atan2(.34 * Math.cos(a), 1.02 * Math.sin(a)) });
+      }
+      // A dormer low on the west slope, south of the paw prints.
+      {
+        const dx = b.x - 1.65, dz = b.z + 1.38;
+        add('cream', dx, G + H + .68, dz, .72, .6, .6);
+        add('roof2', dx - .04, G + H + 1.15, dz, .76, .34, .92, { type: 'roof', ry: Math.PI / 2 });
+        add('sky', dx - .37, G + H + .7, dz, .04, .32, .3);
+        for (const s of [-1, 1]) add('trim', dx - .39, G + H + .7, dz + s * .17, .05, .4, .05);
+        for (const y of [.5, .9]) add('trim', dx - .39, G + H + y, dz, .07, .05, .42);
+      }
+      // The bread oven and its chimney against the south wall.
+      {
+        const ox = b.x - 1.1, oz = b.z + b.d / 2;
+        add('stone', ox, G + .32, oz + .11, .86, .64, .22);
+        add('roof2', ox, G + .72, oz + .11, .72, .18, .2);
+        add(BEAM, ox, G + .3, oz + .226, .34, .34, .014);
+        add('roof', ox, G + 2.1, oz + .09, .38, 2.7, .18);
+        add('stone', ox, G + 3.5, oz + .1, .5, .1, .28);
+        add('roof2', ox, G + 3.68, oz + .1, .16, .26, .16);
+      }
+      // A pretzel on its bracket beside the door.
+      {
+        const pz = b.z + 1.78, px = fx - .5;
+        add(BEAM, fx - .28, G + 2.3, pz, .56, .045, .045);
+        add(BEAM, px, G + 2.22, pz, .02, .14, .02);
+        for (const [x, y, rz] of [[-.17, 1.98, 1.2], [-.12, 2.12, .5], [0, 2.14, -.2], [.12, 2.12, -.5], [.17, 1.98, -1.2],
+          [.1, 1.86, .4], [-.1, 1.86, -.4], [0, 1.96, .8], [0, 1.96, -.8]]) add(GOLD, px + x, G + y, pz, .15, .055, .06, { rz });
+      }
+      // Crates of bread under the window.
+      for (const [dz, y] of [[-1.02, .2], [-.52, .2], [-.77, .52]]) {
+        add('wood', fx - .26, G + y, b.z + dz, .38, .3, .42);
+        add('trim', fx - .26, G + y + .05, b.z + dz, .4, .04, .44);
+        for (const s of [-.11, .07]) add('apricot', fx - .27, G + y + .19, b.z + dz + s, .24, .09, .13, { ry: s * 4 });
+      }
+      villageLantern(add, fx, -1, G + 1.78, b.z + .66);
     }
 
     // Windmill tower: an octagonal cream plaster tower, tapering, with a stone foot,
@@ -256,7 +281,7 @@ const houseTown = (() => {
       const top = G * (i + .5) / RAMP.steps;
       add(PAW, (i % 4 === 1 ? .35 : .05) + .4, top + .02, RAMP.z0 + (i + .5) * (RAMP.z1 - RAMP.z0) / RAMP.steps, .14, .012, .12);
     }
-    for (let i = 0; i < 8; i++) add(PAW, laneX(24.4 + i * .6) + 1.1 + (i % 2) * .22, G + .093, 24.4 + i * .6, .13, .012, .11);
+    for (let i = 0; i < 8; i++) add(PAW, laneX(24.4 + i * .6) + 1.1 + (i % 2) * .22, G + .046, 24.4 + i * .6, .13, .012, .11);
     {
       // Roof ridge runs along z: prints climb the west slope at its pitch.
       const b = BAKERY, H = 2.8, pitch = Math.atan2(1.5, (b.w + .6) / 2);
@@ -318,7 +343,8 @@ const houseTown = (() => {
   // ------------------------------------------------------------ live pieces
   // Cottage windows (one per room jewel) and the bakery's shop window.
   function windowSpots() {
-    const out = COTTAGES.map(c => {
+    const out = COTTAGES.map((c, i) => {
+      if (venueOf(i)) return { room: c.room, ...landmarks.window(venueOf(i)) };
       const dir = c.x < 0 ? 1 : -1;
       return { room: c.room, x: c.x + dir * (c.w / 2 + .05), y: GROUND_Y + 1.55, z: c.z + .8, w: .06, h: .85, d: .95 };
     });
@@ -332,13 +358,19 @@ const houseTown = (() => {
     return { color: mixHex(j, '#55607a', .62 - .2 * level), glow: .08 + .25 * level };
   }
 
-  let townBatch, sailBatch, vaneBatch, arrowBatch;
-  function build() {
-    townBatch ??= createStaticBatch(townItems());
-    sailBatch ??= createStaticBatch(sailItems());
-    vaneBatch ??= createStaticBatch(vaneItems());
-    arrowBatch ??= createStaticBatch(arrowItems());
-  }
+  let townList, townBatch, sailBatch, vaneBatch, arrowBatch;
+  // One step per static batch (the big one lists its items first): warm-up (warmup.js) runs them a frame apart.
+  const BUILD_STEPS = Object.freeze([
+    () => { if (!townBatch) townList = townItems(); },
+    () => { townBatch ??= createStaticBatch(townList || townItems()); townList = null; },
+    () => { sailBatch ??= createStaticBatch(sailItems()); },
+    () => { vaneBatch ??= createStaticBatch(vaneItems()); },
+    () => { arrowBatch ??= createStaticBatch(arrowItems()); },
+    ...(landmarks ? landmarks.STEPS : []),
+    ...(plan ? plan.STEPS : []),
+  ]);
+  function build() { for (const step of BUILD_STEPS) step(); }
+  const warmSteps = () => live() ? BUILD_STEPS.slice() : [];
   const time = () => typeof clock === 'number' && Number.isFinite(clock) ? clock : 0;
   const sailAngle = (t = time()) => reduced() ? .3 : .3 + t * .42;
   const vaneAngle = (t = time()) => reduced() ? 0 : .46 * Math.sin(t * .55);
@@ -359,11 +391,13 @@ const houseTown = (() => {
     const angle = sailAngle();
     n += drawBatch(sailBatch, sailModel(angle), 0, opts);
     const level = lampLevel(), seen = new Set(visited());
+    if (landmarks) n += landmarks.draw(level);
+    if (plan) n += plan.draw(level);
     // Lanterns: each wakes in turn, warm glass and a pool of light on the cobbles.
     const lamps = LAMPS.map((l, i) => lampOn(level, i));
     LAMPS.forEach((l, i) => {
       const on = lamps[i];
-      box(l.x, GROUND_Y + 2.7, l.z, .3, .36, .3, on > .02 ? mixHex('#f3e2c0', '#ffd27a', on) : '#e9dcc0', .15 + .85 * on,
+      box(l.x, GROUND_Y + 2.7, l.z, .27, .36, .27, on > .02 ? mixHex('#f3e2c0', '#ffd27a', on) : '#e9dcc0', .15 + .85 * on,
         opts);
     });
     // Windows: jewels of visited rooms glow warm; the bakery glows at dusk anyway.
@@ -426,28 +460,21 @@ const houseTown = (() => {
   // Footprints where the kid (half width .45) cannot stand, on the lawn (y -1.2).
   const KID = .45;
   const FOOT = (() => {
-    const rects = [], discs = [], segs = [];
+    const rects = [], discs = [];
     for (const c of COTTAGES) rects.push([c.x, c.z, c.w / 2 + .1, c.d / 2 + .1]);
     rects.push([BAKERY.x, BAKERY.z, BAKERY.w / 2 + .1, BAKERY.d / 2 + .1]);
     rects.push([BAKERY.x - BAKERY.w / 2 - .52, BAKERY.z + 1.85, .3, .3]);          // barrel and crates
-    rects.push([5.3, 33.6, .35, .9]);                                                 // park bench
-    rects.push([-26, 46, 5.2, 7.2]);                                                  // west mound
+    rects.push([BAKERY.x - 1.1, BAKERY.z + BAKERY.d / 2 + .11, .43, .11]);          // bread oven
+    rects.push([BAKERY.x - BAKERY.w / 2 - .27, BAKERY.z - .77, .22, .47]);          // bread crates
     for (const l of LAMPS) discs.push([l.x, l.z, .2]);
-    discs.push([TREE.x, TREE.z, .25], [TREE.x + 0.7, TREE.z, 0.28], [-2.6, 27.2, .22], [WINDMILL.x, WINDMILL.z, 2.98]);
-    for (const [x, z] of [[-18, 26], [-20, 39], [19.5, 34], [20, 25], [-6, 46.5], [7, 47.5], [-13, 47], [13, 50]]) discs.push([x, z, .16]);
-    for (const f of [[-3.2, 24.5, -3.2, 31], [-3.4, 39.5, -3.0, 45.5], [5.4, 32, 5.6, 35], [4.6, 40.5, 3.6, 45.5],
-      [-6.5, 24, -3.2, 24.5], [3.2, 24.5, 6, 24]]) segs.push(f);
-    return Object.freeze({ rects, discs, segs });
+    discs.push([TREE.x, TREE.z, .25], [TREE.x + 0.7, TREE.z, 0.28], [WINDMILL.x, WINDMILL.z, 2.98]);
+    return Object.freeze({ rects, discs });
   })();
   function blocks(x, z) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return true;
     for (const [cx, cz, hx, hz] of FOOT.rects) if (Math.abs(x - cx) < hx + KID && Math.abs(z - cz) < hz + KID) return true;
     for (const [cx, cz, r] of FOOT.discs) if (Math.hypot(x - cx, z - cz) < r + KID) return true;
-    for (const [x0, z0, x1, z1] of FOOT.segs) {
-      const dx = x1 - x0, dz = z1 - z0, t = Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz)));
-      if (Math.hypot(x - x0 - t * dx, z - z0 - t * dz) < .06 + KID) return true;
-    }
-    return false;
+    return (!!plan && plan.blocks(x, z, KID)) || (!!landmarks && landmarks.blocks(x, z, KID));
   }
   // Exterior envelope. The separate finial sits above the hall lantern.
   function bounds() {
@@ -469,7 +496,7 @@ const houseTown = (() => {
   }
 
   return Object.freeze({
-    draw, lampLevel, lampOn, sailAngle, throughOculus, throughEntry: throughOculus, blocks, bounds, windowLook, vaneAngle,
+    draw, warmSteps, lampLevel, lampOn, sailAngle, throughOculus, throughEntry: throughOculus, blocks, bounds, windowLook, vaneAngle,
     PALETTE: P, OCULUS, ENTRY, RAMP, WINDMILL, BELL, BAKERY, COTTAGES, LAMPS, WINDOWS, TREE, VANE, GROUND_Y,
     laneX, items: () => ({ town: townItems(), sails: sailItems(), vane: vaneItems(), arrow: arrowItems() }),
     debug: () => ({ built: !!townBatch, batches: [townBatch, sailBatch, vaneBatch, arrowBatch].map(b => b ? b.ranges.length : 0), last: lastState && { ...lastState } }),

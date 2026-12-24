@@ -104,7 +104,7 @@ function screenEdge(dims) {
 const edgePoints = (s, n) => Array.from({ length: n }, (_, i) => ({ x: -s.half + 2 * s.half * i / (n - 1), y: s.bottom, z: SCREEN_FACE }));
 
 test('cinema: six tiered seats see the whole screen over every chair, table and lamp', () => {
-  const dims = [0, 2.12, -4.99, 6.4, 3.0, .09];
+  const dims = [0, 2.67, -4.99, 7.44, 4.22, .09];
   const scr = screenEdge(dims);
   // Furniture only: skip carpet/floor lights (top < .3) and the stage apron.
   const boxes = parts.cinema.floor.map(aabb).filter(b => b.top >= .3 && b.z0 > -4.6);
@@ -126,8 +126,8 @@ test('cinema: six tiered seats see the whole screen over every chair, table and 
       centreDeg: +centre.toFixed(1), topDeg: +top.toFixed(1), hFovDeg: +horiz.toFixed(0),
       minClear: worst.box ? +worst.gap.toFixed(3) : 'none',
       nearest: worst.box ? `(${worst.box.part.x.toFixed(2)},${worst.box.part.z.toFixed(2)}) top ${worst.box.top.toFixed(2)}` : '—' });
-    assert.ok(centre <= 8 && centre >= -4, `${s.id} centre elevation ${centre.toFixed(2)}°`);
-    assert.ok(top <= 25, `${s.id} top elevation ${top.toFixed(2)}°`);
+    assert.ok(centre <= 14 && centre >= -4, `${s.id} centre elevation ${centre.toFixed(2)}°`);
+    assert.ok(top <= 33, `${s.id} top elevation ${top.toFixed(2)}°`);
     assert.ok(worst.gap >= .15, `${s.id} clearance ${worst.gap.toFixed(3)} m over ${JSON.stringify(worst.box?.part)}`);
     assert.equal(live.mediaRooms.walkable('影院', s.standX, s.standZ), true, `${s.id} stand spot walkable`);
     // sitIn faces the screen centre.
@@ -187,15 +187,15 @@ test('existing invariants and docked framing at 1360×880', () => {
   assert.equal(live.mediaRooms.walkable('网络房', -5.475, -2.62), false);
   // The cinema wall stage keeps the inner screen's aspect (no matrix3d stretch).
   const src = read('cinema.js');
-  assert.match(src, /WALL_BASE_W = 1280, WALL_BASE_H = 592/);
-  assert.match(src, /const FRAME_TOP = 3\.84;/);
+  assert.match(src, /WALL_BASE_W = 1280, WALL_BASE_H = 720/);
+  assert.match(src, /const FRAME_TOP = 4\.91;/);
   assert.match(src, /projectPoint\(vp, 0, FRAME_TOP, -4\.83, vw, vh\)/);
-  assert.ok(Math.abs(1280 / 592 - (6.4 - .08) / (3.0 - .08)) < .005);
+  assert.ok(Math.abs(1280 / 720 - (7.44 - .08) / (4.22 - .08)) < .005);
   // Level dock camera (fov .85 rad): screen inside the viewport, bar above the frame.
   const vw = 1360, vh = 880, t = Math.tan(.85 / 2);
   const frames = [];
   for (const [name, eye, dims, frameTop, barGap] of [
-    ['影院', { y: 2.12, z: .25 }, [0, 2.12, -4.99, 6.4, 3.0], { y: 3.84, z: -4.83 }, 'frame'],
+    ['影院', { y: 2.67, z: 1.05 }, [0, 2.67, -4.99, 7.44, 4.22], { y: 4.91, z: -4.83 }, 'frame'],
     ['网络房', { y: 1.95, z: .10 }, [0, 1.95, -4.99, 5.6, 2.8], { y: 3.415, z: -4.955 }, 58]]) {
     const px = (x, y, z) => { const d = eye.z - z; return [vw / 2 + x / (d * t) * vh / 2, vh / 2 - (y - eye.y) / (d * t) * vh / 2]; };
     const hw = (dims[3] - .08) / 2, hh = (dims[4] - .08) / 2;

@@ -64,6 +64,9 @@ uniform vec3 uSunDir, uSunCol, uSkyCol, uGroundCol, uFogCol;
 uniform HP vec2 uFogRange;
 varying vec3 n; varying vec2 t;
 varying HP vec3 vWorld;
+uniform float uIndoor;
+uniform HP vec3 uIndoorMin, uIndoorMax;
+uniform vec3 uWarmLamp;
 
 float oHash(HP vec2 p) {
   HP vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -202,6 +205,74 @@ vec3 outdoorShade(vec3 c, vec3 glowCol) {
   return mix(lit, uFogCol, clamp(air, 0.0, 1.0));
 }
 
+// Villa interiors: material patterns from world position and normal only.
+vec3 indoorShade(vec3 c, vec3 glowCol) {
+  HP vec3 w = vWorld;
+  vec3 N = normalize(n);
+  vec3 aN = abs(N);
+  float dist = 1.0 / gl_FragCoord.w;
+  float fine = 1.0 - smoothstep(8.0, 18.0, dist);
+  HP vec2 p = aN.y > 0.6 ? w.xz : (aN.x > aN.z ? w.zy : w.xy);
+  float wrap = 0.25;
+  float m = floor(uMat + 0.5);
+  if (glow > 0.0) m = 0.0;
+
+  if (m > 0.5 && m < 1.5) {
+    HP float across = p.x / 0.18;
+    float strip = floor(across);
+    HP float along = p.y / 1.4 + oHash(vec2(strip, 3.0));
+    float tone = oHash(vec2(strip, floor(along) + 11.0));
+    HP float fa = fract(across);
+    HP float fl = fract(along);
+    float seam = smoothstep(0.0, 0.05, min(fa, 1.0 - fa)) * smoothstep(0.0, 0.006, min(fl, 1.0 - fl));
+    float grain = oNoise(vec2(p.x * 45.0, p.y * 2.2 + tone * 37.0));
+    float wood = (0.94 + 0.12 * tone) * (1.0 + (grain - 0.5) * 0.12) * mix(0.78, 1.0, seam);
+    c *= mix(1.0, wood, fine);
+  } else if (m > 1.5 && m < 2.5) {
+    float trowel = oNoise(p * 1.3);
+    float drag = oNoise(p * vec2(5.0, 3.2) + 9.0);
+    c *= 1.0 + (trowel - 0.5) * 0.045 + (drag - 0.5) * 0.02 * fine;
+  } else if (m > 2.5 && m < 3.5) {
+    float close = 1.0 - smoothstep(4.0, 10.0, dist);
+    float weave = sin(p.x * 150.0) * sin(p.y * 150.0);
+    float slub = oNoise(p * 14.0);
+    c *= 1.0 + weave * 0.06 * close + (slub - 0.5) * 0.08 * fine;
+    wrap = 0.38;
+  } else if (m > 3.5 && m < 4.5) {
+    HP vec2 g = p / vec2(0.44, 0.22);
+    g.x += 0.5 * mod(floor(g.y), 2.0);
+    float tile = oHash(floor(g) + 31.0);
+    float inside = oCell(g, vec2(0.03, 0.06));
+    float pit = oNoise(p * 11.0);
+    vec3 block = c * (0.93 + 0.13 * tile + (pit - 0.5) * 0.08);
+    vec3 mortar = mix(c, vec3(0.88, 0.83, 0.73), 0.45);
+    c = mix(c, mix(mortar, block, inside), fine);
+  } else if (m > 4.5) {
+    float leaf = oNoise(w.xz * 7.0 + w.y * 5.0);
+    c *= 1.0 + (leaf - 0.5) * 0.14 * fine;
+    wrap = 0.55;
+  }
+
+  vec3 hemi = mix(uGroundCol, uSkyCol, N.y * 0.5 + 0.5);
+  float key = max((dot(N, uSunDir) + wrap) / (1.0 + wrap), 0.0);
+  float fill = max(dot(N, normalize(vec3(-uSunDir.x, 0.35, -uSunDir.z))), 0.0);
+  float lampH = 1.0 - clamp(abs(w.y - uIndoorMin.y - 2.2) / 3.5, 0.0, 1.0);
+  vec3 light = hemi + uSunCol * key + uSkyCol * fill * 0.12 + uWarmLamp * (0.55 + 0.45 * lampH);
+
+  // Room-box occlusion. A surface is never shaded by the plane it lies on.
+  HP vec3 gap = min(abs(w - uIndoorMin), abs(uIndoorMax - w));
+  vec3 edge = vec3(1.0) - vec3(smoothstep(0.0, 0.45, gap.x), smoothstep(0.0, 0.45, gap.y), smoothstep(0.0, 0.45, gap.z));
+  float occ = clamp(dot(edge, vec3(1.0) - aN), 0.0, 1.0);
+  light *= vec3(1.0) - occ * 0.24 * vec3(0.85, 0.94, 1.0);
+  // Pictures and signs keep most of their own painted values.
+  if (useTex > 0.5) light = mix(vec3(1.0), light, 0.55);
+
+  vec3 lit = c * light * skyTint;
+  vec3 over = max(lit - vec3(0.8), vec3(0.0));
+  lit = min(lit, vec3(0.8)) + over / (vec3(1.0) + over * 5.0);
+  return mix(lit, glowCol, glow);
+}
+
 void main() {
   vec4 base = useTex > 1.5 ? vec4(texture2D(tex, t).rgb * color, 1.0)
             : useTex > 0.5 ? texture2D(tex, t) : vec4(color, 1.0);
@@ -210,6 +281,7 @@ void main() {
   vec3 em = min(base.rgb * glowWarmth, vec3(1.0));
   gl_FragColor = vec4(mix(lit, em, glow), 1.0);
   if (uOutdoor > 0.5) gl_FragColor = vec4(outdoorShade(base.rgb, em), 1.0);
+  else if (uIndoor > 0.5) gl_FragColor = vec4(indoorShade(base.rgb, em), 1.0);
 }`;
 
 const prog = gl.createProgram();
@@ -223,12 +295,14 @@ for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
 gl.linkProgram(prog);
 gl.useProgram(prog);
 const U = Object.fromEntries(['viewProj', 'model', 'color', 'tex', 'useTex', 'glow', 'skyTint', 'glowWarmth',
-  'uOutdoor', 'uMat', 'uNight', 'uFogDensity', 'uTime', 'uCamPos', 'uSunDir', 'uSunCol', 'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogRange']
+  'uOutdoor', 'uMat', 'uNight', 'uFogDensity', 'uTime', 'uCamPos', 'uSunDir', 'uSunCol', 'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogRange',
+  'uIndoor', 'uIndoorMin', 'uIndoorMax', 'uWarmLamp']
   .map(n => [n, gl.getUniformLocation(prog, n)]));
 if (U.skyTint && typeof gl.uniform3fv === 'function') gl.uniform3fv(U.skyTint, [1, 1, 1]);
 if (U.glowWarmth && typeof gl.uniform3fv === 'function') gl.uniform3fv(U.glowWarmth, [1, 1, 1]);
 if (U.uOutdoor && typeof gl.uniform1f === 'function') gl.uniform1f(U.uOutdoor, 0);
 if (U.uMat && typeof gl.uniform1f === 'function') gl.uniform1f(U.uMat, 0);
+if (U.uIndoor && typeof gl.uniform1f === 'function') gl.uniform1f(U.uIndoor, 0);
 function setSkyTint(r, g, b, er = 1, eg = 1, eb = 1) {
   if (U.skyTint && typeof gl.uniform3fv === 'function') gl.uniform3fv(U.skyTint, [r, g, b]);
   if (U.glowWarmth && typeof gl.uniform3fv === 'function') gl.uniform3fv(U.glowWarmth, [er, eg, eb]);
@@ -288,6 +362,7 @@ function beginOutdoor(viewProj, hour) {
     houseOutdoorFX.noteBatch(CUBE.buf, [{ x: 0, y: 0, z: 0, w: 1, h: 1, d: 1 }]);
     cubeNoted = true;
   }
+  endIndoor();
   houseOutdoorFX.beginFrame();
   gl.uniform3fv(U.uCamPos, houseOutdoorFX.cameraFromViewProj(viewProj));
   gl.uniform3fv(U.uSunDir, L.sunDir);
@@ -311,6 +386,35 @@ function endOutdoor(viewProj, hour) {
   setOutdoor(false);
   houseOutdoorFX.drawSkirt(gl, viewProj, hour);
   houseOutdoorFX.drawShadows(gl, viewProj, hour);
+}
+
+// ---------------------------------------------------------------- indoors (villa)
+let indoorOn = false;
+let indoorMat = -1;
+function setIndoorMat(id) { indoorMat = Number.isFinite(id) ? id : -1; }
+// bounds (optional): { min: [x, y, z], max: [x, y, z] } in area-local metres.
+function beginIndoor(hour, roomKind, bounds) {
+  if (typeof houseIndoorFX === 'undefined' || !gl || !U.uIndoor || outdoorOn ||
+      typeof gl.uniform3fv !== 'function') return false;
+  const L = houseIndoorFX.computeIndoorLighting(hour, roomKind);
+  gl.uniform3fv(U.uSunDir, L.sunDir);
+  gl.uniform3fv(U.uSunCol, L.sunCol);
+  gl.uniform3fv(U.uSkyCol, L.skyCol);
+  gl.uniform3fv(U.uGroundCol, L.groundCol);
+  gl.uniform3fv(U.uWarmLamp, L.warmLamp);
+  gl.uniform3fv(U.uIndoorMin, bounds?.min || L.roomMin);
+  gl.uniform3fv(U.uIndoorMax, bounds?.max || L.roomMax);
+  setIndoorMat();
+  gl.uniform1f(U.uIndoor, 1);
+  indoorOn = true;
+  return true;
+}
+function endIndoor() {
+  if (!indoorOn) return;
+  setIndoorMat();
+  uploadMat(0);
+  gl.uniform1f(U.uIndoor, 0);
+  indoorOn = false;
 }
 
 // ---------------------------------------------------------------- per-frame stats
@@ -379,18 +483,62 @@ function renderDpr() {
   return typeof cap === 'number' && cap > 0 && isFinite(cap) ? Math.min(devicePixelRatio, cap) : devicePixelRatio;
 }
 
+// A parked wall screen puts live video under a see-through canvas. If frames run long then (rAF p95
+// over 20 ms for 2 s) draw fewer pixels; give them back after 10 s of headroom, or at once on unpark.
+const WALL_DPR_STEPS = [1.5, 1.25];
+const wallPace = { undo: [], gaps: [], span: 0, slow: 0, easy: 0, forward: null };
+function wallPaceTick(gap, view, parked) {
+  const p = wallPace, was = p.forward, now = view ? [view[2], view[6], view[10]] : null;
+  p.forward = now;
+  if (!parked) {
+    if (p.undo.length) { renderConfig.maxDpr = p.undo[0]; p.undo.length = 0; }
+    p.gaps.length = 0; p.span = p.slow = p.easy = 0;
+    return;
+  }
+  if (!(gap > 0 && gap < 250)) { p.gaps.length = 0; p.span = 0; return; }   // a hidden tab says nothing
+  p.gaps.push(gap); p.span += gap;
+  if (p.span >= 1000) {
+    p.gaps.sort((a, b) => a - b);
+    const p95 = p.gaps[Math.floor((p.gaps.length - 1) * 0.95)];
+    p.slow = p95 > 20 ? p.slow + 1 : 0;
+    p.easy = p95 <= 18 ? p.easy + 1 : 0;
+    p.gaps.length = 0; p.span = 0;
+  }
+  // Never resize the canvas mid-turn (over 0.15 rad/s): wait for the camera to calm down.
+  if (was && now && Math.acos(Math.min(1, was[0] * now[0] + was[1] * now[1] + was[2] * now[2])) > 0.15 * gap / 1000) return;
+  if (p.slow >= 2) {
+    const next = WALL_DPR_STEPS.find(v => v < renderDpr());
+    if (next) { p.undo.push(renderConfig.maxDpr); renderConfig.maxDpr = next; }
+    p.slow = 0;
+  } else if (p.easy >= 10 && p.undo.length) {
+    renderConfig.maxDpr = p.undo.pop();
+    p.easy = 0;
+  }
+}
+
 // Interleaved vertices: position, normal, uv.
 function mesh(faces) {
-  const data = [];
+  const vertices = new Float32Array(faces.length * 48);
+  let o = 0;
+  const uv = [[0, 1], [1, 1], [1, 0], [0, 0]];
   for (const [n, c] of faces) {
-    const uv = [[0, 1], [1, 1], [1, 0], [0, 0]];
-    for (const i of [0, 1, 2, 0, 2, 3]) data.push(...c[i], ...n, ...uv[i]);
+    for (let k = 0; k < 6; k++) {
+      const i = MESH_ORDER[k], p = c[i], at = uv[i];
+      vertices[o++] = p[0]; vertices[o++] = p[1]; vertices[o++] = p[2];
+      vertices[o++] = n[0]; vertices[o++] = n[1]; vertices[o++] = n[2];
+      vertices[o++] = at[0]; vertices[o++] = at[1];
+    }
   }
   const buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
-  return { buf, count: data.length / 8 };
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  const made = { buf, count: vertices.length / 8 };
+  if (typeof warmCreated !== 'undefined') warmCreated?.push(made);
+  return made;
 }
+// Warm-up (warmup.js) collects what a slice uploads, to draw each new buffer once.
+var warmCreated = null;
+const MESH_ORDER = [0, 1, 2, 0, 2, 3];
 
 const A = 0.5;
 const FRONT = [[0, 0, 1], [[-A,-A,A], [A,-A,A], [A,A,A], [-A,A,A]]];
@@ -539,6 +687,8 @@ function emit(m, model, color, tex, glow, group, first = 0, count = m.count, tin
   if (outdoorOn) {
     uploadMat(outdoorMat >= 0 ? outdoorMat : tex || glow > 0 ? 0 : houseOutdoorFX.matFromHex(color));
     if (first === 0) houseOutdoorFX.frameFootprints(m.buf, model);
+  } else if (indoorOn) {
+    uploadMat(indoorMat >= 0 ? indoorMat : tex || glow > 0.25 ? 0 : houseIndoorFX.matFromHex(color));
   }
   gl.drawArrays(gl.TRIANGLES, first, count);
   perfCount(count / 3, group);
@@ -786,10 +936,13 @@ const BATCH_IDENTITY = translate(0, 0, 0);
 const PACK = new Float64Array(12), PACK_TRI = [0, 1, 2], PACK_QUAD = [0, 1, 2, 0, 2, 3];
 const PACK_UV = [[0, 1], [1, 1], [1, 0], [0, 0]];
 // Items to interleaved vertices, one contiguous range per material (colour + glow).
+// Two passes: count the vertices per material, then write straight into one typed array.
 function packBatchItems(items) {
-  const materials = new Map();
-  for (const { type = 'box', x, y, z, w, h, d, color, rx = 0, ry = 0, rz = 0, glow = 0 } of items) {
-    const faces = BATCH_SHAPES.get(type);
+  const materials = new Map(), packed = [];
+  for (const item of items) {
+    const { type = 'box', x, y, z, w, h, d, color, rx = 0, ry = 0, rz = 0, glow = 0, faces: quads } = item;
+    // 'faces': ready-placed [normal, [4 corners]] quads (indoor-fx.js builders).
+    const faces = type === 'faces' ? quads : BATCH_SHAPES.get(type);
     const tint = typeof color === 'string' && /^#[\da-f]{6}$/i.test(color) ? rgb(color) :
       (Array.isArray(color) || ArrayBuffer.isView(color)) && color.length === 3 ? Array.from(color) : [];
     if (!faces || ![x, y, z, w, h, d, rx, ry, rz, glow].every(Number.isFinite) ||
@@ -799,8 +952,35 @@ function packBatchItems(items) {
     }
 
     const key = [...tint, glow].join(',');
-    if (!materials.has(key)) materials.set(key, { color: tint, glow, data: [] });
-    const { data } = materials.get(key);
+    let material = materials.get(key);
+    if (!material) materials.set(key, material = { color: tint, glow, count: 0, at: 0 });
+    if (type === 'faces') material.count += faces.length * PACK_QUAD.length;
+    else for (const face of faces) material.count += face.length === 3 ? PACK_TRI.length : PACK_QUAD.length;
+    packed.push({ material, faces, ready: type === 'faces', x, y, z, w, h, d, rx, ry, rz });
+  }
+  const ranges = [];
+  let total = 0;
+  for (const material of materials.values()) {
+    const { color, glow, count } = material;
+    ranges.push({ color, glow, first: total, count });
+    material.at = total * 8;
+    total += count;
+  }
+  const vertices = new Float32Array(total * 8);
+  for (const { material, faces, ready, x, y, z, w, h, d, rx, ry, rz } of packed) {
+    let o = material.at;
+    if (ready) {
+      for (const [normal, corners] of faces) {
+        for (const i of PACK_QUAD) {
+          const p = corners[i], uv = PACK_UV[i];
+          vertices[o++] = p[0]; vertices[o++] = p[1]; vertices[o++] = p[2];
+          vertices[o++] = normal[0]; vertices[o++] = normal[1]; vertices[o++] = normal[2];
+          vertices[o++] = uv[0]; vertices[o++] = uv[1];
+        }
+      }
+      material.at = o;
+      continue;
+    }
     const c = Math.cos(rz), s = Math.sin(rz);
     const rotation = rx || ry || rz ? chain(new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]), rotY(ry), rotX(rx)) : BATCH_IDENTITY;
     for (const face of faces) {
@@ -813,18 +993,12 @@ function packBatchItems(items) {
       const vx = PACK[6] - PACK[0], vy = PACK[7] - PACK[1], vz = PACK[8] - PACK[2];
       const nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx, len = Math.hypot(nx, ny, nz);
       for (const i of n === 3 ? PACK_TRI : PACK_QUAD) {
-        data.push(PACK[i * 3] + x, PACK[i * 3 + 1] + y, PACK[i * 3 + 2] + z, nx / len, ny / len, nz / len,
-          PACK_UV[i][0], PACK_UV[i][1]);
+        vertices[o++] = PACK[i * 3] + x; vertices[o++] = PACK[i * 3 + 1] + y; vertices[o++] = PACK[i * 3 + 2] + z;
+        vertices[o++] = nx / len; vertices[o++] = ny / len; vertices[o++] = nz / len;
+        vertices[o++] = PACK_UV[i][0]; vertices[o++] = PACK_UV[i][1];
       }
     }
-  }
-  const ranges = [];
-  const vertices = new Float32Array(Array.from(materials.values()).reduce((size, m) => size + m.data.length, 0));
-  let offset = 0;
-  for (const { color, glow, data } of materials.values()) {
-    vertices.set(data, offset);
-    ranges.push({ color, glow, first: offset / 8, count: data.length / 8 });
-    offset += data.length;
+    material.at = o;
   }
   return { vertices, ranges };
 }
@@ -839,7 +1013,9 @@ function createStaticBatch(items) {
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   glCache.mesh = null;
   gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-  return { buf, count: vertices.length / 8, ranges };
+  const made = { buf, count: vertices.length / 8, ranges };
+  if (typeof warmCreated !== 'undefined') warmCreated?.push(made);
+  return made;
 }
 
 // Scenery that moves: the same packing into one buffer that is refilled each frame and
@@ -874,6 +1050,22 @@ function drawBatch(batch, model = BATCH_IDENTITY, glow = 0, opts) {
       silhouetteColor ? 1 : range.glow + (1 - range.glow) * glow, group, range.first, range.count);
   }
   return batch.ranges.length;
+}
+
+// Run a warm-up slice and return the meshes and static batches it uploaded.
+function collectUploads(fn) {
+  const outer = warmCreated, made = warmCreated = [];
+  try { fn(); } finally { warmCreated = outer; }
+  return made;
+}
+// GPU first use: draw each new buffer once into a single scissored pixel, before the
+// frame's clear, so pipelines and uploads happen with the slice and not on first sight.
+function primeBuffers(list) {
+  if (!list.length || typeof gl.scissor !== 'function') return;
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(0, 0, 1, 1);
+  try { for (const m of list) if (m.count) emit(m, BATCH_IDENTITY, [1, 1, 1], null, 0); }
+  finally { gl.disable(gl.SCISSOR_TEST); }
 }
 
 const anisotropy = gl?.getExtension?.('EXT_texture_filter_anisotropic') ||
@@ -913,24 +1105,25 @@ function label(x, w, h, lines, bg) {
 
 const HALF_W = 12, BACK = -11, FRONT_Z = 6;
 
-// Classic Arcade 12-cabinet 5-4-3 floor plan facing +z (Codex Director's Build Order).
-// Pinball and Rhythm flank the central aisle; Sunset Rush welcomes on approach; back row alternates new & existing.
+// Twelve cabinets in a horseshoe around the open lounge, screens facing inwards.
+// rot turns the cabinet's +z (screen side): see cabinetGeom in colliders.js.
+// The east side is the door; Sunset Rush faces it from the far wall.
 const MACHINE_SPOTS = {
-  // Back row (5)
-  blockshift: { x: -6.6, z: -9.6 },
-  bubble:     { x: -2.2, z: -9.6 },
-  midmaze:    { x:  2.2, z: -9.6 },
-  snake:      { x:  6.6, z: -9.6 },
-  nova:       { x: 11.0, z: -9.6 },
-  // Middle row (4)
-  hop:        { x: -8.2, z: -5.0 },
-  voltage:    { x: -4.2, z: -5.0 },
-  beat:       { x:  4.2, z: -5.0 },
-  starcatch:  { x:  8.2, z: -5.0 },
-  // Front row (3)
-  guess:      { x: -11.0, z: -0.4 },
-  sunset:     { x:  -6.6, z: -0.4 },
-  gc:         { x:   6.6, z: -0.4 },
+  // North wall, facing south (5)
+  blockshift: { x: -7.2, z: -10.2, rot: 0 },
+  bubble:     { x: -3.6, z: -10.2, rot: 0 },
+  starcatch:  { x:  0,   z: -10.2, rot: 0 },
+  snake:      { x:  3.6, z: -10.2, rot: 0 },
+  hop:        { x:  7.2, z: -10.2, rot: 0 },
+  // West wall, facing east (4)
+  nova:       { x: -12.4, z: -7.2, rot: Math.PI / 2 },
+  beat:       { x: -12.4, z: -3.6, rot: Math.PI / 2 },
+  sunset:     { x: -12.4, z:  0,   rot: Math.PI / 2 },
+  gc:         { x: -12.4, z:  3.6, rot: Math.PI / 2 },
+  // South wall, facing north (3)
+  voltage:    { x: 0,   z: 5.2, rot: Math.PI },
+  midmaze:    { x: 3.6, z: 5.2, rot: Math.PI },
+  guess:      { x: 7.2, z: 5.2, rot: Math.PI },
 };
 
 const CAB_INK = '#201F38', CAB_WALNUT = '#803F35', CAB_CREAM = '#FFF1CF';
@@ -1290,7 +1483,7 @@ function displayPaint(game, scene) {
 const machines = GAMES.map(game => {
   const spot = MACHINE_SPOTS[game.id];
   return {
-    game, x: spot.x, z: spot.z, color: game.color,
+    game, x: spot.x, z: spot.z, rot: spot.rot, color: game.color,
     pedestal: pedestalPaint(game),
     side: sidePaint(game),
     sign: marqueePaint(game),
@@ -1303,7 +1496,7 @@ const banner = paint(1024, 128, (c, w, h) =>
 
 // y / level: height and floor in the two-storey hall (house-levels.js); 0 everywhere else.
 const kid = { x: 0, y: 0, z: 2, level: 0, face: Math.PI, walk: 0, moving: false,
-  jumpY: 0, vy: 0, coyote: 0, jumpBuffer: 0, landImpact: 0, vx: 0, vz: 0 };
+  jumpY: 0, vy: 0, coyote: 0, jumpBuffer: 0, landImpact: 0, vx: 0, vz: 0, posture: 0, postureBlend: 0, punch: 0 };
 const JUMP_G = -20, JUMP_V0 = 6.5, COYOTE_S = 0.085;
 function clearJump() { kid.jumpY = kid.vy = kid.coyote = kid.jumpBuffer = kid.landImpact = 0; kid.vx = kid.vz = 0; }
 let near = null, playing = false, clock = 0;
@@ -1330,31 +1523,37 @@ function drawMachine(m) {
   const active = m === near;
   // 1 Hz gold pulse; steady when reduced motion is requested.
   const pulse = reducedMotion() ? 1 : 0.85 + 0.15 * Math.sin(clock * Math.PI * 2);
-  // Flat corner marks around the 1.6 x .8 standing area at (x, z + 1.4).
+  // Everything below is laid out in cabinet space (+z is the screen side), then turned.
+  const base = chain(translate(m.x, 0, m.z), rotY(cabinetGeom.rotOf(m)));
+  const part = (x, y, z, w, h, d, c, glow) =>
+    draw(CUBE, chain(base, translate(x, y, z), scale(w, h, d)), rgb(c), null, glow);
+  const panel = (x, y, z, w, h, tex, glow, color = null, ry = 0) =>
+    draw(QUAD, chain(base, translate(x, y, z), rotY(ry), scale(w, h, 1)), color, tex, glow);
+  // Flat corner marks around the 1.6 x .8 standing area at local (0, 1.4).
   const mark = active ? CAB_GOLD : CAB_INK;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const cx = m.x + sx * 0.8, cz = m.z + 1.4 + sz * 0.4;
-    box(cx - sx * 0.15, 0.012, cz, 0.3, 0.02, 0.06, mark, active ? pulse : 0);
-    box(cx, 0.012, cz - sz * 0.15, 0.06, 0.02, 0.3, mark, active ? pulse : 0);
+    const cx = sx * 0.8, cz = 1.4 + sz * 0.4;
+    part(cx - sx * 0.15, 0.012, cz, 0.3, 0.02, 0.06, mark, active ? pulse : 0);
+    part(cx, 0.012, cz - sz * 0.15, 0.06, 0.02, 0.3, mark, active ? pulse : 0);
   }
   // The four collider volumes, as outer shells.
-  box(m.x, 0.55, m.z, 1.8, 1.1, 1.2, m.color);
-  box(m.x, 1.75, m.z - 0.15, 1.8, 1.3, 0.9, CAB_INK);
-  box(m.x, 1.12, m.z + 0.55, 1.8, 0.12, 0.5, CAB_WALNUT);
-  box(m.x, 2.75, m.z - 0.15, 2.1, 0.7, 1, CAB_CREAM);
-  // Painted panels, layered just proud of their shell faces.
-  draw(QUAD, mul(translate(m.x, 0.55, m.z + 0.61), scale(1.8, 1.1, 1)), null, m.pedestal, 0);
-  draw(QUAD, mul(translate(m.x - 0.91, 0.55, m.z), rotY(Math.PI / 2), scale(1.2, 1.1, 1)), null, m.side, 0);
-  draw(QUAD, mul(translate(m.x + 0.91, 0.55, m.z), rotY(-Math.PI / 2), scale(1.2, 1.1, 1)), null, m.side, 0);
-  draw(QUAD, mul(translate(m.x, 1.75, m.z + 0.31), scale(1.52, 1.14, 1)), null, m.screen, 1);
+  part(0, 0.55, 0, 1.8, 1.1, 1.2, m.color);
+  part(0, 1.75, -0.15, 1.8, 1.3, 0.9, CAB_INK);
+  part(0, 1.12, 0.55, 1.8, 0.12, 0.5, CAB_WALNUT);
+  part(0, 2.75, -0.15, 2.1, 0.7, 1, CAB_CREAM);
+  // Painted panels, layered just proud of their shell faces, normals pointing out.
+  panel(0, 0.55, 0.61, 1.8, 1.1, m.pedestal, 0);
+  panel(-0.91, 0.55, 0, 1.2, 1.1, m.side, 0, null, -Math.PI / 2);
+  panel(0.91, 0.55, 0, 1.2, 1.1, m.side, 0, null, Math.PI / 2);
+  panel(0, 1.75, 0.31, 1.52, 1.14, m.screen, 1);
   // Chrome stick, enamel knob and two lit buttons on the walnut deck.
-  box(m.x - 0.42, 1.27, m.z + 0.60, 0.07, 0.24, 0.07, '#C9CEDA');
-  box(m.x - 0.42, 1.38, m.z + 0.60, 0.18, 0.18, 0.18, m.color);
-  box(m.x + 0.22, 1.22, m.z + 0.60, 0.16, 0.08, 0.16, m.game.accent, 1);
-  box(m.x + 0.52, 1.22, m.z + 0.60, 0.16, 0.08, 0.16, m.game.accent, 1);
+  part(-0.42, 1.27, 0.60, 0.07, 0.24, 0.07, '#C9CEDA');
+  part(-0.42, 1.38, 0.60, 0.18, 0.18, 0.18, m.color);
+  part(0.22, 1.22, 0.60, 0.16, 0.08, 0.16, m.game.accent, 1);
+  part(0.52, 1.22, 0.60, 0.16, 0.08, 0.16, m.game.accent, 1);
   // Only the selected machine trims its marquee in gold.
-  if (active) draw(QUAD, mul(translate(m.x, 2.75, m.z + 0.355), scale(2.1, 0.6, 1)), rgb(CAB_GOLD), null, pulse);
-  draw(QUAD, mul(translate(m.x, 2.75, m.z + 0.36), scale(2, 0.5, 1)), null, m.sign, 1);
+  if (active) panel(0, 2.75, 0.355, 2.1, 0.6, null, pulse, rgb(CAB_GOLD));
+  panel(0, 2.75, 0.36, 2, 0.5, m.sign, 1);
 }
 
 // The kid is a stack of boxes; arms and legs swing from their top ends.
@@ -1392,6 +1591,8 @@ function outdoorPrompt() {
   const hifi = typeof houseStereo !== 'undefined' ? houseStereo.action?.() : null;
   if (hifi && !(typeof nearbyDoor === 'function' && nearbyDoor())) { prompt_.textContent = hifi.prompt; return; }
   if (kid.z > 21.5) {
+    const game = typeof houseTownGames !== 'undefined' ? houseTownGames.nearest(kid.x, kid.z) : null;
+    if (game) { prompt_.textContent = game.prompt; return; }
     const zAct = typeof houseTownZones !== 'undefined' && houseTownZones.nearestAction ? houseTownZones.nearestAction(kid.x, kid.z) : null;
     if (zAct) {
       const sealTxt = zAct.seals > 0 ? ` · 邮印 ${zAct.seals}/7` : '';
@@ -1402,17 +1603,169 @@ function outdoorPrompt() {
     if (zHere) {
       const nSeals = typeof houseTownZones.stampCount === 'function' ? houseTownZones.stampCount() : 0;
       const sealTxt = nSeals > 0 ? ` · 邮印 ${nSeals}/7` : '';
-      prompt_.textContent = `晚霞邮镇 · ${zHere.title.zh} (${zHere.title.en})${sealTxt} · H 地图`;
+      prompt_.textContent = `晚霞邮镇 · ${zHere.title.zh} (${zHere.title.en})${sealTxt} · M 地图`;
       return;
     }
-    prompt_.textContent = '晚霞邮镇 · 室外 · 四周探索七大邮区 · 走回玻璃门进大厅 · H 地图';
+    prompt_.textContent = '晚霞邮镇 · 室外 · 四周探索七大邮区 · 走回玻璃门进大厅 · M 地图';
   }
   else if (kid.level === 1 && prompt_.textContent.startsWith('中央大厅')) prompt_.textContent = '二楼回廊 · 走近门按 E 或点击门 · 楼梯下楼';
+}
+// ---------------------------------------------------------------- crouch, crawl and punch
+// posture: 0 standing, 1 crouched (C), 2 prone (X). postureBlend eases toward it, so a change between
+// standing and crawling passes through the crouch.
+const POSTURE_SPEED = [1, 0.62, 0.42], POSTURE_EYE = [0, -0.55, -1.08], PUNCH_S = 0.36;
+const blendWeights = blend => ({ c: blend <= 1 ? Math.max(0, blend) : Math.max(0, 2 - blend), p: Math.max(0, Math.min(1, blend - 1)) });
+function eyeDrop() {
+  const { c, p } = blendWeights(kid.postureBlend || 0);
+  return c * POSTURE_EYE[1] + p * POSTURE_EYE[2];
+}
+// Out while the fist travels, a touch past the end, then back: 0 → 1 → 0.
+function punchReach(left) {
+  if (!(left > 0)) return 0;
+  const t = 1 - left / PUNCH_S;
+  if (t < 0.35) return Math.sin(t / 0.35 * Math.PI / 2);
+  if (t < 0.6) return 1 + 0.12 * Math.sin((t - 0.35) / 0.25 * Math.PI);
+  return Math.max(0, 1 - (t - 0.6) / 0.4);
+}
+// C, X, F and locked clicks belong to the kid only in the plain world: never under a dialog, a game,
+// the photo viewer, a docked screen, a multiplayer panel or a text field.
+function kidActionAllowed(target) {
+  if (playing || menuOpen || shown >= 0 || switching || document.getElementById('desk')?.open) return false;
+  if (typeof mediaRooms !== 'undefined' && mediaRooms.overlayOpen()) return false;
+  if (typeof houseStereo !== 'undefined' && houseStereo.isOpen?.()) return false;
+  if (document.querySelector?.('dialog[open]')) return false;
+  for (const id of ['mpPanel', 'mpKnock']) if (document.getElementById(id)?.hidden === false) return false;
+  const el = target || document.activeElement;
+  return !(el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable === true));
+}
+function togglePosture(posture) {
+  if (kid.seated) return false;
+  kid.posture = kid.posture === posture ? 0 : posture;
+  return true;
+}
+let punchAudio = null, punchSpark = null;
+// A soft whoosh with a little pop; silent wherever Web Audio is not available.
+function punchSound() {
+  const Context = typeof AudioContext === 'function' ? AudioContext : typeof webkitAudioContext === 'function' ? webkitAudioContext : null;
+  if (!Context) return;
+  try {
+    punchAudio ||= new Context();
+    punchAudio.resume?.()?.catch?.(() => {});
+    const at = punchAudio.currentTime;
+    for (const [type, from, to, peak, length] of [['triangle', 620, 150, 0.05, 0.12], ['sine', 190, 90, 0.07, 0.09]]) {
+      const osc = punchAudio.createOscillator(), gain = punchAudio.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(from, at);
+      osc.frequency.exponentialRampToValueAtTime(to, at + length);
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(peak, at + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + length);
+      osc.connect(gain);
+      gain.connect(punchAudio.destination);
+      osc.start(at);
+      osc.stop(at + length + 0.02);
+    }
+  } catch { punchAudio = null; }
+}
+// Where a punch lands: a friend or an indoor prop within reach, in front of the kid.
+function punchTarget() {
+  const fx = Math.sin(kid.face), fz = Math.cos(kid.face);
+  const ahead = (x, z) => Math.hypot(x - kid.x, z - kid.z) < 1.6 && (x - kid.x) * fx + (z - kid.z) * fz > 0;
+  const room = currentRoomName(), level = kid.level === 1 ? 1 : 0;
+  const friend = typeof houseAvatars !== 'undefined' && houseAvatars.peersIn
+    ? houseAvatars.peersIn(room).find(p => p.lv === level && ahead(p.x, p.z)) : null;
+  if (friend) return { x: friend.x, z: friend.z };
+  const props = typeof houseIndoorInteractions !== 'undefined' ? houseIndoorInteractions.SPOTS : [];
+  return props.find(s => s.kind !== 'seat' && s.scene === room && (room !== '大厅' || s.level === level) && ahead(s.x, s.z)) || null;
+}
+function kidPunch() {
+  if (kid.punch > 0 || !kidActionAllowed()) return false;
+  kid.punch = PUNCH_S;
+  punchSound();
+  const hit = punchTarget();
+  punchSpark = hit ? { x: hit.x, y: (inRoom() ? 0 : kidLocalY()) + 1.05, z: hit.z, age: 0 } : null;
+  return true;
+}
+function stepKidAction(dt) {
+  kid.punch = Math.max(0, (kid.punch || 0) - dt);
+  if (punchSpark && (punchSpark.age += dt) > 0.34) punchSpark = null;
+  if (kid.seated) kid.posture = kid.postureBlend = 0;
+  const want = kid.posture || 0, now = kid.postureBlend || 0;
+  const next = reducedMotion() ? want : now + (want - now) * (1 - Math.exp(-dt / 0.09));
+  kid.postureBlend = Math.abs(want - next) < 0.005 ? want : next;
+}
+function drawPunchSpark() {
+  if (!punchSpark) return;
+  const { x, y, z, age } = punchSpark, out = 0.12 + age * 1.5, size = 0.11 * (1 - age / 0.34);
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * Math.PI * 2;
+    draw(CUBE, chain(translate(x + Math.cos(a) * out, y + Math.sin(a) * out, z), scale(size, size, size)), rgb(i % 2 ? '#ffe23a' : '#ffffff'), null, 1);
+  }
+}
+// First person: a blocky right hand jabbing in from the lower right.
+function drawPunchHand(pitch) {
+  if (!(kid.punch > 0) || kid.seated) return;
+  const reach = punchReach(kid.punch);
+  const eye = 1.7 + eyeDrop() + (inRoom() ? kid.jumpY || 0 : kidLocalY());
+  const at = chain(translate(kid.x, eye, kid.z), rotY(kid.face), rotX(-pitch), translate(-0.44 + 0.1 * reach, -0.3 + 0.07 * reach, 0.52 + 0.24 * reach));
+  draw(CUBE, chain(at, translate(0, 0, -0.11), scale(0.085, 0.085, 0.16)), rgb(world?.shirt || '#e52521'));
+  draw(CUBE, chain(at, scale(0.11, 0.11, 0.11)), rgb('#ffc796'));
+}
+// The kid in any pose. o = { x, y, z, face, shirt, blend, punch, walk, moving, air, seated, only }.
+// Also draws friends (avatars.js), so everyone crouches, crawls and punches alike.
+function drawKidRig(o) {
+  const { c, p } = blendWeights(o.blend || 0);
+  const mix2 = (a, b, k) => a + (b - a) * k;
+  const step = o.moving && !o.air ? Math.sin(o.walk) : 0;
+  const reach = punchReach(o.punch);
+  // Prone: the whole body tips forward to lie flat just above the floor.
+  const root = chain(translate(o.x, o.y + 0.25 * p, o.z), rotY(o.face), translate(0, 0, -0.85 * p), rotX(p * Math.PI / 2));
+  const hip = 0.62 - 0.36 * c;
+  const torso = chain(root, translate(0, hip, 0), rotX(0.34 * c + 0.1 * reach * (1 - p)), translate(0, -0.62, 0));
+  const head = chain(torso, translate(0, 1.24, 0), rotX(-0.3 * c - 1.3 * p), translate(0, -1.24, 0));
+  const part = (base, x, y, z, w, h, d, col) => draw(CUBE, chain(base, translate(x, y, z), scale(w, h, d)), rgb(col));
+  if (o.only !== 'head') {
+    for (const side of [-1, 1]) {
+      const stride = step * side;          // left leg leads with +step
+      const standing = o.seated ? -1.42 : o.air ? (side < 0 ? -0.5 : -0.3) : -stride * 0.7;
+      const thigh = mix2(standing + c * (-1.35 + stride * 0.25), stride * 0.4, p), knee = 2.35 * c * (1 - p);
+      const joint = chain(root, translate(side * 0.15, hip, 0), rotX(thigh));
+      part(joint, 0, -0.14, 0, 0.2, 0.28, 0.22, '#2447c9');
+      const shin = chain(joint, translate(0, -0.28, 0), rotX(knee));
+      part(shin, 0, -0.135, 0, 0.2, 0.27, 0.22, '#2447c9');
+      part(shin, 0, -0.27, 0.04, 0.22, 0.16, 0.3, '#6b3a12');
+    }
+    part(torso, 0, 0.92, 0, 0.58, 0.62, 0.34, o.shirt);
+    for (const side of [-1, 1]) {
+      const stride = step * side;
+      let angle = mix2((o.seated ? -0.32 : o.air ? -1.1 : stride * 0.7) - 0.55 * c, -2.6 - stride * 0.5, p), jab = 0;
+      if (side < 0 && reach) {             // the right hand (facing +z, right is -x)
+        angle = mix2(angle, -1.65, Math.min(1.12, reach));
+        jab = 0.26 * reach;
+      }
+      const joint = chain(torso, translate(side * 0.39, 1.18, jab), rotX(angle));
+      part(joint, 0, -0.24, 0, 0.2, 0.48, 0.22, o.shirt);
+      part(joint, 0, -0.48, 0.04, 0.22, 0.16, 0.3, '#ffc796');
+    }
+  }
+  part(head, 0, 1.5, 0, 0.56, 0.52, 0.5, '#ffc796');
+  part(head, -0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
+  part(head, 0.12, 1.54, 0.26, 0.07, 0.1, 0.02, '#16121c');
+  part(head, 0, 1.39, 0.26, 0.16, 0.04, 0.02, '#b0402a');
+  part(head, 0, 1.72, -0.04, 0.62, 0.2, 0.56, '#6b3a12');
+  part(head, 0, 1.84, 0, 0.6, 0.14, 0.54, '#ffd23f');
+  part(head, 0, 1.8, 0.34, 0.4, 0.05, 0.22, '#ffd23f');
 }
 function drawKid(only) {
   const shirt = world?.shirt || '#e52521';
   const seated = kid.seated;
-  const yOff = seated ? (seated.y - 0.56) : kidLocalY() + (kid.moving ? Math.abs(Math.sin(kid.walk))*.06 : 0);
+  const bob = kid.moving ? Math.abs(Math.sin(kid.walk)) * .06 : 0;
+  const yOff = seated ? (seated.y - 0.56) : kidLocalY() + bob * (1 - blendWeights(kid.postureBlend || 0).p);
+  if (kid.postureBlend > 0 || kid.punch > 0) {
+    drawKidRig({ x: kid.x, y: yOff, z: kid.z, face: kid.face, shirt, blend: kid.postureBlend, punch: kid.punch,
+      walk: kid.walk, moving: !seated && kid.moving, air: !seated && kid.jumpY > 0.06, seated: !!seated, only });
+    return;
+  }
   const base = chain(translate(kid.x, yOff, kid.z), rotY(kid.face));
   const part = (x, y, z, w, h, d, c) =>
     draw(CUBE, chain(base, translate(x, y, z), scale(w, h, d)), rgb(c));
@@ -1456,21 +1809,115 @@ function open(machine) {
   clearKeys();
   document.getElementById('name').textContent = machine.game.title;
   player.hidden = false;
+  playingId = machine.game.id;
+  // Full-bleed games fill the whole viewport and fade in; they provide their own way out.
+  player.classList?.toggle('seamless', !!machine.game.seamless);
+  player.classList?.remove('ready');
+  seamlessGame = machine.game.seamless ? machine.game : null;
+  if (seamlessGame) {
+    player.style?.setProperty?.('--door', seamlessGame.glow || '#e9a954');
+    const copy = document.getElementById('doorCopy');
+    if (copy) copy.textContent = seamlessGame.id === 'sunset-circuit' ? '正在进入 HAPPY RACE…' : seamlessGame.id === 'starlight-arena' ? '正在进入砂城…' : seamlessGame.id === 'splash-dash' ? '正在跳进泳池…' : seamlessGame.id === 'fire-ice' ? '正在步入神庙…' : '正在推开木门…';
+  }
+  // Never leave the doorway light up if a game fails to report its first frame.
+  if (seamlessGame && typeof setTimeout === 'function') setTimeout(() => {
+    if (playing && seamlessGame === machine.game) player.classList?.add('ready');
+  }, 4000);
+  bridgeTable();
   frameEl.src = machine.game.url;
 }
 
 function close() {
+  if (typeof window !== 'undefined') window.houseGamePointer?.release?.();
   playing = false;
+  if (canvas?.style) canvas.style.visibility = '';
   clearKeys();
   player.hidden = true;
+  player.classList?.remove('seamless');
+  player.classList?.remove('ready');
+  if (seamlessGame) leaveDoorway(seamlessGame);
+  seamlessGame = null;
+  unbridgeTable();
   frameEl.src = 'about:blank';       // stops the game's sound and loop
   window.focus();
 }
 
-frameEl.addEventListener('load', () => { if (playing) frameEl.contentWindow.focus(); });
+// Launcher protocol v1. Games opened from file:// have opaque origins, so messages go to '*'
+// and are trusted only by their source window. Older cabinets still send 'arcade:exit'.
+let playingId = null, seamlessGame = null;
+// Back on the doorstep, facing out, as the doorway light fades.
+function leaveDoorway(game) {
+  if (typeof kid !== 'undefined' && game.door) kid.face = Math.atan2(game.door.x - game.wall, 0);
+  const veil = document.getElementById('doorVeil');
+  if (!veil?.classList) return;
+  veil.style?.setProperty?.('--door', game.glow || '#e9a954');
+  veil.classList.remove('leaving');
+  void veil.offsetWidth;                       // restart the fade
+  veil.classList.add('leaving');
+}
+let tableUnsubs = [];
+const tableNet = () => typeof houseNet !== 'undefined' && houseNet.getTableContext ? houseNet : null;
+const toGame = data => { if (playing) frameEl.contentWindow?.postMessage?.(data, '*'); };
+function unbridgeTable() {
+  for (const off of tableUnsubs.splice(0)) off();
+}
+// Online table channel: relay <-> the open game, only for the game that is open.
+function bridgeTable() {
+  unbridgeTable();
+  const net = tableNet();
+  if (!net) return;
+  tableUnsubs = [
+    net.onTableMsg(msg => { if (msg.game === playingId) toGame({ v: 1, type: 'table_recv', msg }); }),
+    net.onTableContext(ctx => toGame({ v: 1, type: 'net_ctx', net: ctx })),
+  ];
+}
+// Game sound is its own switch. The album song switch must never silence a game.
+const gameSoundOff = () => { try { return localStorage.getItem('house-game-sound') === 'off'; } catch { return false; } };
+if (typeof window !== 'undefined') window.houseGameSound = Object.freeze({
+  isOff: gameSoundOff,
+  setOff: off => { try { localStorage.setItem('house-game-sound', off ? 'off' : 'on'); } catch {} },
+});
+frameEl.addEventListener('load', () => {
+  if (!playing) return;
+  frameEl.contentWindow.focus();
+  frameEl.contentWindow.postMessage?.({ v: 1, type: 'init', game: playingId,
+    muted: gameSoundOff(), reducedMotion: reducedMotion(),
+    selfName: (typeof world !== 'undefined' && world?.name) || '房主',
+    selfShirt: (typeof world !== 'undefined' && world?.shirt) || '#e52521',
+    net: tableNet()?.getTableContext() ?? null }, '*');
+});
+// Mouse-look inside a cabinet game: the Mac app owns the lock and the room relays it; browsers lock in the game.
+function gamePointer(want) {
+  const bridge = typeof window !== 'undefined' ? window.houseGamePointer : null, id = playingId;
+  const state = (locked, mode) => toGame({ v: 1, type: 'pointer_state', locked, mode });
+  if (!bridge?.native?.()) return state(false, 'browser');
+  if (!want) {
+    bridge.release();
+    return state(false, 'native');
+  }
+  bridge.acquire(event => {
+    if (!playing || playingId !== id) return;
+    if (event.type === 'state') state(event.locked, 'native');
+    else toGame({ v: 1, ...event, type: 'pointer_' + event.type });
+  });
+}
 document.getElementById('back').addEventListener('click', close);
 addEventListener('message', e => {
-  if (playing && e.source === frameEl.contentWindow && e.data === 'arcade:exit') close();
+  if (!playing || e.source !== frameEl.contentWindow) return;
+  if (e.data === 'arcade:exit') return close();
+  const data = e.data;
+  if (!data || data.v !== 1 || data.game !== playingId) return;
+  if (data.type === 'exit') close();
+  else if (data.type === 'ready') {
+    player.classList?.add('ready');
+    if (seamlessGame && canvas?.style) setTimeout(() => {
+      if (playing && seamlessGame && canvas?.style) canvas.style.visibility = 'hidden';
+    }, 160);
+  }
+  else if (data.type === 'pointer') gamePointer(!!data.want);
+  else if (data.type === 'table_send') tableNet()?.sendTableMsg(data.game, data.payload, data.to);
+  else if (data.type === 'score' && Number.isFinite(data.value) && typeof houseTownGames !== 'undefined')
+    houseTownGames.recordScore(data.game, data.value);
 });
 
 // ---------------------------------------------------------------- movement
@@ -1490,13 +1937,21 @@ addEventListener('keydown', e => {
   // Overlay handlers (cinema, webroom, multiplayer) that already consumed Esc must never
   // fall through to room navigation.
   if (e.defaultPrevented) return;
+  // Esc, one press = one step, in this order: text field, online panel, room screen, dialog / viewer /
+  // saves, game, hub, immersed, nothing open. Holding it never chains two steps.
   if (e.code === 'Escape') {
-    // Holding Esc must never chain from cursor unlock / dialog close into leaving the room.
     if (e.repeat) { e.preventDefault(); return; }
-    // Mouse-look (home.js): the first Esc only frees the cursor, never also leaves the room.
+    // Mouse-look: nothing else can be open, so the one press frees the cursor and shows the hub.
     if (typeof window !== 'undefined' && window.houseIsPointerLocked?.()) {
       e.preventDefault();
       window.houseUnlockPointer?.();
+      window.houseImmersion?.openHub();
+      return;
+    }
+    const field = document.activeElement;
+    if (field && (/^(INPUT|TEXTAREA|SELECT)$/.test(field.tagName) || field.isContentEditable)) {
+      e.preventDefault();
+      field.blur?.();
       return;
     }
     // Multiplayer dialogs dismiss even when focus rests on document.body.
@@ -1504,34 +1959,74 @@ addEventListener('keydown', e => {
       e.preventDefault();
       return;
     }
-    // Docked overhead Hall music screen parks on Escape even before overlayOpen() early-return.
+    // Seated at the grand piano: Escape lets go of every key, then stands up.
+    if (typeof housePiano !== 'undefined' && housePiano.handleEscape()) {
+      e.preventDefault();
+      return;
+    }
+    // Docked at the study reading screen: Escape stands up.
+    if (typeof houseStudy !== 'undefined' && houseStudy.handleEscape()) {
+      e.preventDefault();
+      return;
+    }
+    // Docked wall screens park before the overlayOpen() early-return.
     if (typeof houseStereo !== 'undefined' && houseStereo.isOpen?.()) {
       e.preventDefault();
       houseStereo.handleEscape?.();
       return;
     }
+    const screen = [typeof houseCinema !== 'undefined' ? houseCinema : null, typeof houseWebRoom !== 'undefined' ? houseWebRoom : null]
+      .find(owner => owner?.isWallDocked?.());
+    if (screen && !document.fullscreenElement) {
+      e.preventDefault();
+      screen.handleEscape();
+      return;
+    }
   }
   if (document.getElementById('desk').open || switching || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;
+  if (typeof housePiano !== 'undefined' && housePiano.isOpen()) return;   // the keys are the piano's
+  if (typeof houseStudy !== 'undefined' && houseStudy.isOpen()) return;
   if (playing) { if (e.code === 'Escape') close(); return; }
   if (menuOpen) { if (e.code === 'Escape') closeMenu(); return; }
-  if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && shown < 0) { showMenu(); return; }
   if (shown >= 0) { viewerKey(e); return; }
+  // M town map, O friends, T quick chat. R (walkie-talkie) is immersion.js's. Saving has no key on purpose.
+  if (['KeyM', 'KeyO', 'KeyT'].includes(e.code)) {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) return;
+    e.preventDefault();                                 // the letter must not land in a field that opens under it
+    if (e.code === 'KeyM') houseMap();
+    else if (e.code === 'KeyO') window.houseNet?.togglePanel?.();
+    else window.houseNet?.quickChat?.();
+    return;
+  }
+  if (e.code === 'KeyR') return;                        // the walkie-talkie's (immersion.js); no longer a recentre
   // Camera keys (B1a). Never with a modifier, so browser and editor shortcuts
   // (Ctrl+Z, Cmd+Q ...) are left alone. They do not cancel a click-to-walk.
-  if (['KeyQ', 'KeyZ', 'KeyX', 'Home'].includes(e.code)) {
+  if (['KeyQ', 'KeyZ', 'Home'].includes(e.code)) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.code === 'Home') e.preventDefault();
     if (e.code === 'KeyQ' || e.code === 'KeyZ') keys.add(e.code);
     else if (!e.repeat) cameraRig.recenter(firstPerson);
     return;
   }
-  destination = null;
-  if (e.code === 'KeyH' && !e.metaKey && !e.ctrlKey) return houseMap();
-  if (kid.seated && e.code === 'Escape' && typeof houseCinema !== 'undefined' && houseCinema.standUp) {
-    houseCinema.standUp(); return;
+  // C crouch, X crawl, F punch. They never cancel a click-to-walk.
+  if (['KeyC', 'KeyX', 'KeyF'].includes(e.code)) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // A focused photo keeps C (caption) and F (hang it on the wall).
+    if (e.code !== 'KeyX' && typeof galleryKey === 'function' && galleryKey(e)) return;
+    if (e.repeat || !kidActionAllowed(e.target)) return;
+    e.preventDefault();
+    if (e.code === 'KeyF') kidPunch();
+    else togglePosture(e.code === 'KeyC' ? 1 : 2);
+    return;
   }
-  if (scene && e.code === 'Escape') return travel('大厅');
-  if (e.code === 'Escape') galleryEscape();
+  destination = null;
+  // Hub open: back into the house. Otherwise: open it (the hall is one of its buttons).
+  if (e.code === 'Escape') {
+    e.preventDefault();
+    const hub = typeof window !== 'undefined' ? window.houseImmersion : null;
+    if (hub?.hubOpen) hub.resume(); else hub?.openHub();
+    return;
+  }
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   if (e.code === 'Enter') e.preventDefault();
   if (e.repeat) return;
@@ -1543,41 +2038,51 @@ addEventListener('keydown', e => {
       e.preventDefault();
       if (kid.seated) {
         if (typeof houseCinema !== 'undefined' && houseCinema.standUp) houseCinema.standUp(false); else kid.seated = null;
-      } else kid.jumpBuffer = 0.11;
+      } else { kid.posture = 0; kid.jumpBuffer = 0.11; }
     }
     return;
   }
-  if (['KeyE','Enter'].includes(e.code) && nearbyDoor()) return toggleDoor(nearbyDoor());
-  // A lantern in the hands goes before anything else E could do; the wish tree and a due
-  // lantern come after the rooms' own uses. preventDefault keeps this "e" out of the wish field.
-  const wish = e.code === 'KeyE' && typeof houseLanterns !== 'undefined' ? houseLanterns?.action?.() : null;
-  if (wish?.kind === 'release') { e.preventDefault(); houseLanterns.performAction(); return; }
-  if (e.code === 'KeyE' && typeof houseStereo !== 'undefined' && houseStereo.action?.()) { e.preventDefault(); houseStereo.openDesk(); return; }
-  if (e.code === 'KeyE' && scene === '大厅' && kid.z > 21.5 && typeof houseTownZones !== 'undefined' && houseTownZones.nearestAction) {
-    const zAct = houseTownZones.nearestAction(kid.x, kid.z);
-    if (zAct) { e.preventDefault(); houseTownZones.activate(zAct.id); return; }
+  // E does exactly what the prompt says: both ask houseInteract (immersion.js).
+  if (e.code === 'KeyE') {
+    const act = typeof houseInteract !== 'undefined' ? houseInteract.current() : null;
+    // preventDefault keeps this "e" out of a field that opens under it.
+    if (act) { e.preventDefault(); act.run(); return; }
   }
-  if (['KeyE','Enter'].includes(e.code) && typeof mediaRooms!=='undefined' &&
-    (mediaRooms.engine(scene) || scene==='大厅' && mediaRooms.nearbyPortal(kid.x,kid.z))) return useScene();
-  if (e.code==='KeyE' && (scene==='音乐室' || scene==='编程室' || scene==='花园' || byChair())) return useScene();
+  if (e.code === 'Enter') {
+    if (nearbyDoor()) return toggleDoor(nearbyDoor());
+    if (scene === '大厅' && kid.z > 21.5 && typeof houseTownGames !== 'undefined') {
+      const spot = houseTownGames.nearest(kid.x, kid.z);
+      if (spot) { e.preventDefault(); houseTownGames.activate(spot.id); return; }
+    }
+    if (typeof mediaRooms!=='undefined' && (mediaRooms.engine(scene) || scene==='大厅' && mediaRooms.nearbyPortal(kid.x,kid.z))) return useScene();
+  }
   if (galleryKey(e)) return;
-  if (wish) { e.preventDefault(); houseLanterns.performAction(); return; }
-  if ((e.code === 'KeyP' || e.code === 'KeyE') && typeof companion !== 'undefined' && companion.tryPet()) return;
+  // Arrows are the wall-screen remote (immersion.js), never walking or turning: WASD and the mouse do that.
+  if (e.code.startsWith('Arrow')) return;
+  if (e.code === 'KeyP' && typeof companion !== 'undefined' && companion.tryPet()) return;
   keys.add(e.code);
   if (e.code !== 'Enter') return;
-  if (scene) return useScene();
+  if (scene) {
+    // Enter opens the piano only from beside it (a guitar or the record player answers from its own spot).
+    if (scene === '音乐室' && typeof houseInteract !== 'undefined' && houseInteract.byPiano?.() === false &&
+      !(typeof indoorFocus === 'function' && indoorFocus())) return;
+    return useScene();
+  }
   if (near && near.game) open(near);
   else galleryEnter();
 });
 
-const machineBlocks = (x,z) => machines.some(m => Math.abs(x - m.x) < 1.35 && z > m.z - 1 && z < m.z + 1.1);
+const machineBlocks = (x,z) => machines.some(m => {
+  const [lx, lz] = cabinetGeom.toLocal(m, x, z);
+  return Math.abs(lx) < 1.35 && lz > -1 && lz < 1.1;
+});
 
 function stepJump(dt) {
   const grounded = !(kid.jumpY > 0) && !(kid.vy > 0);
   kid.coyote = grounded ? COYOTE_S : Math.max(0, kid.coyote - dt);
   kid.jumpBuffer = Math.max(0, kid.jumpBuffer - dt);
   if (kid.jumpBuffer > 0 && kid.coyote > 0 && !kid.seated) {
-    kid.vy = JUMP_V0; kid.jumpY = 1e-4; kid.jumpBuffer = 0; kid.coyote = 0;
+    kid.vy = JUMP_V0; kid.jumpY = 1e-4; kid.jumpBuffer = 0; kid.coyote = 0; kid.posture = 0;
   }
   if (!(kid.jumpY > 0) && !(kid.vy > 0)) { kid.jumpY = 0; kid.vy = 0; return; }
   kid.vy += JUMP_G * dt;
@@ -1590,8 +2095,11 @@ function stepJump(dt) {
   }
 }
 function update(dt) {
-  if (menuOpen || desk.open) clearJump();
-  if (switching || menuOpen || desk.open || shown >= 0 || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;     // between two rooms, or in the menu
+  const seatedAtPiano = (typeof housePiano !== 'undefined' && housePiano.isOpen()) ||
+    (typeof houseStudy !== 'undefined' && houseStudy.isOpen());
+  if (menuOpen || desk.open || seatedAtPiano) clearJump();
+  if (seatedAtPiano) kid.moving = false;
+  if (switching || menuOpen || desk.open || seatedAtPiano || shown >= 0 || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;     // between two rooms, or in the menu
   const held = (...c) => c.some(k => keys.has(k) || touchPad.held(k)) ? 1 : 0;
   // Q looks up, Z looks down (first person: pitch, third person: elevation).
   cameraRig.lookUp((held('KeyQ') - held('KeyZ')) * cameraRig.LOOK_SPEED * dt, firstPerson);
@@ -1620,7 +2128,7 @@ function update(dt) {
   // First person without a click target: velocity eases in and out (tauAccel 0.090 / tauDecel 0.080 s).
   const inertia = firstPerson && !destination && !kid.seated;
   let glide = false, mdx = dx, mdz = dz, step = 0;
-  const speed = held('ShiftLeft', 'ShiftRight') ? 9 : 4.5;
+  const speed = (held('ShiftLeft', 'ShiftRight') ? 9 : 4.5) * (POSTURE_SPEED[kid.posture] ?? 1);
   if (inertia) {
     const len = Math.hypot(dx, dz) || 1;
     const tx = kid.moving ? dx / len * speed : 0, tz = kid.moving ? dz / len * speed : 0;
@@ -1653,7 +2161,7 @@ function update(dt) {
       kid.face += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 14);
     }
     if (kid.moving) {
-      kid.walk += dt * 11;
+      kid.walk += dt * (kid.posture ? 8 : 11);
       if (!(kid.jumpY > 0.02)) {
         const stride = Math.floor(kid.walk / Math.PI);
         if (stride !== lastStride) { lastStride = stride; footstep(); }
@@ -1667,9 +2175,12 @@ function update(dt) {
     scenePrompt(); outdoorPrompt(); return;
   }
   // Filter eligible machines first, then pick the nearest of those.
-  const dist = m => Math.hypot(kid.x - m.x, kid.z - m.z - 1.4);
+  const dist = m => {
+    const [x, z] = cabinetGeom.stand(m);
+    return Math.hypot(kid.x - x, kid.z - z);
+  };
   const candidates = machines.filter(m =>
-    kid.z > m.z &&
+    cabinetGeom.toLocal(m, kid.x, kid.z)[1] > 0 &&
     dist(m) < 1.75 &&
     inSight(m.x, m.z)
   );
@@ -1679,7 +2190,7 @@ function update(dt) {
     EXTRA_CABINET_ART.attract(nearId, playing, clock);
   }
   const msg = galleryPrompt() ??
-    (!near ? 'Arrows or WASD to walk. Play a game, or press H for the map'
+    (!near ? 'WASD to walk. Play a game, or press H for the map'
     : `Press ENTER to play ${near.game.title}`);
   if (prompt_.textContent !== msg) prompt_.textContent = msg;
 }
@@ -1707,6 +2218,14 @@ let last = performance.now();
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+// What photo-tunnel.js needs from this renderer; null during recording and silhouette passes.
+function galleryFx() {
+  if (structureLog || silhouetteColor) return null;
+  return { gl, draw, mesh, QUAD, CUBE, translate, scale, rotX, rotY, chain, stencil: portalStencil, viewProj: projection,
+    setViewProj: m => gl.uniformMatrix4fv(U.viewProj, false, m),
+    hidden: group => !!cutawayState?.hiddenGroups.has(group) };
+}
+
 // Everything solid in the current frame, without the characters.
 function drawScenery() {
   if (inRoom()) {
@@ -1733,13 +2252,16 @@ function drawCharacters() {
   const showKid = !firstPerson && !cutawayState?.nearHidden &&
     !(typeof houseWebRoom !== 'undefined' && houseWebRoom.isWallDocked?.()) &&
     !(typeof houseCinema !== 'undefined' && houseCinema.isWallDocked?.()) &&
-    !(typeof houseStereo !== 'undefined' && houseStereo.isWallDocked?.());
+    !(typeof houseStereo !== 'undefined' && houseStereo.isWallDocked?.()) &&
+    !(typeof housePiano !== 'undefined' && housePiano.isOpen()) &&
+    !(typeof houseStudy !== 'undefined' && houseStudy.isWallDocked?.());
   if (showKid && !kid.seated && cutawayState?.furnitureOccluded) {
     drawSilhouette(kidShade(), drawKid);
     if (tuanzi) drawSilhouette(TUANZI_SHADE, () => companion.draw());
   }
   if (tuanzi) companion.draw();
   if (showKid) drawKid();
+  drawPunchSpark();
   if (typeof houseAvatars !== 'undefined' && houseAvatars.draw) {
     houseAvatars.draw(lastFrameDt, currentRoomName(), typeof houseNet !== 'undefined' && houseNet.currentSub ? houseNet.currentSub() : -1);
   }
@@ -1757,7 +2279,7 @@ function setWallCutoutClass(active) {
 // Punches a depth-tested transparent (0,0,0,0) portal through the WebGL canvas
 // so parked 3D wall media behind the canvas is cleanly occluded by closer 3D objects.
 function punchWallCutout(cutout) {
-  if (!cutout || !gl || !projection || !(cutout.w > 0 && cutout.h > 0)) return;
+  if (!cutout || !gl || gl.isContextLost?.() || !projection || !(cutout.w > 0 && cutout.h > 0)) return;
   gl.uniformMatrix4fv(U.viewProj, false, projection);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
@@ -1773,17 +2295,67 @@ function punchWallCutout(cutout) {
   }
 }
 
+// ---------------------------------------------------------------- a lost 3D picture
+// macOS WebKit may drop the WebGL context of a backgrounded page. Programs, buffers and textures do not
+// survive that, so the house remembers the spot and reloads straight back to it.
+let glLost = false, glTimer = 0, loopFault = '';
+function onGlLost() {
+  setWallCutoutClass(false);                    // never a see-through page over an empty canvas
+  if (glLost) return;
+  glLost = true;
+  try { if (typeof savePosition === 'function') savePosition(); } catch {}
+  if (typeof document !== 'undefined' && document.body) {
+    const pill = document.createElement('div');
+    pill.setAttribute('role', 'status');
+    pill.textContent = '正在恢复 3D 画面…';
+    pill.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:99;padding:6px 16px;' +
+      'border-radius:999px;background:#2b1d17;color:#f6e9d2;border:1px solid #c9a24a;pointer-events:none';
+    document.body.appendChild(pill);
+  }
+  let again = false;                            // a second loss right after a reload waits longer
+  try { again = Date.now() - Number(sessionStorage.getItem('house-gl-reload')) < 8000; } catch {}
+  glTimer = setTimeout(reloadForGl, again ? 5000 : 600);
+}
+function reloadForGl() {
+  if (!glLost) return;
+  clearTimeout(glTimer);
+  // A running game or an open notebook would be thrown away: wait until it is closed.
+  if (playing || typeof desk !== 'undefined' && desk.open) { glTimer = setTimeout(reloadForGl, 500); return; }
+  try {
+    if (typeof savePosition === 'function') savePosition();
+    sessionStorage.setItem('house-quick-restore', '1');
+    if (typeof menuOpen === 'undefined' || !menuOpen) sessionStorage.setItem('house-quick-resume', '1');
+    sessionStorage.setItem('house-gl-reload', String(Date.now()));
+  } catch {}
+  location.reload();
+}
+canvas.addEventListener?.('webglcontextlost', e => { e.preventDefault(); onGlLost(); });
+canvas.addEventListener?.('webglcontextrestored', () => { onGlLost(); reloadForGl(); });
+// The Mac app asks on return: WebKit can lose the context without telling a backgrounded page.
+function houseCheckGl() {
+  if (!gl?.isContextLost?.()) return true;
+  onGlLost();
+  return false;
+}
+if (typeof window !== 'undefined') window.houseCheckGl = houseCheckGl;
+
 function loop(now) {
-  const dt = Math.min((now - last) / 1000, 0.05);
+  const gap = now - last, dt = Math.min(gap / 1000, 0.05);
   lastFrameDt = dt;
   last = now;
   const frameStart = performance.now();
   perfBegin();
-  touchPad.refresh();
-  if (!playing) {
+  try {
+  // A seamless game hides the canvas; it must never stay hidden once the game is gone.
+  if (!playing && canvas?.style?.visibility === 'hidden') canvas.style.visibility = '';
+  if (gl && gl.isContextLost?.()) houseCheckGl();
+  else if (!playing) {
+    touchPad.refresh();
     clock += dt;
     perfPhase('ui', () => {
       update(dt);
+      stepKidAction(dt);
+      if (typeof indoorTick === 'function') indoorTick(dt);
       if (typeof companion !== 'undefined' && !mediaArea(currentArea().name)) companion.tick(dt);
       if (!switching && !menuOpen && !inRoom()) updateDoors(dt);
       lobbyButton.hidden = menuOpen || scene === '大厅' || shown >= 0;
@@ -1797,16 +2369,23 @@ function loop(now) {
     const w = Math.round(canvas.clientWidth * dpr);
     const h = Math.round(canvas.clientHeight * dpr);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    // One warm-up slice (warmup.js); its first-use draws are cleared away just below.
+    if (typeof houseWarm !== 'undefined') houseWarm.step(frameStart);
     gl.viewport(0, 0, w, h);
     gl.clearColor(0.09, 0.08, 0.18, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | (gl.STENCIL_BUFFER_BIT || 0));
     // One camera rig for both views (camera-rig.js). It works in world space and
     // hands back area-local matrices, so projection keeps its old meaning.
-    cameraRig.setEyeHeight?.(kid.seated?.eyeY ?? (inRoom() && kid.jumpY ? 1.7 + kid.jumpY : undefined));
+    const drop = eyeDrop(), lift = inRoom() ? kid.jumpY || 0 : 0;
+    cameraRig.setEyeHeight?.(kid.seated?.eyeY ?? (drop || lift ? 1.7 + drop + lift : undefined));
     // Optical telephoto in front of a 3D portal photo (gallery.js); 1 everywhere else.
     if (typeof galleryFovScale === 'function' && cameraRig.setFovScale) cameraRig.setFovScale(galleryFovScale(w / h));
     let cam = cameraRig.frame({ firstPerson, x: kid.x, y: inRoom() ? 0 : kidLocalY(), z: kid.z, face: kid.face,
       area: inRoom() ? null : currentArea(), aspect: w / h, dt });
+    // Seated in the cinema the lens leans in: frame again from that pose. The kid does not move.
+    const sv = typeof houseCinema !== 'undefined' ? houseCinema.seatView?.(w / h, dt) : null;
+    if (sv) cam = cameraRig.frame({ firstPerson, x: sv.x, y: kidLocalY(), z: sv.z, face: kid.face + sv.turn,
+      area: currentArea(), aspect: w / h, dt, eyeY: sv.eyeY, tanHalf: sv.tanHalf });
     // Cut-away and spring arm (house.js): may pull the eye in and hide walls.
     if (typeof houseCutaway !== 'undefined') cam = houseCutaway.apply(cam, dt);
     if (typeof houseWebRoom !== 'undefined' && houseWebRoom.dockCamera) {
@@ -1818,34 +2397,60 @@ function loop(now) {
     if (typeof houseStereo !== 'undefined' && houseStereo.dockCamera) {
       cam = houseStereo.dockCamera(cam, w / h, dt) || cam;
     }
-    projection = cam.viewProj;
-    // Dispatch parked 3D wall quad BEFORE WebGL draw calls so AppKit's presentation-sync
-    // callback pairs this frame's TV transform with this exact WebGL RemoteLayerTree commit.
-    let wallCutout = null;
-    if (typeof houseWebRoom !== 'undefined' && houseWebRoom.syncWallViewport) {
-      wallCutout = houseWebRoom.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
+    if (typeof housePiano !== 'undefined') cam = housePiano.dockCamera(cam, w / h, dt) || cam;
+    if (typeof houseStudy !== 'undefined') cam = houseStudy.dockCamera(cam, w / h, dt) || cam;
+    const gliding = typeof galleryTransitionScene === 'function' && galleryTransitionScene();
+    if (gliding) {
+      // The memory tunnel replaces the room until the album is ready.
+      wallPaceTick(gap, null, false);
+      setWallCutoutClass(false);
+      try {
+        cam = galleryTransitionCamera(cam, w / h);
+        projection = cam.viewProj;
+        galleryTransitionDraw(w / h);
+      } catch (error) { console.warn(error); finishTransition(); }
+    } else {
+      // The Starlight Lift raises or lowers the eye for a moment.
+      if (typeof galleryTransitionCamera === 'function') cam = galleryTransitionCamera(cam, w / h);
+      projection = cam.viewProj;
+      // Send the parked wall quad before the draw calls: the app places it as soon as it arrives.
+      let wallCutout = null;
+      if (typeof houseWebRoom !== 'undefined' && houseWebRoom.syncWallViewport) {
+        wallCutout = houseWebRoom.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
+      }
+      if (typeof houseCinema !== 'undefined' && houseCinema.syncWallViewport) {
+        wallCutout = houseCinema.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
+      }
+      if (typeof houseStereo !== 'undefined' && houseStereo.syncWallViewport) {
+        wallCutout = houseStereo.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
+      }
+      if (typeof houseStudy !== 'undefined') {
+        wallCutout = houseStudy.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
+      }
+      wallPaceTick(gap, cam.view, !!wallCutout);
+      setDepthCamera(cam, inRoom() || typeof currentArea !== 'function' ? null : currentArea());
+      perfPhase('scene', () => drawSky(cam));
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.uniformMatrix4fv(U.viewProj,false,projection);
+      lightQueue.length = 0;
+      lightView = null;
+      perfPhase(inRoom() ? 'scene' : 'house', drawScenery);
+      perfPhase('kid', drawCharacters);
+      perfPhase(inRoom() ? 'scene' : 'house', drawLight);
+      if (wallCutout) {
+        punchWallCutout(wallCutout);
+        gl.flush?.();
+      }
+      setWallCutoutClass(!!wallCutout);
+      if (firstPerson && kid.punch > 0) {
+        gl.clear(gl.DEPTH_BUFFER_BIT);           // the hand is never buried in a wall
+        drawPunchHand(cam.pitch);
+      }
+      if (typeof galleryTransitionActive === 'function' && galleryTransitionActive()) {
+        try { galleryTransitionDraw(w / h); } catch (error) { console.warn(error); finishTransition(); }
+      }
     }
-    if (typeof houseCinema !== 'undefined' && houseCinema.syncWallViewport) {
-      wallCutout = houseCinema.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
-    }
-    if (typeof houseStereo !== 'undefined' && houseStereo.syncWallViewport) {
-      wallCutout = houseStereo.syncWallViewport(projection, canvas.clientWidth, canvas.clientHeight) || wallCutout;
-    }
-    setDepthCamera(cam, inRoom() || typeof currentArea !== 'function' ? null : currentArea());
-    perfPhase('scene', () => drawSky(cam));
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LEQUAL);
-    gl.uniformMatrix4fv(U.viewProj,false,projection);
-    lightQueue.length = 0;
-    lightView = null;
-    perfPhase(inRoom() ? 'scene' : 'house', drawScenery);
-    perfPhase('kid', drawCharacters);
-    perfPhase(inRoom() ? 'scene' : 'house', drawLight);
-    if (wallCutout) {
-      punchWallCutout(wallCutout);
-      gl.flush?.();
-    }
-    setWallCutoutClass(!!wallCutout);
     if (typeof window !== 'undefined' && typeof window.__housePostFrame === 'function') {
       const cb = window.__housePostFrame; window.__housePostFrame = null; try { cb(canvas); } catch {}
     }
@@ -1853,12 +2458,22 @@ function loop(now) {
       houseNet.tick(dt, {
         room: currentRoomName(), x: kid.x, z: kid.z, lv: kid.level === 1 ? 1 : 0, yaw: kid.face, moving: kid.moving,
         seatId: kid.seated?.id || null, vp: projection, vw: canvas.clientWidth, vh: canvas.clientHeight,
+        ps: kid.posture, pn: kid.punch > 0 ? 1 : 0, y: kid.seated ? 0 : kid.jumpY || 0,
       });
     }
+    // Friends' voices follow their avatars; the listener is this kid, facing where the camera does.
+    if (typeof houseSpatialVoice !== 'undefined') houseSpatialVoice.update(dt, cam.view);
   } else {
     setWallCutoutClass(false);
+    if (typeof houseSpatialVoice !== 'undefined') houseSpatialVoice.update(dt);   // doors and friends still move
   }
-  perfEnd(performance.now() - frameStart);
+  } catch (error) {
+    // One bad frame must never stop the house: say it once and carry on with the next.
+    if (loopFault !== String(error)) { loopFault = String(error); console.error('[house] frame failed:', error); }
+  }
+  const frameMs = performance.now() - frameStart;
+  perfEnd(frameMs);
+  if (typeof houseWarm !== 'undefined') houseWarm.frameDone(frameMs);
   requestAnimationFrame(loop);
 }
 // gallery.js starts the loop, once both rooms are ready.

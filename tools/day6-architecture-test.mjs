@@ -43,10 +43,10 @@ test('2. houseLevels: 1F, twin staircases, 2F balcony ring, outdoor step ramp, a
   const L = get(ctx, 'houseLevels');
   const E = get(ctx, 'houseEntry');
 
-  // Elevations
+  // Elevations (Manor multi-wing: twin stairs at |x| 4.5..7, z -10..-19; 2F mezzanine at |x| 6.6..10)
   assert.equal(L.floorY(0, 0, 0), 0);
-  assert.equal(L.floorY(5.75, 0, 1), 5.4);
-  assert.ok(L.floorY(3.6, -14, 0) > 2.5 && L.floorY(3.6, -14, 0) < 2.9, 'mid-stair elevation');
+  assert.equal(L.floorY(8.3, 0, 1), 5.4);
+  assert.ok(L.floorY(5.75, -14.5, 0) > 2.5 && L.floorY(5.75, -14.5, 0) < 2.9, 'mid-stair elevation');
   assert.equal(L.floorY(0, 21.2, 0), 0);
   assert.ok(L.floorY(0, 22.55, 0) < -0.5 && L.floorY(0, 22.55, 0) > -0.7, 'mid-ramp elevation');
   assert.equal(L.floorY(0, 30, 0), -1.2);
@@ -54,7 +54,7 @@ test('2. houseLevels: 1F, twin staircases, 2F balcony ring, outdoor step ramp, a
 
   // B1: simulated click-to-walk climbs 1F -> 2F and descends 2F -> 1F without oscillating
   let kid = { x: 0, y: 0, z: -14, level: 0 };
-  const destUp = { x: 5.75, z: 0, level: 1 };
+  const destUp = { x: 8.3, z: 0, level: 1 };
   for (let i = 0; i < 400; i++) {
     const wp = L.waypoint(kid, destUp);
     const dx = wp.x - kid.x, dz = wp.z - kid.z, d = Math.hypot(dx, dz);
@@ -167,7 +167,7 @@ test('5. Colliders B5 (separate rail groups), M9 (fanlight clearance), m11 (plaq
   assert.match(read('arcade/entry-door.js'), /rz:\s*Math\.PI\s*\/\s*4/, 'm12: gable roundel rotated on Z');
   assert.match(read('arcade/companion.js'), /S\.room === '大厅' && \(k\.level === 1/, 'm13: no petting Tuanzi through 2F floor');
   assert.match(read('arcade/saves.js'), /lv:\s*kid\.level === 1 \? 1 : 0/, 'B4: saves.js persists lv');
-  assert.match(read('arcade/house.js'), /a===hall && kid\.z>21\) return \[\]/, 'B2: outdoors never strips villa facade');
+  assert.match(read('arcade/house.js'), /solveSpringArm\(target,dir,cam\.armLength,new Set\(\)/, 'solid-wall 3P spring arm never strips perimeter walls');
   assert.match(read('arcade/house.js'), /drawEntrance\(a,false\)/, 'B3: closed annex door stays rendered from inside');
   assert.match(read('server/relay.mjs'), /roomName === '大厅' && msg\.lv === 1 \? 1 : 0/, 'm15: relay canonicalizes lv outside hall');
 });

@@ -1,14 +1,15 @@
 'use strict';
-// 小屋 2.0 「七色光庭 · 回廊」: the one walkable-surface model of the hall.
+// The multi-wing manor: the one walkable-surface model of the hall.
 // Classic script, pure logic: no DOM, no GL, no storage, no timers. Safe in a bare
 // Node vm. Hall-local metres (the hall is the world origin).
 //
-//   level 0 (1F, y 0)    the hall floor, the twin stair feet, the threshold of the
-//                        automatic glass door, the stone-step ramp (y 0 .. -1.2) and
-//                        the storybook town on the lawn (y -1.2)
-//   level 1 (2F, y 5.4)  the 回廊 balcony ring |x| 4.6..7, the north bridge
-//                        (z -23..-18.8) and the south bridge (z 18..21)
-//   stairs               two oak flights |x| 2.7..4.5, z -9.2 (foot, y 0) .. -18.8
+//   level 0 (1F, y 0)    rotunda, south foyer, west / east wings, north passage and
+//                        garden vestibule, the threshold of the automatic glass
+//                        door, the stone-step ramp (y 0 .. -1.2) and the storybook
+//                        town on the lawn (y -1.2)
+//   level 1 (2F, y 5.4)  mezzanine round the void, library, sunset terrace, north
+//                        bridge and landing, NW / NE wings
+//   stairs               two oak flights |x| 4.5..7, z -10 (foot, y 0) .. -19
 //                        (top, y 5.4). Both levels share them; on a flight the level
 //                        is y > Y2 / 2. Handrails close their sides: a flight is only
 //                        entered at its foot or from the landing at its top.
@@ -16,13 +17,13 @@
 const houseLevels = (() => {
   const Y2 = 5.4, GROUND_Y = -1.2, HALL_TOP = 10.8, ROOF_Y = 10.9, LIFT = 3.0;
   const MAX_STEP = .6, R = .45;                       // a stride's rise; the kid's half width
-  const STAIR = Object.freeze({ x0: 2.7, x1: 4.5, zFoot: -9.2, zTop: -18.8, walk0: 3.15, walk1: 4.05 });
-  const BALCONY = Object.freeze({ x0: 4.6, x1: 7.0, z0: -23, z1: 21 });
-  const BRIDGE_N = Object.freeze({ z0: -23, z1: -18.8 }), BRIDGE_S = Object.freeze({ z0: 18, z1: 21 });
+  const STAIR = Object.freeze({ x0: 4.5, x1: 7.0, zFoot: -10, zTop: -19, walk0: 4.95, walk1: 6.55 });
+  const BALCONY = Object.freeze({ x0: 6.6, x1: 10, z0: -11, z1: 11 });
+  const BRIDGE_N = Object.freeze({ z0: -19, z1: -11 }), BRIDGE_S = Object.freeze({ z0: 18, z1: 21 });
   const RAMP = Object.freeze({ z0: 21.2, z1: 23.9, half: 2.0, walk: 1.55 });
   const TOWN = Object.freeze({ half: 54, z0: 21, z1: 96, lawn: 22.32 });
   const DOOR = Object.freeze({ z: 21, half: 2, height: 3.1, z0: 20.45, z1: 21.55 });
-  const PLANT_ROWS = Object.freeze([-21, -8, 6, 18]);
+  const PLANT_ROWS = Object.freeze([]);             // the manor has no planter rows
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -50,29 +51,36 @@ const houseLevels = (() => {
   }
 
   // ---------------------------------------------------------------- where feet may stand
-  const plants = (x, z) => PLANT_ROWS.some(row => Math.abs(z - row) < .85 && Math.abs(Math.abs(x) - 5.6) < .85);
-  // 1F hall: the old interior, minus the stair block (flights, rails and the
-  // under-stair bookshelves and nook). The flight's own band stays open at its foot.
+  // Each storey is a union of rectangles [x0, x1, z0, z1]. The kid's width is
+  // taken off the union's outline, never off single rectangles, so seams are open.
+  const FLOOR1 = [[-10, 10, -11, 11], [-6.5, 6.5, 11, 21], [-18, -10, -8, 1], [10, 18, -8, 1],
+    [-4.5, 4.5, -19, -11], [-7, 7, -23, -19]];
+  const FLOOR2 = [[-10, 10, -11, -8], [-10, 10, 8, 11], [-10, -6.6, -8, 8], [6.6, 10, -8, 8],
+    [-6.5, 6.5, 11, 18], [-6.5, 6.5, 18, 21], [-3, 3, -19, -11], [-7, 7, -23, -19],
+    [-15, -7, -23, -19], [7, 15, -23, -19],
+    [-7, -4.5, -19, -18.5], [4.5, 7, -19, -18.5]];       // where each flight lands
+  const RING = Array.from({ length: 8 }, (_, k) => [R * Math.cos(k * Math.PI / 4), R * Math.sin(k * Math.PI / 4)]);
+  const within = (rects, x, z) => rects.some(([x0, x1, z0, z1]) =>
+    x >= x0 - 1e-9 && x <= x1 + 1e-9 && z >= z0 - 1e-9 && z <= z1 + 1e-9);
+  const roomy = (rects, x, z) => within(rects, x, z) && RING.every(([dx, dz]) => within(rects, x + dx, z + dz));
+  // 1F: minus the stair block (flights, rails and the bookcases under them). The
+  // flight's own band stays open at its foot.
   function hall1F(x, z) {
-    if (plants(x, z) || Math.abs(x) > 6.45 || z < -22.45 || z > DOOR.z0) return false;
-    if (x > 5.65 && z > 7.25 && z < 9.65) return false;                   // the Hi-Fi console (stereo.js)
+    if (z > DOOR.z0) return false;
+    if (x >= 5.56 && z >= 17.55 && z <= 20.25) return false; // 1F foyer east-wall Hi-Fi console
     const ax = Math.abs(x);
-    if (ax >= STAIR.x0 - R && z >= STAIR.zTop - R && z <= STAIR.zFoot + R)
+    if (ax >= STAIR.x0 - R && ax <= STAIR.x1 + R && z >= STAIR.zTop - R && z <= STAIR.zFoot + R)
       return ax >= STAIR.walk0 && ax <= STAIR.walk1 && z > STAIR.zFoot;
-    return true;
+    return roomy(FLOOR1, x, z);
   }
-  // 2F: the balcony ring, both bridges and the landings at the tops of the flights.
-  function hall2F(x, z) {
-    const ax = Math.abs(x);
-    if (ax > 6.45 || z < -22.45 || z > 20.45) return false;
-    if (ax >= BALCONY.x0 + R) return true;
-    if (z <= BRIDGE_N.z1 - R || z >= BRIDGE_S.z0 + R) return true;
-    return ax >= STAIR.walk0 && ax <= STAIR.walk1 && z < BRIDGE_N.z1;
-  }
+  // 2F: the landings at the tops of the flights stay open; a flight itself is
+  // only walked through onFlight().
+  const hall2F = (x, z) => !onStair(x, z) && z <= 20.55 && roomy(FLOOR2, x, z);
   // The glass door's gap (entry-door.js); without it the doorway stays shut.
   const doorHalf = () => typeof houseEntry !== 'undefined' && houseEntry.passHalf ? houseEntry.passHalf() : 0;
   const townBlocks = (x, z) => (typeof houseTown !== 'undefined' && typeof houseTown.blocks === 'function' && houseTown.blocks(x, z))
-    || (typeof houseTownZones !== 'undefined' && typeof houseTownZones.blocks === 'function' && houseTownZones.blocks(x, z, R));
+    || (typeof houseTownZones !== 'undefined' && typeof houseTownZones.blocks === 'function' && houseTownZones.blocks(x, z, R))
+    || (typeof houseTownGames !== 'undefined' && houseTownGames.blocks(x, z, R));
   function outside(x, z) {
     if (z <= DOOR.z1) return Math.abs(x) < doorHalf();
     if (z < RAMP.z1 && Math.abs(x) <= RAMP.walk) return true;
@@ -116,18 +124,21 @@ const houseLevels = (() => {
 
   // ---------------------------------------------------------------- click-to-walk routes
   // A tap on another floor never walks straight through it: the route climbs the
-  // nearer flight, and on the balcony ring it goes round by a bridge.
+  // nearer flight, and on the mezzanine it goes round the void.
   function clear(a, b, level) {
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / .25));
     for (let i = 1; i <= n; i++) {
       const x = a.x + (b.x - a.x) * i / n, z = a.z + (b.z - a.z) * i / n;
-      if (!walkable(x, z, level) || onStair(x, z) && !onFlight(x, z)) return false;
+      if (!walkable(x, z, level) || onStair(x, z)) return false;
     }
     return true;
   }
+  const both = list => list.flatMap(([x, z]) => x ? [[-x, z], [x, z]] : [[x, z]]);
   const NODES = Object.freeze({
-    0: [[-1.7, -8.6], [1.7, -8.6], [-1.7, -20.4], [1.7, -20.4], [-3.6, -8.6], [3.6, -8.6], [0, 19.5], [0, 21.8], [0, 24.4]],
-    1: [[-5.75, -20.4], [5.75, -20.4], [-5.75, 19.4], [5.75, 19.4], [-3.6, -19.45], [3.6, -19.45], [0, -21]],
+    0: both([[0, 20], [0, 14], [0, 8], [0, 0], [0, -8], [0, -15], [0, -21], [9, 9], [9, -3.5], [14, -3.5], [17, -3.5],
+      [14, -7], [6, -21], [5.75, -9], [0, 19.5], [0, 21.8], [0, 24.4]]),
+    1: both([[0, -21], [5.75, -21], [11, -21], [14, -21], [0, -15], [0, -9.2], [8.3, -9.2], [8.3, -3.5], [8.3, 9],
+      [0, 9.5], [0, 12], [3.8, 12], [3.8, 17], [0, 17], [0, 19.5]]),
   });
   // First point to head for on one level (Dijkstra over a few corners), or null.
   function routeOnLevel(from, to, level) {
@@ -154,7 +165,7 @@ const houseLevels = (() => {
   // Next point for the kid {x, z, level} walking to dest {x, z, level?}.
   function waypoint(kid, dest) {
     if (!dest || (dest.level !== 0 && dest.level !== 1)) return dest;
-    const lv = kid.level === 1 ? 1 : 0, side = (kid.x || dest.x) < 0 ? -1 : 1, fx = side * 3.6;
+    const lv = kid.level === 1 ? 1 : 0, side = (kid.x || dest.x) < 0 ? -1 : 1, fx = side * 5.75;
     if (onFlight(kid.x, kid.z)) {
       if (onFlight(dest.x, dest.z) && Math.sign(dest.x) === side) return dest;
       return dest.level === 1 ? { x: fx, z: STAIR.zTop - .8 } : { x: fx, z: STAIR.zFoot + .6 };
@@ -177,7 +188,7 @@ const houseLevels = (() => {
   }
 
   return Object.freeze({
-    Y2, GROUND_Y, HALL_TOP, ROOF_Y, LIFT, MAX_STEP, STAIR, BALCONY, BRIDGE_N, BRIDGE_S, RAMP, TOWN, DOOR,
+    Y2, GROUND_Y, HALL_TOP, ROOF_Y, LIFT, MAX_STEP, STAIR, BALCONY, BRIDGE_N, BRIDGE_S, RAMP, TOWN, DOOR, PLANT_ROWS,
     floorY, stairY, onStair, onFlight, outdoor, walkable, step, infer, settle, waypoint, routeOnLevel,
   });
 })();

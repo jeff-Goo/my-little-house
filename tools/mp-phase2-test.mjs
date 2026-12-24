@@ -92,7 +92,9 @@ test('Phase 2 protocol extensions, TURN HMAC-SHA1 vector, and HK VPS deploy kit 
   assert.equal(proto.validateClientMessage({ v: 1, type: 'rtc_ice', to: 'guest-1', cands: Array.from({ length: 9 }, () => ({ candidate: 'c' })) }).ok, false);
   assert.equal(proto.validateClientMessage({ v: 1, type: 'rtc_state', mic: true, speaking: false, sharing: true }).ok, true);
   assert.equal(proto.validateClientMessage({ v: 1, type: 'piano_note', key: 12, vel: 0.8 }).ok, true);
-  assert.equal(proto.validateClientMessage({ v: 1, type: 'piano_note', key: 13, vel: 0.8 }).ok, false);
+  assert.equal(proto.validateClientMessage({ v: 1, type: 'piano_note', key: 25, vel: 0.8 }).ok, false);
+  assert.equal(proto.validateClientMessage({ v: 1, type: 'piano_note', key: -13, vel: 0.8 }).ok, false);
+  for (const key of [-12, 13, 24]) assert.equal(proto.validateClientMessage({ v: 1, type: 'piano_note', key, vel: 0.8 }).ok, true);
   assert.equal(proto.validateClientMessage({ v: 1, type: 'pet_cat', room: '大厅' }).ok, true);
 
   // TURN HMAC-SHA1 vector & placeholder rejection
@@ -411,7 +413,7 @@ if (RUN_E2E) {
         inputs[1].value = '#e52521';
         const musicBox = [...document.querySelectorAll('#mpPanel input[type="checkbox"]')].find(b => b.value === '音乐室');
         if (musicBox) musicBox.checked = true;
-        [...document.querySelectorAll('#mpPanel button')].find(b => b.textContent.includes('创建房间')).click();
+        [...document.querySelectorAll('#mpPanel button')].find(b => b.textContent.includes('创建联机房间')).click();
       `);
       const inviteUrl = await cdp.waitFor(host.sessionId, 'document.querySelector("#mpPanel input[readonly]")?.value || ""', 'invite url');
 
@@ -427,7 +429,7 @@ if (RUN_E2E) {
       `);
       await cdp.waitFor(host.sessionId, 'Boolean([...document.querySelectorAll("#mpPanel button")].find(b => b.textContent === "允许"))', 'admit btn');
       await cdp.eval(host.sessionId, `
-        [...document.querySelectorAll('#mpPanel button')].find(b => b.textContent === '允许').click();
+        [...document.querySelectorAll('#mpPanel button')].find(b => b.textContent === '开门').click();
         document.getElementById('mpTrigger').click();
       `);
       await cdp.waitFor(guest.sessionId, 'window.houseNet.isGuest() && !document.getElementById("mpKnock")', 'guest online');
@@ -521,13 +523,13 @@ if (RUN_E2E) {
         cdp.waitFor(host.sessionId, 'scene === "音乐室" && !switching', 'host music'),
         cdp.waitFor(guest.sessionId, 'scene === "音乐室" && !switching', 'guest music'),
       ]);
-      await Promise.all([cdp.eval(host.sessionId, 'piano()'), cdp.eval(guest.sessionId, 'piano()')]);
+      await Promise.all([cdp.eval(host.sessionId, 'housePiano.open()'), cdp.eval(guest.sessionId, 'housePiano.open()')]);
       await new Promise(r => setTimeout(r, 250));
       // Host strikes Do (key 0) -> Guest's key 0 glows with Host's shirt color #e52521
       await cdp.eval(host.sessionId, 'window.houseNet.sendPianoNote(0, 0.9)');
       const guestKeyLit = await cdp.waitFor(
         guest.sessionId,
-        'document.querySelector("#desk button[data-friend]")?.dataset.friend || ""',
+        'pianoStudio.friend(0)?.name || ""',
         'guest remote piano key glow'
       );
       assert.equal(guestKeyLit, '小房主');

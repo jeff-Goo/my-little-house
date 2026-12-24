@@ -180,7 +180,7 @@ const cameraRig = (() => {
     st.goal = null;
   }
   const setPitch = v => { if (finite(v)) st.pitch = clamp(v, PITCH_MIN, PITCH_MAX); };
-  const setEyeHeight = v => { st.eyeY = finite(v) ? clamp(v, 0.7, 2.5) : EYE; };
+  const setEyeHeight = v => { st.eyeY = finite(v) ? clamp(v, 0.6, 2.5) : EYE; };      // 0.62 is a crawl
   const setElevation = v => { if (finite(v)) st.elevation = clamp(v, ELEVATION_MIN, ELEVATION_MAX); };
   // A direct arm (pinch) is user input: it cancels the arm part of a recenter ease.
   function setArm(v) {
@@ -282,7 +282,7 @@ const cameraRig = (() => {
   // area is the current area (anything with x / z and optionally y, or null for
   // the origin). y is the ground under the kid, area-local (default 0). With
   // y = 0 and no area.y every number is bit-identical to the single-floor rig.
-  function frame({ firstPerson = false, x = 0, y = 0, z = 0, face = Math.PI, area = null, aspect = 1, dt = 1 / 60, eyeY } = {}) {
+  function frame({ firstPerson = false, x = 0, y = 0, z = 0, face = Math.PI, area = null, aspect = 1, dt = 1 / 60, eyeY, tanHalf } = {}) {
     if (!finite(aspect) || aspect <= 0) aspect = 1;
     if (!finite(y)) y = 0;
     const ax = area && finite(area.x) ? area.x : 0, az = area && finite(area.z) ? area.z : 0;
@@ -296,7 +296,8 @@ const cameraRig = (() => {
       st.follow = null;                               // no lag through the eyes
       // An explicit eyeY (a cinema seat) is area-local; otherwise stand on the ground.
       const ey = finite(eyeY) ? eyeY : y ? y + st.eyeY : st.eyeY;
-      const fov = zoomed(firstPersonFov(aspect));
+      // An explicit tanHalf (a cinema seat) is the lens; otherwise the usual first-person one.
+      const fov = finite(tanHalf) && tanHalf > 0 ? 2 * Math.atan(tanHalf) : zoomed(firstPersonFov(aspect));
       let rot = firstPersonRotation(face, st.pitch);
       let view, ex = x, eyFinal = ey, ez = z;
       if (st.reduced || !st.motionActive || Math.abs(st.landDip) < 1e-4) {

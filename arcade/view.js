@@ -9,19 +9,21 @@ try { firstPerson = localStorage.getItem('gameroom-view') === 'first'; } catch {
 const viewHint = document.getElementById('viewHint');
 function describeView() {
   viewHint.textContent = firstPerson
-    ? 'V: third person  ·  ↑↓ walk  ·  ←→ turn  ·  A D side-step\nQ Z look up / down  ·  X level'
-    : 'V: first person\ndrag to orbit  ·  Q Z tilt\nwheel zoom  ·  X reset';
+    ? 'V: third person  ·  W S walk  ·  A D side-step  ·  mouse or drag to turn\nQ Z look up / down  ·  R level\nC crouch  ·  X crawl  ·  F punch'
+    : 'V: first person\ndrag to orbit  ·  Q Z tilt\nwheel zoom  ·  R reset\nC crouch  ·  X crawl  ·  F punch';
 }
 describeView();
 
 function toggleView() {
+  if (typeof houseCinema !== 'undefined') houseCinema.forgetView?.();
   firstPerson = !firstPerson;
   try { localStorage.setItem('gameroom-view', firstPerson ? 'first' : 'third'); } catch {}
   clearKeys();
   describeView();
 }
 
-// Where the keys send the kid, as a direction on the floor.
+// Where the keys send the kid, as a direction on the floor. room.js never hands keyboard arrows
+// on (they are the wall-screen remote), so walking is WASD and the touch stick.
 function walkDirection(held, dt) {
   const up = held('ArrowUp', 'KeyW'), down = held('ArrowDown', 'KeyS');
   // Round tiny leftovers to zero, so "no movement" really is none.

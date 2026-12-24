@@ -643,10 +643,10 @@ await test('room.js: the sky pass leaves the main program state exactly as befor
 });
 
 // ------------------------------------------------------------------ input wiring
-await test('keyboard: Q / Z / X / Home only in the plain world, never with modifiers', () => {
+await test('keyboard: Q / Z / Home only in the plain world, never with modifiers', () => {
   const kd = ROOM.slice(ROOM.indexOf("addEventListener('keydown'"), ROOM.indexOf('const machineBlocks'));
   const at = s => { const i = kd.indexOf(s); assert.ok(i >= 0, s); return i; };
-  const cam = at("['KeyQ', 'KeyZ', 'KeyX', 'Home']");
+  const cam = at("['KeyQ', 'KeyZ', 'Home']");
   for (const gate of ["getElementById('desk').open || switching", 'if (playing)', 'if (menuOpen)', 'if (shown >= 0)']) assert.ok(at(gate) < cam, gate);
   const block = kd.slice(cam, kd.indexOf('destination = null;', cam));
   assert.match(block, /if \(e\.ctrlKey \|\| e\.metaKey \|\| e\.altKey \|\| e\.shiftKey\) return;/);
@@ -828,7 +828,7 @@ await test('B3 regression: no reversed smoothstep edges anywhere in the sky shad
   assert.match(fragment, /\(1\.0 - smoothstep\(0\.0, 0\.17, d\)\)/, 'star falloff, written safely');
 });
 
-await test('keyboard: Shift+Q / Shift+Z / Shift+X / Shift+Home do nothing; plain keys work', () => {
+await test('keyboard: Shift+Q / Shift+Z / Shift+R / Shift+Home do nothing; plain keys work', () => {
   const run = (code, mods = {}) => {
     const { env, rig } = loadRoom();
     vm.runInContext('let shown = -1, switching = false, firstPerson = false; menuOpen = false;', env);
@@ -839,7 +839,7 @@ await test('keyboard: Shift+Q / Shift+Z / Shift+X / Shift+Home do nothing; plain
     for (const fn of env.__listeners.keydown) fn(e);
     return { easing: rig.easing, held: vm.runInContext('[...keys]', env), prevented };
   };
-  for (const code of ['KeyQ', 'KeyZ', 'KeyX', 'Home']) {
+  for (const code of ['KeyQ', 'KeyZ', 'Home']) {
     for (const mod of ['shiftKey', 'ctrlKey', 'metaKey', 'altKey']) {
       const r = run(code, { [mod]: true });
       assert.equal(r.easing, false, `${mod}+${code}: no recenter`);
@@ -847,7 +847,8 @@ await test('keyboard: Shift+Q / Shift+Z / Shift+X / Shift+Home do nothing; plain
       assert.equal(r.prevented, false, `${mod}+${code}: browser keeps it`);
     }
   }
-  assert.equal(run('KeyX').easing, true);
+  assert.equal(run('KeyR').easing, false, 'R is the walkie-talkie now, never a recentre');
+  assert.equal(run('Home').easing, true);
   assert.equal(run('Home').prevented, true);
   assert.deepEqual([...run('KeyQ').held], ['KeyQ']);
 });
