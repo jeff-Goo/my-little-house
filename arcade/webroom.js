@@ -392,7 +392,7 @@ const houseWebRoom = (() => {
     return { x: (cx / cw * 0.5 + 0.5) * vw, y: (0.5 - cy / cw * 0.5) * vh };
   }
 
-  const WALL_CUTOUT_BLEED = 0.035;
+  const WALL_CUTOUT_BLEED = 0.048;
   function wallAperture() {
     return { x: 0, y: screen.dims[1], z: -4.936, w: screen.dims[3] - 0.08, h: screen.dims[4] - 0.08 };
   }
@@ -450,6 +450,21 @@ const houseWebRoom = (() => {
     const apart = (from, min) => ['blx','bly','brx','bry','trx','try','tlx','tly','viewportHeight'].some(k => Math.abs(next[k] - from[k]) >= min);
     if (!seen || apart(seen, 0.001)) stillSince = at;
     return apart(sent, 0.2 - 1e-9) || (at - stillSince >= 100 && apart(sent, 0.001));
+  }
+
+  // With __houseDeferWallQuad the room calls flushWallQuad() after gl.flush(), so the page moves with
+  // its cutout, not ahead of it. Hiding (null) is never deferred.
+  let pendingQuad = null;
+  function postParkedQuad(quad) {
+    pendingQuad = null;
+    if (quad && typeof window !== 'undefined' && window.__houseDeferWallQuad) pendingQuad = quad;
+    else bridge.postMessage({ action: 'quad', quad });
+  }
+  function flushWallQuad() {
+    const quad = pendingQuad;
+    pendingQuad = null;
+    // Dropped if the wall was closed, unparked or re-parked in between.
+    if (quad && wallParked && bridge && quad === lastQuad) bridge.postMessage({ action: 'quad', quad });
   }
 
   function matrix3dForQuad(w, h, q) {
@@ -598,7 +613,7 @@ const houseWebRoom = (() => {
       const quad = projectWallQuad(vp, vw, vh, canCut ? WALL_CUTOUT_BLEED : 0);
       if (quadChanged(quad, lastQuad)) {
         lastQuad = quad;
-        bridge.postMessage({ action: 'quad', quad });
+        postParkedQuad(quad);
       }
       return canCut && quad ? wallAperture() : null;
     }
@@ -966,6 +981,6 @@ const houseWebRoom = (() => {
     else document.getElementById('webRoomClose').focus();
   }
 
-  return Object.freeze({releaseWall,drawRoom,drawCeiling,hit,obstacles,prompt,verb,use,wallKey,open,close,isOpen,isWallDocked,isWallParked:()=>wallParked,dockCamera,syncWallViewport,parkWall,handleEscape,normalizeURL,embedURL,nativeState,hasNativeScreen,currentStreamTitle,shareCurrentPage,openRemoteUrl,openLiveStream,closeLiveStream,isLiveStreaming,isLiveMuted,unmuteLive});
+  return Object.freeze({releaseWall,drawRoom,drawCeiling,hit,obstacles,prompt,verb,use,wallKey,open,close,isOpen,isWallDocked,isWallParked:()=>wallParked,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,normalizeURL,embedURL,nativeState,hasNativeScreen,currentStreamTitle,shareCurrentPage,openRemoteUrl,openLiveStream,closeLiveStream,isLiveStreaming,isLiveMuted,unmuteLive});
 })();
 if(typeof window!=='undefined') window.houseWebRoom=houseWebRoom;

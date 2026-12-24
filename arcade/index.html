@@ -431,6 +431,7 @@
 <link rel="stylesheet" href="cinema.css">
 <link rel="stylesheet" href="webroom.css">
 <link rel="stylesheet" href="net.css">
+<link rel="stylesheet" href="christmas.css">
 </head>
 <body>
 <div id="bootSplash" role="status" aria-label="正在加载我的小屋">
@@ -643,6 +644,7 @@
     <form id="cinemaStreamForm" class="cinema-stream-form"><input id="cinemaStreamURL" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="输入网址回车"></form>
     <button id="cinemaStreamFill" type="button" aria-pressed="false" title="铺满整块 3D 银幕（去除搜索栏与白边）">📺 满屏</button>
   </span>
+  <button id="cinemaWallAcoustic" type="button" aria-expanded="false" aria-controls="cinemaAcoustic" title="声场模式与 7.1.4 声道">🔊 音响</button>
   <button id="cinemaWallDim" type="button" aria-pressed="true" title="切换影厅灯光">💡 暗场</button>
   <button id="cinemaWallPark" type="button" class="cinema-wall-park" title="退回 3D 影院就座或漫步，银幕保持 60fps 原画播放">退回漫步 Esc</button>
   <button id="cinemaWallClose" type="button" aria-label="关闭影院播放">×</button>
@@ -654,9 +656,50 @@
   <button id="cinemaDockBack" type="button" aria-label="快退 10 秒">-10s</button>
   <button id="cinemaDockFwd" type="button" aria-label="快进 10 秒">+10s</button>
   <button id="cinemaDockMute" type="button" aria-label="静音">🔊</button>
+  <button id="cinemaDockAcoustic" type="button" aria-expanded="false" aria-controls="cinemaAcoustic">🔊 音响</button>
   <button id="cinemaDockFull" type="button">⛶ 4K 全屏</button>
   <button id="cinemaDockConsole" type="button">回到正屏</button>
   <button id="cinemaDockStop" type="button" aria-label="结束放映">×</button>
+</div>
+<div id="cinemaAcoustic" class="cinema-acoustic" hidden role="region" aria-label="影院音响">
+  <div class="acoustic-map" aria-hidden="true">
+    <span data-channel="L">L</span><span data-channel="C">C</span><span data-channel="R">R</span>
+    <span data-channel="Ls">Ls</span><span data-channel="LFE">SUB</span><span data-channel="Rs">Rs</span>
+    <span data-channel="Lb">Lb</span><span data-channel="Top">TOP</span><span data-channel="Rb">Rb</span>
+  </div>
+  <div class="acoustic-controls">
+    <div class="acoustic-row" role="group" aria-label="输出方式">
+      <button type="button" data-mode="headphones" aria-pressed="true">🎧 耳机全景声</button>
+      <button type="button" data-mode="speakers" aria-pressed="false">🔊 外放澄澈</button>
+      <button type="button" data-mode="bypass" aria-pressed="false">⚡ 原声直通</button>
+    </div>
+    <div class="acoustic-row" role="group" aria-label="声音风格">
+      <button type="button" data-preset="cinema" aria-pressed="true">巨幕影院</button>
+      <button type="button" data-preset="studio" aria-pressed="false">🎛 顶级录音棚</button>
+      <button type="button" data-preset="vocal" aria-pressed="false">人声明晰</button>
+      <button type="button" data-preset="night" aria-pressed="false">深夜模式</button>
+      <button type="button" data-preset="hifi" aria-pressed="false">黑胶发烧</button>
+    </div>
+    <div class="acoustic-row" role="group" aria-label="声场强度">
+      <span class="acoustic-tag" aria-hidden="true">🌌 声场强度</span>
+      <button type="button" data-depth="natural" aria-pressed="false" title="录音棚般的真实空间">自然</button>
+      <button type="button" data-depth="wide" aria-pressed="true" title="宽阔的头外声场">宽广</button>
+      <button type="button" data-depth="imax" aria-pressed="false" title="巨幕环绕 · 最强的包围感">巨幕</button>
+    </div>
+    <div class="acoustic-row" role="group" aria-label="输出设备校准">
+      <button type="button" data-device="flat" aria-pressed="true" title="🎛 监听参考 · 零修饰">监听</button>
+      <button type="button" data-device="airpods" aria-pressed="false" title="🎧 AirPods / 入耳">AirPods</button>
+      <button type="button" data-device="overear" aria-pressed="false" title="🎧 头戴大耳">头戴</button>
+      <button type="button" data-device="macbook" aria-pressed="false" title="💻 MacBook 外放">Mac外放</button>
+      <button id="cinemaSweep" type="button" aria-pressed="false" title="逐个试听 7.1.4 的每一只音箱">🎙 声道巡检</button>
+    </div>
+    <div id="cinemaAcousticWeb" class="acoustic-row" hidden>
+      <button id="cinemaWebTap" type="button" aria-pressed="true">在线流声场增强</button>
+      <span id="cinemaWebTapState" class="acoustic-pill" role="status"></span>
+    </div>
+    <p id="cinemaAcousticNote" class="acoustic-note" role="status"></p>
+  </div>
+  <button id="cinemaAcousticClose" type="button" class="acoustic-close" aria-label="收起音响面板">×</button>
 </div>
 <dialog id="webRoomOverlay" class="media-overlay" aria-labelledby="webRoomTitle">
   <header class="media-bar">
@@ -805,7 +848,9 @@
 <script src="town-zones/town-atmosphere.js"></script>
 <script src="town-zones/post-isle.js"></script>
 <script src="town-games.js"></script>
+<script src="holiday-christmas.js"></script>
 <script src="lanterns.js"></script>
+<script src="audio-stage.js"></script>
 <script src="stereo.js"></script>
 <script src="entry-door.js"></script>
 <script src="gameroom-decor.js"></script>

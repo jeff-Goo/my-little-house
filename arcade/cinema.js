@@ -32,6 +32,7 @@ const houseCinema = (() => {
     [-3.8,.95,1.5,2.1,1.9,1.5],[3.8,.95,1.5,2.1,1.9,1.5],
     [-5.3,.8,2.6,.44,1.6,.44],[5.3,.8,2.6,.44,1.6,.44],
     [0,.425,3.2,3.9,.85,1.5],[0,1.3,3.28,3.0,.9,.9],[0,2.0,3.64,3.0,.5,.25],  // Row C riser, loveseat, back
+    [-6.06,.96,-4.62,.98,1.92,.5],[6.06,.96,-4.62,.98,1.92,.5],                // floorstanding speaker + subwoofer
   ].map(Object.freeze));
   const part=(x,y,z,w,h,d,color,glow=0,rz=0,ry=0)=>({x,y,z,w,h,d,color,glow,rz,ry});
   const C={velvet:'#6e1b28',velvetDeep:'#521420',velvetHi:'#8a2634',walnut:'#4a2a1e',walnutHi:'#6b4029',
@@ -203,9 +204,91 @@ const houseCinema = (() => {
       parts.push(part(s*5.9,3.4,-5.03,.105,.105,.04,C.amber,shine(dim,1,.6),Math.PI/4));
       // Poster frame + picture light.
       parts.push(...posterFrame(s*7.2,2.12,-5.1,0,dim));
+      tower(parts,s*5.82,-4.62,dim);
+      subwoofer(parts,s*6.30,-4.62,dim);
     }
+    centreBar(parts,dim);
     return parts;
   }
+
+  // The 7.1.4 array you can see; audio-stage.js places the sound at the same spots. Fronts face +z and every
+  // layer stands at least 9 mm proud of the one behind it.
+  // An octagon facing z: four bars through one centre, all in one plane and one paint.
+  function driver(parts,x,y,front,size,color,glow=0) {
+    for(let k=0;k<4;k++) parts.push(part(x,y,front-.014,size,size*.4142,.028,color,glow,k*Math.PI/4));
+  }
+  function woofer(parts,x,y,front,size,dim) {
+    driver(parts,x,y,front+.015,size,C.brass,shine(dim,.35,.15));
+    driver(parts,x,y,front+.030,size*.8,'#15100f');
+    driver(parts,x,y,front+.041,size*.26,'#33262a');
+  }
+  // A 3-way mastering monitor, 1.92 m tall, its ribbon at the ear height of the front row (1.44).
+  function tower(parts,x,z,dim) {
+    const f=z+.235, ring=shine(dim,.35,.15);                                 // f: face of the baffle
+    parts.push(part(x,.03,z,.46,.06,.50,C.walnut),part(x,.085,z,.44,.05,.46,C.brass,ring),  // stepped plinth
+      part(x,1.005,z,.42,1.79,.42,C.walnutHi),part(x,1.90,z,.38,.04,.38,C.walnut),         // enclosure and its stepped crown
+      part(x-.205,1.0,z,.03,1.60,.36,C.walnut),part(x+.205,1.0,z,.03,1.60,.36,C.walnut),   // sculpted cheeks
+      part(x,1.01,f-.02,.36,1.69,.04,'#1b1416'));                             // acoustic baffle
+    woofer(parts,x,.47,f,.28,dim);
+    woofer(parts,x,.80,f,.28,dim);
+    driver(parts,x,1.10,f+.015,.20,C.brassHi,shine(dim,.6));                  // golden midrange
+    driver(parts,x,1.10,f+.030,.15,'#15100f');
+    driver(parts,x,1.10,f+.041,.06,C.brass,ring);
+    parts.push(part(x,1.44,f,.21,.30,.03,C.brass,ring),                       // ribbon tweeter in its waveguide
+      part(x,1.44,f+.010,.15,.24,.03,'#15100f'),
+      part(x,1.44,f+.020,.04,.19,.03,C.brassHi,shine(dim,.6)),
+      part(x,1.72,f,.16,.02,.03,C.brass,ring),                                // maker's bar
+      part(x,.25,f,.03,.03,.03,C.amber,shine(dim,.9,.35)));                   // power light
+  }
+  // x 6.30, not further out: the entrance corridor's velvet wall (cinema-foyer.js) starts at x 6.55.
+  function subwoofer(parts,x,z,dim) {
+    parts.push(part(x,.30,z,.48,.52,.46,C.walnutHi));
+    for(const a of [-1,1]) for(const b of [-1,1]) parts.push(part(x+a*.18,.025,z+b*.17,.06,.05,.06,C.brass,shine(dim,.35,.15)));
+    woofer(parts,x,.35,z+.23,.36,dim);
+    parts.push(part(x,.095,z+.23,.30,.034,.024,'#15100f'));                   // bass port
+  }
+  // On two feet in front of the apron, top at .49: under its brass nose and well under the picture.
+  function centreBar(parts,dim) {
+    const z=-4.62, f=z+.12;
+    for(const s of [-1,1]) parts.push(part(s*.9,.18,z,.12,.36,.16,C.walnut),
+      ...[.25,.86].map(x=>part(s*x,.42,f+.004,.28,.084,.03,C.brass,shine(dim,.35,.15))),
+      ...[.25,.86].map(x=>part(s*x,.42,f+.014,.24,.056,.03,'#15100f')));
+    parts.push(part(0,.42,z,2.56,.14,.24,C.walnutHi),part(0,.42,f-.005,2.46,.104,.03,'#1b1416'),
+      part(1.12,.42,f+.004,.02,.02,.03,C.amber,shine(dim,.9,.35)));
+    for(const x of [-.55,0,.55]) {                                            // three golden drivers
+      driver(parts,x,.42,f+.019,.096,C.brassHi,shine(dim,.6));
+      driver(parts,x,.42,f+.029,.07,'#15100f');
+      driver(parts,x,.42,f+.039,.026,C.brass,shine(dim,.35,.15));
+    }
+  }
+  // A wall-hung surround facing the seats; `back` is the x of its rear panel on side s.
+  function surround(s,back,dim) {
+    const z=1.74, at=o=>s*(back-o);                                          // between the poster (z 1.31) and the sconce (z 2.2)
+    return [part(at(0),2.45,z,.16,.12,.12,C.brass,shine(dim,.35,.15)),part(at(.12),2.45,z,.22,.64,.38,C.walnutHi),
+      part(at(.235),2.45,z,.03,.58,.32,C.brass,shine(dim,.35,.15)),part(at(.246),2.45,z,.03,.52,.27,'#1b1416'),
+      part(at(.256),2.24,z,.03,.02,.02,C.amber,shine(dim,.9,.35))];
+  }
+  // Lb / Rb on the south wall, facing the screen, well outside the booth window (|x| < 1.36).
+  function rearSurround(x,dim) {
+    const y=2.55, z=5.66;
+    return [part(x,y,5.83,.12,.12,.16,C.brass,shine(dim,.35,.15)),part(x,y,z,.38,.64,.22,C.walnutHi),
+      part(x,y,z-.115,.32,.58,.03,C.brass,shine(dim,.35,.15)),part(x,y,z-.126,.27,.52,.03,'#1b1416'),
+      part(x,y-.21,z-.136,.02,.02,.03,C.amber,shine(dim,.9,.35))];
+  }
+  // A height speaker hung in its coffer, firing down; its lowest point is y 4.787.
+  function heightSpeaker(x,z,dim) {
+    return [part(x,4.985,z,.30,.05,.30,C.brass,shine(dim,.5,.2)),part(x,4.90,z,.42,.16,.42,C.walnutHi),
+      part(x,4.822,z,.36,.03,.36,C.brass,shine(dim,.5,.2)),part(x,4.812,z,.30,.03,.30,'#1b1416'),
+      part(x,4.802,z+.11,.025,.03,.025,C.amber,shine(dim,.85,.22))];
+  }
+  // Walnut slats of two depths on a dark-backed panel: a mastering room's diffuser. `back`: x of the panel, 50 mm thick.
+  function diffuser(s,back,z,w,dim) {
+    const at=o=>s*(back-o), n=Math.floor(w/.14), parts=[part(at(0),2.6,z,.05,2.6,w,C.walnut)];
+    for(let i=0;i<n;i++) parts.push(part(at(i%2 ? .042 : .03),2.6,z+(i-(n-1)/2)*.14,.05,2.5,.07,C.walnutHi));
+    for(const y of [1.29,3.91]) parts.push(part(at(.035),y,z,.07,.04,w+.03,C.brass,shine(dim,.35,.15)));
+    return parts;
+  }
+  const DIFFUSERS=[[-2.325,1.3],[3.2,1.2]];                                    // between the sconces and the posters
 
   // A brass-trimmed walnut poster frame; facing +z (north) or ±x (side walls).
   function posterFrame(x,y,z,side,dim) {
@@ -232,7 +315,9 @@ const houseCinema = (() => {
         part(s*11.72,2.76,z,.12,.05,.22,C.brassHi,shine(dim,.6,.2)));
     }
     parts.push(part(s*11.82,1.0,0,.06,.05,11.6,C.walnutHi),                    // chair rail
-      part(s*11.804,1.03,0,.04,.015,11.6,C.brass,shine(dim,.35,.15)));
+      part(s*11.804,1.03,0,.04,.015,11.6,C.brass,shine(dim,.35,.15)),
+      ...surround(s,11.80,dim),                                              // Ls / Rs
+      ...DIFFUSERS.flatMap(([z,w])=>diffuser(s,11.84,z,w,dim)));
     return parts;
   }
 
@@ -253,6 +338,7 @@ const houseCinema = (() => {
       parts.push(part(rx,3.74,5.69,.08,.08,.01,C.brassHi,.6,Math.PI/4));
     }
     for(const x of [-1.32,1.32]) parts.push(part(x,3.6,5.76,.08,1.66,.16,C.brass,shine(dim,.35,.15)));
+    for(const x of [-3.4,3.4]) parts.push(...rearSurround(x,dim));              // Lb / Rb
     return parts;
   }
 
@@ -266,6 +352,7 @@ const houseCinema = (() => {
     for(const s of [-1,1]) parts.push(part(s*11.6,4.93,0,.1,.06,11.4,C.amber,shine(dim,.85,.22)),
       part(s*11.68,4.97,0,.18,.04,11.6,C.walnut));
     parts.push(part(0,4.93,5.6,22.8,.06,.1,C.amber,shine(dim,.85,.22)));
+    for(const x of [-4.1,4.1]) for(const z of [-1.6,2.0]) parts.push(...heightSpeaker(x,z,dim));   // Tfl / Tfr / Trl / Trr
     if(dim) for(let i=0;i<64;i++) {
       const x=Math.sin(i*12.9898)*43758.5453%1, z=Math.sin(i*78.233)*12543.17%1;
       const size=i%5===0 ? .05 : .03;
@@ -394,6 +481,13 @@ const houseCinema = (() => {
       scenery((s<0?'west':'east')+tag,()=>sideParts(s,dimmed),{layer:'upper'});
       if(posters) drawPoster(s<0?2:3,dimmed);
     });
+    // The real house hangs the entrance corridor in place of the east wall: the right surround and its
+    // diffusers go on that wall's near face (their panels stand 20 mm proud of its velvet pleats).
+    if(typeof cinemaFoyer!=='undefined') {
+      const hang=()=>scenery('surround-east'+tag,()=>[...surround(1,cinemaFoyer.W1-.08,dimmed),
+        ...DIFFUSERS.flatMap(([z,w])=>diffuser(1,cinemaFoyer.W1-.03,z,w,dimmed))],{layer:'upper'});
+      if(typeof inGroup==='function') inGroup('cinema-east',hang); else hang();
+    }
     mediaRooms.group('cinema-south',()=>{
       scenery('south'+tag,()=>southParts(dimmed),{layer:'upper'});
       if(canPaint) {
@@ -1028,7 +1122,7 @@ const houseCinema = (() => {
     return { x: (cx / cw * 0.5 + 0.5) * vw, y: (0.5 - cy / cw * 0.5) * vh };
   }
 
-  const WALL_CUTOUT_BLEED = 0.035;
+  const WALL_CUTOUT_BLEED = 0.048;
   function wallAperture() {
     return { x: 0, y: screen.dims[1], z: -4.936, w: screen.dims[3] - 0.08, h: screen.dims[4] - 0.08 };
   }
@@ -1098,6 +1192,20 @@ const houseCinema = (() => {
     if (!seen || apart(seen, 0.001)) stillSince = at;
     return apart(sent, 0.2 - 1e-9) || (at - stillSince >= 100 && apart(sent, 0.001));
   }
+  // With __houseDeferWallQuad the room calls flushWallQuad() after gl.flush(), so the page moves with
+  // its cutout, not ahead of it. Hiding (null) is never deferred.
+  let pendingQuad = null;
+  function postParkedQuad(quad) {
+    pendingQuad = null;
+    if (quad && typeof window !== 'undefined' && window.__houseDeferWallQuad) pendingQuad = quad;
+    else streamBridge.postMessage({ action: 'quad', quad });
+  }
+  function flushWallQuad() {
+    const quad = pendingQuad;
+    pendingQuad = null;
+    // Dropped if the wall was closed, unparked or re-parked in between.
+    if (quad && wallParked && streamBridge && quad === lastStreamQuad) streamBridge.postMessage({ action: 'quad', quad });
+  }
   function positionWallBar(vp, y, vw, vh) {
     if (!ui?.wallBar) return;
     const frameTop = projectPoint(vp, 0, FRAME_TOP, -4.83, vw, vh)?.y ?? y - 56;
@@ -1157,7 +1265,7 @@ const houseCinema = (() => {
         const sq = streamQuadFrom(q, vh);
         if (streamQuadChanged(sq, lastStreamQuad)) {
           lastStreamQuad = sq;
-          streamBridge.postMessage({ action: 'quad', quad: sq });
+          postParkedQuad(sq);
         }
         return canCut && q ? wallAperture() : null;
       }
@@ -1223,10 +1331,91 @@ const houseCinema = (() => {
     ui.video.controls = true;
   }
 
+  // ------------------------------------------------------------ acoustics (audio-stage.js)
+  let acousticOpen=false, acousticTimer=0, acousticOff=null, filmStaged=null;
+  const audioStage=()=>typeof window!=='undefined' ? window.houseAudioStage : null;
+  // Only a film from this computer: a web page or a friend's live share never passes through here.
+  function stageFilm() {
+    const stage=audioStage();
+    if(!stage || !videoURL || liveStream) return;
+    filmStaged=!!stage.attachMedia?.(ui.video,'cinema');
+    stage.setRoom?.('cinema');
+    syncAcoustic();
+  }
+  let sweepStep=null;                                                          // the speaker being checked just now
+  function onSweep(step) {
+    sweepStep=step.active ? step : null;
+    ui?.sweep?.setAttribute?.('aria-pressed',String(step.active));
+    syncAcoustic(); acousticLevels();
+  }
+  function acousticNote(state) {
+    if(sweepStep) return `正在巡检：${sweepStep.label} (${sweepStep.index}/${sweepStep.total})`;
+    if(streamMode && streamURL) return audioStage()?.webStatus?.().live
+      ? '在线音轨经本机实时处理 · 头部追踪已开启' : '在线网页音轨由 Mac 桌面端接管；本地影片始终可用 7.1.4 声场';
+    if(liveStream) return '房主的实时投屏走系统原声';
+    if(!videoURL) return '播放本地影片后，声场自动生效';
+    if(filmStaged===false) return '这部影片正以原声播放（声场暂不可用）';
+    if(state.mode==='speakers') return '外放澄澈 · 不经过 HRTF 与混响';
+    if(state.mode==='bypass') return '原声直通 · 未作任何处理';
+    return (state.channels>=6 ? '5.1 原生多声道' : state.preset==='studio' ? '7.1.4 录音棚监听' : '7.1.4 虚拟全景声')+' · 头部追踪已开启';
+  }
+  // The web page on the native wall is this room's sound source from the moment it opens until it closes.
+  function syncWebSound() {
+    audioStage()?.setWebSource?.('cinema',streamMode && !!streamBridge && !!streamURL && (wallDocked || wallParked));
+  }
+  function syncAcoustic() {
+    const stage=audioStage(), panel=ui?.acoustic;
+    if(!acousticOpen || !stage || !panel) return;
+    const state=stage.getState();
+    for(const b of panel.querySelectorAll?.('button[data-mode]') || []) b.setAttribute('aria-pressed',String(b.dataset.mode===state.mode));
+    for(const b of panel.querySelectorAll?.('button[data-preset]') || []) b.setAttribute('aria-pressed',String(b.dataset.preset===state.preset));
+    for(const b of panel.querySelectorAll?.('button[data-device]') || []) b.setAttribute('aria-pressed',String(b.dataset.device===state.device));
+    for(const b of panel.querySelectorAll?.('button[data-depth]') || []) b.setAttribute('aria-pressed',String(b.dataset.depth===state.depth));
+    if(ui.acousticNote) ui.acousticNote.textContent=acousticNote(state);
+    const web=stage.webStatus?.();
+    if(ui.acousticWeb) ui.acousticWeb.hidden=!web || !(streamMode && streamURL);
+    if(web && ui.webTap) { ui.webTap.disabled=!web.supported; ui.webTap.setAttribute?.('aria-pressed',String(web.supported && web.enabled)); }
+    if(web && ui.webTapState) {
+      ui.webTapState.textContent=web.label;
+      ui.webTapState.classList[web.live ? 'add' : 'remove']('live');
+    }
+    panel.classList[wallDocked ? 'remove' : 'add']('over-dock');
+  }
+  function acousticLevels() {
+    const stage=audioStage();
+    if(!acousticOpen || !stage) return;
+    const film=!!videoURL && !!filmStaged && !ui.video.paused || streamMode && !!stage.webStatus?.().live;
+    const levels=film ? stage.getChannelLevels() : null;
+    for(const dot of ui.acoustic.querySelectorAll?.('[data-channel]') || []) {
+      const v=sweepStep ? Number(dot.dataset.channel===sweepStep.id) : levels?.[dot.dataset.channel] || 0;
+      dot.style.opacity=(.28+.72*v).toFixed(2);
+      dot.classList[v>.06 ? 'add' : 'remove']('lit');
+    }
+  }
+  function toggleAcoustic(on=!acousticOpen) {
+    const stage=audioStage();
+    if(!ui?.acoustic || on===acousticOpen || on && !stage) return false;
+    acousticOpen=on;
+    ui.acoustic.hidden=!on;
+    for(const b of [ui.wallAcoustic,ui.dockAcoustic]) b?.setAttribute?.('aria-expanded',String(on));
+    if(acousticTimer) { clearInterval(acousticTimer); acousticTimer=0; }
+    acousticOff?.(); acousticOff=null;
+    stage?.watchLevels?.(on);
+    if(!on) stage?.stopChannelSweep?.();
+    if(on) {
+      acousticOff=stage.onChange(syncAcoustic);
+      acousticTimer=setInterval(acousticLevels,90);
+      syncAcoustic(); acousticLevels();
+    }
+    return true;
+  }
+
   function syncDock() {
+    syncWebSound();
     if (!ui) return;
     const streaming = streamMode && !!streamURL;
     const showDock = wallParked && hasActiveMedia() && !wallDocked && !ui.dialog.open;
+    if (acousticOpen) { if (wallDocked || showDock) syncAcoustic(); else toggleAcoustic(false); }
     if (ui.dock) ui.dock.hidden = !showDock;
     if (ui.wallBtn) ui.wallBtn.disabled = !hasVideo();
     if (ui.wallLocalGroup) ui.wallLocalGroup.hidden = streamMode;
@@ -1725,6 +1914,7 @@ const houseCinema = (() => {
     leaveSeatView();
   }
   function handleEscape() {
+    if (toggleAcoustic(false)) return;                   // Esc puts the acoustic panel away first
     if (wallDocked) { parkWall(); return; }
     closeScreen();
   }
@@ -1817,6 +2007,7 @@ const houseCinema = (() => {
       if(!document.fullscreenElement) {
         event.preventDefault();
         event.stopPropagation?.();
+        if (toggleAcoustic(false)) return;
         if (wallDocked) parkWall();
         else closeScreen();
       }
@@ -1862,7 +2053,22 @@ const houseCinema = (() => {
       wallPlaylist:wget('Playlist'),wallPlay:wget('Play'),wallSpeed:wget('Speed'),
       wallMute:wget('Mute'),wallHud:wget('Hud'),wallDim:wget('Dim'),
       streamSites:get('StreamSites'),streamURL:get('StreamURL'),streamForm:get('StreamForm'),
-      streamBack:get('StreamBack'),streamFwd:get('StreamFwd'),streamFill:get('StreamFill')};
+      streamBack:get('StreamBack'),streamFwd:get('StreamFwd'),streamFill:get('StreamFill'),
+      acoustic:get('Acoustic'),acousticNote:get('AcousticNote'),wallAcoustic:wget('Acoustic'),dockAcoustic:get('DockAcoustic'),
+      acousticWeb:get('AcousticWeb'),webTap:get('WebTap'),webTapState:get('WebTapState'),sweep:get('Sweep')};
+    ui.video.addEventListener('play',stageFilm);
+    button('cinemaWallAcoustic',()=>toggleAcoustic());
+    button('cinemaDockAcoustic',()=>toggleAcoustic());
+    button('cinemaAcousticClose',()=>toggleAcoustic(false));
+    ui.webTap?.addEventListener?.('click',()=>{ const stage=audioStage(); stage?.setWebTap?.(!stage.webStatus().enabled); });
+    ui.sweep?.addEventListener?.('click',()=>audioStage()?.runChannelSweep?.('cinema',onSweep));
+    ui.acoustic?.addEventListener('click',e=>{
+      const pick=e.target?.closest?.('button')?.dataset, stage=audioStage();
+      if(pick?.mode) stage?.setMode(pick.mode);
+      else if(pick?.preset) stage?.setPreset(pick.preset);
+      else if(pick?.device) stage?.setDevice?.(pick.device);
+      else if(pick?.depth) stage?.setDepth?.(pick.depth);
+    });
     ui.dialog.addEventListener('cancel',e=>{ e.preventDefault(); closeScreen(); });
     ui.dialog.addEventListener('keydown',keyboard);
     ui.picker.addEventListener('change',()=>{ enqueue([...ui.picker.files]); ui.picker.value=''; });
@@ -2012,6 +2218,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({seatView,seatWheel,forgetView,wallKey,releaseWall,drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,verb,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({seatView,seatWheel,forgetView,wallKey,releaseWall,drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,verb,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;

@@ -1,6 +1,8 @@
 'use strict';
 // 大厅 Hi-Fi 音响: a walnut console on the 1F hall's east wall with three ways to play music:
-//   A  Apple Music (Mac app bridge)   B  网易云音乐 (Mac app bridge + web)   C  built-in ambient BGM + album tracks.
+//   A  Apple Music (Mac app bridge)   B  网易云音乐 (Mac app bridge + web)   C  built-in ambient BGM,
+//   album tracks and this visit's own lossless files (never copied, never uploaded).
+// C plays through the hall's Hi-Fi pair of audio-stage.js when that is loaded, else straight to the output.
 // Classic script. Zero external deps, zero raw GL (only the batch helpers of room.js), all text via
 // textContent, no AudioContext / timers / native calls until the user clicks. Safe in a bare VM.
 // The console opens as a walnut-and-brass listening deck (record sleeves, turntable, VU bars) inside #desk.
@@ -17,8 +19,11 @@ const houseStereo = (() => {
   // ------------------------------------------------------------ state
   const st = {
     mode: 'local',                 // which record is on the deck: 'music' | 'netease' | 'local' | 'album'
-    local: { on: false, volume: 0.5, track: -1 },
+    local: { on: false, volume: 0.5, track: -1, kind: 'ambient' },   // kind: 'ambient' | 'album' | 'file'; track: index in that list
+    files: [],                     // this visit's own music: { name, artist, format, lossless, url, file }
+    note: '',                      // a line for the album sleeve (skipped files, playback trouble)
     native: { music: null, netease: null },   // last status payload per app
+    cover: null,                   // Apple Music's sleeve from the Mac bridge: { key, data, img, ready }
     ui: null,                      // live nodes of the open panel
     poll: 0,
     spin: 0,
@@ -26,36 +31,73 @@ const houseStereo = (() => {
     webVinyl: null,                // live music.163.com metadata (title / artist / lyrics / cover) from the Mac bridge
   };
   let ctx = null, master = null, timer = 0, nextT = 0, step = 0;
-  let audioEl = null, audioUrl = '';
+  let audioEl = null, audioUrl = '', playToken = 0;
+  // The house's virtual speakers and meters (audio-stage.js); without it everything plays as before.
+  const audioStage = () => (typeof window !== 'undefined' ? window.houseAudioStage : null) || null;
+  const bands = new Float32Array(16);
+  // The real spectrum of what this page plays. The Mac's own music apps cannot be measured from here.
+  const spectrum = () => (st.local.on && audioStage()?.getSpectrum?.(bands) ? bands : null);
 
   // ------------------------------------------------------------ 3D (<= 5 draws)
   let staticBatch, dynBatch;
   const WALNUT = '#6b4328', BRASS = '#c9a24a', CLOTH = '#241b17', AMBER = '#ffb347', GOLD = '#ffd23f';
+  const TUBES = [0.235, 0.315, 0.395];       // z of the three valves, from the console's middle
   function staticItems() {
     const { x, z } = POS, it = [];
     const add = (cx, cy, cz, w, h, d, color) => it.push({ x: cx, y: cy, z: cz, w, h, d, color });
     add(x, 0.36, z, 0.34, 0.72, 0.96, WALNUT);                    // cabinet
+    // Reference floorstanders, 1.62 m tall, inside BOX. Fronts step out 12 mm a layer: walnut -0.155, cloth -0.167,
+    // brass -0.179, cones -0.191. Three paints for all of it: one more colour would be one more draw.
     for (const s of [-1, 1]) {
-      add(x, 0.66, z + s * 0.68, 0.34, 1.32, 0.38, WALNUT);       // tower speakers
-      add(x - 0.172, 0.34, z + s * 0.68, 0.02, 0.5, 0.28, CLOTH); // lower grille
-      add(x - 0.172, 0.98, z + s * 0.68, 0.02, 0.5, 0.28, CLOTH); // upper grille
-      add(x - 0.176, 0.66, z + s * 0.68, 0.02, 0.05, 0.3, BRASS); // brass band
+      const c = z + s * 0.68;
+      for (const dx of [-0.165, 0.02]) for (const dz of [-0.14, 0.14]) add(x + dx, 0.017, c + dz, 0.05, 0.034, 0.05, BRASS);   // isolation feet
+      add(x - 0.0175, 0.045, z + s * 0.694, 0.345, 0.03, 0.384, BRASS);   // plinth
+      add(x + 0.0075, 0.82, c, 0.325, 1.54, 0.38, WALNUT);                // enclosure 0.05 .. 1.59
+      add(x + 0.0015, 1.60, c, 0.337, 0.04, 0.404, BRASS);                // crown 1.58 .. 1.62
+      add(x - 0.157, 0.81, c, 0.02, 1.38, 0.30, CLOTH);                   // grille
+      for (const [y, ring, cone] of [[0.36, 0.24, 0.17], [0.72, 0.24, 0.17], [1.02, 0.16, 0.11]]) {   // two woofers, a midrange
+        add(x - 0.169, y, c, 0.02, ring, ring, BRASS);
+        add(x - 0.181, y, c, 0.02, cone, cone, CLOTH);
+      }
+      add(x - 0.169, 1.30, c, 0.02, 0.16, 0.20, BRASS);                   // tweeter plate
+      add(x - 0.181, 1.30, c, 0.02, 0.06, 0.06, CLOTH);
+      // VU meter: brass frame, dark dial; the lit scale in front of it is dynItems'.
+      add(x - 0.17, 0.50, z + s * 0.385, 0.02, 0.14, 0.15, BRASS);
+      add(x - 0.18, 0.50, z + s * 0.385, 0.02, 0.12, 0.13, CLOTH);
     }
+    // Valve preamp beside the platter: walnut chassis, brass tray (its top deck at 0.785), a brass cap on each tube.
+    add(x, 0.74, z + 0.315, 0.20, 0.06, 0.26, WALNUT);
+    add(x, 0.775, z + 0.315, 0.18, 0.02, 0.236, BRASS);
+    for (const k of TUBES) add(x, 0.910, z + k, 0.022, 0.02, 0.022, BRASS);
     add(x - 0.172, 0.69, z, 0.02, 0.03, 0.93, BRASS);               // cabinet top trim
     add(x - 0.172, 0.16, z, 0.02, 0.22, 0.8, CLOTH);               // cloth panel
-    for (const k of [-0.3, 0.3]) add(x - 0.18, 0.5, z + k, 0.04, 0.07, 0.07, BRASS);  // knobs
+    for (const k of [-0.385, 0.385]) add(x - 0.18, 0.345, z + k, 0.04, 0.05, 0.05, BRASS);  // knobs, one under each meter
     add(x, 0.735, z, 0.3, 0.025, 0.3, CLOTH);                      // vinyl platter
     add(x + 0.02, 0.77, z - 0.27, 0.03, 0.06, 0.03, BRASS);        // tonearm post
     add(x - 0.04, 0.8, z - 0.18, 0.03, 0.02, 0.26, BRASS);         // tonearm
     return it;
   }
   function dynItems(time, playing) {
-    const { x, z } = POS, it = [];
+    const { x, z } = POS, it = [], live = playing ? spectrum() : null;
+    // Bars, tubes, meters and power lights share one amber, so they are one draw.
+    const lamp = (cx, y, cz, w, h, d) => it.push({ x: cx, y, z: cz, w, h, d, color: AMBER, glow: playing ? 1 : 0.45 });
+    for (const k of TUBES) lamp(x, 0.84, z + k, 0.035, 0.12, 0.035);
+    for (const s of [-1, 1]) {
+      lamp(x - 0.169, 0.17, z + s * 0.68, 0.02, 0.018, 0.018);           // power light
+      // The needle is the dark gap between two lit halves of the scale.
+      const from = s < 0 ? 0 : 8;
+      let sum = 0;
+      for (let i = from; live && i < from + 8; i++) sum += live[i] / 8;
+      const level = live ? sum : playing ? 0.45 + 0.3 * Math.sin(time * 2.7 + s) * Math.sin(time * 1.1) : 0;
+      const wide = 0.11, gap = 0.008, at = (0.12 + 0.76 * clamp01(level)) * (wide - gap), left = z + s * 0.385 - wide / 2;
+      lamp(x - 0.19, 0.50, left + at / 2, 0.02, 0.085, at);
+      lamp(x - 0.19, 0.50, left + (at + gap + wide) / 2, 0.02, 0.085, wide - gap - at);
+    }
     for (let i = 0; i < 5; i++) {
-      const lvl = playing ? 0.35 + 0.65 * Math.abs(Math.sin(time * (2.1 + i * 0.7) + i * 1.9)) : 0.12;
+      const lvl = live ? 0.12 + 0.88 * Math.max(live[i * 3], live[i * 3 + 1], live[i * 3 + 2])
+        : playing ? 0.35 + 0.65 * Math.abs(Math.sin(time * (2.1 + i * 0.7) + i * 1.9)) : 0.12;
       const h = 0.04 + 0.2 * lvl;
-      it.push({ x: x - 0.176, y: 0.38 + h / 2, z: z - 0.26 + i * 0.13, w: 0.02, h, d: 0.06,
-        color: AMBER, glow: playing ? 1 : 0.5 });
+      lamp(x - 0.176, 0.38 + h / 2, z - 0.26 + i * 0.13, 0.02, h, 0.06);
     }
     it.push({ x, y: 0.755, z, w: 0.2, h: 0.012, d: 0.05, color: GOLD, glow: playing ? 0.8 : 0.3,
       ry: playing ? (time * 3.5) % (Math.PI * 2) : 0.6 });
@@ -82,7 +124,42 @@ const houseStereo = (() => {
   }
   function draw() {
     if (typeof scene === 'undefined' || scene !== '大厅') return 0;
-    return drawConsole() + drawScreen();
+    return drawConsole() + drawGallery() + drawScreen();
+  }
+  /* The hall's four fill speakers (galNW .. galSE of audio-stage.js), turned to the middle of the hall. The north
+     pair hangs from the balcony's slab (underside y 5.1, edge |x| 6.6) on a brass rod behind its light strip; the
+     south pair sits on the foyer's walls (face |x| 6.32), 0.28 m under the oak cornice. */
+  let galleryBatch;
+  function galleryItems() {
+    const it = [], add = (x, y, z, w, h, d, color, ry = 0) => it.push({ x, y, z, w, h, d, color, ry });
+    for (const s of [-1, 1]) for (const north of [true, false]) {
+      const cx = s * 5.72, cz = north ? -5.5 : 13.5, cy = 4.15, ry = Math.atan2(-cx, north ? 5.5 : -5.5);
+      const front = (dy, out, w, h, d, color) => add(cx + Math.sin(ry) * out, cy + dy, cz + Math.cos(ry) * out, w, h, d, color, ry);
+      front(0, 0, 0.30, 0.52, 0.24, WALNUT);                       // face at 0.120, then 15 mm a layer
+      front(0, 0.12, 0.25, 0.46, 0.03, CLOTH);
+      front(-0.07, 0.135, 0.18, 0.18, 0.03, BRASS);
+      front(-0.07, 0.15, 0.13, 0.13, 0.03, CLOTH);
+      front(0.145, 0.135, 0.09, 0.09, 0.03, BRASS);
+      front(0.145, 0.15, 0.04, 0.04, 0.03, CLOTH);
+      const end = north ? 6.74 : 6.33;
+      add(s * (5.80 + end) / 2, cy, cz, end - 5.80, 0.04, 0.04, BRASS);     // arm, its inner end inside the walnut
+      if (north) {
+        add(s * 6.72, 4.625, cz, 0.04, 0.99, 0.04, BRASS);                  // rod up into the slab
+        add(s * 6.72, 5.095, cz, 0.12, 0.03, 0.12, BRASS);                  // canopy
+      } else add(s * 6.305, cy, cz, 0.04, 0.16, 0.12, BRASS);               // wall plate
+    }
+    return it;
+  }
+  function drawGallery() {
+    if (typeof createStaticBatch !== 'function' || typeof drawBatch !== 'function') return 0;
+    if (typeof structureLog !== 'undefined' && structureLog) return 0;
+    // In a cutaway view nothing may float where its wall or its balcony was taken away.
+    const off = typeof cutawayState !== 'undefined' ? cutawayState?.hiddenGroups : null;
+    if (off && ['hall-east', 'hall-west', 'hall-balc-e', 'hall-balc-w'].some(g => off.has(g))) return 0;
+    try {
+      galleryBatch ??= createStaticBatch(galleryItems());
+      return drawBatch(galleryBatch, undefined, 0, { group: 'stereo' });
+    } catch { return 0; }
   }
   function drawConsole() {
     if (typeof createStaticBatch !== 'function' || typeof drawBatch !== 'function') return 0;
@@ -131,6 +208,17 @@ const houseStereo = (() => {
     for (const bx of [-2.2, 0, 2.2]) add(bx, 0, -0.175, 0.14, 3.30, 0.03, WALNUT);
     add(0, 0.9, -0.175, 5.82, 0.12, 0.03, WALNUT);
     add(0, -0.9, -0.175, 5.82, 0.12, 0.03, WALNUT);
+    // Hi-Fi towers on both sides, on brass brackets: same four materials, so the same four draws.
+    for (const sx of [-1, 1]) {
+      const cx = sx * 3.34;
+      add(cx, 0, -0.04, 0.48, 2.86, 0.22, WALNUT);
+      add(cx, 0, 0.075, 0.40, 2.70, 0.03, CHARCOAL);
+      for (const y of [-0.92, 0, 0.92]) {
+        add(cx, y, 0.09, 0.30, 0.30, 0.03, BRASS);
+        add(cx, y, 0.105, 0.23, 0.23, 0.03, CLOTH);
+      }
+      for (const y of [-1.1, 1.1]) add(sx * 3.08, y, -0.06, 0.06, 0.05, 0.05, BRASS);
+    }
     return it;
   }
   function hangerItems() {
@@ -159,16 +247,28 @@ const houseStereo = (() => {
   // What this computer itself is playing (or has paused): the single answer for the stage, the deck and the host sync.
   function ownTrack() {
     const wv = liveWeb(), N = st.native;
-    const native = app => ({ source: app, title: N[app].title, artist: N[app].artist, playing: N[app].state === 'playing', pos: 0, dur: 0 });
+    const native = app => {
+      const n = N[app], playing = n.state === 'playing', dur = n.dur || 0;
+      const pos = dur ? Math.min(dur, (n.pos || 0) + (playing ? Math.max(0, Date.now() - n.at) / 1000 : 0)) : 0;
+      return { source: app, title: n.title, artist: n.artist, playing, pos, dur };
+    };
     if (wv) return { source: 'netease', title: wv.title || N.netease?.title || '', artist: wv.artist, playing: wv.playing, ...parseSpan(wv.time), web: wv };
-    for (const app of ['netease', 'music']) if (N[app]?.state === 'playing') return native(app);
-    if (st.local.on) {
-      const album = st.local.track >= 0, ok = album && audioEl && Number.isFinite(audioEl.duration);
-      return { source: 'local', title: '小屋 BGM', artist: album ? '相册曲目' : '氛围音乐 · 随时间变换', playing: true,
-        pos: ok ? audioEl.currentTime || 0 : 0, dur: ok ? audioEl.duration : 0 };
-    }
+    // What was started here last wins: an app that begins to play later pauses it (onNativeStatus).
+    if (st.local.on) return localTrack(true);
+    // Apple Music says for certain that it plays; a NetEase window title only suggests it.
+    for (const app of N.netease?.inferred ? ['music', 'netease'] : ['netease', 'music']) if (N[app]?.state === 'playing') return native(app);
+    if (st.local.kind === 'file' && st.files[st.local.track]) return localTrack(false);     // a paused record stays on the deck
     for (const app of ['netease', 'music']) if (N[app]?.title) return native(app);
     return null;
+  }
+  function localTrack(playing) {
+    const { kind, track } = st.local;
+    if (kind === 'ambient') return { source: 'local', title: '小屋 BGM', artist: '氛围音乐 · 随时间变换', playing, pos: 0, dur: 0 };
+    const ok = audioEl && Number.isFinite(audioEl.duration), at = { source: 'local', playing, pos: ok ? audioEl.currentTime || 0 : 0, dur: ok ? audioEl.duration : 0 };
+    const f = kind === 'file' ? st.files[track] : null;
+    if (f) return { ...at, title: f.name, artist: f.artist || '本地曲库', badge: f.format, line: `本地无损曲库 · ${track + 1} / ${st.files.length}`,
+      next: st.files.length > 1 ? '下一首 · ' + st.files[(track + 1) % st.files.length].name : '' };
+    return { ...at, title: st.local.name || '小屋 BGM', artist: '相册曲目', badge: 'Hi-Fi', line: '相册黑胶', next: '' };
   }
   const SOURCE = Object.freeze({ netease: '网易云音乐', music: 'Apple Music', local: 'Hi-Fi' });
   // The host's music shows only while this player is not using their own.
@@ -182,7 +282,7 @@ const houseStereo = (() => {
     const r = remoteTrack();
     if (r) return { title: r.title || '房主的音乐', artist: r.artist || SOURCE[r.source], src: '房主 · ' + SOURCE[r.source] };
     const own = ownTrack();
-    if (own && (own.title || own.playing)) return { title: (own.title || SOURCE[own.source]).slice(0, 48), artist: own.artist.slice(0, 48) || SOURCE[own.source], src: SOURCE[own.source] };
+    if (own && (own.title || own.playing)) return { title: (own.title || SOURCE[own.source]).slice(0, 48), artist: own.artist.slice(0, 48) || SOURCE[own.source], src: own.badge || SOURCE[own.source] };
     return { title: '大厅 Hi-Fi 音响', artist: bridge() ? '点击打开 网易云音乐' : '点击打开 音响面板 · 网易云 / 小屋 BGM', src: 'Hi-Fi' };
   }
   function paintStage(g, t, playing, arm, info) {
@@ -190,6 +290,8 @@ const houseStereo = (() => {
     const r = remoteTrack();
     const wv = r ? { lyrics: r.lyricWindow, activeIdx: r.lyricActive, time: span(remotePos(r), r.dur) } : liveWeb();
     if (wv && !r) info = { title: wv.title || info.title, artist: wv.artist || '网易云音乐', src: '网易云音乐' };
+    const own = wv || r ? null : ownTrack();
+    const cover = wv?.coverReady ? wv.coverImg : own?.source === 'music' && st.cover?.ready && st.cover.key === coverKey(own.title, own.artist) ? st.cover.img : null;
     const bg = g.createRadialGradient(300, 288, 40, 420, 288, 760);
     bg.addColorStop(0, '#473828'); bg.addColorStop(0.55, '#2d231a'); bg.addColorStop(1, '#1d1610');
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
@@ -209,9 +311,9 @@ const houseStereo = (() => {
     }
     // album art, turning with the disc: the real cover when the bridge delivered one, else warm stylized art
     g.save(); g.translate(cx, cy); g.rotate(ang);
-    if (wv && wv.coverReady && wv.coverImg) {
+    if (cover) {
       g.beginPath(); g.arc(0, 0, 128, 0, 6.2832); g.clip();
-      g.drawImage(wv.coverImg, -128, -128, 256, 256);
+      g.drawImage(cover, -128, -128, 256, 256);
       g.restore();
     } else {
     g.beginPath(); g.arc(0, 0, 98, 0, 6.2832); g.clip();
@@ -276,16 +378,41 @@ const houseStereo = (() => {
     g.fillText(info.title, 610, 205, 380);
     g.fillStyle = '#c8b8a4'; g.font = '22px sans-serif';
     g.fillText(info.artist, 610, 242, 380);
-    const active = playing ? Math.floor(t / 4) % LYRICS.length : 0;
-    for (let i = 0; i < 5; i++) {
-      const on = i === active;
-      g.fillStyle = on ? '#fff8ee' : 'rgba(200,184,164,0.55)';
-      g.font = (on ? 'bold 30px' : '24px') + ' sans-serif';
-      g.fillText(LYRICS[i], 610, 304 + i * 42, 380);
+    if (own?.badge) {
+      // A real record: its format on a brass plate and its place in the crate, instead of the house's own verses.
+      g.fillStyle = '#c9a24a'; g.fillRect(610, 276, 150, 38);
+      g.fillStyle = '#2b1f12'; g.font = 'bold 22px sans-serif'; g.textAlign = 'center';
+      g.fillText(own.badge, 685, 303, 136); g.textAlign = 'left';
+      g.fillStyle = 'rgba(235,220,200,0.68)'; g.font = '22px sans-serif';
+      g.fillText(own.line, 610, 362, 380);
+      if (own.next) g.fillText(own.next.slice(0, 48), 610, 402, 380);
+    } else {
+      const active = playing ? Math.floor(t / 4) % LYRICS.length : 0;
+      for (let i = 0; i < 5; i++) {
+        const on = i === active;
+        g.fillStyle = on ? '#fff8ee' : 'rgba(200,184,164,0.55)';
+        g.font = (on ? 'bold 30px' : '24px') + ' sans-serif';
+        g.fillText(LYRICS[i], 610, 304 + i * 42, 380);
+      }
     }
-    // translucent playback bar
+    // playback bar: the real position when there is one, a slow drift for endless music
+    const timed = own && own.dur > 0, ratio = timed ? clamp01(own.pos / own.dur) : playing ? 0.15 + 0.7 * ((t / 90) % 1) : 0.15;
     g.fillStyle = 'rgba(255,248,238,0.14)'; g.fillRect(70, 536, W - 140, 6);
-    g.fillStyle = 'rgba(255,248,238,0.5)'; g.fillRect(70, 536, (W - 140) * (playing ? 0.15 + 0.7 * ((t / 90) % 1) : 0.15), 6);
+    g.fillStyle = 'rgba(255,248,238,0.5)'; g.fillRect(70, 536, (W - 140) * ratio, 6);
+    if (timed) {
+      g.textAlign = 'right'; g.fillStyle = 'rgba(235,220,200,0.68)'; g.font = '18px sans-serif';
+      g.fillText(span(own.pos, own.dur), W - 70, 528, 260); g.textAlign = 'left';
+    }
+    // sixteen golden bars under it, only ever from the real spectrum
+    const live = playing ? spectrum() : null;
+    if (live) {
+      const step = (W - 140) / live.length;
+      g.fillStyle = 'rgba(255,196,96,0.55)';
+      for (let i = 0; i < live.length; i++) {
+        const h = 1.5 + 20 * live[i];
+        g.fillRect(70 + i * step + 3, 568 - h, step - 6, h);
+      }
+    }
   }
   // Repaints only on change, ~12 Hz while the disc spins; one texture, updated in place.
   function updateStage(t) {
@@ -304,7 +431,7 @@ const houseStereo = (() => {
     const goal = playing ? 1 : 0, settling = Math.abs(goal - stage.arm) > 0.002;
     if (settling) stage.arm += (goal - stage.arm) * (1 - Math.exp(-dt / 0.35));
     const wv = liveWeb();                                // a new remote state clears stage.key itself
-    const key = [playing, st.local.on, st.mode, wall.docked, wall.parked, wall.vinyl, info.title, info.artist, info.src, wv ? [wv.title, wv.artist, wv.time, wv.activeIdx, wv.lyrics.length, wv.coverReady].join('~') : ''].join('|');
+    const key = [playing, st.local.on, st.mode, wall.docked, wall.parked, wall.vinyl, info.title, info.artist, info.src, wv ? [wv.title, wv.artist, wv.time, wv.activeIdx, wv.lyrics.length, wv.coverReady].join('~') : '', !!st.cover?.ready].join('|');
     const due = key !== stage.key || !stage.uploaded || ((playing || settling) && t - stage.last >= 1 / 24);
     if (due) {
       stage.key = key; stage.last = t;
@@ -355,7 +482,7 @@ const houseStereo = (() => {
   // ------------------------------------------------------------ docked / parked 网易云 on the screen
   const NETEASE_URL = 'https://music.163.com/';
   const DOCK_TARGET = Object.freeze({ x: 0, y: 6.95, z: -7.40 });
-  const DOCK_FOV = 0.85, DOCK_EASE = 0.45, BLEED = 0.06;
+  const DOCK_FOV = 0.85, DOCK_EASE = 0.45, BLEED = 0.075;
   const wall = { docked: false, parked: false, vinyl: false, keepAudio: true, openSent: false, nativeOpened: false,
     rect: null, quad: null, vp: null, vw: 0, vh: 0, ease: 0, from: null, url: NETEASE_URL, ui: null, wired: false };
   const wallBridge = () => {
@@ -446,6 +573,20 @@ const houseStereo = (() => {
     if (!seen || apart(seen, 0.001)) stillSince = at;
     return apart(sent, 0.2 - 1e-9) || (at - stillSince >= 100 && apart(sent, 0.001));
   }
+  // With __houseDeferWallQuad the room calls flushWallQuad() after gl.flush(), so the page moves with
+  // its cutout, not ahead of it. Hiding (null) is never deferred.
+  let pendingQuad = null;
+  function postParkedQuad(quad) {
+    pendingQuad = null;
+    if (quad && typeof window !== 'undefined' && window.__houseDeferWallQuad) pendingQuad = quad;
+    else postWall('quad', { quad });
+  }
+  function flushWallQuad() {
+    const quad = pendingQuad;
+    pendingQuad = null;
+    // Dropped if the wall was closed, unparked or re-parked in between.
+    if (quad && wall.parked && quad === wall.quad) postWall('quad', { quad });
+  }
   function wallRect(q) {
     if (!q) return null;
     const xs = [q.blx, q.brx, q.trx, q.tlx], ys = [q.bly, q.bry, q.try, q.tly];
@@ -475,6 +616,7 @@ const houseStereo = (() => {
         const resuming = wall.nativeOpened;                 // live page already exists: unpark it, never reload
         wall.openSent = wall.nativeOpened = true; wall.rect = rect;
         postWall('open', { rect, fillVideo: wall.vinyl, resume: resuming });
+        syncWebSound();
         if (follow.on && typeof setTimeout === 'function') setTimeout(() => driveFollow(true), 1200);
       } else if (changed) { wall.rect = rect; postWall('resize', { rect }); }
       return null;
@@ -486,10 +628,14 @@ const houseStereo = (() => {
         return null;
       }
       const quad = projectWallQuad(vp, vw, vh, b.cutout ? BLEED : 0);
-      if (quadChanged(quad, wall.quad)) { wall.quad = quad; postWall('quad', { quad }); }
+      if (quadChanged(quad, wall.quad)) { wall.quad = quad; postParkedQuad(quad); }
       return b.cutout && quad ? WALL_CUTOUT : null;
     }
     return null;
+  }
+  // The web page is the hall's sound source while it is on the wall and nothing local plays.
+  function syncWebSound() {
+    audioStage()?.setWebSource?.('hall', onWall() && wall.nativeOpened && !st.local.on);
   }
   function resetWall() {
     wall.docked = wall.parked = wall.openSent = wall.nativeOpened = false;
@@ -632,7 +778,7 @@ const houseStereo = (() => {
     return { kind: 'stereo', label: '大厅音响', prompt: PROMPT };
   }
   // Pick box in hall-local metres (used by house.js pickScene).
-  const BOX = Object.freeze({ min: [POS.x - 0.2, 0, POS.z - 0.9], max: [POS.x + 0.2, 1.32, POS.z + 0.9] });
+  const BOX = Object.freeze({ min: [POS.x - 0.2, 0, POS.z - 0.9], max: [POS.x + 0.2, 1.62, POS.z + 0.9] });
 
   // ------------------------------------------------------------ native bridge (user clicks only)
   const bridge = () => {
@@ -650,17 +796,51 @@ const houseStereo = (() => {
     if (!p || typeof p !== 'object') return;
     const app = p.app === 'netease' ? 'netease' : p.app === 'music' ? 'music' : null;
     if (!app) return;
-    const wasPlaying = st.native[app]?.state === 'playing';
+    if (app === 'music') setCover(p);
+    if (p.coverOnly) return;                             // the sleeve arrived after its track: nothing else is new
+    const wasPlaying = st.native[app]?.state === 'playing', secs = v => (Number.isFinite(v) && v > 0 ? v : 0);
     st.native[app] = {
       running: Boolean(p.running), state: String(p.state || p.status || ''),
       title: String(p.title || ''), artist: String(p.artist || ''),
       volume: Number.isFinite(p.volume) ? p.volume : null,
       hint: p.hint ? String(p.hint) : '',
       error: p.error ? String(p.error) : '',
+      pos: secs(p.pos), dur: secs(p.dur), at: Date.now(), inferred: Boolean(p.inferred),
     };
-    if (st.native[app].state === 'playing' && !wasPlaying && st.local.on) pauseLocal();
+    // `inferred`: read off a window title, which cannot tell playing from paused. It never interrupts anything.
+    if (st.native[app].state === 'playing' && !wasPlaying && !p.inferred && st.local.on) pauseLocal();
     stage.key = '';
+    watchNative();
     broadcastStereo(); refreshUi();
+  }
+  const coverKey = (title, artist) => title + '|' + artist;
+  function setCover(p) {
+    const data = typeof p.coverDataUrl === 'string' && p.coverDataUrl.startsWith('data:image/') && p.coverDataUrl.length <= 96 * 1024 ? p.coverDataUrl : '';
+    const key = coverKey(String(p.title || ''), String(p.artist || ''));
+    if (!data || typeof Image !== 'function' || st.cover?.key === key && st.cover.data === data) return;
+    const cover = st.cover = { key, data, img: null, ready: false };
+    try {
+      const img = new Image();
+      img.onload = () => { cover.img = img; cover.ready = true; stage.key = ''; };
+      img.src = data;
+    } catch { st.cover = null; }
+  }
+  /* The overhead screen stays live while you walk about: once an app has answered (so the player asked for it),
+     ask again every 3 s, only in the hall, only while it runs. The open deck polls for itself. */
+  let watch = 0;
+  function watchNative() {
+    const active = ['music', 'netease'].find(a => st.native[a]?.state === 'playing' && !st.native[a].web) ||
+      ['music', 'netease'].find(a => st.native[a]?.running && !st.native[a].web);
+    if (!active) { if (watch) { clearInterval(watch); watch = 0; } return null; }
+    if (!watch && bridge() && typeof setInterval === 'function') {
+      watch = setInterval(() => {
+        const app = watchNative();
+        if (!app || deckOpen() || typeof scene === 'undefined' || scene !== '大厅') return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        send(app, 'status');
+      }, 3000);
+    }
+    return active;
   }
   const nativePlaying = () => ['music', 'netease'].some(a => st.native[a]?.state === 'playing');
   const isPlaying = () => st.local.on || nativePlaying() || !!(st.webVinyl?.playing && onWall()) || !!remoteTrack()?.playing;
@@ -722,6 +902,7 @@ const houseStereo = (() => {
   }
   // Host only: at once when the source, song, play state or lyric line changes; else at most every 1.5 s.
   function broadcastStereo() {
+    syncWebSound();                                        // every change of what plays passes here
     const net = typeof window !== 'undefined' ? window.houseNet : null;
     if (!net?.isHost?.() || typeof net.sendStereoState !== 'function') { sent.key = ''; return false; }
     if (st.remote) st.remote = null;
@@ -785,6 +966,17 @@ const houseStereo = (() => {
   }
   function ensureAudio() {
     if (ctx) return ctx;
+    // Through the hall's Hi-Fi stage when it is there; else straight to the output, as ever.
+    const stage = audioStage(), input = stage?.getInput?.('hall');
+    if (input) {
+      try {
+        ctx = stage.getContext();
+        master = ctx.createGain();
+        master.gain.value = st.local.volume * 0.5;
+        master.connect(input);
+        return ctx;
+      } catch { ctx = master = null; }
+    }
     const AC = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
     if (!AC) return null;
     try {
@@ -806,14 +998,32 @@ const houseStereo = (() => {
       o.start(t); o.stop(t + dur * decay + 0.05);
     }
   }
+  // Christmas mode (holiday-christmas.js): original winter-jazz changes with small bells on top.
+  const WINTER = [[65, 69, 72, 76], [62, 65, 69, 72], [58, 62, 65, 69], [60, 64, 67, 70]];
+  const winter = () => typeof window !== 'undefined' && !!window.houseChristmas?.isEnabled?.();
+  // A bell's partials are not whole multiples of its pitch: that is what makes it ring.
+  function bell(freq, t, vel) {
+    for (const [mul, amp, decay] of [[1, 1, 1.8], [2.76, 0.3, 0.7], [5.4, 0.1, 0.3]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = freq * mul;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vel * amp, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t + decay + 0.05);
+    }
+  }
   function schedule() {
     if (!ctx || !st.local.on) return;
     broadcastStereo();                                   // also tells a room opened while the BGM was already on
-    const prog = PROGRESSIONS[period()], beat = period() === 'night' ? 0.8 : 0.62;
+    const xmas = winter();                               // read each time, so the switch is heard within a beat
+    const prog = xmas ? WINTER : PROGRESSIONS[period()], beat = xmas ? 0.54 : period() === 'night' ? 0.8 : 0.62;
     while (nextT < ctx.currentTime + 0.6) {
       const chord = prog[Math.floor(step / 8) % prog.length], k = step % 8;
       if (k === 0) chord.forEach((n, i) => tone(NOTE(n - 12), nextT + i * 0.03, beat * 6, 0.07));
-      if (k % 2 === 0 || k === 5) tone(NOTE(chord[(k * 3 + (step >> 3)) % chord.length] + 12), nextT, beat * 3, 0.05);
+      if (xmas) {
+        if (k !== 3 && k !== 7) bell(NOTE(chord[(k + (step >> 3)) % chord.length] + 12), nextT, k % 4 === 0 ? 0.045 : 0.028);
+      } else if (k % 2 === 0 || k === 5) tone(NOTE(chord[(k * 3 + (step >> 3)) % chord.length] + 12), nextT, beat * 3, 0.05);
       step++; nextT += beat;
     }
   }
@@ -830,7 +1040,8 @@ const houseStereo = (() => {
     pauseTrack();
     if (!ensureAudio()) return false;
     try { ctx.resume?.(); } catch {}
-    st.local.on = true; st.local.track = -1; st.mode = 'local';
+    audioStage()?.setRoom?.('hall');
+    st.local.on = true; st.local.track = -1; st.local.kind = 'ambient'; st.mode = 'local';
     yieldWallToLocal();
     nextT = ctx.currentTime + 0.05; step = 0;
     if (!timer) timer = setInterval(schedule, 200);
@@ -841,6 +1052,7 @@ const houseStereo = (() => {
     if (timer) { clearInterval(timer); timer = 0; }
   }
   function pauseTrack() {
+    playToken++;                                         // a play() still on its way no longer counts
     if (audioEl) { try { audioEl.pause(); } catch {} }
   }
   function pauseLocal() {
@@ -876,23 +1088,141 @@ const houseStereo = (() => {
     });
     return true;
   }
+  function player() {
+    if (audioEl) return audioEl;
+    audioEl = new Audio();
+    audioEl.addEventListener?.('timeupdate', () => { if (st.local.on && st.local.track >= 0 && !audioEl.paused) { broadcastStereo(); refreshSeek(); } });
+    audioEl.addEventListener?.('durationchange', () => { stage.key = ''; refreshSeek(); });
+    audioEl.addEventListener?.('ended', () => { if (st.local.on && st.local.kind === 'file') stepFile(1); });
+    return audioEl;
+  }
+  // Plays what `src` holds, or goes on where it was paused when src is empty.
+  function startElement(kind, index, src, loop) {
+    stopAmbient(); st.local.on = false;
+    const token = ++playToken;
+    const failed = error => {
+      if (token !== playToken) return;                   // another record was put on meanwhile
+      st.local.on = false; stage.key = '';
+      const f = kind === 'file' ? st.files[index] : null;
+      if (f && error?.name === 'NotSupportedError') st.note = `「${f.name}」无法播放：此系统不支持它的编码`;
+      broadcastStereo(); refreshUi();
+    };
+    try {
+      const el = player();
+      if (src) el.src = src;
+      el.loop = loop; el.volume = st.local.volume;
+      audioStage()?.attachMedia?.(el, 'hall');
+      audioStage()?.setRoom?.('hall');
+      st.note = '';
+      const p = el.play();
+      st.local.on = true; st.local.kind = kind; st.local.track = index; st.mode = 'album';
+      yieldWallToLocal();
+      if (p && p.catch) p.catch(failed);
+    } catch (error) { failed(error); }
+    broadcastStereo(); refreshUi();
+  }
+  function dropAlbumUrl() {
+    if (audioUrl) { try { URL.revokeObjectURL(audioUrl); } catch {} audioUrl = ''; }
+  }
   function playTrack(t, index) {
     if (typeof Audio !== 'function' || typeof URL === 'undefined') return;
-    stopAmbient(); st.local.on = false;
-    if (audioUrl) { try { URL.revokeObjectURL(audioUrl); } catch {} audioUrl = ''; }
+    dropAlbumUrl();
+    try { audioUrl = URL.createObjectURL(t.blob); } catch { return; }
+    st.local.name = t.name;
+    startElement('album', index, audioUrl, true);
+  }
+
+  // ------------------------------------------------------------ 本地无损曲库: files of this visit, never copied or uploaded
+  const FORMATS = Object.freeze({
+    flac: ['FLAC 无损', true], wav: ['WAV 无损', true], wave: ['WAV 无损', true], aiff: ['AIFF 无损', true], aif: ['AIFF 无损', true],
+    alac: ['ALAC 无损', true], m4a: ['ALAC/M4A', false], mp3: ['MP3', false], ogg: ['OGG', false], oga: ['OGG', false], opus: ['OPUS', false], aac: ['AAC', false],
+  });
+  function trackFormat(name, type = '') {
+    const ext = /\.([a-z0-9]+)$/i.exec(String(name || ''))?.[1]?.toLowerCase() || '';
+    const mime = String(type || '').toLowerCase();
+    const key = Object.hasOwn(FORMATS, ext) ? ext : /^video\//.test(mime) ? '' : /flac/.test(mime) ? 'flac' : /wav/.test(mime) ? 'wav' : /aiff/.test(mime) ? 'aiff'
+      : /alac/.test(mime) ? 'alac' : /mp4|m4a/.test(mime) ? 'm4a' : /mpeg|mp3/.test(mime) ? 'mp3' : /ogg/.test(mime) ? 'ogg' : /^audio\//.test(mime) ? 'other' : '';
+    if (!key) return null;
+    const [format, lossless] = FORMATS[key] || ['Hi-Fi', false];
+    return { format, lossless };
+  }
+  // "03. 周杰伦 - 晴天.flac" -> 晴天 / 周杰伦
+  function trackNames(file) {
+    const base = String(file || '').replace(/\.[a-z0-9]+$/i, '').replace(/^\s*\d{1,3}\s*[.、_-]\s*/, '').trim() || '未命名';
+    const cut = base.indexOf(' - ');
+    return cut > 0 && base.slice(cut + 3).trim() ? { artist: base.slice(0, cut).trim(), name: base.slice(cut + 3).trim() } : { artist: '', name: base };
+  }
+  // An .m4a holds ALAC or AAC and only its sample description tells. Looks in the first and last megabyte.
+  async function probeM4a(entry) {
     try {
-      if (!audioEl) {
-        audioEl = new Audio();
-        audioEl.addEventListener?.('timeupdate', () => { if (st.local.on && st.local.track >= 0 && !audioEl.paused) broadcastStereo(); });
+      const size = entry.file.size, MB = 1048576;
+      for (const from of size > MB ? [0, Math.max(MB, size - MB)] : [0]) {
+        const b = new Uint8Array(await entry.file.slice(from, from + MB).arrayBuffer());
+        for (let i = 0; i + 7 < b.length; i++) {
+          if (b[i] !== 0x73 || b[i + 1] !== 0x74 || b[i + 2] !== 0x73 || b[i + 3] !== 0x64) continue;      // 'stsd'
+          const codec = String.fromCharCode(...b.slice(i + 16, i + 20));
+          if (codec === 'alac') { entry.format = 'ALAC 无损'; entry.lossless = true; }
+          else if (codec === 'mp4a') entry.format = 'AAC';
+          else continue;
+          stage.key = '';
+          if (deckOpen() && st.mode === 'album') showRecord('album');
+          return;
+        }
       }
-      audioUrl = URL.createObjectURL(t.blob);
-      audioEl.src = audioUrl; audioEl.loop = true; audioEl.volume = st.local.volume;
-      const p = audioEl.play();
-      st.local.on = true; st.local.track = index; st.mode = 'album';
-      yieldWallToLocal();
-      if (p && p.catch) p.catch(() => { st.local.on = false; stage.key = ''; broadcastStereo(); refreshUi(); });
-    } catch { st.local.on = false; }
+    } catch { /* unreadable: the neutral badge stays */ }
+  }
+  function importFiles(list) {
+    let skipped = 0;
+    const from = st.files.length;
+    for (const file of list || []) {
+      const kind = trackFormat(file?.name, file?.type);
+      if (!kind || typeof URL === 'undefined') { skipped++; continue; }
+      const entry = { ...trackNames(file.name), ...kind, url: URL.createObjectURL(file), file };
+      st.files.push(entry);
+      if (entry.format === 'ALAC/M4A') probeM4a(entry);
+    }
+    const added = st.files.length - from;
+    if (added && !st.local.on && !nativePlaying()) playFile(from);
+    st.note = skipped ? `已跳过 ${skipped} 个非音频文件` : '';
+    if (deckOpen() && (added || skipped)) showRecord('album');
+    return added;
+  }
+  function playFile(i) {
+    const f = st.files[i];
+    if (f && typeof Audio === 'function') startElement('file', i, f.url, false);
+  }
+  function stepFile(by) {
+    if (!st.files.length) return;
+    playFile(st.local.kind === 'file' ? (st.local.track + by + st.files.length) % st.files.length : by > 0 ? 0 : st.files.length - 1);
+  }
+  function toggleFile() {
+    if (st.local.on && st.local.kind === 'file') pauseLocal();
+    else if (st.local.kind === 'file' && st.files[st.local.track] && audioEl?.src === st.files[st.local.track].url) startElement('file', st.local.track, '', false);
+    else playFile(0);
+  }
+  function clearFiles() {
+    if (st.local.kind === 'file') {
+      pauseLocal();
+      try { audioEl?.removeAttribute?.('src'); audioEl?.load?.(); } catch {}
+      st.local.kind = 'ambient'; st.local.track = -1;
+    }
+    for (const f of st.files) { try { URL.revokeObjectURL(f.url); } catch {} }
+    st.files = []; st.note = ''; stage.key = '';
+    if (deckOpen()) showRecord('album');
+  }
+  function seekTo(ratio) {
+    if (!audioEl || !Number.isFinite(audioEl.duration)) return;
+    audioEl.currentTime = clamp01(ratio) * audioEl.duration;
+    stage.key = '';
     broadcastStereo(); refreshUi();
+  }
+  function refreshSeek() {
+    const u = st.ui;
+    if (!u?.seek) return;
+    const on = st.local.kind !== 'ambient' && audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0;
+    u.seek.disabled = !on;
+    u.seek.value = on ? String(Math.round(audioEl.currentTime / audioEl.duration * 1000)) : '0';
+    setText(u.seekTime, on ? span(audioEl.currentTime, audioEl.duration) : '--:-- / --:--');
   }
 
   // Auto-duck: any other media element (cinema, network room) that starts playing pauses the BGM.
@@ -919,7 +1249,7 @@ const houseStereo = (() => {
     if (s.error) return s.error + ' · 若提示权限，请在 系统设置 › 隐私与安全性 › 自动化 中允许';
     if (!s.running) return '应用未运行 · 点下方按钮打开';
     if (app === 'netease' && !s.title) return '网易云音乐运行中 · 可用下方按钮或键盘媒体键控制（音量 ' + (s.volume ?? '--') + '%）';
-    return (s.state === 'playing' ? '▶ ' : s.state === 'paused' ? '⏸ ' : '■ ') + (s.title || '（无曲目）') + (s.artist ? ' — ' + s.artist : '');
+    return (s.inferred ? '♪ ' : s.state === 'playing' ? '▶ ' : s.state === 'paused' ? '⏸ ' : '■ ') + (s.title || '（无曲目）') + (s.artist ? ' — ' + s.artist : '');
   }
   const deckOpen = () => !!st.ui && typeof desk !== 'undefined' && !!desk.open;
   // Live parts only: the record on the platter, VU bars, now-playing card, host card, status line.
@@ -941,9 +1271,14 @@ const houseStereo = (() => {
       setText(u.info, ambient ? '▶ 正在播放氛围 BGM' : '⏸ 已暂停');
       setText(u.toggle, ambient ? '⏸ 暂停' : '▶ 播放');
     } else if (st.mode === 'album') {
-      setText(u.info, u.tracks.length ? (st.local.on && st.local.track >= 0 ? '▶ 正在播放相册曲目' : '点一张唱片开始播放') : albumsAsked ? '正在载入相册…' : '还没有唱片 · 给相册添加音乐后，会出现在这里');
-      u.tracks.forEach((b, k) => b.setAttribute('aria-pressed', String(st.local.on && st.local.track === k)));
-      if (u.toggle) u.toggle.disabled = !(st.local.on && st.local.track >= 0);
+      const { on, kind, track } = st.local, spinning = k => on && kind === k;
+      setText(u.info, st.note || (spinning('file') ? '▶ 正在播放本地曲库' : spinning('album') ? '▶ 正在播放相册曲目'
+        : u.tracks.length || u.files.length ? '点一张唱片开始播放' : albumsAsked ? '正在载入相册…' : '还没有唱片 · 导入本地音乐，或给相册添加音乐'));
+      u.tracks.forEach((b, k) => b.setAttribute('aria-pressed', String(spinning('album') && track === k)));
+      u.files.forEach((b, k) => b.setAttribute('aria-pressed', String(kind === 'file' && track === k)));
+      if (u.toggle) u.toggle.disabled = !spinning('album');
+      setText(u.fileToggle, spinning('file') ? '⏸ 暂停' : '▶ 播放');
+      refreshSeek();
     } else setText(u.info, status(st.mode));
   }
   function refreshHost(u) {
@@ -952,7 +1287,7 @@ const houseStereo = (() => {
     if (!r) return;
     setText(u.hostText, (r.playing ? '🎵 房主正在播：' : '🎵 房主暂停了：') + (r.title || SOURCE[r.source]));
     const page = r.source === 'netease' && r.url;
-    u.hostGo.hidden = !(page || r.source === 'local');
+    u.hostGo.hidden = !(page || r.source === 'local' && r.title === '小屋 BGM');     // the host's own files stay on their Mac
     setText(u.hostGo, page ? (wallBridge() ? (follow.on ? '✓ 同步收听中（点此停止）' : '在顶部大屏打开同款网易云') : '在网页里打开同款网易云 ↗') : '同步小屋 BGM');
   }
   function joinHost() {
@@ -969,16 +1304,78 @@ const houseStereo = (() => {
     ['screen', '网易云', '顶部巨幕', '游戏内选歌 · 歌词大屏'],
     ['music', 'Apple Music', 'Mac 音乐', '遥控本机曲库'],
     ['local', '小屋 BGM', '氛围音乐', '随清晨、黄昏与夜晚变换'],
-    ['album', '相册黑胶', '我的唱片', '相册里的音乐'],
+    ['album', '相册黑胶', '无损 & 相册', '本地 FLAC / ALAC / WAV，以及相册里的音乐'],
   ];
+  // The acoustic strip under the controls: how the hall's Hi-Fi reaches the ears.
+  const STAGE_MODES = [['headphones', '🎧 耳机 Hi-Fi 声场'], ['speakers', '🔊 外放澄澈'], ['bypass', '⚡ 原声直通']];
+  const STAGE_PRESETS = [['hifi', '黑胶发烧'], ['studio', '🎛 顶级录音棚'], ['vocal', '人声明晰'], ['cinema', '巨幕影院'], ['night', '深夜动态']];
+  const STAGE_DEPTHS = [['natural', '自然'], ['wide', '宽广'], ['imax', '巨幕']];
+  const STAGE_DEVICES = [['flat', '监听'], ['airpods', 'AirPods'], ['overear', '头戴'], ['macbook', 'Mac外放']];
+  const STAGE_CHANNELS = [['L', 'L'], ['R', 'R'], ['galNW', '西北'], ['galNE', '东北'], ['galSE', '东南'], ['galSW', '西南'], ['LFE', 'SUB']];
+  let stageOff = null;
+  function buildStrip(parent) {
+    const S = audioStage();
+    if (!S) return;
+    S.stopChannelSweep?.();                              // a sweep reports to the strip that started it
+    const strip = mk('div', '', parent, null, 'deck-stage'), buttons = [];
+    for (const [label, key, list, set] of [['输出方式', 'mode', STAGE_MODES, S.setMode], ['声音风格', 'preset', STAGE_PRESETS, S.setPreset],
+      ['声场强度', 'depth', STAGE_DEPTHS, S.setDepth], ['输出设备校准', 'device', STAGE_DEVICES, S.setDevice]]) {
+      const row = mk('div', '', strip, null, 'deck-row');
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', label);
+      if (key === 'depth') mk('span', '🌌 声场强度', row, null, 'deck-tag');
+      for (const [value, name] of list) buttons.push([key, value, mk('button', name, row, () => set(value), 'deck-chip')]);
+    }
+    // 网易云网页版 on the overhead screen: the Mac app can take its sound through the same stage.
+    const web = mk('div', '', strip, null, 'deck-row');
+    const toggle = mk('button', '在线流声场增强', web, () => S.setWebTap(!S.webStatus().enabled), 'deck-chip');
+    const pill = mk('span', '', web, null, 'deck-pill');
+    pill.setAttribute('role', 'status');
+    // The sweep: every speaker of the hall in turn, its dot lit while it sounds.
+    const check = mk('div', '', strip, null, 'deck-row');
+    const sweep = mk('button', '🎙 声道巡检', check, () => S.runChannelSweep('hall', onStep), 'deck-chip');
+    const dots = STAGE_CHANNELS.map(([id, name]) => [id, mk('span', name, check, null, 'deck-dot')]);
+    const says = mk('span', '', check, null, 'deck-pill');
+    says.setAttribute('role', 'status');
+    says.hidden = true;
+    function onStep(step) {
+      sweep.setAttribute('aria-pressed', String(step.active));
+      for (const [id, dot] of dots) dot.classList.toggle('is-lit', step.active && id === step.id);
+      says.hidden = !step.active;
+      setText(says, step.active ? `正在巡检：${step.label} (${step.index}/${step.total})` : '');
+    }
+    sweep.setAttribute('aria-pressed', 'false');
+    mk('p', '作用于小屋 BGM、相册、本地曲库与大屏上的网易云网页版；Apple Music 与网易云 App 走系统原声。', strip, null, 'deck-hint');
+    const sync = state => {
+      for (const [key, value, b] of buttons) b.setAttribute('aria-pressed', String(state[key] === value));
+      const s = S.webStatus();
+      toggle.disabled = !s.supported;
+      toggle.setAttribute('aria-pressed', String(s.supported && s.enabled));
+      setText(pill, s.active || !s.supported || !s.enabled ? s.label : '打开大屏网易云后自动接管');
+      pill.classList.toggle('is-live', s.live);
+    };
+    stageOff?.();
+    stageOff = S.onChange(sync);
+    sync(S.getState());
+  }
+  const dragOver = e => { e.preventDefault?.(); st.ui?.root.classList.add('is-drop'); };
+  const dragLeave = () => { st.ui?.root.classList.remove('is-drop'); };
+  const dropFiles = e => {
+    e.preventDefault?.();
+    dragLeave();
+    importFiles([...(e.dataTransfer?.files || [])]);
+  };
   function buildDeck() {
     if (typeof sheet === 'function') sheet('大厅 Hi-Fi 音响');
     else { desk.replaceChildren(); if (!desk.open && desk.showModal) desk.showModal(); }
     desk.classList.remove('instrument');
     desk.classList.add('stereo-deck');
     desk.addEventListener?.('close', onDeskClose);
+    desk.addEventListener?.('dragover', dragOver);
+    desk.addEventListener?.('dragleave', dragLeave);
+    desk.addEventListener?.('drop', dropFiles);
     const box = (cls, parent, tag = 'div') => mk(tag, '', parent, null, cls);
-    const root = box('deck-body', desk), u = st.ui = { root, sleeves: {}, tracks: [] };
+    const root = box('deck-body', desk), u = st.ui = { root, sleeves: {}, tracks: [], files: [] };
     // Left: the turntable. Decoration only, the card under it says the same in words.
     const left = box('deck-player', root), plinth = box('deck-plinth', left);
     plinth.setAttribute('aria-hidden', 'true');
@@ -1014,10 +1411,16 @@ const houseStereo = (() => {
       b.title = note;
     }
     u.panel = box('deck-panel', right);
+    buildStrip(right);
   }
   function onDeskClose() {
     if (desk.open && st.ui?.root?.isConnected) return;     // closed and reopened in one go: still our deck
     desk.removeEventListener?.('close', onDeskClose);
+    desk.removeEventListener?.('dragover', dragOver);
+    desk.removeEventListener?.('dragleave', dragLeave);
+    desk.removeEventListener?.('drop', dropFiles);
+    stageOff?.(); stageOff = null;
+    audioStage()?.stopChannelSweep?.();
     desk.classList.remove('stereo-deck');
     if (st.poll) { clearInterval(st.poll); st.poll = 0; }
     st.ui = null;
@@ -1030,7 +1433,7 @@ const houseStereo = (() => {
     stage.key = '';
     for (const [key, b] of Object.entries(u.sleeves)) b.setAttribute('aria-pressed', String(key === (mode === 'netease' ? 'screen' : mode)));
     u.panel.replaceChildren();
-    u.toggle = null; u.tracks = [];
+    u.toggle = u.fileToggle = u.seek = u.seekTime = null; u.tracks = []; u.files = [];
     const line = () => mk('div', '', u.panel, null, 'deck-row');
     const volume = (value, type, set) => {
       const l = mk('label', '音量', line(), null, 'deck-volume'), r = mk('input', '', l);
@@ -1045,11 +1448,39 @@ const houseStereo = (() => {
       mk('p', '影院或网络房开始播放时，会自动暂停。', u.panel, null, 'deck-hint');
     } else if (mode === 'album') {
       loadAlbums();
-      const tracks = albumTracks();
+      const tracks = albumTracks(), row = line();
+      const picker = mk('input', '', row);
+      picker.type = 'file'; picker.multiple = true; picker.hidden = true;
+      picker.accept = 'audio/*,.flac,.alac,.wav,.aiff,.m4a,.mp3,.ogg';
+      picker.addEventListener('change', () => { const chosen = [...(picker.files || [])]; picker.value = ''; importFiles(chosen); });
+      mk('button', '📂 导入本地无损音乐（FLAC / ALAC / WAV / MP3）', row, () => picker.click?.(), st.files.length ? '' : 'deck-primary');
+      if (st.files.length) {
+        mk('button', '清空曲库', row, clearFiles);
+        const list = mk('div', '', u.panel, null, 'deck-tracks');
+        u.files = st.files.map((f, k) => {
+          const b = mk('button', '', list, () => playFile(k), 'deck-track');
+          mk('span', f.artist ? f.name + ' — ' + f.artist : f.name, b);
+          mk('small', f.format, b, null, f.lossless ? 'deck-badge is-lossless' : 'deck-badge');
+          return b;
+        });
+        const keys = line();
+        mk('button', '⏮', keys, () => stepFile(-1)).setAttribute('aria-label', '上一首');
+        u.fileToggle = mk('button', '▶ 播放', keys, toggleFile, 'deck-primary');
+        mk('button', '⏭', keys, () => stepFile(1)).setAttribute('aria-label', '下一首');
+      } else mk('p', '也可以把音乐文件直接拖进来 · 只在本机播放，关闭小屋后清空。', u.panel, null, 'deck-hint');
       if (tracks.length) {
         const list = mk('div', '', u.panel, null, 'deck-tracks');
         u.tracks = tracks.map((t, k) => mk('button', t.name, list, () => playTrack(t, k), 'deck-track'));
         u.toggle = mk('button', '⏸ 暂停', line(), pauseLocal);
+      }
+      if (tracks.length || st.files.length) {
+        const bar = line();
+        bar.className = 'deck-row deck-seek';
+        u.seek = mk('input', '', bar);
+        u.seek.type = 'range'; u.seek.min = '0'; u.seek.max = '1000'; u.seek.value = '0';
+        u.seek.setAttribute('aria-label', '播放进度');
+        u.seek.addEventListener('input', () => seekTo(+u.seek.value / 1000));
+        u.seekTime = mk('span', '', bar);
         volume(st.local.volume * 100, 'input', v => setLocalVolume(v / 100));
       }
     } else {
@@ -1090,8 +1521,9 @@ const houseStereo = (() => {
 
   return Object.freeze({
     POS, BOX, REACH, PROMPT, SCREEN_BOX, SCREEN_CENTER: SC, DOCK_TARGET, DOCK_FOV,
-    action, draw, openDesk, openMusicScreen, isOpen, isWallDocked, isWallParked: () => wall.parked, dockCamera, syncWallViewport,
+    action, draw, openDesk, openMusicScreen, isOpen, isWallDocked, isWallParked: () => wall.parked, dockCamera, syncWallViewport, flushWallQuad,
     projectWallQuad, parkWall, handleEscape, wallKey, releaseWall, closeWall, nativeState, onNativeStatus, onWebVinylState, applyRemoteState, broadcastStereo, pauseLocal, isPlaying,
+    trackFormat, trackNames, importFiles, playlist: () => st.files.map(({ name, artist, format, lossless }) => ({ name, artist, format, lossless })),
     get playing() { return isPlaying(); },
     performAction: () => openDesk(),
   });

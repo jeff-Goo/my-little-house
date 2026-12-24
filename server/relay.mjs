@@ -199,6 +199,7 @@ function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
     ws, allowedRooms,
     presenceBucket: { tokens: 6, last: performance.now() },
     pianoBucket: { tokens: 40, last: performance.now() },
+    probeBucket: { tokens: 1, last: performance.now() },
     chatTimes: [], emoteTimes: [], tableTimes: [], arenaTimes: [], seatTimes: [], petTimes: [], roomsTimes: [], lastSeq: 0,
     info: {
       peerId, name, shirt, role, room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, ps: 0, pn: 0, y: 0,
@@ -229,7 +230,7 @@ function visiblePeerInfo(targetPeer, viewerPeer) {
   const info = targetPeer.info;
   if (viewerPeer.info.role === 'host' || viewerPeer.allowedRooms.includes(info.room)) return info;
   // Redact host's location and orientation when inside a room not open to this guest.
-  return { ...info, room: '', sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, ps: 0, pn: 0, y: 0 };
+  return { ...info, room: '', sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, ps: 0, pn: 0, y: 0, hat: 0 };
 }
 
 // One peer's current position, as each other peer is allowed to see it.
@@ -242,6 +243,7 @@ function broadcastPresence(room, target) {
     send(other.ws, 'peer_presence', {
       peerId, seq: target.lastSeq, room: visible.room, sub: visible.sub, x: visible.x, z: visible.z, lv: visible.lv === 1 ? 1 : 0,
       yaw: visible.yaw, moving: visible.moving, seatId: visible.seatId, ps: visible.ps, pn: visible.pn, y: visible.y || 0, serverTime,
+      ...(visible.hat ? { hat: visible.hat } : {}),
     });
   }
 }
@@ -454,7 +456,14 @@ export function createRelayServer({
     }
     const { ok, msg } = validateClientMessage(raw);
     if (!ok) return;
-    if (msg.type === 'ping') return send(ws, 'pong', { t0: msg.t0, serverTime: Date.now() });
+    if (msg.type === 'ping') {
+      if (msg.ts === undefined) return send(ws, 'pong', { t0: msg.t0, serverTime: Date.now() });
+      // Round-trip probes: one a second per admitted client, the rest go unanswered.
+      if (session.peer && takeToken(session.peer.probeBucket, now, 1, 1)) {
+        send(ws, 'pong', { ts: msg.ts, serverTime: Date.now() });
+      }
+      return;
+    }
     const { room, peer } = session;
     if (!room) {
       if (msg.type === 'create_room') {
@@ -540,7 +549,7 @@ export function createRelayServer({
         const lv = roomName === '大厅' && msg.lv === 1 ? 1 : 0;
         // 'sub' (the open album) only means something inside the photo gallery.
         const sub = roomName === '照片厅' ? msg.sub : -1;
-        Object.assign(peer.info, { room: roomName, sub, x, z, lv, yaw, moving, ps: msg.ps, pn: msg.pn, y: msg.y });
+        Object.assign(peer.info, { room: roomName, sub, x, z, lv, yaw, moving, ps: msg.ps, pn: msg.pn, y: msg.y, hat: msg.hat || 0 });
         peer.lastSeq = seq;
         broadcastPresence(room, peer);
         break;

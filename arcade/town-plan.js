@@ -33,20 +33,25 @@ const houseTownPlan = (() => {
       ['orchard-spur', 3.2, [[38, 57], [40.0, 57]]],
       ['skyship-spur', 3.0, [[36, 82], [36, 85.4]]],
       ['marsh-spur', 2.0, [[-35, 82], [-35, 84.2]]],
+      // Windmill village: the mill ring opens west to the music cottage, east to the bakery.
+      ['mill-west', 2.4, [[-5.9, 52], [-6.9, 52]]],
+      ['mill-east', 2.4, [[5.9, 52], [7.0, 52]]],
     ],
     courts: [['arrival', -6.2, 6.2, 22.4, 27.0], ['sunset', -12.2, -9.0, 31.6, 35.4], ['tavern', 9.6, 12.3, 28.7, 31.8],
       ['splash', -7.5, -4.9, 38.7, 42.3], ['temple', 5.1, 7.7, 35.1, 38.9], ['sandtown', 10.4, 13.0, 41.1, 44.9],
-      ['citrus', 30, 38, 24.1, 28.6]],
+      ['citrus', 30, 38, 24.1, 28.6], ['music', -9.1, -6.5, 50.4, 53.6], ['bakery', 6.7, 8.7, 50.4, 53.6]],
     rounds: [['compass-plaza', 0, 33, 4.2, 0], ['mill-ring', 0, 52, 6.2, 3.1]],
-    lamps: [[-2.75, 28.4], [2.75, 28.4], [-2.75, 38.8], [2.75, 38.8], [-2.75, 45.2], [2.75, 45.2]],
-    mailbox: [-3.2, 25.5],
+    // The first pair stands wide: clear of every line from the arrival court to the tavern and the
+    // race, and of every line from the plaza to the directory board.
+    lamps: [[-6.5, 28.5], [6.5, 28.5], [-2.75, 38.8], [2.75, 38.8], [-2.75, 45.2], [2.75, 45.2]],
+    mailbox: [-4.4, 25.0],
     trees: [
-      ['blossom', -3.6, 36.5, 1.3], ['blossom', 3.6, 29.5, 1.2], ['blossom', -4.8, 38.2, 1.0], ['blossom', 4.8, 40.0, 1.1],
+      ['blossom', -3.6, 36.5, 1.3], ['blossom', 8.6, 26.0, 1.2], ['blossom', -4.8, 38.2, 1.0], ['blossom', 4.8, 40.0, 1.1],
       ['blossom', -4.8, 44.4, 1.1], ['blossom', 4.8, 46.0, 0.9],
       ['oak', -15, 26.2, 1.4], ['oak', -20.5, 26.2, 1.4], ['oak', -26, 26.2, 1.4], ['oak', 22.8, 28.6, 1.4], ['oak', 22.8, 33.8, 1.4],
       ['cypress', 11.8, 40.5, 0.45], ['cypress', 11.8, 45.6, 0.45], ['cypress', 21, 41.2, 0.45], ['cypress', 21, 43.4, 0.45],
       ['cypress', 21, 45.6, 0.45],
-      ['palm', -6.2, 43.4, 0.9], ['palm', -16.3, 40.2, 1.0], ['palm', -16.3, 43.4, 1.0], ['willow', -18, 49, 1.7], ['willow', -12, 49.6, 1.7],
+      ['palm', -6.2, 43.4, 0.9], ['palm', -16.3, 40.2, 1.0], ['palm', -16.3, 43.4, 1.0], ['willow', -18, 49, 1.7], ['willow', -16.5, 55.5, 1.7],
       ['fruit', 25, 45.8, 1.1], ['fruit', 29.5, 45.8, 1.1], ['fruit', 34, 45.8, 1.1], ['fruit', 20.5, 51.4, 1.1], ['fruit', 25, 51.4, 1.1],
       ['fruit', 29.5, 51.4, 1.1], ['fruit', 34, 51.4, 1.1], ['fruit', 20.5, 55, 1.1], ['fruit', 25, 55, 1.1], ['fruit', 29.5, 55, 1.1],
       ['fruit', 34, 55, 1.1],
@@ -64,8 +69,8 @@ const houseTownPlan = (() => {
   const BENCH = Object.freeze({ x: -3.6, z: 29.5, r: .45 });
   const WISH = Object.freeze([-2.9, 36.5]);                       // lanterns.js: the wish stand
   // Venue doors and zone action points: lamps keep away from them.
-  const DOORS = Object.freeze([[-11.6, 33.5], [11.7, 29], [-6.9, 40.5], [7.1, 37], [12.4, 43], [-6.9, 26.8], [6.5, 27.6]]);
-  const ACTIONS = Object.freeze([[34, 25.5], [-34, 88], [40, 57], [-34, 27.5], [36, 83], [0, 82], [-43, 48], [3.2, 25.5]]);
+  const DOORS = Object.freeze([[-11.6, 33.5], [11.7, 29], [-6.9, 40.5], [7.1, 37], [12.4, 43], [-9.1, 51.3], [8.7, 53.1]]);
+  const ACTIONS = Object.freeze([[34, 25.5], [-34, 88], [40, 57], [-34, 27.5], [36, 83], [0, 82], [-43, 48], [4.4, 25.0]]);
 
   // ------------------------------------------------------------ palettes
   const PAVE = Object.freeze({
@@ -259,7 +264,8 @@ const houseTownPlan = (() => {
       bin.add(PAVE.setts, ringed);
     }
     // Forecourts: a two-tone border and venue-colour corner stones.
-    const hues = { sunset: PAVE.coral, tavern: PAVE.brick, splash: PAVE.soft, temple: PAVE.brass, sandtown: PAVE.dark, citrus: PAVE.brass };
+    const hues = { sunset: PAVE.coral, tavern: PAVE.brick, splash: PAVE.soft, temple: PAVE.brass, sandtown: PAVE.dark, citrus: PAVE.brass,
+      music: PAVE.coral, bakery: PAVE.brass };
     for (const r of REGIONS.filter(x => x.kind === 'court' && x.id !== 'arrival')) {
       const [x0, x1, z0, z1] = r.rect;
       for (const [a, b, c, d] of [[x0 + .1, x1 - .1, z0 + .1, z0 + .24], [x0 + .1, x1 - .1, z1 - .24, z1 - .1],
@@ -278,7 +284,8 @@ const houseTownPlan = (() => {
 
   // ------------------------------------------------------------ kerbs
   // Venue walls a court touches: no kerb runs along them.
-  const WALLS = [[-12.2, 31.6, 35.4], [12.3, 28.7, 31.8], [-7.5, 38.7, 42.3], [7.7, 35.1, 38.9], [13.0, 41.1, 44.9]];
+  const WALLS = [[-12.2, 31.6, 35.4], [12.3, 28.7, 31.8], [-7.5, 38.7, 42.3], [7.7, 35.1, 38.9], [13.0, 41.1, 44.9],
+    [-9.1, 50.4, 53.6], [8.7, 50.4, 53.6]];
   const nearWall = (x, z) => WALLS.some(([wx, z0, z1]) => Math.abs(x - wx) < .25 && z > z0 - .1 && z < z1 + .1);
   function kerbRuns(from = 0, to = REGIONS.length) {
     const runs = [];
@@ -367,8 +374,7 @@ const houseTownPlan = (() => {
     }
   }
   // Flat irregular hexagons from a kerb to a side detail.
-  const STEPPING = [[[-2.5, 29.5], [-2.98, 29.52]], [[-6.45, 26.76], [-6.74, 26.82]], [[5.75, 27.33], [6.17, 27.55]],
-    [[-24, 81.0], [-24.2, 70.1]]];
+  const STEPPING = [[[-2.5, 29.5], [-2.98, 29.52]], [[-24, 81.0], [-24.2, 70.1]]];
   function stepping(bin) {
     const rng = seeded(71);
     for (const [a, b] of STEPPING) {

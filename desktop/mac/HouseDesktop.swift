@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreAudio
 import CoreMedia
 import CryptoKit
 import Foundation
@@ -10,6 +11,7 @@ import ScreenCaptureKit
 import Security
 import UniformTypeIdentifiers
 import WebKit
+import os
 
 /// Captures audio emitted by this app (and its WebKit helper processes) at the macOS OS layer,
 /// bypassing WKWebView CORS / createMediaElementSource limitations (works for Bilibili, YouTube,
@@ -161,6 +163,71 @@ private func encodeJpeg(_ image: CGImage) -> Data? {
     return out as Data
 }
 
+/// An image file as a JPEG data URL of at most 320 px and 64 KB, or "" when it cannot be read.
+private func coverDataUrl(from file: URL) -> String {
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 320
+    ]
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return "" }
+    for quality in [0.82, 0.65, 0.45, 0.25] {
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return "" }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return "" }
+        let url = "data:image/jpeg;base64," + (out as Data).base64EncodedString()
+        if url.utf8.count <= 64 * 1024 { return url }
+    }
+    return ""
+}
+
+/// The current Apple Music track's sleeve. Each track is asked for at most three times, one at a time.
+private final class ArtworkCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var key = "", url = "", pending = false, tries = 0
+
+    /// The cached sleeve ("" if none yet) and whether the caller should fetch it now.
+    func cover(for track: String) -> (url: String, fetch: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if track != key { key = track; url = ""; pending = false; tries = 0 }
+        guard url.isEmpty, !pending, tries < 3 else { return (url, false) }
+        pending = true
+        tries += 1
+        return ("", true)
+    }
+
+    /// Ends a fetch. False when it brought nothing or the track has changed since.
+    func store(_ found: String, for track: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard track == key else { return false }
+        pending = false
+        url = found
+        return !found.isEmpty
+    }
+}
+
+/// "Song - Artist" from a window title of the NetEase app. macOS names other apps' windows only for an app
+/// that already has Screen Recording permission; the check here never asks for it.
+private func neteaseWindowTrack(pid: pid_t) -> (title: String, artist: String)? {
+    guard CGPreflightScreenCaptureAccess(),
+          let windows = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else { return nil }
+    for window in windows {
+        guard let owner = window[kCGWindowOwnerPID as String] as? NSNumber, owner.int32Value == pid,
+              let name = window[kCGWindowName as String] as? String,
+              let cut = name.range(of: " - ", options: .backwards) else { continue }
+        let title = name[..<cut.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = name[cut.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let own = ["网易云音乐", "NeteaseMusic"]
+        if title.isEmpty || artist.isEmpty || own.contains(title) || own.contains(artist) { continue }
+        return (String(title.prefix(120)), String(artist.prefix(120)))
+    }
+    return nil
+}
+
 /// Dedicated host NSView wrapping WallWebView so CoreAnimation 3D homography transforms
 /// live on a layer we own (never fighting WKWebView's internal layer geometry).
 private final class WallHostView: NSView {
@@ -220,11 +287,51 @@ private final class SplashView: NSView {
     }
 }
 
+/// The house page. Plain game keys have no text to edit on the 3D canvas: AppKit's empty command for them ends
+/// here. (`noop:` is in no SDK header, so there is no #selector for it.)
+private final class HouseWebView: WKWebView {
+    override func doCommand(by selector: Selector) {
+        if NSStringFromSelector(selector) == "noop:" { return }
+        // Esc reaches the page as a DOM key event; AppKit's cancel command for it has no other taker but the beep.
+        if NSStringFromSelector(selector) == "cancelOperation:" { return }
+        super.doCommand(by: selector)
+    }
+    override func noResponder(for eventSelector: Selector) {
+        if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
+        super.noResponder(for: eventSelector)
+    }
+}
+
+/// WebKit hands a key the page did not use back to AppKit. It climbs the responder chain to the window, and
+/// the window's last answer is the system beep, once per key repeat. Here an unused key is simply unused.
+private final class HouseWindow: NSWindow {
+    override func keyDown(with event: NSEvent) {
+        // Unhandled plain keys returning from WKWebView must never trigger NSBeep().
+    }
+    override func noResponder(for eventSelector: Selector) {
+        if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
+        super.noResponder(for: eventSelector)
+    }
+    override func doCommand(by selector: Selector) {
+        if NSStringFromSelector(selector) == "noop:" { return }
+        super.doCommand(by: selector)
+    }
+}
+
 /// WKWebView subclass that passes clicks/drags through to the 3D house canvas while parked on the 3D wall.
 private final class WallWebView: WKWebView {
     var passThrough = false
     override func hitTest(_ point: NSPoint) -> NSView? {
         passThrough ? nil : super.hitTest(point)
+    }
+    override func doCommand(by selector: Selector) {
+        if NSStringFromSelector(selector) == "noop:" { return }
+        if NSStringFromSelector(selector) == "cancelOperation:" { return }
+        super.doCommand(by: selector)
+    }
+    override func noResponder(for eventSelector: Selector) {
+        if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
+        super.noResponder(for: eventSelector)
     }
 }
 
@@ -767,6 +874,995 @@ private final class ArcadeServer: @unchecked Sendable {
     }
 }
 
+// MARK: - The wall page's sound, through the house's acoustic stage
+
+/// What the house asks of the wall page's sound (audio-stage.js, action 'audioStage').
+private struct WallStageRequest: Sendable, Equatable {
+    static let modes: Set<String> = ["headphones", "speakers"]
+    static let presets: Set<String> = ["cinema", "studio", "hifi", "vocal", "night"]
+    static let devices: Set<String> = ["flat", "airpods", "overear", "macbook"]
+    var mode = "headphones"
+    var preset = "cinema"
+    static let depths: Set<String> = ["natural", "wide", "imax"]
+    var device = "flat"           // what the sound comes out of
+    var depth = "wide"            // how far out of the head the room reaches
+    var hall = false
+    var yaw = 0.0                 // 0 looks north (-z), + turns right
+    var x = 0.0
+    var z = 1.5
+    var playing = false
+    var meters = false
+}
+
+/// One second-order filter (the Audio EQ Cookbook, transposed direct form II).
+private struct StageFilter {
+    enum Kind { case lowpass, highpass, peak, lowShelf, highShelf }
+    private var b0: Float = 1, b1: Float = 0, b2: Float = 0, a1: Float = 0, a2: Float = 0
+    private var z1: Float = 0, z2: Float = 0
+
+    mutating func tune(_ kind: Kind, _ hz: Float, q: Float = 0.7071, gain: Float = 0, rate: Float) {
+        let w: Float = 2 * Float.pi * min(hz, rate * 0.45) / rate
+        let c: Float = cosf(w), s: Float = sinf(w)
+        let alpha: Float = s / (2 * q)
+        let a: Float = powf(10, gain / 40)
+        var n0: Float = 1, n1: Float = 0, n2: Float = 0, d0: Float = 1, d1: Float = 0, d2: Float = 0
+        switch kind {
+        case .lowpass:
+            n1 = 1 - c; n0 = n1 / 2; n2 = n0
+            d0 = 1 + alpha; d1 = -2 * c; d2 = 1 - alpha
+        case .highpass:
+            n1 = -(1 + c); n0 = -n1 / 2; n2 = n0
+            d0 = 1 + alpha; d1 = -2 * c; d2 = 1 - alpha
+        case .peak:
+            n0 = 1 + alpha * a; n1 = -2 * c; n2 = 1 - alpha * a
+            d0 = 1 + alpha / a; d1 = n1; d2 = 1 - alpha / a
+        case .lowShelf, .highShelf:
+            let k: Float = kind == .lowShelf ? c : -c            // the high shelf is the low one mirrored
+            let sign: Float = kind == .lowShelf ? 1 : -1
+            let root: Float = 2 * sqrtf(a) * alpha
+            let up: Float = a + 1, down: Float = a - 1
+            n0 = a * (up - down * k + root)
+            n1 = sign * 2 * a * (down - up * k)
+            n2 = a * (up - down * k - root)
+            d0 = up + down * k + root
+            d1 = sign * -2 * (down + up * k)
+            d2 = up + down * k - root
+        }
+        b0 = n0 / d0; b1 = n1 / d0; b2 = n2 / d0
+        a1 = d1 / d0; a2 = d2 / d0
+    }
+
+    @inline(__always) mutating func run(_ x: Float) -> Float {
+        let y: Float = b0 * x + z1
+        z1 = b1 * x - a1 * y + z2
+        z2 = b2 * x - a2 * y
+        return y
+    }
+}
+
+/// The acoustic stage itself: stereo in, stereo out, in the audio device's own callback.
+/// All memory is taken in `init`. The audio thread never allocates and never waits: settings and meters
+/// cross over through one small mailbox that it only ever *tries* to open; if the control side holds it for
+/// those few nanoseconds, the audio thread looks again one callback later.
+private final class WallStageDSP: @unchecked Sendable {
+    struct Reading {
+        var callbacks = 0         // since the start
+        var inputs = 0            // of these, how many brought sound buffers
+        var peak: Float = 0       // the loudest input sample since the last reading
+        var levels = [Float](repeating: 0, count: 9)      // RMS: L, R, C, LFE, side, rear, top, west and east gallery
+    }
+    private struct Shared { var fresh = false, callbacks = 0, inputs = 0, peak: Float = 0, frames = 0 }
+    private struct State {
+        var write = 0, callbacks = 0, inputs = 0, peak: Float = 0, frames = 0
+        var fade: Float = 0
+        var loud: Float = 0, cut: Float = 0, squeeze: Float = 1          // compressor: mean square, dB, gain
+        var holdGain: Float = 1                                          // what `squeeze` is heading for
+        var limit: Float = 1, ceiling: Float = 1, hold = 0               // limiter
+        var ahead = 0
+        var ringing = false                                              // the diffuse tail holds sound
+        var l1: Float = 0, l2: Float = 0, l3: Float = 0, r1: Float = 0, r2: Float = 0, r3: Float = 0
+    }
+    /// Places in the parameter block: 19 speakers of six values, then these.
+    /// `device` starts 14 values (see `device(_:)`); `feedback` starts four, one per line of the diffuse tail;
+    /// `bounce` starts six: two delays, then each wall's left and right level.
+    private enum P {
+        static let head = 114, speakers = 115, theatre = 116, control = 117, walls = 118, width = 119, sub = 120, post = 121
+        static let warm = 122, low = 123, mud = 124, presence = 125, air = 126, airHz = 127, clean = 128
+        static let cross = 129, wallHz = 130, subBell = 131, subBoost = 132, device = 133
+        static let feedback = 147
+        static let threshold = 151, slope = 152, knee = 153, attack = 154, release = 155, bounce = 156, count = 162
+    }
+    private static let speakerCount = 19, ringSize = 16384, ringCount = 11, chunk = 128, lookAhead = 64
+    private static let filterCount = 55, meterCount = 9
+
+    /// Cinema: L R C Ls Rs Lb Rb Tfl Tfr Trl Trr. Hall: the overhead screen's pair, the console's, the gallery's four.
+    /// (x, y, z, ring, feed, own delay in ms): the same places and feeds as audio-stage.js.
+    private static let speakers: [(x: Double, y: Double, z: Double, ring: Int, feed: Double, late: Double)] = [
+        (-6.8, 1.55, -4.55, 0, 0.82, 0), (6.8, 1.55, -4.55, 1, 0.82, 0), (0, 0.48, -4.64, 2, 0.88, 0),
+        (-11.4, 2.45, 1.6, 3, 1.35, 11), (11.4, 2.45, 1.6, 3, -1.35, 14),
+        (-3.4, 2.55, 5.55, 4, 1.15, 19), (3.4, 2.55, 5.55, 4, -1.15, 23),
+        (-4.1, 4.75, -1.6, 5, 1, 15), (4.1, 4.75, -1.6, 6, 1, 18), (-4.1, 4.75, 2.0, 5, 1, 21), (4.1, 4.75, 2.0, 6, 1, 24),
+        (-4.8, 5.2, -7.2, 0, 0.9, 0), (4.8, 5.2, -7.2, 1, 0.9, 0),
+        (6.05, 1.0, 18.22, 0, 0.9, 0), (6.05, 1.0, 19.58, 1, 0.9, 0),
+        (-5.7, 4.1, -5.5, 9, 0.44, 14), (5.7, 4.1, -5.5, 10, 0.44, 17), (-5.7, 4.1, 13.5, 9, 0.44, 20), (5.7, 4.1, 13.5, 10, 0.44, 23),
+    ]
+    /// Early reflections in ms, left ear then right ear: a damped theatre, then a tight control room.
+    private static let reflections: [Double] = [
+        18.3, 22.9, 27.1, 31.7, 36.3, 41.1, 46.7, 51.3, 19.1, 23.7, 28.7, 33.3, 37.9, 43.1, 48.3, 51.9,
+        12.1, 13.7, 15.3, 17.3, 19.1, 21.7, 24.1, 26.3, 12.7, 14.3, 16.1, 17.9, 20.3, 22.3, 24.7, 26.9,
+    ]
+    /// The diffuse tail: four delay lines (samples at 48 kHz, primes) that feed each other, 22 ms after the direct sound.
+    private static let tailPrimes: [Double] = [1409, 1783, 2111, 2557]
+    /// How loud the few early taps and the tail are in the room's wet level: together about the browser's convolver.
+    private static let earlyShare: Float = 0.25, tailShare: Float = 0.48
+    private static let reflectionSigns: [Float] = [1, -1, -1, 1, -1, 1, 1, -1, -1, 1, -1, -1, 1, 1, -1, 1]
+
+    private let rate: Float
+    private let live: Bool
+    private let lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+    private let shared = UnsafeMutablePointer<Shared>.allocate(capacity: 1)
+    private let state = UnsafeMutablePointer<State>.allocate(capacity: 1)
+    private let mail = UnsafeMutablePointer<Float>.allocate(capacity: P.count)
+    private let aim = UnsafeMutablePointer<Float>.allocate(capacity: P.count)
+    private let now = UnsafeMutablePointer<Float>.allocate(capacity: P.count)
+    private let tuned = UnsafeMutablePointer<Float>.allocate(capacity: P.count)
+    private let filters = UnsafeMutablePointer<StageFilter>.allocate(capacity: WallStageDSP.filterCount)
+    private let rings = UnsafeMutablePointer<Float>.allocate(capacity: WallStageDSP.ringSize * WallStageDSP.ringCount)
+    private let shadows = UnsafeMutablePointer<Float>.allocate(capacity: WallStageDSP.speakerCount * 2)
+    private let sources = UnsafeMutablePointer<Int>.allocate(capacity: WallStageDSP.speakerCount)
+    private let tapDelay = UnsafeMutablePointer<Int>.allocate(capacity: 32)
+    private let tapGain = UnsafeMutablePointer<Float>.allocate(capacity: 32)
+    private let damp = UnsafeMutablePointer<Float>.allocate(capacity: 4)
+    private let tail = UnsafeMutablePointer<Float>.allocate(capacity: WallStageDSP.ringSize * 4)
+    private let tailDamp = UnsafeMutablePointer<Float>.allocate(capacity: 4)
+    private let tailLength = UnsafeMutablePointer<Int>.allocate(capacity: 4)
+    private let ahead = UnsafeMutablePointer<Float>.allocate(capacity: WallStageDSP.lookAhead * 2)
+    private let scratch = UnsafeMutablePointer<Float>.allocate(capacity: WallStageDSP.chunk * 7)
+    private let energy = UnsafeMutablePointer<Float>.allocate(capacity: WallStageDSP.meterCount)
+    private let sharedEnergy = UnsafeMutablePointer<Float>.allocate(capacity: WallStageDSP.meterCount)
+
+    /// `live` false: a probe. It listens for the first real sample and plays nothing.
+    init(rate: Double, live: Bool, request: WallStageRequest) {
+        self.rate = Float(rate)
+        self.live = live
+        lock.initialize(to: os_unfair_lock())
+        shared.initialize(to: Shared())
+        state.initialize(to: State())
+        for block in [mail, aim, now, tuned] { block.initialize(repeating: 0, count: P.count) }
+        filters.initialize(repeating: StageFilter(), count: Self.filterCount)
+        rings.initialize(repeating: 0, count: Self.ringSize * Self.ringCount)
+        shadows.initialize(repeating: 0, count: Self.speakerCount * 2)
+        sources.initialize(repeating: 0, count: Self.speakerCount)
+        tapDelay.initialize(repeating: 0, count: 32)
+        tapGain.initialize(repeating: 0, count: 32)
+        damp.initialize(repeating: 0, count: 4)
+        tail.initialize(repeating: 0, count: Self.ringSize * 4)
+        tailDamp.initialize(repeating: 0, count: 4)
+        tailLength.initialize(repeating: 1, count: 4)
+        for (i, prime) in Self.tailPrimes.enumerated() {
+            tailLength[i] = min(Self.ringSize - 1, Int((prime * rate / 48000).rounded()))
+        }
+        ahead.initialize(repeating: 0, count: Self.lookAhead * 2)
+        scratch.initialize(repeating: 0, count: Self.chunk * 7)
+        energy.initialize(repeating: 0, count: Self.meterCount)
+        sharedEnergy.initialize(repeating: 0, count: Self.meterCount)
+        for (i, speaker) in Self.speakers.enumerated() { sources[i] = speaker.ring * Self.ringSize }
+        for (i, ms) in Self.reflections.enumerated() {
+            tapDelay[i] = Int(ms / 1000 * rate)
+            tapGain[i] = Self.reflectionSigns[i % 16] * Float(exp(-ms / 30))
+        }
+        let r = self.rate
+        filters[3].tune(.peak, 3100, q: 1.1, gain: 2.2, rate: r)
+        filters[4].tune(.highpass, 145, rate: r)
+        filters[5].tune(.lowpass, 7500, rate: r)
+        filters[6].tune(.lowpass, 6500, rate: r)
+        for side in 0..<2 {
+            filters[37 + side].tune(.lowpass, 7500, rate: r)
+            filters[39 + side].tune(.highpass, 65, rate: r)
+            filters[51 + side].tune(.highpass, 20, rate: r)
+            filters[7 + side].tune(.highpass, 1100, rate: r)
+            filters[9 + side].tune(.lowpass, 11500, rate: r)
+            filters[14 + side].tune(.highpass, 180, rate: r)
+            filters[16 + side].tune(.highpass, 34, rate: r)
+            filters[18 + side].tune(.peak, 240, q: 1, gain: -1.8, rate: r)
+            filters[20 + side].tune(.peak, 3200, q: 0.9, gain: 1.8, rate: r)
+            filters[22 + side].tune(.peak, 58, q: 0.9, gain: 2, rate: r)
+        }
+        // Before the device starts nobody else reads these: begin exactly where the listener stands.
+        fill(aim, request)
+        now.update(from: aim, count: P.count)
+        mail.update(from: aim, count: P.count)
+        retune()
+    }
+
+    deinit {
+        lock.deallocate(); shared.deallocate(); state.deallocate()
+        for block in [mail, aim, now, tuned, rings, shadows, tapGain, damp, tail, tailDamp, ahead, scratch, energy, sharedEnergy] { block.deallocate() }
+        filters.deallocate(); sources.deallocate(); tapDelay.deallocate(); tailLength.deallocate()
+    }
+
+    // MARK: control side
+
+    func set(_ request: WallStageRequest) {
+        let wanted = UnsafeMutablePointer<Float>.allocate(capacity: P.count)
+        defer { wanted.deallocate() }
+        wanted.initialize(repeating: 0, count: P.count)
+        fill(wanted, request)
+        os_unfair_lock_lock(lock)                       // this side may wait; the audio thread only tries
+        mail.update(from: wanted, count: P.count)
+        shared.pointee.fresh = true
+        os_unfair_lock_unlock(lock)
+    }
+
+    func read() -> Reading {
+        var out = Reading()
+        os_unfair_lock_lock(lock)
+        let seen = shared.pointee
+        shared.pointee.peak = 0
+        shared.pointee.frames = 0
+        for i in 0..<Self.meterCount {
+            out.levels[i] = seen.frames > 0 ? (sharedEnergy[i] / Float(seen.frames)).squareRoot() : 0
+            sharedEnergy[i] = 0
+        }
+        os_unfair_lock_unlock(lock)
+        out.callbacks = seen.callbacks
+        out.inputs = seen.inputs
+        out.peak = seen.peak
+        return out
+    }
+
+    private struct Tone {
+        var low = 0.0, mud = 0.0, presence = 0.0, air = 0.0, airHz = 10000.0, sub = 0.0, clean = 18.0
+        var threshold = 0.0, ratio = 1.0, knee = 0.0, attack = 0.003, release = 0.25, post = 0.0
+    }
+    private static func tone(_ preset: String) -> Tone {
+        switch preset {
+        case "studio": return Tone(low: 0, mud: -1.4, presence: 1.5, air: 1.9, airHz: 9500, sub: 0.6, clean: 28,
+                                   threshold: -14, ratio: 2, knee: 12, attack: 0.015, release: 0.18, post: 0.8)
+        case "hifi": return Tone(low: 1, mud: -0.6, presence: 0, air: 1.2, sub: 1.5)
+        case "vocal": return Tone(low: -2, mud: -2, presence: 3.5, air: 0.5, sub: -1)
+        case "night": return Tone(low: -3, mud: -1, presence: 2, air: 0, sub: -2.5,
+                                  threshold: -18, ratio: 4.5, knee: 12, attack: 0.006, release: 0.28, post: -3.5)
+        default: return Tone(low: 1.5, mud: -0.5, presence: 0.5, air: 0, sub: 1.4)
+        }
+    }
+
+    /// The output device's correction, the same table as audio-stage.js: how much of the 65 Hz high-pass (0 or 1),
+    /// low shelf (Hz, dB), three bells (Hz, Q, dB each), high shelf (Hz, dB).
+    private static func device(_ name: String) -> [Double] {
+        switch name {
+        case "airpods": return [0, 45, 1.6, 280, 1.1, -2.0, 3000, 1.2, 1.5, 5800, 2.2, -1.4, 11500, 2.2]
+        case "overear": return [0, 50, 1.2, 240, 1.0, -1.5, 3200, 1.1, 1.4, 5800, 2.2, 0, 10500, 1.6]
+        case "macbook": return [1, 45, 0, 110, 1.2, 2.4, 340, 1.2, -2.2, 3400, 1.1, 1.8, 9000, 1.4]
+        default: return [0, 45, 0, 280, 1.1, 0, 3000, 1.2, 0, 5800, 2.2, 0, 11500, 0]
+        }
+    }
+
+    /// Everything that needs trigonometry happens here, off the audio thread.
+    private func fill(_ p: UnsafeMutablePointer<Float>, _ request: WallStageRequest) {
+        let hall = request.hall, headphones = request.mode == "headphones", rate = Double(self.rate)
+        let ear = 1.7, rightX = cos(request.yaw), rightZ = sin(request.yaw)
+        var stage = 1.0, console = 0.0
+        if hall {                                                // the console joins in only close to it, at equal power
+            let near = distance(request.x - 6.05, ear - 1.0, request.z - 18.9)
+            let t = max(0, min(1, 1 - near / 5.5))
+            console = 0.55 * t * t * (3 - 2 * t)
+            stage = (1 - console * console).squareRoot()
+        }
+        // How far the room reaches out of the head: the wet level, and everything that is not in front.
+        let wet = request.depth == "natural" ? 0.62 : request.depth == "imax" ? 1.45 : 1.0
+        let around = request.depth == "natural" ? 0.80 : request.depth == "imax" ? 1.32 : 1.0
+        for (i, speaker) in Self.speakers.enumerated() {
+            let dx = speaker.x - request.x, dy = speaker.y - ear, dz = speaker.z - request.z
+            let away = max(0.3, distance(dx, dy, dz))
+            let lateral = max(-1, min(1, (dx * rightX + dz * rightZ) / away))
+            let front = (dx * rightZ - dz * rightX) / away
+            let reference = hall ? 7.0 : 4.2, rolloff = hall ? 0.42 : 0.55, limit = hall ? 50.0 : 40.0
+            let level = reference / (reference + rolloff * (min(limit, max(reference, away)) - reference))
+            var gain = speaker.feed * level * (hall ? 0.6 : 0.5)
+            if i == 11 || i == 12 { gain *= stage } else if i == 13 || i == 14 { gain *= console }
+            if (3...10).contains(i) || i >= 15 { gain *= around }
+            if (i >= 11) != hall { gain = 0 }
+            // Woodworth: the far ear hears a sphere's detour later, softer and darker.
+            let angle = asin(lateral), detour = 0.0875 / 343 * (angle + sin(angle))
+            let behind = 1 - 0.50 * max(0, -front)
+            for ear in 0..<2 {
+                let shade = max(0, ear == 0 ? lateral : -lateral)        // how far this ear is turned away
+                let lit = max(0, ear == 0 ? -lateral : lateral)
+                let late = speaker.late / 1000 + max(0, ear == 0 ? detour : -detour)
+                let cutoff = min(18000 * pow(3000.0 / 18000, shade) * behind, rate * 0.45)
+                p[i * 6 + ear] = Float(gain * (1 + 0.18 * lit - 0.58 * shade))      // 9 dB between the ears
+                p[i * 6 + 2 + ear] = Float(late * rate + 2)
+                p[i * 6 + 4 + ear] = Float(1 - exp(-2 * Double.pi * cutoff / rate))
+            }
+        }
+        let tone = Self.tone(request.preset), studio = request.preset == "studio"
+        p[P.head] = headphones ? 1 : 0
+        p[P.speakers] = headphones ? 0 : 0.88
+        p[P.theatre] = headphones && !studio ? Float((hall ? 0.27 : 0.25) * wet) : 0
+        p[P.control] = headphones && studio ? Float(0.16 * wet) : 0
+        // Each line of the tail loses 60 dB in the room's own decay time.
+        let decay = studio ? 0.30 : hall ? 0.82 : 0.64
+        for i in 0..<4 { p[P.feedback + i] = Float(pow(10, -3 * Double(tailLength[i]) / (decay * rate))) }
+        p[P.width] = hall ? 1.10 : 1.14
+        p[P.sub] = Float((hall ? 0.72 : 0.60) * pow(10, tone.sub / 20))
+        p[P.low] = Float(tone.low); p[P.mud] = Float(tone.mud)
+        p[P.presence] = Float(tone.presence); p[P.air] = Float(tone.air)
+        p[P.airHz] = Float(tone.airHz); p[P.clean] = Float(tone.clean)
+        p[P.warm] = request.preset == "hifi" ? 1 : 0
+        for (i, value) in Self.device(request.device).enumerated() { p[P.device + i] = Float(value) }
+        // The first bounce off the west and the east wall, each from where that wall lies for this head.
+        p[P.walls] = headphones ? 0.075 : 0
+        p[P.wallHz] = hall ? 5200 : 3800
+        let half = hall ? 6.1 : 12.0, x = max(-half, min(half, request.x))
+        for wall in 0..<2 {
+            let away = wall == 0 ? x + half : half - x
+            let angle = ((wall == 0 ? -rightX : rightX) + 1) * Double.pi / 4
+            p[P.bounce + wall] = Float(max(0.014, min(0.048, 2 * away / 343)) * rate)
+            p[P.bounce + 2 + wall * 2] = Float(cos(angle) + 0.18 * sin(angle))       // no wall is heard by one ear alone
+            p[P.bounce + 3 + wall * 2] = Float(sin(angle) + 0.18 * cos(angle))
+        }
+        p[P.cross] = hall ? 70 : 80
+        p[P.subBell] = hall ? 58 : 55; p[P.subBoost] = hall ? 1.6 : 1.5
+        // The same make-up rule as the browser's compressor: 60 % of what a full-scale signal loses.
+        let slope = 1 - 1 / tone.ratio, makeUp = 0.6 * max(0, -tone.threshold) * slope
+        p[P.threshold] = Float(tone.threshold); p[P.slope] = Float(slope); p[P.knee] = Float(tone.knee)
+        p[P.attack] = Float(1 - exp(-16 / (tone.attack * rate)))
+        p[P.release] = Float(1 - exp(-16 / (tone.release * rate)))
+        p[P.post] = Float(pow(10, (makeUp + tone.post) / 20))
+    }
+
+    private func distance(_ x: Double, _ y: Double, _ z: Double) -> Double { (x * x + y * y + z * z).squareRoot() }
+
+    // MARK: audio thread
+
+    func render(_ input: UnsafePointer<AudioBufferList>, _ output: UnsafeMutablePointer<AudioBufferList>) {
+        let outs = UnsafeMutableAudioBufferListPointer(output)
+        for i in 0..<outs.count {
+            if let data = outs[i].mData { memset(data, 0, Int(outs[i].mDataByteSize)) }
+        }
+        state.pointee.callbacks += 1
+        // The device's own inputs (a headset's microphone, switched off) come first; the tap is the last stream.
+        let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        if ins.count > 0, let raw = ins[ins.count - 1].mData, ins[ins.count - 1].mNumberChannels > 0 {
+            state.pointee.inputs += 1
+            let channels = Int(ins[ins.count - 1].mNumberChannels)
+            let frames = Int(ins[ins.count - 1].mDataByteSize) / (4 * channels)
+            process(raw.assumingMemoryBound(to: Float.self), channels, frames, outs)
+        }
+        guard os_unfair_lock_trylock(lock) else { return }
+        if shared.pointee.fresh {
+            aim.update(from: mail, count: P.count)
+            shared.pointee.fresh = false
+        }
+        shared.pointee.callbacks = state.pointee.callbacks
+        shared.pointee.inputs = state.pointee.inputs
+        shared.pointee.peak = max(shared.pointee.peak, state.pointee.peak)
+        shared.pointee.frames += state.pointee.frames
+        for i in 0..<Self.meterCount { sharedEnergy[i] += energy[i]; energy[i] = 0 }
+        os_unfair_lock_unlock(lock)
+        state.pointee.peak = 0
+        state.pointee.frames = 0
+    }
+
+    private func process(_ source: UnsafeMutablePointer<Float>, _ channels: Int, _ frames: Int,
+                         _ outs: UnsafeMutableAudioBufferListPointer) {
+        let second = channels > 1 ? 1 : 0
+        var peak = state.pointee.peak
+        for n in 0..<frames { peak = max(peak, max(abs(source[n * channels]), abs(source[n * channels + second]))) }
+        state.pointee.peak = peak.isFinite ? peak : 0
+        guard live, outs.count > 0, let first = outs[0].mData, outs[0].mNumberChannels > 0 else { return }
+        let left = first.assumingMemoryBound(to: Float.self), stride = Int(outs[0].mNumberChannels)
+        var right: UnsafeMutablePointer<Float>?
+        if stride > 1 { right = left + 1 }
+        else if outs.count > 1, outs[1].mNumberChannels == 1 { right = outs[1].mData?.assumingMemoryBound(to: Float.self) }
+        let total = min(frames, Int(outs[0].mDataByteSize) / (4 * stride))
+        let outL = scratch, outR = scratch + Self.chunk
+        var done = 0
+        while done < total {
+            let count = min(Self.chunk, total - done)
+            render(source + done * channels, channels, second, count)
+            for n in 0..<count {
+                let at = (done + n) * stride
+                if let right { left[at] = outL[n]; right[at] = outR[n] }
+                else { left[at] = (outL[n] + outR[n]) * 0.5 }
+            }
+            done += count
+        }
+        state.pointee.frames += total
+    }
+
+    /// Follows the settings that shape filters; only what really moved is computed again.
+    private func retune() {
+        func moved(_ range: ClosedRange<Int>) -> Bool {
+            var any = false
+            for i in range where abs(now[i] - tuned[i]) > 0.001 * max(1, abs(now[i])) { any = true }
+            if any { for i in range { tuned[i] = now[i] } }
+            return any
+        }
+        let r = rate
+        // Linkwitz-Riley, 24 dB an octave: every path runs through two equal Butterworth filters.
+        if moved(P.cross...P.cross) {
+            let cross = now[P.cross]
+            for i in 0..<3 {                                                 // left, right, centre
+                filters[i].tune(.highpass, cross, rate: r)
+                filters[34 + i].tune(.highpass, cross, rate: r)
+            }
+            filters[11].tune(.lowpass, cross, rate: r)
+            filters[12].tune(.lowpass, cross, rate: r)
+        }
+        if moved(P.wallHz...P.wallHz) { for i in 0..<2 { filters[53 + i].tune(.lowpass, now[P.wallHz], rate: r) } }
+        if moved(P.subBell...P.subBoost) {
+            filters[13].tune(.peak, now[P.subBell], q: 0.9, gain: now[P.subBoost], rate: r)
+        }
+        let d = P.device
+        if moved((d + 1)...(d + 13)) {
+            for i in 0..<2 {
+                filters[41 + i].tune(.lowShelf, now[d + 1], gain: now[d + 2], rate: r)
+                filters[43 + i].tune(.peak, now[d + 3], q: now[d + 4], gain: now[d + 5], rate: r)
+                filters[45 + i].tune(.peak, now[d + 6], q: now[d + 7], gain: now[d + 8], rate: r)
+                filters[47 + i].tune(.peak, now[d + 9], q: now[d + 10], gain: now[d + 11], rate: r)
+                filters[49 + i].tune(.highShelf, now[d + 12], gain: now[d + 13], rate: r)
+            }
+        }
+        if moved(P.low...P.clean) {
+            for i in 0..<2 {
+                filters[24 + i].tune(.highpass, now[P.clean], rate: r)
+                filters[26 + i].tune(.lowShelf, 90, gain: now[P.low], rate: r)
+                filters[28 + i].tune(.peak, 260, q: 1, gain: now[P.mud], rate: r)
+                filters[30 + i].tune(.peak, 3100, q: 1, gain: now[P.presence], rate: r)
+                filters[32 + i].tune(.highShelf, now[P.airHz], gain: now[P.air], rate: r)
+            }
+        }
+    }
+
+    /// The highest point between samples b and c, at a quarter, a half and three quarters (Catmull-Rom): 4x true peak.
+    @inline(__always) private static func between(_ a: Float, _ b: Float, _ c: Float, _ d: Float) -> Float {
+        let first: Float = 0.8671875 * b + 0.2265625 * c - 0.0703125 * a - 0.0234375 * d
+        let middle: Float = 0.5625 * (b + c) - 0.0625 * (a + d)
+        let last: Float = 0.2265625 * b + 0.8671875 * c - 0.0234375 * a - 0.0703125 * d
+        return max(abs(first), max(abs(middle), abs(last)))
+    }
+
+    /// The diffuse tail: a feedback delay network. Four lines, each darkened by velvet, are mixed by an orthogonal
+    /// 4x4 Hadamard matrix (it keeps the energy, so only `feedback` decides the decay) and fed back. Lines 0 and 2
+    /// start with the left channel, 1 and 3 with the right; the ears hear different pairs, so the tail surrounds the head.
+    private func diffuse(_ outL: UnsafeMutablePointer<Float>, _ outR: UnsafeMutablePointer<Float>, _ start: Int, _ count: Int,
+                         from: Float, up: Float) {
+        let size = Self.ringSize, mask = size - 1
+        if from < 1e-5 && up <= 0 {
+            if state.pointee.ringing {                      // silent now: nothing old may sound at the next start
+                memset(tail, 0, size * 4 * MemoryLayout<Float>.stride)
+                for i in 0..<4 { tailDamp[i] = 0 }
+                state.pointee.ringing = false
+            }
+            return
+        }
+        state.pointee.ringing = true
+        let roomL = rings + 7 * size, roomR = rings + 8 * size
+        let line1 = tail + size, line2 = tail + 2 * size, line3 = tail + 3 * size
+        let n0 = tailLength[0], n1 = tailLength[1], n2 = tailLength[2], n3 = tailLength[3]
+        let g0 = now[P.feedback], g1 = now[P.feedback + 1], g2 = now[P.feedback + 2], g3 = now[P.feedback + 3]
+        let velvet: Float = 1 - expf(-2 * Float.pi * 5500 / rate), before = Int(0.022 * rate)
+        var d0 = tailDamp[0], d1 = tailDamp[1], d2 = tailDamp[2], d3 = tailDamp[3], level = from
+        for n in 0..<count {
+            let i = start + n
+            d0 += (tail[(i - n0) & mask] - d0) * velvet
+            d1 += (line1[(i - n1) & mask] - d1) * velvet
+            d2 += (line2[(i - n2) & mask] - d2) * velvet
+            d3 += (line3[(i - n3) & mask] - d3) * velvet
+            let a: Float = d0 * g0, b: Float = d1 * g1, c: Float = d2 * g2, d: Float = d3 * g3
+            let inL: Float = roomL[(i - before) & mask] * 0.5 + 1e-18      // the constant keeps the lines out of denormals
+            let inR: Float = roomR[(i - before) & mask] * 0.5 + 1e-18
+            let at = i & mask
+            tail[at] = inL + 0.5 * (a + b + c + d)
+            line1[at] = inR + 0.5 * (a - b + c - d)
+            line2[at] = inL + 0.5 * (a + b - c - d)
+            line3[at] = inR + 0.5 * (a - b - c + d)
+            level += up
+            let wet: Float = level * Self.tailShare
+            outL[n] += (d0 - d2) * wet
+            outR[n] += (d1 - d3) * wet
+        }
+        tailDamp[0] = d0; tailDamp[1] = d1; tailDamp[2] = d2; tailDamp[3] = d3
+    }
+
+    /// At most `chunk` frames, into the first two scratch rows.
+    private func render(_ source: UnsafeMutablePointer<Float>, _ channels: Int, _ second: Int, _ count: Int) {
+        let size = Self.ringSize, mask = size - 1, f = filters
+        let outL = scratch, outR = scratch + Self.chunk, bass = scratch + 2 * Self.chunk
+        let flatL = scratch + 3 * Self.chunk, flatR = scratch + 4 * Self.chunk
+        let accL = scratch + 5 * Self.chunk, accR = scratch + 6 * Self.chunk
+        let start = state.pointee.write
+
+        // Settings that move per chunk; the six mix gains also ramp inside it.
+        let step: Float = 1 / Float(count), glide: Float = 1 - expf(-Float(count) / (0.03 * rate))
+        let head0 = now[P.head], spk0 = now[P.speakers], theatre0 = now[P.theatre], control0 = now[P.control], post0 = now[P.post]
+        let walls0 = now[P.walls]
+        for i in P.head..<P.bounce { now[i] += (aim[i] - now[i]) * glide }
+        retune()
+        let wallsUp = (now[P.walls] - walls0) * step
+        let headUp = (now[P.head] - head0) * step, spkUp = (now[P.speakers] - spk0) * step, postUp = (now[P.post] - post0) * step
+        let theatreUp = (now[P.theatre] - theatre0) * step, controlUp = (now[P.control] - control0) * step
+        let width = now[P.width], sub = now[P.sub]
+
+        // 1. The feeds of every speaker, into their rings.
+        for n in 0..<count {
+            let i = (start + n) & mask
+            var l = source[n * channels], r = source[n * channels + second]
+            if !l.isFinite { l = 0 }
+            if !r.isFinite { r = 0 }
+            l += 1e-18; r += 1e-18                                   // keeps the filters out of denormals
+            let mid = (l + r) * 0.5, side = (l - r) * 0.5
+            let mainL = f[34].run(f[0].run(l)), mainR = f[35].run(f[1].run(r))
+            let centre = f[36].run(f[2].run(f[3].run(mid)))
+            let around = f[5].run(f[4].run(side)), rear = f[6].run(around)
+            let topL = f[9].run(f[7].run(l)) * 0.50, topR = f[10].run(f[8].run(r)) * 0.50
+            let low = f[13].run(f[12].run(f[11].run(mid)))
+            rings[i] = mainL; rings[size + i] = mainR; rings[2 * size + i] = centre
+            rings[3 * size + i] = around; rings[4 * size + i] = rear
+            rings[5 * size + i] = topL; rings[6 * size + i] = topR
+            let roomL = f[14].run(l), roomR = f[15].run(r)
+            let fillL = f[37].run(roomL), fillR = f[38].run(roomR)
+            rings[7 * size + i] = roomL; rings[8 * size + i] = roomR
+            rings[9 * size + i] = fillL; rings[10 * size + i] = fillR
+            energy[7] += fillL * fillL; energy[8] += fillR * fillR
+            bass[n] = low * sub
+            let wide = side * width
+            flatL[n] = f[22].run(f[20].run(f[18].run(f[16].run(mid + wide))))
+            flatR[n] = f[23].run(f[21].run(f[19].run(f[17].run(mid - wide))))
+            accL[n] = bass[n]; accR[n] = bass[n]
+            energy[0] += l * l; energy[1] += r * r; energy[2] += centre * centre; energy[3] += low * low
+            energy[4] += around * around; energy[5] += rear * rear; energy[6] += (topL * topL + topR * topR) * 0.5
+        }
+
+        // 2. Each speaker to both ears: time, level and head shadow, all gliding.
+        let k: Float = 1 - expf(-1 / (0.03 * rate))
+        for s in 0..<Self.speakerCount {
+            for ear in 0..<2 {
+                let g = s * 6 + ear, d = g + 2, h = g + 4
+                if abs(aim[g]) + abs(now[g]) < 1e-5 {
+                    now[g] = aim[g]; now[d] = aim[d]; now[h] = aim[h]; shadows[s * 2 + ear] = 0
+                    continue
+                }
+                let ring = rings + sources[s], out = ear == 0 ? accL : accR
+                var gain = now[g], delay = now[d], bright = now[h], z = shadows[s * 2 + ear]
+                for n in 0..<count {
+                    gain += (aim[g] - gain) * k
+                    delay += (aim[d] - delay) * k
+                    bright += (aim[h] - bright) * k
+                    let whole = Int(delay), part = delay - Float(whole), at = start + n - whole
+                    let a = ring[at & mask], b = ring[(at - 1) & mask]
+                    z += (a + (b - a) * part - z) * bright
+                    out[n] += z * gain
+                }
+                now[g] = gain; now[d] = delay; now[h] = bright; shadows[s * 2 + ear] = z
+            }
+        }
+
+        // 3. The room: eight early reflections an ear, every other one from across.
+        for room in 0..<2 {
+            let from = room == 0 ? theatre0 : control0, up = room == 0 ? theatreUp : controlUp
+            if from < 1e-5 && up <= 0 { continue }
+            let soft: Float = 1 - expf(-2 * Float.pi * (room == 0 ? 6000 : 8200) / rate)
+            for ear in 0..<2 {
+                let taps = room * 16 + ear * 8, out = ear == 0 ? accL : accR
+                var z = damp[room * 2 + ear], level = from
+                for n in 0..<count {
+                    var sum: Float = 0
+                    for t in 0..<8 {
+                        let ring = rings + (7 + (ear + t) % 2) * size
+                        sum += ring[(start + n - tapDelay[taps + t]) & mask] * tapGain[taps + t]
+                    }
+                    z += (sum - z) * soft
+                    level += up
+                    out[n] += z * level * Self.earlyShare
+                }
+                damp[room * 2 + ear] = z
+            }
+        }
+        diffuse(accL, accR, start, count, from: theatre0 + control0, up: theatreUp + controlUp)
+
+        // The two side walls: their delays glide slowly (80 ms), so walking bends no pitch.
+        if walls0 < 1e-5 && wallsUp <= 0 {
+            for i in P.bounce..<P.count { now[i] = aim[i] }
+        } else {
+            let slow: Float = 1 - expf(-1 / (0.08 * rate))
+            for wall in 0..<2 {
+                let ring = rings + (7 + wall) * size, d = P.bounce + wall, g = P.bounce + 2 + wall * 2
+                var delay = now[d], toL = now[g], toR = now[g + 1], level = walls0
+                for n in 0..<count {
+                    delay += (aim[d] - delay) * slow
+                    toL += (aim[g] - toL) * slow
+                    toR += (aim[g + 1] - toR) * slow
+                    level += wallsUp
+                    let whole = Int(delay), part = delay - Float(whole), at = start + n - whole
+                    let a = ring[at & mask], b = ring[(at - 1) & mask]
+                    let echo = f[53 + wall].run(a + (b - a) * part) * level
+                    accL[n] += echo * toL
+                    accR[n] += echo * toR
+                }
+                now[d] = delay; now[g] = toL; now[g + 1] = toR
+            }
+        }
+
+        // 4. Tone, tube warmth, compressor, output device, look-ahead true-peak limiter (-1 dBTP).
+        var s = state.pointee
+        var head = head0, spk = spk0, post = post0
+        let threshold = aim[P.threshold], slope = aim[P.slope], knee = max(0.01, aim[P.knee])
+        let attack = aim[P.attack], release = aim[P.release]
+        let listen: Float = 1 - expf(-1 / (0.010 * rate)), follow: Float = 1 - expf(-1 / (0.002 * rate))
+        let recover: Float = 1 - expf(-1 / (0.120 * rate)), rise: Float = 1 / (0.060 * rate)
+        let top: Float = 0.891, window = Self.lookAhead
+        let warm = now[P.warm], thin = now[P.device]
+        for n in 0..<count {
+            head += headUp; spk += spkUp; post += postUp
+            var l = accL[n] * head + flatL[n] * spk, r = accR[n] * head + flatR[n] * spk
+            l = f[32].run(f[30].run(f[28].run(f[26].run(f[24].run(l)))))
+            r = f[33].run(f[31].run(f[29].run(f[27].run(f[25].run(r)))))
+            // The square adds the second harmonic and nothing else; the 20 Hz high-pass takes its offset away.
+            let tubeL = f[51].run(l + 0.018 * (l * l - 0.12)), tubeR = f[52].run(r + 0.018 * (r * r - 0.12))
+            l += (tubeL - l) * warm; r += (tubeR - r) * warm
+            s.loud += (max(l * l, r * r) - s.loud) * listen
+            if n & 15 == 0 {
+                var wanted: Float = 0
+                if slope > 0 {
+                    let over: Float = 10 * log10f(s.loud + 1e-12) - threshold
+                    if over >= knee / 2 { wanted = over * slope }
+                    else if over > -knee / 2 { let into = over + knee / 2; wanted = slope * into * into / (2 * knee) }
+                }
+                s.cut += (wanted - s.cut) * (wanted > s.cut ? attack : release)
+                s.holdGain = powf(10, -s.cut / 20)
+            }
+            s.squeeze += (s.holdGain - s.squeeze) * follow
+            let gain = s.squeeze * post
+            l *= gain; r *= gain
+            let thinL = f[39].run(l), thinR = f[40].run(r)
+            l += (thinL - l) * thin; r += (thinR - r) * thin
+            l = f[49].run(f[47].run(f[45].run(f[43].run(f[41].run(l)))))
+            r = f[50].run(f[48].run(f[46].run(f[44].run(f[42].run(r)))))
+            // Peaks between the samples count too.
+            let betweenL = Self.between(s.l3, s.l2, s.l1, l)
+            let betweenR = Self.between(s.r3, s.r2, s.r1, r)
+            s.l3 = s.l2; s.l2 = s.l1; s.l1 = l
+            s.r3 = s.r2; s.r2 = s.r1; s.r1 = r
+            let peak = max(max(abs(l), abs(r)), max(betweenL, betweenR))
+            let safe: Float = peak > top ? top / peak : 1
+            if safe <= s.limit { s.limit = safe; s.hold = window + 8 }
+            else if s.hold > 0 { s.hold -= 1 }
+            else { s.limit += (1 - s.limit) * recover }
+            s.ceiling += (s.limit - s.ceiling) * 0.075
+            let oldL = ahead[s.ahead], oldR = ahead[window + s.ahead]
+            ahead[s.ahead] = l; ahead[window + s.ahead] = r
+            s.ahead = s.ahead + 1 == window ? 0 : s.ahead + 1
+            s.fade = min(1, s.fade + rise)
+            let level = s.ceiling * s.fade
+            outL[n] = max(-top, min(top, oldL * level))
+            outR[n] = max(-top, min(top, oldR * level))
+        }
+        s.write = (start + count) & mask
+        state.pointee = s
+    }
+}
+
+/// The wall page's sound, taken at the system's audio layer and played back through WallStageDSP.
+/// A process tap on this app's own WebKit helpers feeds a private aggregate device; nothing is recorded.
+///
+/// The page must never fall silent because of this. macOS may hand out a tap that delivers only zeros when
+/// audio capture is not allowed, so the first tap leaves the page's own sound alone ("probe") and only
+/// listens. The muting tap replaces it after real samples have arrived. Any failure removes everything.
+@available(macOS 14.2, *)
+private final class NativeWallAudioStage: @unchecked Sendable {
+    /// One tap, its device and its engine.
+    private final class Link {
+        let tap: AudioObjectID, device: AudioObjectID, dsp: WallStageDSP, live: Bool
+        let processes: Set<AudioObjectID>, rate: Double, openedAt: TimeInterval
+        var proc: AudioDeviceIOProcID?
+        var callbacks = 0, inputs = 0, movedAt: TimeInterval, fedAt: TimeInterval, heardAt: TimeInterval
+        var announced = false, doubted = false, idle = 0
+        init(tap: AudioObjectID, device: AudioObjectID, dsp: WallStageDSP, live: Bool, processes: Set<AudioObjectID>, rate: Double, at now: TimeInterval) {
+            self.tap = tap; self.device = device; self.dsp = dsp; self.live = live
+            self.processes = processes; self.rate = rate
+            openedAt = now; movedAt = now; fedAt = now; heardAt = now
+        }
+    }
+    private typealias Responsible = @convention(c) (pid_t) -> pid_t
+
+    private let queue = DispatchQueue(label: "house.wall-audio-stage", qos: .userInitiated)
+    private let onState: @Sendable (String, String) -> Void
+    private let onLevels: @Sendable ([Float]) -> Void
+    private let responsible: Responsible?
+    // Everything below lives on `queue`.
+    private var request: WallStageRequest?
+    private var link: Link?
+    private var timer: DispatchSourceTimer?
+    private var quick = false
+    private var watching = false
+    private var proven = false            // real samples arrive: the next tap may mute at once
+    private var allowed = false           // they have arrived since launch: silence is not a missing permission
+    private var tries = 0, failures = 0, probes = 0
+    private var nextScan: TimeInterval = 0, nextCheck: TimeInterval = 0
+    private var lastState = ""
+
+    init(onState: @escaping @Sendable (String, String) -> Void, onLevels: @escaping @Sendable ([Float]) -> Void) {
+        self.onState = onState
+        self.onLevels = onLevels
+        // Safari's audio helper has the same bundle id as ours. Only the system's own record of who is
+        // responsible for a process tells them apart; without it nothing is tapped at all.
+        if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") {
+            responsible = unsafeBitCast(symbol, to: Responsible.self)
+        } else {
+            responsible = nil
+        }
+    }
+
+    // MARK: from the main thread
+
+    func run(_ wanted: WallStageRequest) { queue.async { self.follow(wanted) } }
+    func stop() { queue.async { self.halt() } }
+    /// The app is quitting: wait for the tap to go, but never hang on it.
+    func shutdown() {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { self.halt(); done.signal() }
+        _ = done.wait(timeout: .now() + 1)
+    }
+
+    // MARK: on the queue
+
+    private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func say(_ state: String, _ detail: String = "") {
+        guard state != lastState else { return }
+        lastState = state
+        onState(state, detail)
+    }
+
+    private func follow(_ wanted: WallStageRequest) {
+        let old = request
+        request = wanted
+        if old == nil {
+            lastState = ""
+            say("waiting")
+            watchOutputDevice()
+        }
+        if old == nil || wanted.playing && old?.playing == false { retry(after: 0) }
+        if old != wanted { link?.dsp.set(wanted) }
+        if timer == nil || quick != wanted.meters { startTimer(quick: wanted.meters) }
+    }
+
+    private func halt() {
+        guard request != nil || link != nil else { return }
+        request = nil
+        timer?.cancel()
+        timer = nil
+        close()
+        say("off")
+    }
+
+    private func retry(after seconds: TimeInterval) {
+        tries = 0; failures = 0; probes = 0
+        nextScan = clock + seconds
+    }
+
+    private func startTimer(quick: Bool) {
+        timer?.cancel()
+        self.quick = quick
+        let source = DispatchSource.makeTimerSource(queue: queue)
+        source.schedule(deadline: .now(), repeating: quick ? 0.083 : 0.25, leeway: .milliseconds(20))
+        source.setEventHandler { [weak self] in self?.tick() }
+        timer = source
+        source.resume()
+    }
+
+    private func tick() {
+        guard let request else { return }
+        let now = clock
+        if let link { watch(link, request, now); return }
+        guard now >= nextScan, failures < 5, probes < 6 else { return }
+        // Once a second for 15 tries; then only a slow look, for players that never report "play".
+        tries += 1
+        nextScan = now + (tries < 15 ? 1 : 5)
+        guard responsible != nil else { failures = 5; say("unavailable", "process-owner"); return }
+        let sounding = helpers().filter { $0.running }.map { $0.id }
+        if !sounding.isEmpty { attach(Set(sounding), request, now) }
+    }
+
+    private func watch(_ link: Link, _ request: WallStageRequest, _ now: TimeInterval) {
+        let seen = link.dsp.read()
+        if seen.callbacks != link.callbacks { link.callbacks = seen.callbacks; link.movedAt = now }
+        if seen.inputs != link.inputs { link.inputs = seen.inputs; link.fedAt = now }
+        if now - link.movedAt > 2 { fail("no-callbacks"); return }
+        if now - link.fedAt > 2 { fail("no-input"); return }
+        if seen.peak > 1e-5 {
+            link.heardAt = now
+            if !link.live {
+                proven = true
+                allowed = true
+                probes = 0
+                reopen()
+                return
+            }
+        }
+        if link.live {
+            if !link.announced && link.inputs > 0 { link.announced = true; failures = 0; say("live") }
+            if request.meters { onLevels(levels(seen.levels, request)) }
+            // A playing page that gives nothing for ten seconds: stop muting it and listen again.
+            if !request.playing { link.heardAt = now }
+            else if now - link.heardAt > 10 { proven = false; say("waiting"); reopen(); return }
+        } else if request.playing {
+            if !allowed && now - link.openedAt > 6 && !link.doubted { link.doubted = true; say("permission", "silent-tap") }
+            if !allowed && now - link.openedAt > 10 { probes += 1; close(); nextScan = now; return }
+        }
+        guard now >= nextCheck else { return }
+        nextCheck = now + 1
+        let present = helpers(), sounding = Set(present.filter { $0.running }.map { $0.id })
+        if !link.processes.isSubset(of: present.map { $0.id }) || !sounding.isSubset(of: link.processes) { reopen(); return }
+        link.idle = sounding.isEmpty ? link.idle + 1 : 0
+        if link.idle > 45 { reopen(); return }                   // long paused: let the output device sleep
+        if let rate = Self.read(link.device, kAudioDevicePropertyNominalSampleRate, 0.0), abs(rate - link.rate) > 1 { reopen() }
+    }
+
+    private func levels(_ raw: [Float], _ request: WallStageRequest) -> [Float] {
+        if request.mode == "speakers" { return [raw[0], raw[1], 0, 0, 0, 0, 0] }
+        // The hall has no side or rear pair: those two places carry its west and east gallery.
+        return request.hall ? [raw[0], raw[1], 0, raw[3], raw[7], raw[8], 0] : Array(raw.prefix(7))
+    }
+
+    private func reopen() {
+        close()
+        tries = 0
+        nextScan = clock
+        tick()
+        if link == nil && lastState == "live" { say("waiting") }
+    }
+
+    private func fail(_ detail: String) {
+        close()
+        failures += 1
+        nextScan = clock + Double(failures * 2)
+        say("unavailable", detail)
+    }
+
+    private func attach(_ processes: Set<AudioObjectID>, _ request: WallStageRequest, _ now: TimeInterval) {
+        let live = proven
+        let description = CATapDescription(stereoMixdownOfProcesses: Array(processes))
+        description.uuid = UUID()
+        description.name = "House wall sound"
+        description.isPrivate = true
+        description.muteBehavior = live ? .mutedWhenTapped : .unmuted
+        var tap = AudioObjectID(kAudioObjectUnknown)
+        let tapped = AudioHardwareCreateProcessTap(description, &tap)
+        guard tapped == noErr, tap != AudioObjectID(kAudioObjectUnknown) else { fail("tap \(tapped)"); return }
+
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard let format = Self.read(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription()),
+              format.mFormatID == kAudioFormatLinearPCM, format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+              format.mBitsPerChannel == 32, format.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0,
+              let speaker = Self.read(system, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(kAudioObjectUnknown)),
+              let speakerUID = Self.text(speaker, kAudioDevicePropertyDeviceUID) else {
+            AudioHardwareDestroyProcessTap(tap)
+            fail("format")
+            return
+        }
+        let plan: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "House wall sound",
+            kAudioAggregateDeviceUIDKey: "house.wall-audio." + UUID().uuidString,
+            kAudioAggregateDeviceMainSubDeviceKey: speakerUID,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: speakerUID]],
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString,
+                                               kAudioSubTapDriftCompensationKey: true] as [String: Any]],
+        ]
+        var device = AudioObjectID(kAudioObjectUnknown)
+        let made = AudioHardwareCreateAggregateDevice(plan as CFDictionary, &device)
+        guard made == noErr, device != AudioObjectID(kAudioObjectUnknown) else {
+            AudioHardwareDestroyProcessTap(tap)
+            fail("device \(made)")
+            return
+        }
+        let known = Self.read(device, kAudioDevicePropertyNominalSampleRate, 0.0) ?? 0
+        let rate = known > 0 ? known : format.mSampleRate
+        let dsp = WallStageDSP(rate: max(8000, min(192_000, rate)), live: live, request: request)
+        let link = Link(tap: tap, device: device, dsp: dsp, live: live, processes: processes, rate: rate, at: now)
+        self.link = link                                         // from here on close() takes everything down
+        nextCheck = now + 1
+        guard rate >= 8000, rate <= 192_000 else { fail("rate"); return }
+
+        let status = AudioDeviceCreateIOProcIDWithBlock(&link.proc, device, nil) { _, input, _, output, _ in
+            dsp.render(input, output)
+        }
+        guard status == noErr, let proc = link.proc else { fail("ioproc \(status)"); return }
+        guard silenceMicrophones(device, proc) else { fail("inputs"); return }
+        let started = AudioDeviceStart(device, proc)
+        guard started == noErr else { fail("start \(started)"); return }
+    }
+
+    /// Stops first, so the page's own sound is back before anything is freed.
+    private func close() {
+        guard let link else { return }
+        self.link = nil
+        if let proc = link.proc {
+            AudioDeviceStop(link.device, proc)
+            AudioDeviceDestroyIOProcID(link.device, proc)
+        }
+        AudioHardwareDestroyAggregateDevice(link.device)
+        AudioHardwareDestroyProcessTap(link.tap)
+        let dsp = link.dsp
+        queue.asyncAfter(deadline: .now() + 0.5) { withExtendedLifetime(dsp) {} }      // outlives a last late callback
+    }
+
+    /// A headset's microphone belongs to the same device as its speakers. Only the tap (the last input
+    /// stream) is wanted: every other input is switched off, so no microphone is ever opened.
+    private func silenceMicrophones(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) -> Bool {
+        var address = Self.address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr else { return false }
+        let streams = Int(size) / MemoryLayout<AudioObjectID>.size
+        if streams <= 1 { return true }
+        // struct AudioHardwareIOProcStreamUsage { void *mIOProc; UInt32 mNumberStreams; UInt32 mStreamIsOn[]; }
+        let bytes = 12 + 4 * streams
+        let usage = UnsafeMutableRawPointer.allocate(byteCount: bytes + 4, alignment: 8)
+        defer { usage.deallocate() }
+        memset(usage, 0, bytes + 4)
+        usage.storeBytes(of: unsafeBitCast(proc, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        usage.storeBytes(of: UInt32(streams), toByteOffset: 8, as: UInt32.self)
+        usage.storeBytes(of: 1, toByteOffset: 12 + 4 * (streams - 1), as: UInt32.self)
+        var wanted = Self.address(kAudioDevicePropertyIOProcStreamUsage, kAudioObjectPropertyScopeInput)
+        return AudioObjectSetPropertyData(device, &wanted, 0, nil, UInt32(bytes), usage) == noErr
+    }
+
+    /// This app's own WebKit helpers that the audio system knows, and whether they are sounding.
+    private func helpers() -> [(id: AudioObjectID, running: Bool)] {
+        guard let responsible else { return [] }
+        let system = AudioObjectID(kAudioObjectSystemObject), mine = responsible(getpid())
+        var address = Self.address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size >= 4 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        let status = ids.withUnsafeMutableBytes { raw -> OSStatus in
+            guard let base = raw.baseAddress else { return -1 }
+            return AudioObjectGetPropertyData(system, &address, 0, nil, &size, base)
+        }
+        guard status == noErr else { return [] }
+        return ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).compactMap { id -> (id: AudioObjectID, running: Bool)? in
+            guard let bundle = Self.text(id, kAudioProcessPropertyBundleID), bundle.hasPrefix("com.apple.WebKit"),
+                  let pid = Self.read(id, kAudioProcessPropertyPID, pid_t(0)), pid > 0, responsible(pid) == mine else { return nil }
+            return (id, (Self.read(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0) != 0)
+        }
+    }
+
+    /// Headphones plugged in, another output chosen: start again on the new device. Registered once.
+    private func watchOutputDevice() {
+        guard !watching else { return }
+        var address = Self.address(kAudioHardwarePropertyDefaultOutputDevice)
+        let status = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue) { [weak self] _, _ in
+            guard let self, self.request != nil else { return }
+            self.close()
+            self.retry(after: 0.3)
+        }
+        watching = status == noErr
+    }
+
+    private static func address(_ selector: AudioObjectPropertySelector,
+                                _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    /// One plain C value of an audio object.
+    private static func read<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ blank: T) -> T? {
+        var at = address(selector), value = blank, size = UInt32(MemoryLayout<T>.size)
+        let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(id, &at, 0, nil, &size, $0) }
+        return status == noErr ? value : nil
+    }
+
+    private static func text(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+        var at = address(selector), value: Unmanaged<CFString>?, size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(id, &at, 0, nil, &size, $0) }
+        guard status == noErr, let value else { return nil }
+        return value.takeRetainedValue() as String
+    }
+}
+
 /// Web content has no bridge. The script handler is installed exclusively on
 /// the local house view, and accepts only main-frame messages from its origin.
 @MainActor
@@ -792,6 +1888,10 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var parkToken = 0
     private var wallPerf = WallPerf()
     private var wallBaseSize = NSSize(width: 1120, height: 560)
+    /// The parked quad now on screen, the one waiting for the next vsync, and the link that delivers it.
+    private var shownWallQuad: [String: Double]?
+    private var pendingWallQuad: [String: Double]?
+    private var wallDisplayLink: AnyObject?
     /// Last validated playback report from the wall page's main-frame <video>: { t, paused, rate }.
     private var screenMedia: [String: Any]?
     private var screenMediaAt = Date.distantPast
@@ -870,6 +1970,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var sckAudioCapturer: AnyObject?
     private var sckAudioActive = false
     private var sckAudioDeniedNotified = false
+    /// What the house wants done with the wall page's sound (nil: nothing), and the NativeWallAudioStage doing it.
+    private var stageRequest: WallStageRequest?
+    private var wallStage: AnyObject?
     /// Snapshot width in pixels: 1280 (HD, default) or 960 (smooth), chosen by the house page.
     private var tvTargetWidth: Double = 1280
     // Mouse-look pointer lock (WKWebView has no usable Pointer Lock API of its own).
@@ -889,6 +1992,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var lockDisplayLink: AnyObject?
     private let tvEncodeQueue = DispatchQueue(label: "house.tv-encode", qos: .userInitiated)
     private let stereoQueue = DispatchQueue(label: "house.stereo", qos: .userInitiated)
+    private let artworkCache = ArtworkCache()
     private static let tvAudioHandler = "houseTvAudio"
     private static let tvWorldName = "houseTvTap"
     /// The audio tap lives in its own JS world: page scripts can neither see nor post to it.
@@ -1077,12 +2181,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let config = WKWebViewConfiguration()
         if #available(macOS 12.3, *) { config.preferences.isElementFullscreenEnabled = true }
         let cutoutEnabled = WKWebView.instancesRespond(to: Selector(("_setDrawsBackground:")))
+        let audioStage = ProcessInfo.processInfo.isOperatingSystemAtLeast(
+            OperatingSystemVersion(majorVersion: 14, minorVersion: 2, patchVersion: 0))
         // With HOUSE_WALL_PERF each quad carries its send time.
         let outgoing = WallPerf.enabled ? "value && value.action === 'quad' ? { ...value, sentAt: Date.now() } : value" : "value"
         let bridge = """
         Object.defineProperty(window, 'houseDesktop', {
           value: Object.freeze({native: true, cutout: \(cutoutEnabled ? "true" : "false"),
-            tvShare: true, pointerLock: true, stereo: true, tvToken: '\(tvToken)', postMessage(value) {
+            tvShare: true, pointerLock: true, stereo: true, audioStage: \(audioStage ? "true" : "false"), tvToken: '\(tvToken)', postMessage(value) {
             window.webkit.messageHandlers.houseBrowser.postMessage(\(outgoing));
           }}), enumerable: true
         });
@@ -1095,7 +2201,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 source: WallPerf.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         config.userContentController.add(self, name: "houseBrowser")
-        let base = WKWebView(frame: .zero, configuration: config)
+        let base = HouseWebView(frame: .zero, configuration: config)
         if cutoutEnabled {
             base.setValue(false, forKey: "drawsBackground")
         }
@@ -1111,8 +2217,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         base.frame = content.bounds
         base.autoresizingMask = [.width, .height]
         content.addSubview(base)
-        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
+        let window = HouseWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                 backing: .buffered, defer: false)
         window.title = "我的小屋 · 七扇门"
         window.backgroundColor = NSColor(calibratedRed: 0.086, green: 0.071, blue: 0.157, alpha: 1)
         window.collectionBehavior.insert(.fullScreenPrimary)
@@ -1148,7 +2254,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         base.load(URLRequest(url: url))
         window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(base)
         NSApp.activate()
+    }
+
+    /// Keys belong to the house unless a web page is docked in front of it.
+    private func focusHouse() {
+        guard screen == nil || parked, let window, let house, window.firstResponder !== house else { return }
+        window.makeFirstResponder(house)
     }
 
     private func makeScreen() -> WallWebView? {
@@ -1168,6 +2281,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let host = WallHostView(frame: NSRect(origin: .zero, size: wallBaseSize))
         host.wantsLayer = true
         host.layerContentsRedrawPolicy = .never
+        host.autoresizingMask = []             // a window resize must never rewrite a transformed frame
         host.isHidden = true
         host.layer?.masksToBounds = false
         host.skirt.backgroundColor = CGColor(srgbRed: 0x16 / 255.0, green: 0x12 / 255.0, blue: 0x14 / 255.0, alpha: 1)
@@ -1210,10 +2324,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         fillVideoActive = false
         parkToken &+= 1
         clearScreenMedia()
+        stopWallDisplayLink()
         let host = screenHost
         self.screenHost = nil
         guard let screen else { host?.removeFromSuperview(); return }
         self.screen = nil
+        syncWallAudio()                                         // no screen: the tap and its device go now
         observations.removeAll()
         // The controller retains its handler (self): drop it so nothing outlives the screen.
         screen.configuration.userContentController.removeScriptMessageHandler(forName: Self.mediaHandler)
@@ -1308,6 +2424,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
               let viewport = quad["viewportHeight"],
               [blx, bly, brx, bry, trx, tryy, tlx, tly, viewport].allSatisfy(\.isFinite),
               viewport > 0 else {
+            shownWallQuad = nil
             setWallVisible(host, visible: false)
             return
         }
@@ -1319,9 +2436,11 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let tl = CGPoint(x: tlx * scale, y: Hc - tly * scale)
         guard let t = wallHomography(width: wallBaseSize.width, height: wallBaseSize.height,
                                      bl: bl, br: br, tr: tr, tl: tl) else {
+            shownWallQuad = nil
             setWallVisible(host, visible: false)
             return
         }
+        shownWallQuad = quad
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let layer = host.layer {
@@ -1333,12 +2452,51 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         CATransaction.commit()
     }
 
-    /// Messages arrive in order on the main thread, so the newest quad is simply placed. Waiting for the
-    /// house's next presentation made the TV trail its cutout by one or two frames, unevenly.
+    /// This process moves a layer at once, but the house's cutout for the same camera reaches the glass
+    /// one frame later (WebKit's GPU process swaps it). So while the camera moves, a quad is held for the
+    /// next vsync; a still or barely moving one is placed at once. Turning away hides without delay.
     private func applyWallQuad(_ quad: [String: Double]?) {
         guard parked, let host = screenHost else { return }
-        if let quad { placeWallQuad(host, quad: quad) }
-        else { setWallVisible(host, visible: false) }
+        guard let quad else {
+            stopWallDisplayLink()
+            shownWallQuad = nil
+            setWallVisible(host, visible: false)
+            return
+        }
+        if #available(macOS 14.0, *), let shown = shownWallQuad, Self.wallQuadMoved(shown, quad), let window {
+            pendingWallQuad = quad                              // one slot: the newest wins
+            if let link = wallDisplayLink as? CADisplayLink {
+                link.isPaused = false
+            } else {
+                let link = window.displayLink(target: self, selector: #selector(onWallDisplayLink(_:)))
+                link.add(to: .main, forMode: .common)
+                wallDisplayLink = link
+            }
+            return
+        }
+        pendingWallQuad = nil
+        placeWallQuad(host, quad: quad)
+    }
+
+    private static func wallQuadMoved(_ a: [String: Double], _ b: [String: Double]) -> Bool {
+        b.contains { abs($0.value - (a[$0.key] ?? .infinity)) > 0.5 }
+    }
+
+    @objc private func onWallDisplayLink(_ sender: AnyObject) {
+        guard parked, let host = screenHost, let quad = pendingWallQuad else {
+            // Nothing arrived since the last tick: sleep until the camera moves again.
+            if #available(macOS 14.0, *) { (wallDisplayLink as? CADisplayLink)?.isPaused = true }
+            return
+        }
+        pendingWallQuad = nil
+        placeWallQuad(host, quad: quad)
+    }
+
+    /// The link retains its target: every way off the wall ends it.
+    private func stopWallDisplayLink() {
+        pendingWallQuad = nil
+        if #available(macOS 14.0, *) { (wallDisplayLink as? CADisplayLink)?.invalidate() }
+        wallDisplayLink = nil
     }
 
     /// Full-bleed video mode inside the 3D wall screen (hides YouTube/Bilibili search bar & page chrome
@@ -1846,6 +3004,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         guard let screen, let host = screenHost else { return }
         parked = true
         keepAudioActive = keepAudio
+        syncWallAudio()
         parkToken &+= 1
         let token = parkToken
         host.passThrough = true
@@ -1884,6 +3043,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         screen.frame = host.bounds
         CATransaction.commit()
         host.showSkirt(supportsCutout)
+        stopWallDisplayLink()
+        shownWallQuad = nil
         if let quad { placeWallQuad(host, quad: quad) }
         else { setWallVisible(host, visible: false) }
     }
@@ -1968,6 +3129,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if let vid { media["vid"] = vid }
         screenMedia = media
         screenMediaAt = now
+        if urgent { syncWallAudio() }
         // Pause/play/seek/rate go out at once; steady playback is a ~1.5 s heartbeat at most.
         if urgent || now.timeIntervalSince(screenMediaSentAt) >= 1.4 {
             screenMediaSentAt = now
@@ -1984,6 +3146,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             house?.evaluateJavaScript("window.housePointerUnlocked?.(\(id));", completionHandler: nil)
             return
         }
+        focusHouse()
         if pointerLocked {
             releaseGameButtons()
             pointerLockId = id
@@ -2135,6 +3298,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             }
         }
         if cursorHidden { cursorHidden = false; NSCursor.unhide() }
+        focusHouse()                              // never leave the keys on a parked page or the bare window
         if notifyHouse && wasLocked {
             let why = reason.map { ",'\($0)'" } ?? ""
             house?.evaluateJavaScript("window.housePointerUnlocked?.(\(releasedId)\(why));", completionHandler: nil)
@@ -2196,6 +3360,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         tvTargetWidth = width
         tvGeneration &+= 1
         tvSharing = true
+        syncWallAudio()                                         // guests must get the page's own sound
         tvSnapshotInFlight = false
         tvEncodeBusy = false
         tvTimer?.invalidate()
@@ -2251,11 +3416,70 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         tvEncodeBusy = false
         setTvTap(false)
         stopAppAudioCapture()
+        syncWallAudio()
         guard wasSharing else { return }
         server?.closeTvClient()
         if notifyHouse {
             house?.evaluateJavaScript("window.dispatchEvent(new Event('house:tv-native-stopped'));", completionHandler: nil)
         }
+    }
+
+    // MARK: The wall page's sound
+
+    /// { mode, preset, device, depth, room, webTapEnabled, webTapActive, listenerYaw, listenerX, listenerZ, meters } from audio-stage.js.
+    private func receiveAudioStage(_ data: [String: Any]) {
+        var request = WallStageRequest()
+        guard Self.boolean(data["webTapEnabled"]) == true, Self.boolean(data["webTapActive"]) == true,
+              let mode = data["mode"] as? String, WallStageRequest.modes.contains(mode),      // 'bypass' is not one of them
+              let preset = data["preset"] as? String, WallStageRequest.presets.contains(preset) else {
+            stageRequest = nil
+            syncWallAudio()
+            return
+        }
+        request.mode = mode
+        request.preset = preset
+        if let device = data["device"] as? String, WallStageRequest.devices.contains(device) { request.device = device }
+        if let depth = data["depth"] as? String, WallStageRequest.depths.contains(depth) { request.depth = depth }
+        request.hall = (data["room"] as? String) == "hall"
+        request.yaw = max(-7, min(7, Self.number(data["listenerYaw"]) ?? 0))
+        request.x = max(-60, min(60, Self.number(data["listenerX"]) ?? 0))
+        request.z = max(-60, min(60, Self.number(data["listenerZ"]) ?? 0))
+        request.meters = Self.boolean(data["meters"]) ?? false
+        stageRequest = request
+        syncWallAudio()
+    }
+
+    /// The one place that decides: only for a screen that is up (or parked with its sound on), never while
+    /// Shared TV captures the page, and never for the private study.
+    private func syncWallAudio() {
+        guard #available(macOS 14.2, *) else { return }
+        let sounding = screen != nil && !tvSharing && !screenPrivate && !(parked && !keepAudioActive)
+        guard sounding, var request = stageRequest else {
+            (wallStage as? NativeWallAudioStage)?.stop()
+            return
+        }
+        request.playing = (screenMedia?["paused"] as? Bool) == false || (lastStereoMeta["playing"] as? Bool) == true
+        let stage: NativeWallAudioStage
+        if let have = wallStage as? NativeWallAudioStage {
+            stage = have
+        } else {
+            stage = NativeWallAudioStage(onState: { [weak self] state, detail in
+                DispatchQueue.main.async { [weak self] in
+                    self?.tellAudioStage(["type": "audioStageTap", "state": state, "detail": detail])
+                }
+            }, onLevels: { [weak self] levels in
+                DispatchQueue.main.async { [weak self] in
+                    self?.tellAudioStage(["type": "audioStageLevels", "levels": levels.map { Double($0) }])
+                }
+            })
+            wallStage = stage
+        }
+        stage.run(request)
+    }
+
+    private func tellAudioStage(_ payload: [String: Any]) {
+        house?.callAsyncJavaScript("window.houseAudioStage?.onNativeTap?.(payload);",
+                                   arguments: ["payload": payload], in: nil, in: .page, completionHandler: nil)
     }
 
     /// One paced frame: per-snapshot IDs prevent expired callbacks from clearing newer guards,
@@ -2360,6 +3584,40 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
     }
 
+    /// Asks Apple Music for the sleeve of the track it is playing and sends it on by itself, so a slow
+    /// answer never holds up the play controls. The song's name travels as an argument, never as script text.
+    private nonisolated func fetchArtwork(title: String, artist: String, key: String, cache: ArtworkCache) {
+        let script = """
+        on run argv
+          set outPath to item 1 of argv
+          tell application "Music"
+            if name of current track is not (item 2 of argv) then return "changed"
+            if (count of artworks of current track) is 0 then return "none"
+            set pic to raw data of artwork 1 of current track
+          end tell
+          set f to open for access (POSIX file outPath) with write permission
+          try
+            set eof f to 0
+            write pic to f
+            close access f
+          on error
+            close access f
+            return "none"
+          end try
+          return "ok"
+        end run
+        """
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("house-cover-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard let self else { return }
+            let (rc, out, _) = self.runProcess("/usr/bin/osascript", ["-e", script, file.path, title], timeout: 8.0)
+            let cover = rc == 0 && out == "ok" ? coverDataUrl(from: file) : ""
+            guard cache.store(cover, for: key) else { return }
+            self.sendStereoStatus(["app": "music", "coverOnly": true, "title": title, "artist": artist, "coverDataUrl": cover])
+        }
+    }
+
     private nonisolated func postMediaKey(_ keyType: Int32) -> Bool {
         guard AXIsProcessTrusted() else { return false }
         func send(down: Bool) {
@@ -2406,7 +3664,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
 
         let musicRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.Music" }
-        let neteaseRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.netease.163music" }
+        let neteasePid = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.netease.163music" }?.processIdentifier
+        let artwork = artworkCache
 
         stereoQueue.async { [weak self] in
             guard let self else { return }
@@ -2448,9 +3707,17 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                   if st is "playing" or st is "paused" then
                     set t to name of current track
                     set a to artist of current track
-                    return st & tab & v & tab & t & tab & a
+                    set playedSecs to 0
+                    set totalSecs to 0
+                    try
+                      set playedSecs to (player position) as integer
+                    end try
+                    try
+                      set totalSecs to (duration of current track) as integer
+                    end try
+                    return st & tab & v & tab & playedSecs & tab & totalSecs & tab & t & tab & a
                   else
-                    return st & tab & v & tab & "" & tab & ""
+                    return st & tab & v & tab & 0 & tab & 0 & tab & "" & tab & ""
                   end if
                 end tell
                 """
@@ -2465,9 +3732,19 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 let cols = out.components(separatedBy: "\t")
                 let st = cols.indices.contains(0) ? cols[0] : "stopped"
                 let vol = cols.indices.contains(1) ? (Int(cols[1]) ?? 60) : 60
-                let title = cols.indices.contains(2) ? cols[2] : ""
-                let artist = cols.indices.contains(3) ? cols[3] : ""
-                self.sendStereoStatus(["app": "music", "running": true, "state": st, "volume": vol, "title": title, "artist": artist])
+                let pos = cols.indices.contains(2) ? (Int(cols[2]) ?? 0) : 0
+                let dur = cols.indices.contains(3) ? (Int(cols[3]) ?? 0) : 0
+                let title = cols.indices.contains(4) ? cols[4] : ""
+                let artist = cols.indices.contains(5) ? cols[5] : ""
+                var payload: [String: Any] = ["app": "music", "running": true, "state": st, "volume": vol,
+                                              "title": title, "artist": artist, "pos": pos, "dur": dur]
+                if !title.isEmpty {
+                    let key = title + "\t" + artist
+                    let (cover, fetch) = artwork.cover(for: key)
+                    if !cover.isEmpty { payload["coverDataUrl"] = cover }
+                    if fetch { self.fetchArtwork(title: title, artist: artist, key: key, cache: artwork) }
+                }
+                self.sendStereoStatus(payload)
                 return
             }
 
@@ -2496,7 +3773,14 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             }
             let (_, volOut, _) = self.runProcess("/usr/bin/osascript", ["-e", "output volume of (get volume settings)"])
             let sysVol = Int(volOut) ?? 60
-            self.sendStereoStatus(["app": "netease", "running": neteaseRunning, "volume": sysVol, "hint": hint])
+            var payload: [String: Any] = ["app": "netease", "running": neteasePid != nil, "volume": sysVol, "hint": hint]
+            if let pid = neteasePid, let track = neteaseWindowTrack(pid: pid) {
+                payload["title"] = track.title
+                payload["artist"] = track.artist
+                payload["state"] = "playing"
+                payload["inferred"] = true                 // a title cannot tell playing from paused
+            }
+            self.sendStereoStatus(payload)
         }
     }
 
@@ -2522,7 +3806,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if !coverUrl.isEmpty && coverUrl == lastCoverUrl && !lastCoverDataUrl.isEmpty {
             payload["coverDataUrl"] = lastCoverDataUrl
         }
+        let wasPlaying = (lastStereoMeta["playing"] as? Bool) == true
         lastStereoMeta = payload
+        if playing != wasPlaying { syncWallAudio() }
         forwardStereoMeta(payload)
         if !coverUrl.isEmpty && coverUrl != lastCoverUrl && coverUrl != fetchingCoverUrl,
            let u = URL(string: coverUrl), u.scheme == "https",
@@ -2581,6 +3867,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if action == "lockPointer" { lockPointer(id: Int(Self.number(data["id"]) ?? 0), game: Self.boolean(data["game"]) ?? false); return }
         if action == "unlockPointer" { unlockPointer(notifyHouse: false); return }
         if action == "stereo" { handleStereo(data); return }
+        if action == "audioStage" { receiveAudioStage(data); return }
         if action == "reading" { handleReading(data); return }
         // A docked screen needs the real cursor.
         if action == "open" { unlockPointer(notifyHouse: true) }
@@ -2613,9 +3900,12 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         guard let web = action == "open" ? (screen ?? makeScreen()) : screen,
               let host = screenHost else { return }
         if action == "open" { host.showSkirt(false) }
+        defer { if action == "open" || action == "navigate" { syncWallAudio() } }
         if action == "open" && parked {
             parked = false
             parkToken &+= 1
+            stopWallDisplayLink()
+            shownWallQuad = nil
             host.passThrough = false
             web.passThrough = false
             setWallBelowHouse(false)
@@ -2927,7 +4217,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView === house { unlockPointer(notifyHouse: false) }
-        if webView === screen { screenPrivate = privateRequested; commandURL = nil; sendState(webView) }
+        if webView === screen { screenPrivate = privateRequested; commandURL = nil; sendState(webView); syncWallAudio() }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // A fallback only: the page's own splashPainted should lift the cover first.
@@ -2954,6 +4244,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private func liftSplash() {
         guard let splash = bootOverlay else { return }
         bootOverlay = nil
+        focusHouse()
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
             splash.animator().alphaValue = 0
@@ -2994,6 +4285,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         house?.configuration.userContentController.removeScriptMessageHandler(forName: "houseBrowser")
         closeScreen()
+        stopWallDisplayLink()
+        if #available(macOS 14.2, *) { (wallStage as? NativeWallAudioStage)?.shutdown() }
         server?.stop()
     }
 }

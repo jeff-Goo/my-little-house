@@ -49,16 +49,18 @@ const houseTown = (() => {
   const laneX = () => 0;
   // Cottages: x, z, width, depth, wall colour, roof colour; jewel = room for its window.
   const COTTAGES = Object.freeze([
-    { x: -9, z: 27.5, w: 4.2, d: 3.6, wall: 'apricot', roof: 'roof', room: '音乐室' },
+    { x: -11.2, z: 52, w: 4.2, d: 3.6, wall: 'apricot', roof: 'roof', room: '音乐室' },   // west of the windmill
     { x: -14.5, z: 33.5, w: 4.6, d: 3.8, wall: 'sky', roof: 'roof2', room: '游戏室' },
     { x: -9.5, z: 40.5, w: 4, d: 3.4, wall: 'sage', roof: 'roof', room: '回忆馆' },
     { x: 14.5, z: 29, w: 4.4, d: 3.6, wall: 'rose', roof: 'roof2', room: '日记室' },
     { x: 9.8, z: 37, w: 4.2, d: 3.6, wall: 'cream', roof: 'roof', room: '编程室' },
     { x: 15, z: 43, w: 4, d: 3.4, wall: 'apricot', roof: 'roof2', room: '照片厅' },
   ].map(c => Object.freeze(c)));
-  const BAKERY = Object.freeze({ x: 9, z: 26.5, w: 5, d: 3.8, room: '花园' });
+  // East of the windmill, facing it: with the music cottage it frames the mill ring, and the
+  // front lawn (z 22 .. 36) stays open toward the tavern and the race.
+  const BAKERY = Object.freeze({ x: 11.2, z: 52, w: 5, d: 3.8, room: '花园' });
   // The six live lamps of the spine, in facing pairs from north to south.
-  const LAMPS = Object.freeze((plan ? plan.PLAN.lamps : [[-2.75, 28.4], [2.75, 28.4], [-2.75, 38.8], [2.75, 38.8], [-2.75, 45.2], [2.75, 45.2]])
+  const LAMPS = Object.freeze((plan ? plan.PLAN.lamps : [[-6.5, 28.5], [6.5, 28.5], [-2.75, 38.8], [2.75, 38.8], [-2.75, 45.2], [2.75, 45.2]])
     .map(([x, z]) => Object.freeze({ x, z })));
   const TREE = Object.freeze({ x: -3.6, z: 36.5 });
 
@@ -474,6 +476,8 @@ const houseTown = (() => {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return true;
     for (const [cx, cz, hx, hz] of FOOT.rects) if (Math.abs(x - cx) < hx + KID && Math.abs(z - cz) < hz + KID) return true;
     for (const [cx, cz, r] of FOOT.discs) if (Math.hypot(x - cx, z - cz) < r + KID) return true;
+    // The holiday tree and snowmen (holiday-christmas.js): false when they are off or not loaded.
+    if (typeof houseChristmas !== 'undefined' && houseChristmas.blocks(x, z, KID)) return true;
     return (!!plan && plan.blocks(x, z, KID)) || (!!landmarks && landmarks.blocks(x, z, KID));
   }
   // Exterior envelope. The separate finial sits above the hall lantern.

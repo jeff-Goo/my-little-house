@@ -13,11 +13,35 @@ const read = rel => readFileSync(new URL(rel, root), 'utf8');
 const SWIFT = read('desktop/mac/HouseDesktop.swift');
 
 // ---------------------------------------------------------------- the Mac app
-test('swift: quads are placed directly, with no presentation callback or watchdog left', () => {
+test('swift: a moving quad waits one vsync, a still one is placed at once, no watchdog', () => {
   assert.match(SWIFT, /private func applyWallQuad\(_ quad: \[String: Double\]\?\) \{\n\s*guard parked, let host = screenHost else \{ return \}/);
   assert.match(SWIFT, /applyWallQuad\(data\["quad"\] as\? \[String: Double\]\)/);
   assert.doesNotMatch(SWIFT, /_doAfterNextPresentationUpdate|0\.035|scheduleWallQuad|quadSeq|QuadSeq|presentationUpdateSel|NextPresentationIMP|supportsPresentationSync/);
+  const apply = SWIFT.slice(SWIFT.indexOf('private func applyWallQuad'), SWIFT.indexOf('private func applyWallFill'));
+  assert.match(apply, /guard let quad else \{\s*stopWallDisplayLink\(\)[\s\S]{0,120}setWallVisible\(host, visible: false\)/, 'hiding is immediate');
+  assert.match(apply, /#available\(macOS 14\.0, \*\)[\s\S]{0,120}wallQuadMoved\(shown, quad\)[\s\S]{0,80}pendingWallQuad = quad/);
+  assert.match(apply, /> 0\.5/);
+  assert.match(apply, /window\.displayLink\(target: self, selector: #selector\(onWallDisplayLink\(_:\)\)\)/);
+  assert.match(apply, /isPaused = true/, 'no ticks while the camera is still');
+  assert.match(apply, /invalidate\(\)/);
+  for (const [from, to] of [['private func closeScreen', 'private func wallHomography'], ['func applicationWillTerminate', 'private enum Main'],
+    ['if action == "open" && parked {', 'setWallBelowHouse(false)']]) {
+    const at = SWIFT.indexOf(from);
+    assert.match(SWIFT.slice(at, SWIFT.indexOf(to, at)), /stopWallDisplayLink\(\)/, from);
+  }
+  assert.match(SWIFT, /host\.autoresizingMask = \[\]/);
   assert.match(SWIFT, /parkToken &\+= 1/, 'media resume retries still use the park token');
+});
+
+test('swift: unused keys are swallowed by the window and both web views', () => {
+  const window = SWIFT.slice(SWIFT.indexOf('private final class HouseWindow'), SWIFT.indexOf('private final class WallWebView'));
+  assert.match(window, /override func keyDown\(with event: NSEvent\) \{/);
+  for (const name of ['HouseWebView', 'WallWebView']) {
+    const at = SWIFT.indexOf(`private final class ${name}`), body = SWIFT.slice(at, SWIFT.indexOf('\n}\n', at));
+    assert.match(body, /"noop:"/, name);
+    assert.match(body, /"cancelOperation:"/, name);
+    assert.match(body, /override func noResponder\(for eventSelector: Selector\)/, name);
+  }
 });
 
 test('swift: bezel skirt behind the page, only while parked', () => {
@@ -150,6 +174,34 @@ for (const [label, o] of Object.entries(OWNERS)) {
     const left = frames(dx, 30);
     assert.equal(left.length, 1, 'leaving the room');
     assert.equal(left[0].quad, null);
+  });
+}
+
+for (const [label, o] of Object.entries(OWNERS)) {
+  test(`${label}: a deferred quad leaves only on flushWallQuad, a null at once, a stale one never`, () => {
+    const h = house(o.files);
+    h.ctx.scene = o.scene;
+    const wall = h.get(o.name);
+    let dx = 0;
+    const sync = () => wall.syncWallViewport(camera(o.cy, dx), VW, VH);
+    o.park(wall, sync);
+    h.ctx.window.__houseDeferWallQuad = true;
+    const quads = () => h.messages.filter(m => m.action === 'quad');
+    const move = at => { dx = at; h.clock.ms += 16; sync(); };
+    const from = quads().length;
+    move(5);
+    assert.equal(quads().length, from, 'held until the draw is flushed');
+    wall.flushWallQuad();
+    assert.equal(quads().length, from + 1);
+    wall.flushWallQuad();
+    assert.equal(quads().length, from + 1, 'sent once');
+    move(10);
+    h.ctx.scene = o.away;
+    move(10);
+    assert.equal(quads().at(-1).quad, null, 'null is not deferred');
+    const after = quads().length;
+    wall.flushWallQuad();
+    assert.equal(quads().length, after, 'the held quad was dropped');
   });
 }
 

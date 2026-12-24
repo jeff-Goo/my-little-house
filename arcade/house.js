@@ -196,7 +196,8 @@ function syncLevel() {
 function interior(area,x,z) {
   const villa=typeof houseIndoorVilla!=='undefined' ? houseIndoorVilla : null;
   if(area===hall) return z<=20.45 && (typeof houseLevels!=='undefined' ? houseLevels.walkable(x,z,0)
-    : Math.abs(x)<=6.05 && z>=-22.45) && !villa?.blocksHall(x,z,0);
+    : Math.abs(x)<=6.05 && z>=-22.45) && !villa?.blocksHall(x,z,0) &&
+    !(typeof houseChristmas!=='undefined' && houseChristmas.hallBlocks(x,z));
   if(villa && (area.name==='音乐室' || area.name==='编程室' || area.name==='日记室'))
     return Math.abs(x)<=11.45 && z>=-5.45 && z<=5.45 && !villa.blocksRoom(area.name,x,z);
   if(villa && area.name==='回忆馆')
@@ -252,6 +253,7 @@ function walkHouse(dx,dz) {
       // Villa furniture is solid; a kid already inside a footprint may still leave.
       if(typeof houseIndoorVilla!=='undefined' && houseIndoorVilla.blocksHall(x,z,step.level) &&
         !houseIndoorVilla.blocksHall(kid.x,kid.z,lv)) return;
+      if(step.level===0 && typeof houseChristmas!=='undefined' && houseChristmas.hallBlocks(x,z)) return;
     } else if(!interior(area,x-area.x,z-area.z)) return;
   }
   if(area!==old) {
@@ -1113,6 +1115,7 @@ function drawHouse() {
       [-7,7,-23,-11],[-15,-7,-23,-19],[7,15,-23,-19]];
     if(!drawStill('base',()=>rects.flatMap(rect=>baseBoxes(...rect)))) for(const rect of rects) drawBase(...rect);
     if(typeof hallCourt!=='undefined') hallCourt.plaque();
+    if(typeof houseChristmas!=='undefined') houseChristmas.drawHall(clock);
   } finally {
     if(hallLit) endIndoor();
   }
@@ -1135,6 +1138,10 @@ function drawHouse() {
       if(typeof houseTown!=='undefined') houseTown.draw();
       if(typeof houseTownZones!=='undefined') houseTownZones.draw();
       if(typeof houseTownGames!=='undefined' && (!warm || warm.games())) houseTownGames.draw();
+      if(typeof houseChristmas!=='undefined' && (!warm || warm.games())) {
+        houseChristmas.drawOutdoor(clock);
+        houseChristmas.drawSanta(clock);
+      }
     } finally {
       if(outdoors) endOutdoor(base,outHour);
     }

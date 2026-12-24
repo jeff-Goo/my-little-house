@@ -3,7 +3,7 @@
 // and the local reader. Nothing about it is sent to other players, and it ends any Shared TV.
 const houseStudy = (() => {
   const SC = Object.freeze({ x: -0.7, y: 1.95, z: -5.655 }), SW = 3.6, SH = 2.25;
-  const DOCK_FOV = 0.85, DOCK_DIST = 3.03, DOCK_EASE = 0.45, BLEED = 0.02;
+  const DOCK_FOV = 0.85, DOCK_DIST = 3.03, DOCK_EASE = 0.45, BLEED = 0.048;
   const WEREAD = 'https://weread.qq.com/';
   // 12 mm proud of the wall: the backing box sits just behind, so the two can never z-fight.
   const CUTOUT = Object.freeze({ x: SC.x, y: SC.y, z: SC.z + 0.012, w: SW, h: SH, rx: 0, ry: 0 });
@@ -122,10 +122,21 @@ const houseStudy = (() => {
     if (!seen || apart(seen, 0.001)) stillSince = at;
     return apart(sent, 0.2 - 1e-9) || (at - stillSince >= 100 && apart(sent, 0.001));
   }
+  // With __houseDeferWallQuad the room calls flushWallQuad() after gl.flush(), so the page moves with
+  // its cutout, not ahead of it. Hiding (null) is never deferred.
+  let pendingQuad = null;
   function sendQuad(next) {
     if (!quadDue(next, quad)) return;
     quad = next;
-    post({ action: 'quad', quad: next });
+    pendingQuad = null;
+    if (next && typeof window !== 'undefined' && window.__houseDeferWallQuad) pendingQuad = next;
+    else post({ action: 'quad', quad: next });
+  }
+  function flushWallQuad() {
+    const next = pendingQuad;
+    pendingQuad = null;
+    // Dropped if the page was released, hidden or re-parked in between.
+    if (next && nativeOpened && next === quad) post({ action: 'quad', quad: next });
   }
 
   // ------------------------------------------------------------ 书境
@@ -446,7 +457,7 @@ const houseStudy = (() => {
   return Object.freeze({
     SCREEN: Object.freeze({ ...SC, w: SW, h: SH }), DOCK_FOV, WEREAD, dockEye, projectWallQuad,
     open, standUp, leave: standUp, openWeRead, enter, isOpen, isWallDocked: isOpen, holdsWall,
-    releaseWall, handleEscape, setBookworld, CUTOUT_Z: CUTOUT.z, get bookworld() { return bookworld; }, wallKey, dockCamera, syncWallViewport, nativeState, wallTexture,
+    releaseWall, handleEscape, setBookworld, CUTOUT_Z: CUTOUT.z, get bookworld() { return bookworld; }, wallKey, dockCamera, syncWallViewport, flushWallQuad, nativeState, wallTexture,
     get state() { return state; },
   });
 })();

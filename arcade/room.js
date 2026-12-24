@@ -9,6 +9,7 @@ const prompt_ = document.getElementById('prompt');
 const player = document.getElementById('player');
 const frameEl = document.getElementById('game');
 if (!gl) prompt_.textContent = 'Sorry, this browser cannot show 3D (WebGL is off).';
+if (typeof window !== 'undefined') window.__houseDeferWallQuad = true;
 
 // ---------------------------------------------------------------- matrices
 
@@ -1599,6 +1600,8 @@ function outdoorPrompt() {
       prompt_.textContent = `按 E ${zAct.label.zh}（${zAct.title.zh}）${sealTxt}`;
       return;
     }
+    const xmas = typeof houseChristmas !== 'undefined' ? houseChristmas.nearest?.(kid.x, kid.z) : null;
+    if (xmas) { prompt_.textContent = xmas.prompt; return; }
     const zHere = typeof houseTownZones !== 'undefined' && houseTownZones.zoneAt ? houseTownZones.zoneAt(kid.x, kid.z) : null;
     if (zHere) {
       const nSeals = typeof houseTownZones.stampCount === 'function' ? houseTownZones.stampCount() : 0;
@@ -1755,15 +1758,19 @@ function drawKidRig(o) {
   part(head, 0, 1.72, -0.04, 0.62, 0.2, 0.56, '#6b3a12');
   part(head, 0, 1.84, 0, 0.6, 0.14, 0.54, '#ffd23f');
   part(head, 0, 1.8, 0.34, 0.4, 0.05, 0.22, '#ffd23f');
+  if (!silhouetteColor && o.only !== 'head' && o.hat > 0 && typeof houseChristmas !== 'undefined' && houseChristmas.drawOutfit) {
+    houseChristmas.drawOutfit(o.hat, head, false);
+  }
 }
 function drawKid(only) {
   const shirt = world?.shirt || '#e52521';
   const seated = kid.seated;
   const bob = kid.moving ? Math.abs(Math.sin(kid.walk)) * .06 : 0;
   const yOff = seated ? (seated.y - 0.56) : kidLocalY() + bob * (1 - blendWeights(kid.postureBlend || 0).p);
+  const hat = typeof houseChristmas !== 'undefined' ? houseChristmas.currentOutfit() : 0;
   if (kid.postureBlend > 0 || kid.punch > 0) {
     drawKidRig({ x: kid.x, y: yOff, z: kid.z, face: kid.face, shirt, blend: kid.postureBlend, punch: kid.punch,
-      walk: kid.walk, moving: !seated && kid.moving, air: !seated && kid.jumpY > 0.06, seated: !!seated, only });
+      walk: kid.walk, moving: !seated && kid.moving, air: !seated && kid.jumpY > 0.06, seated: !!seated, only, hat });
     return;
   }
   const base = chain(translate(kid.x, yOff, kid.z), rotY(kid.face));
@@ -1794,6 +1801,9 @@ function drawKid(only) {
   part(0, 1.72, -0.04, 0.62, 0.2, 0.56, '#6b3a12');
   part(0, 1.84, 0, 0.6, 0.14, 0.54, '#ffd23f');
   part(0, 1.8, 0.34, 0.4, 0.05, 0.22, '#ffd23f');
+  if (!silhouetteColor && only !== 'head' && hat > 0 && typeof houseChristmas !== 'undefined' && houseChristmas.drawOutfit) {
+    houseChristmas.drawOutfit(hat, base, false);
+  }
 }
 
 // ---------------------------------------------------------------- playing
@@ -1989,6 +1999,10 @@ addEventListener('keydown', e => {
   if (playing) { if (e.code === 'Escape') close(); return; }
   if (menuOpen) { if (e.code === 'Escape') closeMenu(); return; }
   if (shown >= 0) { viewerKey(e); return; }
+  // The house uses these keys itself, held ones too. An unclaimed key goes back to macOS, which answers with a beep.
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || !!e.target?.isContentEditable;
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey &&
+      (/^Key[WASDVPECMOTRFX]$/.test(e.code) || /^Key[QZ]$/.test(e.code) && !e.shiftKey)) e.preventDefault();
   // M town map, O friends, T quick chat. R (walkie-talkie) is immersion.js's. Saving has no key on purpose.
   if (['KeyM', 'KeyO', 'KeyT'].includes(e.code)) {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) return;
@@ -2356,6 +2370,7 @@ function loop(now) {
       update(dt);
       stepKidAction(dt);
       if (typeof indoorTick === 'function') indoorTick(dt);
+      if (typeof houseChristmas !== 'undefined') houseChristmas.tick(dt);
       if (typeof companion !== 'undefined' && !mediaArea(currentArea().name)) companion.tick(dt);
       if (!switching && !menuOpen && !inRoom()) updateDoors(dt);
       lobbyButton.hidden = menuOpen || scene === '大厅' || shown >= 0;
@@ -2436,12 +2451,20 @@ function loop(now) {
       lightQueue.length = 0;
       lightView = null;
       perfPhase(inRoom() ? 'scene' : 'house', drawScenery);
+      if (!inRoom() && scene === '大厅' && typeof houseChristmas !== 'undefined') {
+        gl.uniformMatrix4fv(U.viewProj, false, projection);
+        houseChristmas.drawSnow(cam, clock);
+      }
       perfPhase('kid', drawCharacters);
       perfPhase(inRoom() ? 'scene' : 'house', drawLight);
       if (wallCutout) {
         punchWallCutout(wallCutout);
         gl.flush?.();
       }
+      if (typeof houseWebRoom !== 'undefined') houseWebRoom.flushWallQuad?.();
+      if (typeof houseCinema !== 'undefined') houseCinema.flushWallQuad?.();
+      if (typeof houseStereo !== 'undefined') houseStereo.flushWallQuad?.();
+      if (typeof houseStudy !== 'undefined') houseStudy.flushWallQuad?.();
       setWallCutoutClass(!!wallCutout);
       if (firstPerson && kid.punch > 0) {
         gl.clear(gl.DEPTH_BUFFER_BIT);           // the hand is never buried in a wall
@@ -2463,6 +2486,8 @@ function loop(now) {
     }
     // Friends' voices follow their avatars; the listener is this kid, facing where the camera does.
     if (typeof houseSpatialVoice !== 'undefined') houseSpatialVoice.update(dt, cam.view);
+    // Films and records too: the virtual speakers stay in the room while the head turns.
+    if (typeof houseAudioStage !== 'undefined') houseAudioStage.updateListener(cam.view, currentRoomName());
   } else {
     setWallCutoutClass(false);
     if (typeof houseSpatialVoice !== 'undefined') houseSpatialVoice.update(dt);   // doors and friends still move

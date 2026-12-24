@@ -44,7 +44,7 @@ test('manifest: five unique games, in the town, clear of the door and ramp', () 
     assert.equal(m.url, `./games/${m.id}/index.html`);
     assert.equal(m.ready, fs.existsSync(url(m.url.slice(2))), `${m.id}: set ready once its page exists`);
   }
-  assert.deepEqual(plain(G.DIRECTORY), { x: 3.2, z: 25.5 });
+  assert.deepEqual(plain(G.DIRECTORY), { x: 4.4, z: 25 });
 });
 
 test('every cottage doorway apron is clear of all cottages, on level ground, with no collider', () => {
@@ -75,12 +75,12 @@ test('nearest() and blocks()', () => {
   assert.equal(G.nearest(0, 15), null);
   assert.equal(G.nearest(NaN, 30), null);
   assert.equal(G.nearest(0, 40), null);
-  assert.equal(G.nearest(3.2, 26.8).type, 'directory');
+  assert.equal(G.nearest(4.4, 26.3).type, 'directory');
   assert.ok(G.MANIFEST.every(m => m.ready === true && /开始游玩/.test(G.nearest(m.door.x, m.door.z).prompt)));
   assert.equal(G.nearest(11.7, 30.25)?.id, 'liars-tavern');               // hero radius 1.3
   assert.equal(G.nearest(-11.6, 34.75), null);                            // others 1.1
   assert.equal(G.nearest(0, 82), null, 'the Star Post letter prompt keeps its spot');
-  assert.ok(G.blocks(3.2, 25.5) && !G.blocks(0, 24.5));
+  assert.ok(G.blocks(4.4, 25) && !G.blocks(3.2, 25.5) && !G.blocks(0, 24.5));
   for (const old of [[-42, 30], [39, 26], [-32, 56], [38.5, 52.5], [40.5, 84]]) assert.ok(!G.blocks(...old, .45));
   assert.deepEqual(plain(G.MANIFEST.filter(m => m.seamless).map(m => m.id)), ['sunset-circuit', 'liars-tavern', 'splash-dash', 'fire-ice', 'starlight-arena']);
   assert.equal(G.pickBoxes().length, 7);

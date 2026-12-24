@@ -48,6 +48,8 @@ const houseInteract = (() => {
       if (spot) return act('town:' + spot.id, TOWN[spot.id] || '看看', () => houseTownGames.activate(spot.id));
       const zone = typeof houseTownZones !== 'undefined' ? houseTownZones.nearestAction?.(kid.x, kid.z) : null;
       if (zone) return act('zone:' + zone.id, ZONE[zone.id] || zone.label.zh, () => houseTownZones.activate(zone.id));
+      const bell = typeof houseChristmas !== 'undefined' ? houseChristmas?.nearest(kid.x, kid.z) : null;
+      if (bell) return act(bell.id, bell.verb, bell.run);
     }
     const at = typeof indoorFocus === 'function' ? indoorFocus() : null;
     const media = typeof mediaRooms !== 'undefined' ? mediaRooms.engine(scene) : null;
@@ -316,6 +318,15 @@ const houseImmersion = (() => {
     gameSound: () => { window.houseGameSound?.setOff(!window.houseGameSound.isOff()); renderHub(); },
     radio: () => { window.houseNet?.toggleRadio?.(); renderHub(); },
     radioFilter: () => { window.houseNet?.toggleRadioFilter?.(); renderHub(); },
+    // The holiday row (holiday-christmas.js); without that file none of it is shown.
+    xmas: () => { window.houseChristmas.setEnabled(!window.houseChristmas.isEnabled()); renderHub(); },
+    santa: () => {
+      enter();
+      const came = window.houseChristmas.summonSanta(), outside = scene === '大厅' && kid.z > 21.5;
+      const text = !came ? '🎅 圣诞老人已经在路上了' : outside ? '🎅 听，铃铛声！抬头看看天空' : '🎅 圣诞老人正飞过小镇，快到门外看看！';
+      houseAlerts.push({ id: 'xmas', text, ttl: 5000 });
+    },
+    outfit: () => { window.houseChristmas.cycleOutfit(); renderHub(); },
   };
   // Everything the card shows, so it is rebuilt only when something changes.
   function hubModel() {
@@ -330,6 +341,8 @@ const houseImmersion = (() => {
       music: typeof musicOn === 'undefined' ? true : !!musicOn, game: !window.houseGameSound?.isOff(), soundOpen,
       voice: window.houseNet?.isOnline?.()
         ? { radio: !!window.houseNet.radioOn?.(), filter: window.houseSpatialVoice?.radioFilter?.() !== false } : null,
+      xmas: window.houseChristmas ? { on: window.houseChristmas.isEnabled(),
+        outfit: window.houseChristmas.OUTFITS[window.houseChristmas.currentOutfit() - 1]?.short || '无' } : null,
     };
   }
   function renderHub(focusResume) {
@@ -403,6 +416,16 @@ const houseImmersion = (() => {
         const voice = make('div', card, 'hub-grid');
         button(voice, 'radio', '语音模式', m.voice.radio ? '📻对讲机' : '3D空间', hubActions.radio);
         button(voice, 'radioFilter', '对讲电台滤镜', m.voice.filter ? '开' : '原声', hubActions.radioFilter);
+      }
+    }
+    if (m.xmas) {
+      const row = make('div', card, 'hub-grid hub-xmas');
+      const b = button(row, 'xmas', '🎄 圣诞装饰', m.xmas.on ? '开' : '关', hubActions.xmas);
+      b.setAttribute('role', 'switch');
+      b.setAttribute('aria-checked', String(m.xmas.on));
+      if (m.xmas.on) {
+        button(row, 'santa', '🎅 呼唤圣诞老人', '', hubActions.santa);
+        button(row, 'outfit', '🎁 圣诞装扮', m.xmas.outfit, hubActions.outfit);
       }
     }
     make('p', card, 'hub-legend', 'WASD 走动 · 空格 跳 · C 蹲 · X 趴 · F 出拳 · E 交互 · M 地图 · O 联机 · T 聊天 · R 对讲');

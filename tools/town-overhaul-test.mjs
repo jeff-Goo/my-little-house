@@ -186,7 +186,7 @@ test('9b. water hexes never face the sky, except the real pool', () => {
 const PLAN = plain(P.PLAN);
 const planned = P.items();
 const PAVING = new Set(Object.values(plain(P.PAVE)));
-const DOOR_AT = [...plain(Games.MANIFEST).map(m => [m.wall, m.door.z]), [-6.9, 27.5 - .7], [6.5, 26.5 + 1.1]];
+const DOOR_AT = [...plain(Games.MANIFEST).map(m => [m.wall, m.door.z]), [-9.1, 52 - .7], [8.7, 52 + 1.1]];
 // Two walkable surfaces the plan hands over to: the Swallow Lock bridge and the Star Post terrace.
 // The Firefly Marsh boardwalk and the Skyship stair carry on from where the paving stops.
 const handover = (x, z) => (Math.abs(x + 43) <= 2.2 && z >= 42 && z <= 66) || (Math.abs(x) <= 18 && z >= 72 && z <= 96) ||
@@ -214,10 +214,10 @@ test('2. continuity: a kid walks on paving from the villa steps to every destina
   }
   const goals = {
     'sunset door': [-11.6, 33.5], 'tavern door': [11.7, 29.5], 'splash door': [-6.9, 40.5], 'fire-ice door': [7.1, 37],
-    'arena door': [12.4, 43], directory: [3.2, 25.5], 'bakery door': [6.0, 27.2], 'cottage 0 door': [-6.0, 26.8],
+    'arena door': [12.4, 43], directory: [4.4, 25.75], 'bakery door': [7.9, 52.5], 'cottage 0 door': [-8.0, 51.3],
     'mill ring north': [0, 46.5], 'mill ring south': [0, 57.5], 'postal gate': [-34, 27.5], 'citrus gate': [34, 25.5],
     'lock north end': [-43, 42], 'lock south end': [-43, 66], 'orchard gate': [40, 57], 'skyship gate': [36, 83],
-    'marsh gate': [-35, 84], 'star post': [0, 82], 'wish stand': [-1.9, 36.5], mailbox: [-2.4, 25.5],
+    'marsh gate': [-35, 84], 'star post': [0, 82], 'wish stand': [-1.9, 36.5], mailbox: [-3.6, 25],
   };
   const missed = Object.entries(goals).filter(([, [x, z]]) => !cells.some(([cx, cz]) => Math.hypot(cx - x, cz - z) <= .75)).map(([n]) => n);
   assert.deepEqual(missed, [], 'unreachable');
@@ -235,7 +235,8 @@ test('3. no stubs: every street end runs into another street, a court, a plaza o
 test('4. nothing buries the paving: no top between 0.09 and 2.3 m over any walkway', () => {
   const perfume = (x, z) => Math.hypot(x - 34, z - 27) < .8;
   const stair = (x, z) => Math.abs(x) <= 2.4 && z < 24;                       // the villa steps
-  const bakery = (x, z) => x > 5.4 && x < 6.6 && z > 24.5 && z < 28.6;        // awning, crates, barrel
+  const bakery = (x, z) => x > 7.6 && x < 8.8 && z > 50 && z < 54.1;          // awning, crates, barrel
+  const porch = (x, z) => x > -9.2 && x < -8.5 && z > 50 && z < 54;           // cottage 0's hood and window box
   const lists = [
     ['town', T.items().town.filter(i => i.type !== 'faces')],
     ['plan', planned.all.filter(i => !i.prop && !i.lamp && !i.pit)],
@@ -256,7 +257,7 @@ test('4. nothing buries the paving: no top between 0.09 and 2.3 m over any walkw
     for (const [[x0, x1], [, top], [z0, z1]] of parts) {
       if (top <= G + .09 || top >= G + 2.3) continue;
       for (let x = x0 + .06; x <= x1 - .06 + 1e-9; x += .1) for (let z = z0 + .06; z <= z1 - .06 + 1e-9; z += .1) {
-        if (!P.paved(x, z, -.04) || stair(x, z) || bakery(x, z) || perfume(x, z)) continue;
+        if (!P.paved(x, z, -.04) || stair(x, z) || bakery(x, z) || porch(x, z) || perfume(x, z)) continue;
         if (!item.faces && item.ry) {                                          // inside the turned box itself?
           const c = Math.cos(item.ry), s = Math.sin(item.ry), dx = x - item.x, dz = z - item.z;
           if (Math.abs(c * dx - s * dz) > item.w / 2 || Math.abs(s * dx + c * dz) > item.d / 2) continue;
@@ -325,6 +326,36 @@ test('7. sightlines: the plaza sees the venues and the promenade axis stays open
     for (const [[x0, x1], [, y1], [z0, z1]] of item.faces ? item.faces.map(f => boxOf(f[1])) : [itemBox(item)])
       assert.ok(!(x0 < .3 && x1 > -.3 && z0 < 49 && z1 > 24 && y1 > G + .1), `${item.color} on the axis at z ${z0.toFixed(1)}`);
   }
+});
+
+test('7b. open front: no building, lamp or tree between the arrival court and the two front venues, or over the directory', () => {
+  const boxes = [T.BAKERY, ...T.COTTAGES].map(c => [c.x - c.w / 2, c.x + c.w / 2, c.z - c.d / 2, c.z + c.d / 2]);
+  assert.ok(boxes.every(([, , z0, z1]) => z1 < 22 || z0 > 27), 'nothing on the arrival court');
+  assert.deepEqual([T.BAKERY.x, T.BAKERY.z, T.COTTAGES[0].x, T.COTTAGES[0].z], [11.2, 52, -11.2, 52]);
+  const crosses = ([ax, az], [bx, bz], [x0, x1, z0, z1]) => {
+    let lo = 0, hi = 1;
+    for (const [p, d, a, b] of [[ax, bx - ax, x0, x1], [az, bz - az, z0, z1]]) {
+      if (Math.abs(d) < 1e-9) { if (p < a || p > b) return false; continue; }
+      const t = [(a - p) / d, (b - p) / d].sort((m, n) => m - n);
+      lo = Math.max(lo, t[0]); hi = Math.min(hi, t[1]);
+    }
+    return lo <= hi;
+  };
+  const away = ([ax, az], [bx, bz], [x, z]) => {
+    const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+    return Math.hypot(x - ax - t * dx, z - az - t * dz);
+  };
+  const posts = [...PLAN.lamps.map(([x, z]) => [x, z, .2]), ...PLAN.trees.map(([, x, z, r]) => [x, z, r])];
+  for (const z of [24, 24.5, 25, 26]) for (const [id, tx, tz] of [['liars-tavern', 11.8, 29], ['sunset-circuit', -11.6, 33.5]]) {
+    for (const b of boxes) assert.ok(!crosses([0, z], [tx, tz], b), `${id}: a building in the way from z ${z}`);
+    for (const [x, pz, r] of posts) assert.ok(away([0, z], [tx, tz], [x, pz]) > r, `${id}: ${x}, ${pz} in the way from z ${z}`);
+  }
+  // The directory board (1.6 m wide), from everywhere on the arrival court and the compass plaza.
+  const D = plain(Games.DIRECTORY), seen = [];
+  for (let x = -6; x <= 6; x += .5) for (let z = 22.5; z <= 27; z += .5) seen.push([x, z]);
+  for (let a = 0; a < 32; a++) for (const r of [0, 2, 4.2]) seen.push([r * Math.cos(a / 16 * Math.PI), 33 + r * Math.sin(a / 16 * Math.PI)]);
+  for (const from of seen) for (const dx of [-.8, 0, .8]) for (const [x, z] of PLAN.lamps)
+    assert.ok(away(from, [D.x + dx, D.z], [x, z]) > .2, `lamp ${x}, ${z} over the directory from ${from}`);
 });
 
 test('10b. plan budgets: slices, draws per group, vertices, determinism', () => {

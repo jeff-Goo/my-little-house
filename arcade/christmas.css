@@ -1,0 +1,28 @@
+/* The Christmas season's only styles (holiday-christmas.js, and its row in the Esc hub).
+   Delete this file with holiday-christmas.js and nothing of it remains. Flat fills only. */
+.xmas-card { position: fixed; left: 50%; bottom: max(84px, calc(env(safe-area-inset-bottom, 0px) + 84px)); z-index: 44; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 18px; box-sizing: border-box; width: min(500px, 92vw); padding: 18px 24px 18px 20px;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #f6e9d2; pointer-events: none;
+  background: linear-gradient(100deg, #6f1620 0 84px, #2b1d17 84px); border: 1px solid #f0c45a; border-radius: 18px;
+  box-shadow: 0 0 0 4px #2b1d17, 0 0 0 5px rgba(240, 196, 90, .45), 0 18px 44px rgba(0, 0, 0, .45);
+  animation: xmasCard 10s ease both; }
+.xmas-card-icon { flex: none; width: 60px; text-align: center; font-size: 42px; line-height: 1; }
+.xmas-card-body { min-width: 0; padding-left: 10px; }
+.xmas-card-title { font: 700 20px/1.35 "Songti SC", Georgia, serif; letter-spacing: .04em; color: #ffe28a; }
+.xmas-card-wish { margin-top: 4px; font-size: 15px; line-height: 1.6; }
+.xmas-card-gift { margin-top: 8px; font-size: 15px; font-weight: 600; color: #fff3cf; }
+.xmas-card-note { margin-top: 2px; font-size: 12px; opacity: .7; }
+@keyframes xmasCard {
+  0% { opacity: 0; transform: translate(-50%, 18px); }
+  5%, 93% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, 8px); }
+}
+
+/* The festive row of the Esc hub. */
+.hub-xmas { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(240, 196, 90, .35); }
+#houseHub .hub-xmas button { border-color: rgba(240, 196, 90, .45); background: rgba(168, 32, 44, .28); }
+#houseHub .hub-xmas button:hover:not(:disabled) { background: rgba(168, 32, 44, .45); }
+#houseHub .hub-xmas button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+@media (prefers-reduced-motion: reduce) { .xmas-card { animation: none; } }
+@media (max-width: 480px) { .xmas-card { gap: 10px; padding: 14px 16px 14px 12px; background: #2b1d17; } .xmas-card-body { padding-left: 0; } }

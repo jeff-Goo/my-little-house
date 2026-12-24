@@ -83,7 +83,8 @@ const houseWarm = (() => {
       return 'slice';
     }
     o2 ??= [...named('zone', zoneSteps || []),
-      ...named('games', typeof houseTownGames !== 'undefined' ? houseTownGames.warmSteps() : [])];
+      ...named('games', typeof houseTownGames !== 'undefined' ? houseTownGames.warmSteps() : []),
+      ...named('xmas', typeof houseChristmas !== 'undefined' ? houseChristmas.warmSteps() : [])];
     const slice = o2.shift();
     if (slice) timed(slice.name, slice.run);
     if (!o2.length) { done = true; perf.doneAtMs = now(); }

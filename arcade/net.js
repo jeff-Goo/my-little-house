@@ -6,7 +6,9 @@
   const root = typeof window !== 'undefined' ? window : globalThis;
 
   const DEFAULT_SERVER = 'ws://127.0.0.1:8790/ws';
-  const EMOTES = { wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄' };
+  const EMOTES = { wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄', santa: '🎅', gift: '🎁', snow: '❄️' };
+  const PROBE_MS = 4000;
+  const clockMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const SEATS = ['seat-0', 'seat-1', 'seat-2', 'seat-3', 'seat-4', 'seat-5'];
   const BASE_ROOMS = ['大厅', '影院'];
   const EXTRA_ROOMS = ['花园', '网络房', '音乐室', '游戏室', '照片厅', '回忆馆'];
@@ -41,6 +43,7 @@
     return true;
   }
   let myShirt = '';
+  let rtt = null;                      // smoothed round trip to the relay, ms
   let seq = 0, lastPresence = null, lastSentAt = 0, lastCinemaTick = 0, lastState = null, lastStereoSig = '';
   let timers = [], warnedRoom = '', notice = '', lastLockToast = 0;
   let rates = { chat: [], emote: [], piano: [], pet: [] };
@@ -287,9 +290,12 @@
       ps: state.ps === 1 || state.ps === 2 ? state.ps : 0, pn: state.pn ? 1 : 0,
       y: jumpHeight(state),
     };
+    const host = typeof window !== 'undefined' ? window : globalThis;
+    const hat = Number(host.houseChristmas?.currentOutfit?.() || 0);
+    if (Number.isInteger(hat) && hat > 0) next.hat = Math.min(4, hat);
     const changed = !lastPresence || lastPresence.room !== next.room || lastPresence.sub !== next.sub
       || lastPresence.moving !== next.moving || lastPresence.seatId !== next.seatId || lastPresence.lv !== next.lv
-      || lastPresence.ps !== next.ps || lastPresence.pn !== next.pn
+      || lastPresence.ps !== next.ps || lastPresence.pn !== next.pn || lastPresence.hat !== next.hat
       || (lastPresence.y > 0) !== (next.y > 0);                 // took off or landed
     // A change of state leaves at once; steady walking goes out at 20 Hz.
     // A jump on the spot is movement too.
@@ -984,6 +990,7 @@
     knocks.clear();
     lastPresence = null;
     lastSentAt = 0;
+    rtt = null;
     rates = { chat: [], emote: [], piano: [], pet: [] };
     if (rtc()) rtc().reset();
     if (coop()) coop().reset();
@@ -1066,6 +1073,9 @@
     ping();
     [300, 600, 900].forEach(ms => timers.push(setTimeout(ping, ms)));
     timers.push(setInterval(ping, 10000));
+    const probe = () => send({ type: 'ping', ts: clockMs() });
+    probe();
+    timers.push(setInterval(probe, PROBE_MS));
     // Not tied to the render loop, so the host heartbeat survives a hidden tab.
     timers.push(setInterval(tickCinema, 250));
     if (lastState && SEATS.includes(lastState.seatId)) claimSeat(lastState.seatId);
@@ -1298,6 +1308,12 @@
       }
     },
     pong(msg) {
+      if (msg.ts !== undefined) {
+        const sample = clockMs() - msg.ts;
+        if (Number.isFinite(sample) && sample >= 0) rtt = rtt === null ? sample : rtt * 0.7 + sample * 0.3;
+        renderPing();
+        return;
+      }
       if (sync()) sync().recordPong(msg.t0, msg.serverTime);
       // An open game learned the clock before this sample: tell it if the answer really moved.
       if (isOnline() && Math.abs(clockOffset() - tableOffset) > 100) tableContextChanged();
@@ -1770,6 +1786,7 @@
     if (!isOnline()) { ui.log.replaceChildren(); ui.history.replaceChildren(); closeQuickChat(false); }
     ui.status.textContent = !isOnline() ? '未联机' : isHost() ? `● 房主 · ${peers.size + 1} 人在线` : '● 做客中';
     ui.status.classList.toggle('mp-on', isOnline());
+    renderPing();
     renderVoice();
     // Only rebuild on real changes, so a half-typed form is not wiped.
     const key = isOnline()
@@ -1796,10 +1813,24 @@
       ...rtcState.remotePeers.map(p => `${p.peerId}:${p.mic}:${p.muted}`)].join('|');
   }
 
+  // Round trip to the relay, and while voice is in use which way it is asked to travel.
+  function renderPing() {
+    if (!ui || !ui.ping) return;
+    const known = isOnline() && rtt !== null;
+    ui.ping.hidden = !known;
+    if (!known) return;
+    const ms = Math.round(rtt);
+    const voice = rtcState && (rtcState.micOpen || (rtcState.remotePeers || []).some(p => p.mic));
+    const path = voice ? (rtcState.relayOnly ? ' · 中继稳定' : ' · P2P 优先') : '';
+    const text = `${ms < 80 ? '🟢' : ms < 180 ? '🟡' : '🔴'} ${ms} ms${path}`;
+    if (ui.ping.textContent !== text) ui.ping.textContent = text;
+  }
+
   // Voice / share / postcard row in the chat bar: updated in place, never rebuilt.
   function renderVoice() {
     if (!ui || !ui.voice) return;
     refreshCards();
+    renderPing();
     if (ui.voice.radio) {
       const on = radioOn(), filtered = root.houseSpatialVoice?.radioFilter?.() !== false;
       const supported = !!(rtcState && rtcState.supported);
@@ -2026,8 +2057,9 @@
     const bar = el('div', { id: 'mpBar' }, [trigger]);
     const body = el('div', { className: 'mp-body' });
     const statusPill = el('span', { className: 'mp-status', text: '未联机' });
+    const pingPill = el('span', { className: 'mp-status', hidden: true, title: '到服务器的往返延迟' });
     const panel = el('div', { id: 'mpPanel', hidden: true, role: 'dialog', 'aria-label': '联机与好友' }, [
-      el('div', { className: 'mp-row mp-head' }, [el('h2', { text: '联机与好友' }), statusPill, button('✕ (O / Esc)', closePanel, 'mp-close')]),
+      el('div', { className: 'mp-row mp-head' }, [el('h2', { text: '联机与好友' }), statusPill, pingPill, button('✕ (O / Esc)', closePanel, 'mp-close')]),
       body,
     ]);
     const input = el('input', { type: 'text', maxLength: 140, placeholder: '说点什么…', autocomplete: 'off', 'aria-label': '聊天内容' });
@@ -2052,7 +2084,7 @@
     const chatBar = el('div', { id: 'mpChatBar', hidden: true }, [log, history, voice.row, emotes, form]);
     if (!document.getElementById('mpOverlay')) document.body.appendChild(el('div', { id: 'mpOverlay' }));
     ui = { trigger, panel, body, chatBar, log, toast: el('div', { id: 'mpToast', hidden: true, role: 'status' }),
-      toastTimer: 0, renderKey: '', knock: null, voice, status: statusPill, history, emotes, cards: null, deckSlot: null, quick: null };
+      toastTimer: 0, renderKey: '', knock: null, voice, status: statusPill, ping: pingPill, history, emotes, cards: null, deckSlot: null, quick: null };
     guardKeys(panel);
     guardKeys(chatBar);
     guardKeys(trigger);
@@ -2086,7 +2118,12 @@
     return false;
   }
 
+  // Everyone in the room, self included, in an order every client agrees on (gifts are dealt by it).
+  const peerOrder = () => (isOnline() ? [peerId, ...peers.keys()].sort()
+    .map(id => ({ peerId: id, isSelf: id === peerId })) : []);
+
   root.houseNet = Object.freeze({
+    peerOrder, getPeersSnapshot: peerOrder,
     isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, sendStereoState, tick, init,
     sendPianoNote, sendPetCat, stopShareForPrivacy, handleEscape,
     currentSub, peerAllowedRooms, allowedRoomList, hostPeerId,

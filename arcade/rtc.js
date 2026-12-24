@@ -1246,6 +1246,9 @@
       }
       return !cached.ctx.state || cached.ctx.state === 'running' ? cached : null;
     }
+    // audio-stage.js may hold this element's one and only source already: branch off that.
+    const staged = root.houseAudioStage?.tap?.(video);
+    if (staged) return staged.ctx.state === 'running' ? staged : null;
     const AC = root.AudioContext || root.webkitAudioContext;
     if (typeof AC !== 'function') return null;
     let ac = null;
@@ -1421,7 +1424,7 @@
     const f = newFilm(videoEl);
     f.owned.push(...stream.getTracks());
     // Once the film is routed through Web Audio (an earlier canvas share), take the sound from there.
-    if (filmAudio && filmAudio.get(videoEl) && typeof MediaStream === 'function') {
+    if (filmAudio && (filmAudio.get(videoEl) || root.houseAudioStage?.tap?.(videoEl)) && typeof MediaStream === 'function') {
       const audioTracks = await attachFilmAudio(f);
       if (audioTracks.length) {
         stream.getAudioTracks().forEach(t => { try { t.stop(); } catch {} });

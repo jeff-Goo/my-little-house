@@ -12,7 +12,8 @@
     maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 4,
   });
   const CINEMA_SEATS = Object.freeze(Array.from({ length: 6 }, (_, index) => 'seat-' + index));
-  const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄', tvlive: '📡' });
+  const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄', tvlive: '📡',
+    santa: '🎅', gift: '🎁', snow: '❄️' });
   const LIMITS = Object.freeze({
     maxName: 24, maxChat: 140, maxTitle: 120, maxUrl: 512, maxRoomGuests: 6, presenceHz: 20,
   });
@@ -181,7 +182,8 @@
           || (raw.lv !== undefined && raw.lv !== 0 && raw.lv !== 1)
           || (raw.ps !== undefined && raw.ps !== 0 && raw.ps !== 1 && raw.ps !== 2)
           || (raw.pn !== undefined && raw.pn !== 0 && raw.pn !== 1)
-          || (raw.y !== undefined && !finite(raw.y))) return invalid;
+          || (raw.y !== undefined && !finite(raw.y))
+          || (raw.hat !== undefined && !Number.isInteger(raw.hat))) return invalid;
         Object.assign(msg, {
           seq: raw.seq, room: sanitizeText(raw.room, 24),
           // x is wide enough for a 20-door photo gallery hallway; z reaches from the
@@ -196,6 +198,8 @@
           // Jump height above the floor under the player.
           y: raw.y === undefined ? 0 : Math.max(0, Math.min(8, raw.y)),
         });
+        // Gifted outfit (1..4); absent means none.
+        if (raw.hat > 0) msg.hat = Math.min(4, raw.hat);
         break;
       case 'claim_seat':
         if (!CINEMA_SEATS.includes(raw.seatId)) return invalid;
@@ -307,6 +311,12 @@
         break;
       }
       case 'ping':
+        // `t0` samples the room clock; `ts` alone is the lighter round-trip probe.
+        if (raw.ts !== undefined) {
+          if (!finite(raw.ts)) return invalid;
+          msg.ts = raw.ts;
+          break;
+        }
         if (!finite(raw.t0)) return invalid;
         msg.t0 = raw.t0;
         break;

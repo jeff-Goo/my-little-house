@@ -29,7 +29,7 @@ const houseTownGames = (() => {
     game('starlight-arena', '3D 真人 CS · 砂城行动', '空艇船坞', '🎯', '#5B4BC4', '#63F7E4', [12.4, 43], 13.0, '#ffd76a', 'high',
       '正午砂城 3D 战术射击 · 5v5 爆破 / 死斗 / 急停靶场 · 支持联机', { seamless: true }),
   ]);
-  const DIRECTORY = Object.freeze({ x: 3.2, z: 25.5 });
+  const DIRECTORY = Object.freeze({ x: 4.4, z: 25.0 });
   const STAR_POST = Object.freeze({ x: 0, z: 84 });
   const POST_ISLE = Object.freeze({ x: 11.5, y: 21.8, z: 78 });
   // Places with no game: where「前往」puts the player, and what to look at from there.

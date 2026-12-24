@@ -4,7 +4,8 @@
   'use strict';
   const root = typeof window !== 'undefined' ? window : globalThis;
 
-  const LERP_MS = 70, AHEAD_MS = 45, MAX_SPEED = .007, CHAT_MS = 5000, EMOTE_MS = 3200;
+  // 20 Hz updates over the internet arrive 60–120 ms uneven: ease a little longer and coast further.
+  const LERP_MS = 80, AHEAD_MS = 110, MAX_SPEED = .007, CHAT_MS = 5000, EMOTE_MS = 3200;
   const SKIN = '#ffc796', PANTS = '#2447c9', SHOE = '#6b3a12', HAIR = '#ffd23f';
 
   const peers = new Map();
@@ -31,7 +32,7 @@
         x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, walk: 0, ps: 0, pn: 0, blend: 0, punch: 0,
         from: { x: 0, z: 0, y: 0, yaw: 0 }, y: 0, receivedAt: 0, radio: false,
         chat: '', chatUntil: 0, emote: '', emoteUntil: 0, el: null,
-        mic: false, speaking: false, sharing: false };
+        mic: false, speaking: false, sharing: false, hat: 0 };
       peers.set(data.peerId, peer);
     }
     if (data.name !== undefined) peer.name = cleanText(data.name, 24);
@@ -51,6 +52,7 @@
       peer.moving = !!data.moving;
       peer.ps = cleanPs(data.ps);
       peer.blend = peer.ps;
+      peer.hat = cleanHat(data.hat);
     } else if (data.room !== undefined || data.x !== undefined) {
       applyPresence(data);
     }
@@ -69,6 +71,7 @@
 
   const cleanPs = v => (v === 1 || v === 2 ? v : 0);
   const PUNCH_S = 0.36;
+  const cleanHat = v => (Number.isInteger(v) && v > 0 ? Math.min(4, v) : 0);
 
   // Ground height under a peer: only the two-storey hall has stairs, a gallery and an outdoor ramp.
   function groundY(peer, x, z) {
@@ -162,6 +165,7 @@
     if (msg.moving !== undefined) peer.moving = !!msg.moving;
     if (msg.seatId !== undefined) peer.seatId = msg.seatId || null;
     if (msg.ps !== undefined) peer.ps = cleanPs(msg.ps);
+    peer.hat = cleanHat(msg.hat);      // presence omits it when there is no outfit
     // A punch plays once, when the flag comes on.
     const pn = msg.pn === 1 ? 1 : 0;
     if (pn && !peer.pn) peer.punch = PUNCH_S;
@@ -241,7 +245,7 @@
     // Crouching, crawling or punching friends use the same rig as this player (room.js).
     if ((peer.blend > 0 || peer.punch > 0) && typeof drawKidRig === 'function') {
       drawKidRig({ x, y: yOff, z, face, shirt: peer.shirt, blend: seat ? 0 : peer.blend, punch: peer.punch,
-        walk: peer.walk, moving: walking, air, seated: !!seat });
+        walk: peer.walk, moving: walking, air, seated: !!seat, hat: peer.hat });
       return;
     }
     const base = chain(translate(x, yOff, z), rotY(face));
@@ -275,6 +279,7 @@
     part(0, 1.72, -0.04, 0.62, 0.2, 0.56, SHOE);
     part(0, 1.84, 0, 0.6, 0.14, 0.54, HAIR);
     part(0, 1.8, 0.34, 0.4, 0.05, 0.22, HAIR);
+    if (peer.hat > 0) root.houseChristmas?.drawOutfit?.(peer.hat, base, false);
   }
 
   function canRender() {

@@ -12,14 +12,14 @@ let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log('  ✓ ' + name); };
 const plain = v => JSON.parse(JSON.stringify(v));
 
-// The 74 scripts of the page before the loader, in order; warmup.js joins before home.js, immersion.js after it,
-// spatial-voice.js after rtc.js.
+// The 76 scripts of the page, in order; warmup.js joins before home.js, immersion.js after it,
+// spatial-voice.js after rtc.js, audio-stage.js before stereo.js, holiday-christmas.js after town-games.js.
 const SCRIPTS = `games world-core sky outdoor-fx camera-rig house-levels colliders cabinet-art indoor-fx room
   indoor-villa indoor-interactions photo-depth photo-portal photo-tunnel heic view gallery recovery saves backup house
   memories windows reading studio piano-stage study-reader study-screen workbench album-library touch viewer-actions
   plotter-files plotter magic town-kit town-landmarks town-plan hall-court town town-zones town-zones/postal-arcade town-zones/citrus-market
   town-zones/swallow-lock town-zones/glass-orchard town-zones/firefly-marsh town-zones/skyship-yard town-zones/star-post
-  town-zones/town-atmosphere town-zones/post-isle town-games lanterns stereo entry-door gameroom-decor companion
+  town-zones/town-atmosphere town-zones/post-isle town-games holiday-christmas lanterns audio-stage stereo entry-door gameroom-decor companion
   starcatch media-rooms cinema-foyer cinema webroom net-protocol avatars cinema-sync rtc spatial-voice coop tvbridge photo-sync net
   warmup home immersion`.split(/\s+/).map(n => n + '.js');
 const ZONES = SCRIPTS.filter(s => s.startsWith('town-zones/'));
@@ -49,7 +49,7 @@ function runLoader({ webdriver = false, splash = true } = {}) {
 test('template holds every script in order; nothing loads outside it', () => {
   assert.ok(template);
   assert.deepEqual([...template[1].matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]), SCRIPTS);
-  assert.equal(SCRIPTS.length, 74);
+  assert.equal(SCRIPTS.length, 76);
   assert.doesNotMatch(INDEX.replace(template[0], ''), /<script[^>]+src=/);
 });
 
