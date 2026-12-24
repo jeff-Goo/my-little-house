@@ -1,0 +1,100 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    # Branches must be named next to tags, or pushes to them would not count. Paths do not apply to tags.
+    branches: ['**']
+    tags: ['v*']
+    paths:
+      - 'desktop/win/**'
+      - 'arcade/**'
+      - 'VERSION'
+      - '.github/workflows/build-windows.yml'
+  pull_request:
+    paths:
+      - 'desktop/win/**'
+      - 'arcade/**'
+      - 'VERSION'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      HOUSE_PACKAGES_DIR: ${{ github.workspace }}\desktop\win\packages
+    steps:
+      # The pages ship exactly as they are in the repository, not with Windows line ends.
+      - name: Keep line ends
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: The tag must match VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -TotalCount 1).Trim()
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME, but VERSION says $version" }
+
+      - name: NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: desktop/win/packages
+          key: house-packages-${{ hashFiles('desktop/win/CMakeLists.txt') }}
+
+      - name: Build, test and package
+        shell: pwsh
+        run: pwsh -NoProfile -File desktop/win/build-win.ps1 -Configuration Release
+
+      - name: Check the results
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -TotalCount 1).Trim()
+          foreach ($name in "MyLittleHouse-v$version-win64-portable.zip", "MyLittleHouse-v$version-win64-setup.exe") {
+            $file = Get-Item -LiteralPath "desktop/win/dist/$name"
+            if ($file.Length -lt 1MB) { throw "$name has only $($file.Length) bytes" }
+            Write-Host "$name  $([math]::Round($file.Length / 1MB, 1)) MB"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyLittleHouse-win64
+          if-no-files-found: error
+          path: |
+            desktop/win/dist/MyLittleHouse-v*-win64-portable.zip
+            desktop/win/dist/MyLittleHouse-v*-win64-setup.exe
+            desktop/win/dist/SHA256SUMS.txt
+
+  # Apart from the build, so that only a pushed tag ever gets the right to write.
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MyLittleHouse-win64
+          path: dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          files: |
+            dist/MyLittleHouse-v*-win64-portable.zip
+            dist/MyLittleHouse-v*-win64-setup.exe
+            dist/SHA256SUMS.txt

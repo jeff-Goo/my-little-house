@@ -1792,10 +1792,11 @@
     const input = el('input', { type: 'text', maxLength: 120, value: shareTitle, placeholder: '例如：千与千寻', autocomplete: 'off',
       oninput: () => { shareTitle = input.value; } });
     const tv = tvSupported();
+    const hostTag = root.houseDesktop?.platform === 'windows' ? '🪟 Windows 小屋' : '🍎 Mac 小屋';
     const explain = native && tv
-      ? '🍎 Mac 小屋：在影院或网络房打开网页电视，朋友一进门就自动「📺 共享电视」——你挑片、播 B站/YouTube/抖音（含弹幕和声音），朋友实时看到同一台电视。本地影片一播放就自动直播。'
+      ? `${hostTag}：在影院或网络房打开网页电视，朋友一进门就自动「📺 共享电视」——你挑片、播 B站/YouTube/抖音（含弹幕和声音），朋友实时看到同一台电视。本地影片一播放就自动直播。`
       : native
-      ? '🍎 Mac 小屋：YouTube/B站/抖音/Vimeo 放到影院自动同步；本地影片一播放就自动直播；投其他网页请用 Chrome 打开小屋。'
+      ? `${hostTag}：YouTube/B站/抖音/Vimeo 放到影院自动同步；本地影片一播放就自动直播；投其他网页请用 Chrome 打开小屋。`
       : '📺 YouTube/B站/抖音/Vimeo 放到影院自动同步；本地影片一播放就自动直播；只有 Netflix/爱奇艺等才需要「🖥️ 投浏览器标签页」（只选那个标签页并勾选音频）。';
     const tabButton = !native && rtcState.shareSupported
       && button('🖥️ 投浏览器标签页（Netflix / 爱奇艺 / 其他网站）', () => toggleShare(true));

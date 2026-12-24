@@ -1,0 +1,37 @@
+// house.rc - the icon (dcomp_shell.cpp loads number 1) and what Explorer shows under Details.
+#pragma code_page(65001)
+#include <winver.h>
+#include "house_version.h"
+
+LANGUAGE 0x04, 0x02
+
+1 ICON "house.ico"
+
+1 VERSIONINFO
+FILEVERSION HOUSE_VERSION_CSV
+PRODUCTVERSION HOUSE_VERSION_CSV
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName", "我的小屋"
+            VALUE "FileDescription", "我的小屋 · 七扇门"
+            VALUE "FileVersion", HOUSE_VERSION_STR
+            VALUE "InternalName", "HouseDesktop"
+            VALUE "LegalCopyright", "Copyright (C) 2026 我的小屋"
+            VALUE "OriginalFilename", "我的小屋.exe"
+            VALUE "ProductName", "我的小屋"
+            VALUE "ProductVersion", HOUSE_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

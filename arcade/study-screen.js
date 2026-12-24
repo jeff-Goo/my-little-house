@@ -290,13 +290,15 @@ const houseStudy = (() => {
     card('本地书架', 'PDF · TXT · MD，仅存本机', () => enter('local'));
     card('写日记', '记下今天的故事', () => diary(true));
     card('翻日记', '按日期或文字查找', () => diary(false));
-    card('打开 Mac 图书 ↗', 'Apple Books 在屏幕外打开', () => {
-      if (bridge()?.native) {
-        bridge().postMessage({ action: 'reading', app: 'books', cmd: 'launch' });
-        note = '已打开 Mac「图书」';
-      } else note = '请在 Mac 桌面版里使用，或直接打开「图书」App';
-      paintBar();
-    });
+    if (bridge()?.platform !== 'windows') {
+      card('打开 Mac 图书 ↗', 'Apple Books 在屏幕外打开', () => {
+        if (bridge()?.native) {
+          bridge().postMessage({ action: 'reading', app: 'books', cmd: 'launch' });
+          note = '已打开 Mac「图书」';
+        } else note = '请在 Mac 桌面版里使用，或直接打开「图书」App';
+        paintBar();
+      });
+    }
   }
   function webCard() {
     const host = ui.screen;

@@ -705,9 +705,10 @@
     const app = APPS[web.source];
     const took = !app ? (prefs.mode === 'speakers' ? '✨ 外放澄澈已接管在线音轨' : web.owner === 'hall' ? '✨ 录音棚声场已接管在线音轨' : '✨ 7.1.4 录音棚/全景声已接管在线音轨')
       : (prefs.mode === 'speakers' ? '✨ 外放澄澈已接管 ' : '✨ 6.1 声场已接管 ') + app;
-    const label = !d ? '原声直通 · 在 Mac 桌面端可接管在线音轨' : !supported ? '原声直通 · 需要 macOS 14.2 或更新' : !on ? '原声直通'
+    const isWin = d?.platform === 'windows';
+    const label = !d ? '原声直通 · 在 Mac 桌面端可接管在线音轨' : !supported ? (isWin ? '原声直通 · 需要 Windows 11' : '原声直通 · 需要 macOS 14.2 或更新') : !on ? '原声直通'
       : live ? took
-      : web.state === 'permission' ? (app ? '原声直通 · 请在 系统设置 › 隐私与安全性 › 屏幕与系统录音 中允许我的小屋捕获系统音频' : '需在系统设置允许系统音频捕获')
+      : web.state === 'permission' ? (isWin ? '原声直通 · 声场暂不可用' : app ? '原声直通 · 请在 系统设置 › 隐私与安全性 › 屏幕与系统录音 中允许我的小屋捕获系统音频' : '需在系统设置允许系统音频捕获')
       : web.state === 'unavailable' ? '原声直通 · 声场暂不可用'
       : web.state === 'off' ? '原声直通' : app ? '等待 ' + app + ' 出声…' : '等待网页出声…';
     return { active: !!web.owner, owner: web.owner, source: web.source, supported, enabled, live, state: web.state, label };

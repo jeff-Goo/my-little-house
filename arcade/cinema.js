@@ -1352,7 +1352,7 @@ const houseCinema = (() => {
   function acousticNote(state) {
     if(sweepStep) return `正在巡检：${sweepStep.label} (${sweepStep.index}/${sweepStep.total})`;
     if(streamMode && streamURL) return audioStage()?.webStatus?.().live
-      ? '在线音轨经本机实时处理 · 头部追踪已开启' : '在线网页音轨由 Mac 桌面端接管；本地影片始终可用 7.1.4 声场';
+      ? '在线音轨经本机实时处理 · 头部追踪已开启' : (window.houseDesktop?.platform === 'windows' ? '在线网页音轨由 Windows 桌面端接管；本地影片始终可用 7.1.4 声场' : '在线网页音轨由 Mac 桌面端接管；本地影片始终可用 7.1.4 声场');
     if(liveStream) return '房主的实时投屏走系统原声';
     if(!videoURL) return '播放本地影片后，声场自动生效';
     if(filmStaged===false) return '这部影片正以原声播放（声场暂不可用）';
