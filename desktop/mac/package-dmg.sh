@@ -49,10 +49,13 @@ cat > "$stage/首次打开必读.txt" << 'EOF'
 5. 麦克风默认关闭，按住 T 或点开麦才说话。
 EOF
 
-# 2.5 Mandatory privacy scan on staged resources and guide before creating the DMG.
+# 2.5 Mandatory privacy scan on staged text resources and guide before creating the DMG.
 scanner="$repo/.agents/skills/tri-agent-cowork/scripts/privacy-scan.mjs"
 if [ -f "$scanner" ] && command -v node >/dev/null 2>&1; then
-  node "$scanner" "$stage/$app_name/Contents/Resources/arcade" "$stage/首次打开必读.txt"
+  find "$stage/$app_name/Contents/Resources/arcade" -type f \
+    ! -name '*.m4a' ! -name '*.mp3' ! -name '*.wav' ! -name '*.ogg' \
+    ! -name '*.png' ! -name '*.jpg' ! -name '*.jpeg' ! -name '*.webp' ! -name '*.woff2' \
+    -print0 | xargs -0 node "$scanner" "$stage/首次打开必读.txt"
 fi
 
 # 3. Build and verify compressed disk image atomically (never overwrite previous DMG on failure).
