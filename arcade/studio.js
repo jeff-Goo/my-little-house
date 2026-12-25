@@ -326,14 +326,20 @@ const pianoStudio = (() => {
     const vel=Number.isFinite(velocity)?Math.max(.1,Math.min(1,velocity)):.9;
     let sounded=false;
     try {
-      if(typeof synth!=='undefined' && typeof AudioContext==='function') {
-        const sound=()=>{
-          if(synth.state!=='running') return;
-          const damper=strike(synth,n,synth.currentTime,vel);
-          damper.gain.setTargetAtTime(0,synth.currentTime+.32,.055);
+      const AC = typeof AudioContext === 'function' ? AudioContext : (typeof webkitAudioContext === 'function' ? webkitAudioContext : null);
+      if (AC) {
+        let ac = (typeof synth !== 'undefined' && synth) ? synth : null;
+        if (!ac) {
+          ac = new AC();
+          try { synth = ac; } catch {}
+        }
+        const sound = () => {
+          if (ac.state !== 'running') return;
+          const damper = strike(ac, n, ac.currentTime, vel);
+          damper.gain.setTargetAtTime(0, ac.currentTime + .32, .055);
         };
-        if(synth && synth.state==='running') {sound();sounded=true;}
-        else if(synth && synth.state==='suspended') synth.resume().then(sound,()=>{});
+        if (ac.state === 'running') { sound(); sounded = true; }
+        else if (ac.state === 'suspended') ac.resume().then(sound, () => {});
       }
     } catch {}
     friends.set(n,{color,name:String(name||'').slice(0,24),until:Date.now()+260});
