@@ -413,6 +413,17 @@
   body.study-bookworld #studyBar:hover, body.study-bookworld #studyBar:focus-within { opacity:1 }
   body.study-docked #prompt, body.study-docked #viewHint, body.study-docked #homeButton, body.study-docked #lobbyButton,
   body.study-docked #photoButtons { display:none }
+  /* The study's game table: one small walnut and brass bar while seated. */
+  #chessBar { position:fixed; left:50%; bottom:calc(16px + env(safe-area-inset-bottom, 0px)); transform:translateX(-50%); z-index:31; box-sizing:border-box; max-width:96vw; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:2px; padding:4px 8px; background:#2a180ff2; color:#f3e3c0; border:1px solid #a8844a; border-radius:22px; box-shadow:0 6px 18px #0006; font:13px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif }
+  #chessBar button { min-height:32px; padding:0 11px; border:0; border-radius:999px; background:transparent; color:inherit; font:inherit; white-space:nowrap; cursor:pointer }
+  #chessBar button:hover { background:#c9a86a33 }
+  #chessBar button:focus-visible { outline:2px solid #d8ab55; outline-offset:1px }
+  #chessBar button.on { background:#c9a24a; color:#2b1a10; font-weight:700 }
+  #chessBar button:disabled { opacity:.4; cursor:default }
+  #chessBar .status { min-width:8em; padding:0 10px; text-align:center; white-space:nowrap; color:#f6d794 }
+  #chessBar .status.alert { color:#ffb08a; font-weight:700 }
+  body.chess-docked #prompt, body.chess-docked #viewHint, body.chess-docked #homeButton, body.chess-docked #lobbyButton,
+  body.chess-docked #photoButtons, body.chess-docked #usePrompt { display:none }
   .readingBook { display:grid; grid-template-columns: minmax(210px, 42%) 1fr; gap:20px; font-size:15px; }
   .readingCard { font:19px/1.9 serif; padding:26px 22px; background:#fffef8; border:1px solid #ead9b9; border-radius:12px }
   #indoorToast { position:fixed; left:50%; bottom:18%; transform:translateX(-50%); z-index:5; padding:9px 18px; border-radius:18px; background:#fff7e6; color:#392e30; font:15px sans-serif; pointer-events:none; max-width:86vw }
@@ -863,6 +874,7 @@
 <script src="piano-stage.js"></script>
 <script src="study-reader.js"></script>
 <script src="study-screen.js"></script>
+<script src="study-chess.js"></script>
 <script src="workbench.js"></script>
 <script src="album-library.js"></script>
 <script src="touch.js"></script>

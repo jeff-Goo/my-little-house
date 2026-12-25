@@ -15,6 +15,11 @@ const protocolSource = readFileSync(new URL('../arcade/net-protocol.js', import.
 const sandbox = { URL };
 runInNewContext(protocolSource, sandbox, { filename: 'net-protocol.js' });
 const { VERSION, PUBLIC_ROOMS, NEVER_SHARED, LIMITS, EMOTES, validateClientMessage } = sandbox.houseNetProtocol;
+// The study's game table: the same rules and table the players' own pages run.
+const chessSandbox = {};
+runInNewContext(readFileSync(new URL('../arcade/study-chess.js', import.meta.url), 'utf8'), chessSandbox, { filename: 'study-chess.js' });
+const chessTable = chessSandbox.houseChess;
+const CHESS_ROOM = '日记室';
 
 const MIME_TYPES = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -208,6 +213,7 @@ function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
     pianoBucket: { tokens: 40, last: performance.now() },
     hatBucket: { tokens: 12, last: performance.now() },
     catBucket: { tokens: 8, last: performance.now() },
+    chessBucket: { tokens: 12, last: performance.now() },
     probeBucket: { tokens: 1, last: performance.now() },
     chatTimes: [], emoteTimes: [], tableTimes: [], arenaTimes: [], seatTimes: [], petTimes: [], roomsTimes: [], jukeboxTimes: [], lastSeq: 0,
     info: {
@@ -340,6 +346,7 @@ export function createRelayServer({
       peers: new Map([[peerId, peer]]), pending: new Map(), seats: {},
       cinema: { mode: 'none', src: '', title: '', playing: false, pos: 0, rate: 1, revision: 0, serverTime: Date.now() },
       webroom: { url: '', title: '', revision: 0, serverTime: Date.now() },
+      chess: chessTable.createTable(),   // the study's 象棋 / 五子棋 table
       xmasSanta: null,                   // { gifts, opened: [ids] } while the host's Santa gifts are out
       tableHosts: {},                    // game -> { hostId, players: Set<peerId> }, in order of arrival
       cinemaSharedControl: true,         // may guests work the cinema remote
@@ -361,6 +368,7 @@ export function createRelayServer({
       rtcConfig: rtcConfigFor(room, peerId, resumed),
       roomId: room.roomId, inviteCode: room.inviteCode, peerId, expiresAt: room.expiresAt, allowedRooms: room.allowedRooms,
       seats: room.seats, cinema: room.cinema, webroom: room.webroom, stereo: room.stereo,
+      chess: chessFor(room, room.host),
       tableHosts: tableHostMap(room), cinemaSharedControl: room.cinemaSharedControl, jukeboxQueue: room.jukeboxQueue,
       reconnectToken: token, reconnectGraceMs,
       ...(resumed && { resumed: true, locked: room.locked, serverTime: Date.now(),
@@ -377,6 +385,7 @@ export function createRelayServer({
       peers: [...room.peers.values()].filter(p => p !== peer && !p.offline).map(p => visiblePeerInfo(p, peer)),
       seats: room.seats, cinema: room.cinema,
       webroom: peer.allowedRooms.includes('网络房') ? room.webroom : null,
+      chess: chessFor(room, peer),
       stereo: room.stereo, jukeboxQueue: room.jukeboxQueue,
       tableHosts: tableHostMap(room), cinemaSharedControl: room.cinemaSharedControl,
       xmasSanta: peer.allowedRooms.includes('大厅') ? room.xmasSanta : null,
@@ -458,6 +467,18 @@ export function createRelayServer({
     return true;
   }
 
+  // The study's game table, only ever told to those the study is open to (the host too: closed means closed).
+  const chessFor = (room, peer) => (peer.allowedRooms.includes(CHESS_ROOM) ? chessTable.snapshot(room.chess) : null);
+  function broadcastChess(room, except) {
+    const chess = chessTable.snapshot(room.chess);
+    for (const other of room.peers.values()) {
+      if (other.ws !== except && other.allowedRooms.includes(CHESS_ROOM)) send(other.ws, 'chess_state', { chess });
+    }
+  }
+  function leaveChess(room, peerId, except) {
+    if (chessTable.act(room.chess, peerId, { op: 'stand' }).ok) broadcastChess(room, except);
+  }
+
   // The first to sit down at a game runs its table; when they go, the next in line takes over.
   function tableHostMap(room) {
     return Object.fromEntries(Object.entries(room.tableHosts).map(([game, table]) => [game, table.hostId]));
@@ -482,6 +503,7 @@ export function createRelayServer({
     if (!room.peers.delete(peerId)) return;
     clearTimeout(peer.graceTimer);
     if (clearSeat(room, peer)) broadcast(room, 'seat_update', { seats: room.seats });
+    leaveChess(room, peerId, peer.ws);
     for (const game of Object.keys(room.tableHosts)) tableLeave(room, peerId, game);
     releaseCinema(room, peerId, peer.ws);
     if (kicked) {
@@ -528,6 +550,7 @@ export function createRelayServer({
     Object.assign(info, { moving: false, mic: false, speaking: false, sharing: false, radio: false,
       musicSharing: false, musicStreamId: '', musicTrackId: '', boombox: false });
     if (clearSeat(room, peer)) broadcast(room, 'seat_update', { seats: room.seats }, peer.ws);
+    leaveChess(room, peerId, peer.ws);
     for (const game of Object.keys(room.tableHosts)) tableLeave(room, peerId, game);
     releaseCinema(room, peerId, peer.ws);
     if (host) broadcast(room, 'host_offline', { peerId, graceMs: reconnectGraceMs }, peer.ws);
@@ -602,6 +625,8 @@ export function createRelayServer({
       if (!takeToken(session.peer.hatBucket, now, 6, 12)) return;
     } else if (isAdmitted && raw?.type === 'cat_state') {
       if (!takeToken(session.peer.catBucket, now, 6, 8)) return;
+    } else if (isAdmitted && raw?.type === 'chess_action') {
+      if (!takeToken(session.peer.chessBucket, now, 6, 12)) return;
     } else if (isAdmitted && raw?.type === 'table_msg') {
       // Its own bucket: excess is dropped, never a disconnect. The shooter and the racer need 20 Hz and share
       // one allowance, so having both open cannot double it; the table games do not need it.
@@ -697,6 +722,14 @@ export function createRelayServer({
           peerId, name, shirt: peer.info.shirt, key: msg.key, vel: msg.vel, serverTime: Date.now(),
         }, ws);
         break;
+      case 'chess_action': {
+        if (!peer.allowedRooms.includes(CHESS_ROOM)) break;
+        const { v, type, ...action } = msg;
+        // Everyone in the study hears of it, the player too; a refused action only puts its own sender right.
+        if (peer.info.room === CHESS_ROOM && chessTable.act(room.chess, peerId, action).ok) broadcastChess(room);
+        else send(ws, 'chess_state', { chess: chessTable.snapshot(room.chess) });
+        break;
+      }
       case 'xmas_hat': {
         const { v, type, ...hat } = msg;
         if (msg.kind === 'santa' || msg.kind === 'reset') {      // the host's ceremony only
@@ -761,6 +794,7 @@ export function createRelayServer({
         Object.assign(peer.info, { room: roomName, sub, x, z, lv, yaw, moving, ps: msg.ps, pn: msg.pn, y: msg.y, hat: msg.hat || 0 });
         peer.lastSeq = seq;
         broadcastPresence(room, peer);
+        if (roomName !== CHESS_ROOM) leaveChess(room, peerId);
         // A guest's live picture does not outstay their visit to the cinema.
         if (!isHost && roomName !== '影院' && room.cinema.mode === 'live') releaseCinema(room, peerId);
         break;
@@ -810,6 +844,11 @@ export function createRelayServer({
         if (next.includes('网络房') && room.webroom.url) {
           broadcastRoomAllowed(room, '网络房', 'webroom_sync', { webroom: room.webroom }, ws);
         }
+        // Whoever the study closed on leaves its game table; whoever it opened to sees the board at once.
+        for (const other of room.peers.values()) {
+          if (!other.allowedRooms.includes(CHESS_ROOM)) chessTable.act(room.chess, other.info.peerId, { op: 'stand' });
+        }
+        if (added.includes(CHESS_ROOM) || removed.includes(CHESS_ROOM)) broadcastChess(room);
         break;
       }
       case 'claim_seat': {

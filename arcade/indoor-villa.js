@@ -51,6 +51,8 @@ const houseIndoorVilla = (() => {
       footstool: around(8.85, 1.45, .25), lamp: around(7.2, 2.85, .2),
       desk: [.2, 3.4, 4.3, 5.4], deskChair: around(1.8, 3.6, .3),
       daybed: [2, 5.4, -5.4, -4.0], divider: [-3.8, -3.4, -5.45, -1.9],
+      // The game table and its two seats (study-chess.js draws them).
+      chessTable: [-7.25, -5.75, 1.75, 3.25], chessSeatA: [-6.86, -6.14, 3.34, 4.06], chessSeatB: [-6.86, -6.14, .94, 1.66],
     },
     回忆馆: {
       guestBook: [-1.76, 1.76, -3.5, -2.1], // drawn by memoryWall
@@ -66,7 +68,8 @@ const houseIndoorVilla = (() => {
     编程室: [['screen', CODING[1].min, CODING[1].max], ['desk', CODING[0].min, CODING[0].max],
       hit('desk', AT.编程室.desk, 0, .85)],
     日记室: [hit('seat', around(CHAIR.x, CHAIR.z, .7), 0, 1.7), hit('desk', AT.日记室.desk, 0, 1.15),
-      ['desk', [-2.6, .68, -5.75], [1.2, 2.95, -5.55]]], // the north-wall reading screen
+      ['desk', [-2.6, .68, -5.75], [1.2, 2.95, -5.55]], // the north-wall reading screen
+      hit('chess', AT.日记室.chessTable, 0, .97), hit('chess', AT.日记室.chessSeatA, 0, 1.04), hit('chess', AT.日记室.chessSeatB, 0, 1.04)],
     回忆馆: [['desk', [-1.9, 0, -3.6], [1.9, 1.15, -2.05]]],
   };
 
@@ -959,6 +962,7 @@ const houseIndoorVilla = (() => {
         addLight(QUAD, chain(translate(2.72, .822, 4.84), rotX(-PI / 2), scale(w, d, 1)), rgb('#ffbe6a'), strength);
       }
     }
+    if (typeof houseChess !== 'undefined') houseChess.draw();
     flames(11.32, .2, 0, true, 'diary-east', '日记室');
     // Floating books, the quill and the star-rings (hogwarts-magic.js).
     if (typeof houseWizardry !== 'undefined') houseWizardry.drawStudy(typeof clock === 'number' ? clock : 0);

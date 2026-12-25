@@ -208,6 +208,9 @@
   const peerShirt = peerId => (peers.get(peerId) || {}).shirt || '';
 
   function seatOf(peer) {
+    // A friend playing at the study's game table (study-chess.js).
+    const chess = typeof houseChess !== 'undefined' && peer.room === '日记室' ? houseChess.seatCoords?.(peer.peerId) : null;
+    if (chess) return chess;
     if (!peer.seatId) return null;
     const cinema = typeof houseCinema !== 'undefined' ? houseCinema : root.houseCinema;
     const seat = cinema && cinema.seatCoords ? cinema.seatCoords(peer.seatId) : null;

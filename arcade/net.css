@@ -392,6 +392,6 @@
 #mpSelfSpeak[hidden] { display: none; }
 
 /* The chat bar never sits on a docked screen, and keeps to its input line until it is wanted. */
-body:is(.cinema-docked, .study-docked, .piano-docked, .wall-docked) #mpChatBar:not(.mp-docked) { display: none !important; }
+body:is(.cinema-docked, .study-docked, .piano-docked, .chess-docked, .wall-docked) #mpChatBar:not(.mp-docked) { display: none !important; }
 #mpChatBar:not(.mp-docked):not(:focus-within):not(:hover) { width: min(46vw, 190px); padding: 4px; opacity: .72; }
 #mpChatBar:not(.mp-docked):not(:focus-within):not(:hover) > :not(form, .mp-log) { display: none; }

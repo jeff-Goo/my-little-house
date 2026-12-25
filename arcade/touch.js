@@ -11,7 +11,7 @@ const touchPad=(()=>{
 
   // 任一界面占用时隐藏；若某全局尚未就绪，宁可隐藏也不让渲染循环抛错
   function blocked(){
-    try{return !!(menuOpen||playing||switching||shown>=0||(desk&&desk.open)||(typeof housePiano!=='undefined'&&housePiano.isOpen())||(typeof houseStudy!=='undefined'&&houseStudy.isOpen())||(typeof mediaRooms!=='undefined'&&mediaRooms.overlayOpen()));}
+    try{return !!(menuOpen||playing||switching||shown>=0||(desk&&desk.open)||(typeof housePiano!=='undefined'&&housePiano.isOpen())||(typeof houseStudy!=='undefined'&&houseStudy.isOpen())||(typeof houseChess!=='undefined'&&houseChess.isOpen())||(typeof mediaRooms!=='undefined'&&mediaRooms.overlayOpen()));}
     catch(err){return true;}
   }
   function clearKeys(){for(const k in KEYS)KEYS[k]=false;}
@@ -76,7 +76,7 @@ const touchPad=(()=>{
     if(hifi)return hifi.label;
     const live=typeof indoorFocus==='function'?indoorFocus():null;
     if(live)return !live.target?'起身':live.target.kind==='seat'&&!live.seat?'坐下':'互动';
-    if(scene==='日记室')return byChair()?'阅读':'日记';
+    if(scene==='日记室')return typeof houseChess!=='undefined'&&houseChess.nearSeat(kid.x,kid.z)?'对弈':byChair()?'阅读':'日记';
     if(scene==='音乐室')return '弹琴';
     if(scene==='回忆馆')return '相册';
     if(scene==='编程室')return '笔记';

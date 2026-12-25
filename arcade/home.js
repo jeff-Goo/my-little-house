@@ -178,6 +178,8 @@ function indoorClick(id) {
     api.activate(t,indoorCtx());
   else if(seat!==t) destination=scene==='大厅' ? {x:t.stand[0],y:t.y,z:t.stand[1],level:t.level} : {x:t.stand[0],y:0,z:t.stand[1]};
 }
+// The free seat of the study's game table within reach, or null.
+const chessSeat=()=>scene==='日记室' && !kid.seated && typeof houseChess!=='undefined' ? houseChess.nearSeat(kid.x,kid.z) : null;
 function scenePrompt() {
   buttons.hidden = true;
   near = focus = null;
@@ -191,6 +193,7 @@ function scenePrompt() {
   if(hifi) { prompt_.textContent=hifi.prompt; return; }
   if(scene==='回忆馆') { prompt_.textContent=memoryWall.hint(); return; }
   if(scene==='花园') { prompt_.textContent='花园 · E / Enter 种花或玩露珠花圃'; return; }
+  if(chessSeat()) { prompt_.textContent='对弈桌 · E / Enter 坐下对弈'; return; }
   if(byChair()) { prompt_.textContent='炉边阅读 · E / Enter 读日记'; return; }
   if(scene==='日记室') { prompt_.textContent='书房 · E / Enter 打开阅读屏（微信读书 · 本地书架 · 日记）'; return; }
   if(scene==='编程室') { prompt_.textContent='编程室 · E / Enter 写笔记 · 点击右屏画图'; return; }
@@ -204,6 +207,7 @@ function useScene() {
   if(media) return media.use(kid);
   const portal=scene==='大厅' && typeof mediaRooms!=='undefined' && mediaRooms.nearbyPortal(kid.x,kid.z);
   if(portal) return travel(portal.name);
+  if(chessSeat()) return void houseChess.open(chessSeat());
   if(byChair()) return readDiary();
   if(scene==='大厅') houseMap();
   else workstation();
@@ -213,6 +217,7 @@ async function travel(name, index=-1, photo=-1) {
   desk.close();
   if(typeof housePiano!=='undefined') housePiano.close();
   if(typeof houseStudy!=='undefined') houseStudy.leave();
+  if(typeof houseChess!=='undefined') houseChess.close();
   clearJump();
   indoorApi()?.dispose();
   if(typeof mediaRooms!=='undefined' && scene && scene!==name) mediaRooms.leave(scene);
@@ -786,6 +791,7 @@ function clickWorld(e) {
   else if(type==='screen') plotter.open();
   else if(type==='seat') readDiary();
   else if(type==='desk') workstation();
+  else if(type==='chess') houseChess.approach(point);
 }
 
 // Canvas gestures, tracked per pointerId (B1a).
@@ -808,7 +814,7 @@ for(const type of ['pointerup','pointercancel']) {
 const pointers=new Map();
 let drag=null, pinch=null;
 const TAP_SLOP={mouse:6,pen:6,touch:12}, TOUCH_BAND=12, TURN_PER_PX=.006;
-const cameraInput=()=>!menuOpen && !switching && shown<0 && !playing && !desk.open && !(typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen()) && !(typeof houseStereo!=='undefined' && houseStereo.isOpen?.()) && !(typeof housePiano!=='undefined' && housePiano.isOpen()) && !(typeof houseStudy!=='undefined' && houseStudy.isOpen());
+const cameraInput=()=>!menuOpen && !switching && shown<0 && !playing && !desk.open && !(typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen()) && !(typeof houseStereo!=='undefined' && houseStereo.isOpen?.()) && !(typeof housePiano!=='undefined' && housePiano.isOpen()) && !(typeof houseStudy!=='undefined' && houseStudy.isOpen()) && !(typeof houseChess!=='undefined' && houseChess.isOpen());
 const band=v=>Math.sign(v)*Math.max(0,Math.abs(v)-TOUCH_BAND);
 const fingerSpan=()=>{
   const [a,b]=[...pointers.values()];
@@ -1118,6 +1124,8 @@ if (typeof window !== 'undefined' && window.__houseOpening) {
     dx=clamp(dx,-MAX_STEP_PX,MAX_STEP_PX); dy=clamp(dy,-MAX_STEP_PX,MAX_STEP_PX);
     // Gliding through the memory tunnel the mouse turns the traveller's head, not the room's camera (gallery.js).
     if(typeof galleryTransitionLook==='function' && galleryTransitionLook(dx,dy)) return;
+    // At the game table the mouse turns the seated player's head (study-chess.js).
+    if(typeof houseChess!=='undefined' && houseChess.look(dx,dy)) return;
     if(lookPaused()) return;
     // Mouse right = turn right, mouse up = look up (same sense as a drag).
     if(firstPerson) kid.face-=dx*LOOK_PER_PX;
@@ -1129,6 +1137,7 @@ if (typeof window !== 'undefined' && window.__houseOpening) {
   });
 
   function centerClick() {
+    if(locked && typeof houseChess!=='undefined' && houseChess.isOpen()) return void houseChess.clickCenter();
     if(!locked || lookPaused() || !projection) return;
     // Aiming at a door, seat or exhibit uses it; a click at anything else is a punch.
     const aim={clientX:canvas.clientWidth/2,clientY:canvas.clientHeight/2};

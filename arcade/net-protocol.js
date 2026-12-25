@@ -38,7 +38,9 @@
   }
 
   const TABLE_GAMES = Object.freeze(['liars-tavern', 'splash-dash', 'fire-ice', 'starlight-arena', 'sunset-circuit']);
-  const TABLE_LIMITS = Object.freeze({ maxBytes: 2048, maxDepth: 5, maxTo: 64 });
+  // The study's game table (study-chess.js): red / black stones, black / white stones.
+  const CHESS_SEATS = Object.freeze(['chess-a', 'chess-b']);
+  const TABLE_LIMITS =Object.freeze({ maxBytes: 2048, maxDepth: 5, maxTo: 64 });
   const XMAS_GIFTS = 12;                 // holiday-christmas.js GIFT_SPOTS
   function xmasGifts(list) {
     if (!Array.isArray(list) || list.length > XMAS_GIFTS) return null;
@@ -294,6 +296,32 @@
         msg.vel = raw.vel === undefined ? 0.9 : raw.vel;
         if (!finite(msg.vel) || msg.vel < 0.1 || msg.vel > 1) return invalid;
         break;
+      case 'chess_action': {
+        // Shape only; whose turn it is and whether the move is legal is the relay's to say.
+        const cell = (at, rows, cols) => at && typeof at === 'object' && Number.isInteger(at.r) && Number.isInteger(at.c)
+          && at.r >= 0 && at.r < rows && at.c >= 0 && at.c < cols ? { r: at.r, c: at.c } : null;
+        if (!['sit', 'stand', 'mode', 'move', 'undo', 'reset'].includes(raw.op)) return invalid;
+        msg.op = raw.op;
+        if (raw.op === 'sit') {
+          if (!CHESS_SEATS.includes(raw.seat)) return invalid;
+          msg.seat = raw.seat;
+        }
+        if (raw.op === 'undo') msg.n = raw.n === 2 ? 2 : 1;
+        if (raw.op === 'mode' || raw.op === 'move') {
+          if (raw.game !== 'xiangqi' && raw.game !== 'gomoku') return invalid;
+          msg.game = raw.game;
+        }
+        if (raw.op === 'move' && raw.game === 'xiangqi') {
+          const from = cell(raw.from, 10, 9), to = cell(raw.to, 10, 9);
+          if (!from || !to) return invalid;
+          Object.assign(msg, { from, to });
+        } else if (raw.op === 'move') {
+          const at = cell(raw, 15, 15);
+          if (!at) return invalid;
+          Object.assign(msg, at);
+        }
+        break;
+      }
       case 'pet_cat':
         if (typeof raw.room !== 'string' || Array.from(raw.room).length > 24) return invalid;
         msg.room = sanitizeText(raw.room, 24);
@@ -442,7 +470,7 @@
   }
 
   globalThis.houseNetProtocol = Object.freeze({
-    VERSION, PUBLIC_ROOMS, OPTIONAL_ROOMS, NEVER_SHARED, MAX_SUB, CINEMA_SEATS, EMOTES, LIMITS, RTC_LIMITS,
+    VERSION, PUBLIC_ROOMS, OPTIONAL_ROOMS, NEVER_SHARED, MAX_SUB, CINEMA_SEATS, CHESS_SEATS, EMOTES, LIMITS, RTC_LIMITS,
     sanitizeText, sanitizeShirt, sanitizeMediaUrl, validateClientMessage,
     computeClockOffset, projectPlaybackPos,
   });

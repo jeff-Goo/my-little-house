@@ -2196,6 +2196,11 @@ addEventListener('keydown', e => {
       e.preventDefault();
       return;
     }
+    // Seated at the study's game table: Escape stands up.
+    if (typeof houseChess !== 'undefined' && houseChess.handleEscape()) {
+      e.preventDefault();
+      return;
+    }
     // Docked at the study reading screen: Escape stands up.
     if (typeof houseStudy !== 'undefined' && houseStudy.handleEscape()) {
       e.preventDefault();
@@ -2218,6 +2223,7 @@ addEventListener('keydown', e => {
   if (document.getElementById('desk').open || switching || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;
   if (typeof housePiano !== 'undefined' && housePiano.isOpen()) return;   // the keys are the piano's
   if (typeof houseStudy !== 'undefined' && houseStudy.isOpen()) return;
+  if (typeof houseChess !== 'undefined' && houseChess.isOpen()) return;
   if (playing) { if (e.code === 'Escape') { e.preventDefault(); closeGame(); } return; }
   if (menuOpen) { if (e.code === 'Escape') closeMenu(); return; }
   if (shown >= 0) { viewerKey(e); return; }
@@ -2341,7 +2347,8 @@ function stepJump(dt) {
 }
 function update(dt) {
   const seatedAtPiano = (typeof housePiano !== 'undefined' && housePiano.isOpen()) ||
-    (typeof houseStudy !== 'undefined' && houseStudy.isOpen());
+    (typeof houseStudy !== 'undefined' && houseStudy.isOpen()) ||
+    (typeof houseChess !== 'undefined' && houseChess.isOpen());
   if (menuOpen || desk.open || seatedAtPiano) clearJump();
   if (seatedAtPiano) kid.moving = false;
   if (switching || menuOpen || desk.open || seatedAtPiano || shown >= 0 || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;     // between two rooms, or in the menu
@@ -2505,6 +2512,7 @@ function drawCharacters() {
     !(typeof houseCinema !== 'undefined' && houseCinema.isWallDocked?.()) &&
     !(typeof houseStereo !== 'undefined' && houseStereo.isWallDocked?.()) &&
     !(typeof housePiano !== 'undefined' && housePiano.isOpen()) &&
+    !(typeof houseChess !== 'undefined' && houseChess.isOpen()) &&
     !(typeof houseStudy !== 'undefined' && houseStudy.isWallDocked?.());
   if (showKid && !kid.seated && cutawayState?.furnitureOccluded) {
     drawSilhouette(kidShade(), drawKid);
@@ -2651,6 +2659,7 @@ function loop(now) {
     }
     if (typeof housePiano !== 'undefined') cam = housePiano.dockCamera(cam, w / h, dt) || cam;
     if (typeof houseStudy !== 'undefined') cam = houseStudy.dockCamera(cam, w / h, dt) || cam;
+    if (typeof houseChess !== 'undefined') cam = houseChess.dockCamera(cam, w / h, dt) || cam;
     const gliding = typeof galleryTransitionScene === 'function' && galleryTransitionScene();
     if (gliding) {
       // The memory tunnel replaces the room until the album is ready.

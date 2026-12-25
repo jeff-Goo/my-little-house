@@ -18,7 +18,8 @@ const houseInteract = (() => {
   const busy = () => menuOpen || playing || switching || desk.open || shown >= 0 ||
     typeof mediaRooms !== 'undefined' && mediaRooms.overlayOpen() ||
     typeof housePiano !== 'undefined' && housePiano.isOpen() ||
-    typeof houseStudy !== 'undefined' && houseStudy.isOpen();
+    typeof houseStudy !== 'undefined' && houseStudy.isOpen() ||
+    typeof houseChess !== 'undefined' && houseChess.isOpen();
 
   // Within reach of the grand piano or its bench. Without the villa layout anywhere in the room counts.
   const gap = ([x0, x1, z0, z1]) => Math.hypot(Math.max(x0 - kid.x, 0, kid.x - x1), Math.max(z0 - kid.z, 0, kid.z - z1));
@@ -56,6 +57,8 @@ const houseInteract = (() => {
       if (zone) return act('zone:' + zone.id, ZONE[zone.id] || zone.label.zh, () => houseTownZones.activate(zone.id));
       if (xmas) return act(xmas.id, xmas.verb, xmas.run);             // the wishing bell
     }
+    const chess = scene === '日记室' && !kid.seated && typeof houseChess !== 'undefined' ? houseChess.nearSeat(kid.x, kid.z) : null;
+    if (chess) return act('chess:' + chess, '坐下对弈', () => houseChess.open(chess));
     const at = typeof indoorFocus === 'function' ? indoorFocus() : null;
     const media = typeof mediaRooms !== 'undefined' ? mediaRooms.engine(scene) : null;
     const portal = typeof mediaRooms !== 'undefined' && scene === '大厅' && mediaRooms.nearbyPortal(kid.x, kid.z);
@@ -297,6 +300,7 @@ const houseImmersion = (() => {
   function lost(reason) {
     if (playingGame()) return;
     if (reason === 'escape') {
+      if (typeof houseChess !== 'undefined' && houseChess.isOpen()) return void houseChess.handleEscape();
       // Esc in the memory tunnel only frees the mouse; it comes back in the room the ride leads to.
       const ride = typeof galleryTransitionRiding === 'function' && galleryTransitionRiding();
       if (ride) {
@@ -591,6 +595,7 @@ const houseImmersion = (() => {
     if (menuOpen || hubOpen || playingGame() || switching || desk.open || shown >= 0 || houseAlerts.typing(e.target)) return false;
     if (typeof inRoom === 'function' && inRoom()) return false;
     if (typeof housePiano !== 'undefined' && housePiano.isOpen()) return false;
+    if (typeof houseChess !== 'undefined' && houseChess.isOpen()) return false;
     if (doc()?.querySelector?.('dialog[open]')) return false;
     for (const id of ['mpPanel', 'mpKnock']) if (byId(id)?.hidden === false) return false;
     const owner = scene === '影院' ? typeof houseCinema !== 'undefined' && houseCinema
@@ -611,6 +616,7 @@ const houseImmersion = (() => {
     if (typeof mediaRooms !== 'undefined' && mediaRooms.overlayOpen()) return false;
     if (typeof housePiano !== 'undefined' && housePiano.isOpen()) return false;
     if (typeof houseStudy !== 'undefined' && houseStudy.isOpen()) return false;
+    if (typeof houseChess !== 'undefined' && houseChess.isOpen()) return false;
     const X = window.houseChristmas;
     if (!X?.openBag || !X.isEnabled()) return false;
     e.preventDefault();
@@ -629,7 +635,8 @@ const houseImmersion = (() => {
     if (!el) return;
     const act = locked() ? houseInteract.current() : null;
     // A browser only locks on a click or key press: say so while one is owed.
-    const owed = !act && want && !held && mouse && !switching && !hubOpen && !locked() && !look()?.native() && look() && !look().blocked();
+    const atChess = typeof houseChess !== 'undefined' && houseChess.isOpen();
+    const owed = !act && !atChess && want && !held && mouse && !switching && !hubOpen && !locked() && !look()?.native() && look() && !look().blocked();
     const id = act ? act.id : owed ? 'resume-hint' : null;
     if (id === promptId) return;
     promptId = id;

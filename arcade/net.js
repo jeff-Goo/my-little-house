@@ -50,7 +50,7 @@
   let lastRelayAt = 0;
   let seq = 0, lastPresence = null, lastSentAt = 0, lastCinemaTick = 0, lastState = null, lastStereoSig = '';
   let timers = [], warnedRoom = '', notice = '', lastLockToast = 0;
-  let rates = { chat: [], emote: [], piano: [], pet: [] };
+  let rates = { chat: [], emote: [], piano: [], pet: [], chess: [] };
   let ui = null, invite = null;
   // Voice / screen share / co-op
   let myName = '', rtcState = null, shareTitle = '', wasSharing = false;
@@ -105,6 +105,8 @@
   const tvBridge = () => root.houseTvBridge;
   const coop = () => root.houseCoop;
   const stereoApi = () => root.houseStereo;
+  const chessApi = () => (typeof houseChess !== 'undefined' ? houseChess : root.houseChess);
+  const CHESS_ROOM = '日记室';
   const photoSync = () => root.housePhotoSync;
   // Notify the P2P photo sync without letting its errors break the room.
   function photoCall(name, ...args) {
@@ -704,6 +706,13 @@
     if (!allowBurst('piano', 1000, 25)) return false;
     const v = Number.isFinite(Number(vel)) ? Math.max(0.1, Math.min(1, Number(vel))) : 0.9;
     return send({ type: 'piano_note', key: n, vel: Math.round(v * 100) / 100 });
+  }
+
+  // The study's game table (study-chess.js): sit, stand, mode, move, undo, reset. The relay is the referee.
+  function sendChessAction(action) {
+    if (!isOnline() || !action || !allowedRooms.includes(CHESS_ROOM)) return false;
+    if (String(lastState?.room ?? '') !== CHESS_ROOM || !allowBurst('chess', 1000, 6)) return false;
+    return send({ ...action, type: 'chess_action' });
   }
 
   function sendPetCat(room) {
@@ -1442,7 +1451,8 @@
     relayHasTables = false;
     cinemaShared = true;
     rtt = null;
-    rates = { chat: [], emote: [], piano: [], pet: [] };
+    rates = { chat: [], emote: [], piano: [], pet: [], chess: [] };
+    chessApi()?.goOffline?.();
     stopMusicBroadcast();
     jukeboxQueue = [];
     songDraft = '';
@@ -1722,6 +1732,7 @@
       applySeats(msg.seats);
       settleSeat(msg.resumed);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: true });
+      chessApi()?.applyRemote?.(msg.chess ?? null);          // null: the study is closed, the table stays our own
       if (stereoApi() && stereoApi().broadcastStereo) stereoApi().broadcastStereo();
       // Gifts Santa left before the room was opened are everyone's too.
       const gifts = root.houseChristmas?.santaGifts?.() || [];
@@ -1792,6 +1803,7 @@
       root.houseChristmas?.applyRemoteHatEvent?.({ type: 'santa', gifts: msg.xmasSanta?.gifts || [], opened: msg.xmasSanta?.opened || [], late: true });
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: false });
       if (msg.webroom && msg.webroom.url) { sharedWebRoom = msg.webroom; render(); }
+      chessApi()?.applyRemote?.(msg.chess ?? null);
       if (msg.stereo && stereoApi() && stereoApi().applyRemoteState) {
         const now = Number.isFinite(msg.serverTime) ? msg.serverTime
           : (sync() && sync().serverNow ? sync().serverNow() : Date.now());
@@ -1935,9 +1947,13 @@
       if (msg.peerId === peerId || !peers.has(msg.peerId) || !coop()) return;
       coop().onPetCat({ peerId: msg.peerId, name: clean(msg.name, 24), room: clean(msg.room, 24) });
     },
+    chess_state(msg) {
+      if (isOnline() && msg.chess && allowedRooms.includes(CHESS_ROOM)) chessApi()?.applyRemote?.(msg.chess);
+    },
     rooms_updated(msg) {
       if (!isOnline() || !Array.isArray(msg.allowedRooms)) return;
       allowedRooms = cleanRooms(msg.allowedRooms);
+      if (!allowedRooms.includes(CHESS_ROOM)) chessApi()?.goOffline?.();
       if (isHost()) {
         hostAllowed = allowedRooms.slice();
         const perPeer = msg.peerRooms && typeof msg.peerRooms === 'object' ? msg.peerRooms : null;
@@ -2923,7 +2939,7 @@
     isOnline, isHost, isGuest, enterTable, leaveTable, canControlCinema, canStreamCinema, liveLine, resumeAutoDirect, requestLiveTv,
     connectionState: () => status,
     selfId: () => (isOnline() ? peerId : ''), isLiveForced: () => guestForcedLive, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, sendStereoState, tick, init,
-    sendPianoNote, sendPetCat, stopShareForPrivacy, handleEscape, sendXmasHat, toggleMic: toggleMicUi, onVoice,
+    sendPianoNote, sendPetCat, sendChessAction, peerName: id => (id && id === peerId ? myName : nameOf(id)), stopShareForPrivacy, handleEscape, sendXmasHat, toggleMic: toggleMicUi, onVoice,
     currentSub, peerAllowedRooms, allowedRoomList, hostPeerId,
     requestLiveTv, isTvHandlingSite,
     sendTableMsg, onTableMsg, onTableContext, getTableContext,
