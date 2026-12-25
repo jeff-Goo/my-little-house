@@ -337,7 +337,8 @@
       const msid = /^a=msid:(\S+)(?: (\S+))?/m.exec(text);
       return { kind: /^m=(\w*)/.exec(text)[1], mid: (/^a=mid:(\S+)/m.exec(text) || [])[1] || '',
         streamId: msid && msid[1] !== '-' ? msid[1] : '', trackId: (msid && msid[2]) || '',
-        stereo: /^a=fmtp:\d+ (?:[^\r\n]*;)?\s*stereo=1/m.test(text) };
+        stereo: /^a=fmtp:\d+ (?:[^\r\n]*;)?\s*stereo=1/m.test(text),
+        speech: /^a=fmtp:\d+ (?:[^\r\n]*;)?\s*stereo=0/m.test(text) };
     });
   }
   const remoteSections = entry => { try { return sdpSections(entry.pc.remoteDescription?.sdp); } catch { return []; } };
@@ -1208,8 +1209,9 @@
         ? s.mid === String(a.transceiver.mid) : !!s.trackId && s.trackId === a.track.id))).filter(Boolean);
       const isMusic = ([key]) => key === state.musicStreamId || lines(key).some(s => isMusicSection(s, state))
         || (!!state.musicTrackId && (entry.arrivals.get(key) || []).some(a => a.track.id === state.musicTrackId));
-      // The host named its music, and this line names something else.
-      const isOther = ([key]) => !!state.musicStreamId && lines(key).some(s => s.streamId && !isMusicSection(s, state));
+      // The host named its music, and this line names something else — or is explicitly mono speech (stereo=0).
+      const isOther = ([key]) => lines(key).some(s => s.speech && !s.stereo)
+        || (!!(state.musicStreamId || state.musicTrackId) && lines(key).some(s => (s.streamId || s.trackId) && !isMusicSection(s, state)));
       const named = audio.find(isMusic), maybe = audio.filter(a => !isOther(a));
       const stereo = maybe.filter(([key]) => lines(key).some(s => s.stereo));
       const hit = named

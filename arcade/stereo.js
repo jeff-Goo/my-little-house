@@ -748,7 +748,9 @@ const houseStereo = (() => {
       S.watchLevels?.(inHall);                            // live meters, only while someone can see them
     } else {
       if (mine && now.source !== 'web') S.watchLevels?.(false);
-      S.setWebSource?.('hall', source === 'web', 'web');
+      // While online with friends, never tap the shared WebKit 'web' process: it also plays friends' WebRTC voices.
+      const online = !!houseNetwork()?.isOnline?.();
+      S.setWebSource?.('hall', source === 'web' && !online, 'web');
     }
   }
   function resetWall() {
@@ -1078,14 +1080,15 @@ const houseStereo = (() => {
   const jukeboxAuto = () => store.get(JUKEBOX_KEY) !== 'off';      // on unless the host turned it off
   const houseNetwork = () => (typeof window !== 'undefined' ? window.houseNet : null) || null;
   const musicTap = () => (typeof window !== 'undefined' ? window.houseMusicBridge : null) || null;
-  // What would go out now: 'local' (this page's player), a Mac source ('web' | 'music' | 'netease'), or ''.
+  // What would go out now: 'local' (this page's player), a dedicated desktop app ('music' | 'netease'), or ''.
+  // Embedded 'web' shares WebKit's audio process with friends' WebRTC voices, so it is never tapped into the broadcast.
   function broadcastSource() {
     if (st.local.on) return 'local';
     if (!musicTap()?.supported?.()) return '';
     const chosen = preferred === 'music' || preferred === 'netease' ? st.native[preferred] : null;
     if (chosen && !chosen.web && chosen.state === 'playing') return preferred;
-    if (st.webVinyl?.playing && onWall()) return 'web';
-    return nativeSource() || '';
+    const native = nativeSource();
+    return native && native !== 'web' ? native : '';
   }
   // This page's own music as a stereo stream, taken before the listening stage. Calling again only connects what
   // was not there yet (the element's source appears with the first record).
