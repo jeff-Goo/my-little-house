@@ -379,6 +379,7 @@ async function table(seed) {
         c.sent.push({ at: Date.now(), payload: m.payload });
         send({ type: 'table_msg', game: m.game, payload: m.payload, ...(m.to && { to: m.to }) });
       } });
+    send({ type: 'table_enter', game: 'fire-ice' });
     c.net.receive({ v: 1, type: 'init', game: 'fire-ice', net: context(c) });
     refresh();
     return c;

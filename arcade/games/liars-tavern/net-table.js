@@ -8,9 +8,9 @@
   const HOST_KINDS = ['lobby', 'hand', 'state', 'reveal', 'shot', 'emote', 'chat', 'looks', 'end'];
   const TIMING = Object.freeze({
     deal: 1200, turn: 30000, reveal: 3200, trigger: 3600, after: 2600,
-    heartbeat: 5000, hello: 2000, hostSilent: 16000, emote: 1500, chat: 1200, look: 300, looks: 550,
+    heartbeat: 5000, hello: 2000, hostSilent: 16000, emote: 1500, chat: 1200, look: 180, looks: 200,
   });
-  const CHAT_MAX = 48, LOOK_DELTA = 0.06, YAW_MAX = 1.6, PITCH_MAX = 0.7;
+  const CHAT_MAX = 48, LOOK_DELTA = 0.03, YAW_MAX = 1.6, PITCH_MAX = 0.7;
   // One line of plain text: no control or direction-override characters, at most CHAT_MAX characters.
   const cleanText = v => (typeof v === 'string' ? Array.from(v.slice(0, 400)
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, ' ')
@@ -294,9 +294,9 @@
     function flushLooks() {
       lookTimer = null;
       if (disposed || mode !== 'host' || !online() || !ctx.peers.length) { looksDirty.clear(); return; }
-      // Gaze yields to everything else, but chatter must not freeze heads: once per window it takes its place in the queue.
+      // Gaze yields to game moves, but keeps heads lively at ~5 Hz without starving behind chatter.
       const t = now(), starved = t - looksAt >= SEND_WINDOW;
-      if (!starved && (queue.length || sentAt.filter(x => t - x < SEND_WINDOW).length >= SEND_MAX - 4)) {
+      if (!starved && (queue.length || sentAt.filter(x => t - x < SEND_WINDOW).length >= SEND_MAX - 2)) {
         lookTimer = later(flushLooks, timing.looks);
         return;
       }
@@ -376,7 +376,7 @@
       if (k === 'chat') { chat(s.seat, p.text); return; }        // talking and looking work in the lobby too
       if (k === 'look') {
         const t = now();
-        if (!Number.isFinite(p.yaw) || !Number.isFinite(p.pitch) || t - (lastLookIn.get(s.seat) ?? -Infinity) < 200) return;
+        if (!Number.isFinite(p.yaw) || !Number.isFinite(p.pitch) || t - (lastLookIn.get(s.seat) ?? -Infinity) < 140) return;
         lastLookIn.set(s.seat, t);
         const yaw = bound(p.yaw, YAW_MAX), pitch = bound(p.pitch, PITCH_MAX);
         relayLook(s.seat, yaw, pitch);
@@ -672,7 +672,7 @@
         if (Math.hypot(y - lookSent.yaw, p - lookSent.pitch) <= LOOK_DELTA) return false;
         const me = mySeat();
         if (me === null) return false;
-        if (mode === 'guest' && !room(6)) return false;
+        if (mode === 'guest' && !room(8)) return false;
         lookSent = { yaw: y, pitch: p, at: t };
         if (mode === 'host') relayLook(me, y, p);
         else toHost({ k: 'look', yaw: y, pitch: p });

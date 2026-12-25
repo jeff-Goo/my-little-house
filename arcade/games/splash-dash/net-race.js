@@ -13,11 +13,11 @@
   const EMOTES = Object.freeze(['wave', 'laugh', 'cheer', 'cry', 'heart', 'go']);
   const FIELD = 6, CHAT_MAX = 48;
   const TIMING = Object.freeze({
-    countdown: 4500, tick: 50, snapshot: 210, lobby: 3000, hello: 2000, hostSilent: 12000,
-    closing: 45000, cap: 240000, lag: 260, extrapolate: 200, talk: 1200, refin: 3000,
+    countdown: 4500, tick: 25, snapshot: 55, lobby: 3000, hello: 2000, hostSilent: 12000,
+    closing: 45000, cap: 240000, lag: 120, extrapolate: 160, talk: 1200, refin: 3000,
   });
-  // The relay drops a peer's messages beyond 12 per 2 s; stay under it.
-  const SEND_MAX = 11, SEND_WINDOW = 2100;
+  // Fast action game: relay allows 40 msgs / 2 s; keep headroom for hits, finishes and chat.
+  const SEND_MAX = 36, SEND_WINDOW = 2050;
 
   const cleanText = v => (typeof v === 'string' ? Array.from(v.slice(0, 400)
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, ' ')
@@ -62,10 +62,12 @@
       + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * v1 * span;
     // Velocity only helps in free motion; on the floor a straight line never overshoots.
     const flat = a.st === 'run' && b.st === 'run';
+    const dyaw = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
     return {
       ...a,
       x: curve(a.x, a.vx, b.x, b.vx), z: curve(a.z, a.vz, b.z, b.vz),
       y: flat ? a.y + (b.y - a.y) * u : curve(a.y, a.vy, b.y, b.vy),
+      yaw: a.yaw + dyaw * u,
     };
   }
 

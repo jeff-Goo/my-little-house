@@ -3,8 +3,8 @@
 (() => {
   'use strict';
   const TABLE_Y = 0.78, TABLE_R = 1.15;
-  // Head turn (radians): the pointer gives a little parallax; dragging or the keys turn much further.
-  const DEG = Math.PI / 180, LOOK = Object.freeze({ passYaw: 18 * DEG, passPitch: 8 * DEG, yaw: 75 * DEG, pitch: 22 * DEG });
+  // Head turn (radians): the pointer gives clear parallax; dragging or the keys turn much further.
+  const DEG = Math.PI / 180, LOOK = Object.freeze({ passYaw: 28 * DEG, passPitch: 12 * DEG, yaw: 75 * DEG, pitch: 22 * DEG });
   const within = (v, limit) => Math.max(-limit, Math.min(limit, v));
   const easeOut = k => 1 - (1 - k) ** 3;
   const easeInOut = k => (k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2);

@@ -1031,6 +1031,7 @@ if (typeof window !== 'undefined' && window.__houseOpening) {
   const lookPaused=()=>switching || !cameraInput();
   function watch() {
     if(!locked) { watching=false; return; }
+    if(mode==='browser' && document.pointerLockElement!==canvas) { watching=false; lockedStateOff(); return; }
     if(blocked()) { watching=false; unlock(); return; }
     if(dot && !dot.classList.contains('idle') && performance.now()-lastMove>=IDLE_MS) dot.classList.add('idle');
     if(dot) dot.classList.toggle('still', performance.now()-lastMove>=STILL_MS);

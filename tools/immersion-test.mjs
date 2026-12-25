@@ -202,6 +202,24 @@ test('a lock the browser refuses shows 点击画面继续 and a movement key ask
   assert.equal(asked, 2);
 });
 
+test('browser closing a mini-game never auto-locks on tick/focus, and Safari waits for a click', () => {
+  const h = house({ native: false });
+  let asked = 0;
+  h.env.navigator = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15' };
+  h.env.canvas.requestPointerLock = () => { asked++; };
+  h.env.document.exitPointerLock = () => {};
+  h.enter();
+  assert.equal(asked, 1);
+  h.env.playing = true;
+  h.tick();
+  h.env.playing = false;
+  h.tick();
+  h.fire('focus');
+  h.press('KeyW');
+  assert.equal(asked, 1, 'Safari never triggers ghost pointer lock after exiting a game');
+  assert.equal(h.nodes.usePrompt.textContent, '点击画面继续');
+});
+
 // ---------------------------------------------------------------- Esc: one press, one step
 const owner = (h, name, state) => {
   h.env[name] = {

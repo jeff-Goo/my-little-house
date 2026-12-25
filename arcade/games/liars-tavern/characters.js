@@ -653,7 +653,7 @@
         }
 
         const rate = mood === 'accused' ? Math.min(1, dt * 14) : ease;
-        const turn = s.since > (s.local - 1) * 0.08 ? Math.min(1, dt * 8) : 0;
+        const turn = s.gaze.on ? Math.min(1, dt * 12) : (s.since > (s.local - 1) * 0.08 ? Math.min(1, dt * 8) : 0);
         s.lean += (lean - s.lean) * ease;
         s.hunch += (hunch - s.hunch) * ease;
         s.tilt += (tilt - s.tilt) * ease;

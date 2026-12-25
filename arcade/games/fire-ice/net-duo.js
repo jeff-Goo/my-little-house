@@ -7,10 +7,10 @@
   'use strict';
   const Course = globalThis.FireIceCourse, Ph = globalThis.FireIcePhysics;
   const GAME = 'fire-ice';
-  const TIMING = Object.freeze({ tick: 50, motion: 210, lobby: 3000, hello: 1500, lag: 0.26, extrapolate: 0.2,
+  const TIMING = Object.freeze({ tick: 25, motion: 55, lobby: 3000, hello: 1500, lag: 0.12, extrapolate: 0.16,
     countdown: 1500, retry: 1500, silent: 3000, pause: 12000, talk: 1200, pending: 1500 });
-  // The relay drops a peer's messages beyond 12 per 2 s; stay under it.
-  const SEND_MAX = 11, SEND_WINDOW = 2100, CHAT_MAX = 48, SAMPLES = 7;
+  // Fast action game: relay allows 40 msgs / 2 s; keep headroom for urgent events and chat.
+  const SEND_MAX = 36, SEND_WINDOW = 2050, CHAT_MAX = 48, SAMPLES = 7;
   const PINGS = Object.freeze({ 1: '踩这里！', 2: '拉杆！', 3: '过来！' });
   const other = el => (el === 'fire' ? 'ice' : 'fire');
   const cleanText = v => (typeof v === 'string' ? Array.from(v.slice(0, 400)

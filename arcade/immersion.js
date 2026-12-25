@@ -276,8 +276,10 @@ const houseImmersion = (() => {
     retriedAt = performance.now();
     setTimeout(relock, 300);
   }
+  const isSafari = () => typeof navigator !== 'undefined' && /safari/i.test(navigator.userAgent || '')
+    && !/chrome|crios|android|edg|firefox/i.test(navigator.userAgent || '');
   function relock() {
-    if (want && !hubOpen && !locked() && !look()?.blocked()) lock();
+    if (want && !hubOpen && !locked() && !look()?.blocked() && look()?.native?.()) lock();
   }
   // The window lost focus (and not to a screen or game of our own).
   function blur() {
@@ -692,7 +694,9 @@ const houseImmersion = (() => {
     if (menuOpen || playingGame()) window.houseChristmas?.closeBag?.();
     if (locked()) want = true;                            // a click on the floor counts too
     const blocked = !!look()?.blocked();
-    if (want && wasBlocked && !blocked) lock();
+    // Native desktop shells re-lock instantly; browsers wait for a clean click instead of
+    // triggering Safari's ghost-locked cursor banner right after closing a game iframe.
+    if (want && wasBlocked && !blocked && look()?.native?.()) lock();
     wasBlocked = blocked;
     const hud = mouse && !menuOpen && !!look()?.lockable();   // the save menu keeps its corner buttons
     if (String(hud) !== hudSig) { hudSig = String(hud); doc()?.body?.classList.toggle('has-mouse', hud); }
@@ -719,8 +723,9 @@ const houseImmersion = (() => {
         if (window.houseNet?.toggleRadio?.()) { e.preventDefault(); e.stopImmediatePropagation?.(); }
         return;
       }
-      // In a browser the next movement key takes the lock that Esc could not.
-      if (want && !e.repeat && !locked() && /^Key[WASD]$/.test(e.code) && !e.metaKey && !e.ctrlKey && !look()?.blocked()) lock();
+      // In non-Safari browsers the next movement key takes the lock that Esc could not.
+      // Safari hides the cursor with a double-Esc banner on keydown locks, so it waits for a click.
+      if (!isSafari() && want && !e.repeat && !locked() && /^Key[WASD]$/.test(e.code) && !e.metaKey && !e.ctrlKey && !look()?.blocked()) lock();
     }, true);
     window.addEventListener('blur', blur);
     window.addEventListener('focus', relock);

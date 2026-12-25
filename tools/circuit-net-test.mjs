@@ -493,7 +493,7 @@ await test('branding, wiring and page rules', () => {
   assert.match(read('room.js'), /'sunset-circuit' \? '正在进入 HAPPY RACE…'/);
   assert.match(read('home.js'), /'sunset-circuit': 'HAPPY RACE'/);
   assert.ok(proto.houseNetProtocol.validateClientMessage({ v: 1, type: 'table_msg', game: 'sunset-circuit', payload: { k: 'p', d: 'AA' } }).ok);
-  assert.match(fs.readFileSync(new URL('../server/relay.mjs', import.meta.url), 'utf8'), /new Set\(\['starlight-arena', 'sunset-circuit'\]\)/);
+  assert.match(fs.readFileSync(new URL('../server/relay.mjs', import.meta.url), 'utf8'), /new Set\(\['starlight-arena', 'sunset-circuit', 'fire-ice', 'splash-dash'\]\)/);
   const main = read(DIR + 'main.js');
   assert.match(main, /type: 'table_send', game: GAME/);
   assert.match(main, /d\.type === 'net_ctx'/);

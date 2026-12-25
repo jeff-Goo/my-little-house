@@ -85,7 +85,13 @@ async function sendSafeFile(req, res, baseDir, relative, mimeMap, attachmentName
     const ext = path.extname(target).toLowerCase();
     const headers = { 'Content-Type': mime, 'Content-Length': stat.size };
     if (ASSET_CACHE_EXTS.has(ext) && !attachmentName) {
-      headers['Cache-Control'] = 'public, max-age=60';
+      const etag = `"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+      headers['Cache-Control'] = 'public, max-age=600, stale-while-revalidate=3600';
+      headers.ETag = etag;
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { 'Cache-Control': headers['Cache-Control'], ETag: etag });
+        return res.end();
+      }
     }
     if (attachmentName) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(attachmentName)}`;
     res.writeHead(200, headers);
@@ -210,7 +216,7 @@ function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
   };
 }
 
-const FAST_GAMES = new Set(['starlight-arena', 'sunset-circuit']);
+const FAST_GAMES = new Set(['starlight-arena', 'sunset-circuit', 'fire-ice', 'splash-dash']);
 
 function takeRateSlot(times, now, max = 5, windowMs = 5000) {
   while (times.length && now - times[0] >= windowMs) times.shift();

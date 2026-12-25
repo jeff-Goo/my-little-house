@@ -1905,6 +1905,10 @@ function open(machine) {
 
 function close() {
   if (typeof window !== 'undefined') window.houseGamePointer?.release?.();
+  try {
+    if (typeof document !== 'undefined' && document.pointerLockElement && typeof document.exitPointerLock === 'function')
+      document.exitPointerLock();
+  } catch {}
   playing = false;
   if (canvas?.style) canvas.style.visibility = '';
   clearKeys();
@@ -2635,4 +2639,47 @@ function loop(now) {
   if (typeof houseWarm !== 'undefined') houseWarm.frameDone(frameMs);
   requestAnimationFrame(loop);
 }
+// Browser-only low-priority idle prefetch: warms Three.js and the 5 outdoor games' core scripts
+// into the HTTP cache after the hall settles, pausing whenever a game is open or the tab is hidden.
+(() => {
+  if (typeof window === 'undefined' || window.houseDesktop?.native || typeof fetch !== 'function'
+    || typeof location === 'undefined' || !/^https?:$/i.test(location.protocol || '')) return;
+  const QUEUE = [
+    'vendor/three.min.js',
+    'games/fire-ice/index.html', 'games/fire-ice/course.js', 'games/fire-ice/physics.js',
+    'games/fire-ice/partner.js', 'games/fire-ice/net-duo.js', 'games/fire-ice/characters.js',
+    'games/fire-ice/render.js', 'games/fire-ice/audio.js', 'games/fire-ice/ui.js', 'games/fire-ice/main.js',
+    'games/splash-dash/index.html', 'games/splash-dash/tracks.js', 'games/splash-dash/course.js',
+    'games/splash-dash/physics.js', 'games/splash-dash/ai.js', 'games/splash-dash/net-race.js',
+    'games/splash-dash/scene.js', 'games/splash-dash/racers.js', 'games/splash-dash/fx.js',
+    'games/splash-dash/audio.js', 'games/splash-dash/main.js',
+    'games/liars-tavern/index.html', 'games/liars-tavern/rules.js', 'games/liars-tavern/ai.js',
+    'games/liars-tavern/net-table.js', 'games/liars-tavern/scene.js', 'games/liars-tavern/characters.js',
+    'games/liars-tavern/cards.js', 'games/liars-tavern/revolver.js', 'games/liars-tavern/audio.js',
+    'games/liars-tavern/voice.js', 'games/liars-tavern/main.js',
+    'games/sunset-circuit/index.html', 'games/sunset-circuit/tracks.js', 'games/sunset-circuit/sim.js',
+    'games/sunset-circuit/net-race.js', 'games/sunset-circuit/scene.js', 'games/sunset-circuit/karts.js',
+    'games/sunset-circuit/audio.js', 'games/sunset-circuit/hud.js', 'games/sunset-circuit/lobby.js',
+    'games/sunset-circuit/main.js',
+    'games/starlight-arena/index.html', 'games/starlight-arena/tune.js', 'games/starlight-arena/maps.js',
+    'games/starlight-arena/map.js', 'games/starlight-arena/operators.js', 'games/starlight-arena/sim.js',
+    'games/starlight-arena/bots.js', 'games/starlight-arena/match.js', 'games/starlight-arena/net-match.js',
+    'games/starlight-arena/art.js', 'games/starlight-arena/scene.js', 'games/starlight-arena/viewmodel.js',
+    'games/starlight-arena/fx.js', 'games/starlight-arena/audio.js', 'games/starlight-arena/hud.js',
+    'games/starlight-arena/hud-match.js', 'games/starlight-arena/lobby.js', 'games/starlight-arena/pointer.js',
+    'games/starlight-arena/range.js', 'games/starlight-arena/main.js',
+  ];
+  let idx = 0, done = false;
+  const busy = () => playing || document.hidden || (typeof houseCinema !== 'undefined' && houseCinema.isWallProjecting?.());
+  function step() {
+    if (done || idx >= QUEUE.length) { done = true; return; }
+    if (busy()) { setTimeout(step, 1500); return; }
+    const url = QUEUE[idx++];
+    fetch(url, { credentials: 'same-origin', priority: 'low' })
+      .then(r => (r.ok ? r.arrayBuffer() : null))
+      .catch(() => {})
+      .finally(() => setTimeout(step, 260));
+  }
+  setTimeout(step, 4500);
+})();
 // gallery.js starts the loop, once both rooms are ready.

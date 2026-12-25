@@ -145,7 +145,7 @@ test('relay: private delivery, unknown target dropped, identity from the session
   }
 });
 
-test('relay: the arena gets 40 per 2s beside the others 12, and 20 Hz walking is never dropped', async () => {
+test('relay: fast action games get 40 per 2s beside table games 12, and 20 Hz walking is never dropped', async () => {
   const relay = createRelayServer({ port: 0, heartbeatMs: 0, joinTimeoutMs: 0 });
   const { port } = await relay.start();
   try {
@@ -160,11 +160,13 @@ test('relay: the arena gets 40 per 2s beside the others 12, and 20 Hz walking is
     let t = 1000;
     const flush = async () => { await a.sync(++t); await host.sync(++t); };
     const count = game => host.table().filter(m => m.game === game).length;
-    for (let i = 0; i < 50; i++) a.send({ type: 'table_msg', game: 'starlight-arena', payload: { k: 'i', d: 'AAAA' } });
+    for (let i = 0; i < 15; i++) a.send({ type: 'table_msg', game: 'starlight-arena', payload: { k: 'i', d: 'AAAA' } });
+    for (let i = 0; i < 15; i++) a.send({ type: 'table_msg', game: 'fire-ice', payload: { k: 'm' } });
     for (let i = 0; i < 20; i++) a.send({ type: 'table_msg', game: 'splash-dash', payload: { k: 's' } });
+    for (let i = 0; i < 20; i++) a.send({ type: 'table_msg', game: 'liars-tavern', payload: { k: 'look' } });
     await flush();
-    assert.equal(count('starlight-arena'), 40);
-    assert.equal(count('splash-dash'), 12);
+    assert.equal(count('starlight-arena') + count('fire-ice') + count('splash-dash'), 40);
+    assert.equal(count('liars-tavern'), 12);
     assert.ok(!a.isClosed());
     // 2 s of walking at 20 Hz plus instant start and stop messages.
     let seq = 0, sent = 0;
