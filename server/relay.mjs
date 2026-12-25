@@ -54,6 +54,7 @@ const SITE_SECTIONS = new Set(['notes', 'toolbox', 'games', 'house', 'about', 'f
 
 const DOWNLOAD_MIME = new Map([
   ['.dmg', 'application/octet-stream'],
+  ['.exe', 'application/octet-stream'],
   ['.zip', 'application/zip'],
 ]);
 

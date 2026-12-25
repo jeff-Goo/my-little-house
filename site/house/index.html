@@ -74,15 +74,16 @@
       <div class="hero__light" aria-hidden="true"></div>
       <div class="wrap hero__grid">
         <div class="hero__copy">
-          <p class="badge">v3.3.3 · 纯前端零依赖 · 3D 绘本空间</p>
+          <p class="badge">v1.0.2 · 纯前端零依赖 · macOS &amp; Windows 双端客户端</p>
           <h1><span>把回忆、音乐与朋友，</span><span>装进一座七色光庭</span></h1>
-          <p class="hero__lead"><span>推开门就能散步、听黑胶、翻看老照片；</span> <span>发一个邀请链接，朋友就能来做客。</span></p>
+          <p class="hero__lead"><span>推开门就能散步、听黑胶、对弈象棋五子棋；</span> <span>发一个邀请链接，朋友就能来做客。</span></p>
           <div class="hero__actions">
             <a class="btn btn--brass" href="/arcade/">立即在网页游玩 →</a>
-            <a class="btn btn--line" href="/downloads/%E6%88%91%E7%9A%84%E5%B0%8F%E5%B1%8B-macOS.dmg" data-dmg>下载 Mac 客户端 (v3.3.3)</a>
+            <a class="btn btn--line" href="/downloads/%E6%88%91%E7%9A%84%E5%B0%8F%E5%B1%8B-macOS.dmg" data-dmg>下载 Mac 版 (6.2 MB)</a>
+            <a class="btn btn--line" href="/downloads/MyLittleHouse-v1.0.2-win64-setup.exe">下载 Windows 版 (5.3 MB)</a>
           </div>
           <p class="dmg-note" data-dmg-note role="status"></p>
-          <p class="hero__meta">Apple Silicon (M1–M4) · 1.3 MB · 无需注册登录 · 隐私数据不上传</p>
+          <p class="hero__meta">Apple Silicon Mac (6.2 MB) · Windows 10/11 64-bit (5.3 MB) · 无需注册登录 · 隐私数据不上传</p>
         </div>
 
         <figure class="frame hero__frame">
@@ -264,40 +265,60 @@
         <div class="heading">
           <span class="banner" aria-hidden="true">下载</span>
           <div>
-            <h2>下载与首次打开</h2>
-            <p>三步就能进门。第一次打开时，macOS 可能会多问一句，按第 2 步处理就好。</p>
+            <h2>下载与首次打开（macOS &amp; Windows）</h2>
+            <p>支持 Apple Silicon Mac 与 64 位 Windows 10/11 客户端。首次打开若系统拦截，按右侧第 2 步放行即可。</p>
           </div>
         </div>
 
         <div class="download">
-          <div class="ticket">
-            <h3>我的小屋 for Mac</h3>
-            <dl class="specs">
-              <div><dt>版本</dt><dd>v3.3.3</dd></div>
-              <div><dt>架构</dt><dd>Apple Silicon (arm64, M1–M4)</dd></div>
-              <div><dt>大小</dt><dd>1.3 MB</dd></div>
-            </dl>
-            <a class="btn btn--brass btn--full" href="/downloads/%E6%88%91%E7%9A%84%E5%B0%8F%E5%B1%8B-macOS.dmg" data-dmg>
-              <svg width="18" height="18" aria-hidden="true"><use href="#i-download"/></svg>
-              下载 .dmg 安装包
-            </a>
-            <p class="dmg-note" data-dmg-note></p>
-            <p class="ticket__label" id="sha-label">SHA-256 校验值</p>
-            <div class="copybox">
-              <code id="sha">b500b96fb99f0f7d2a2f6817b229378e551fc966a7525cfffd8341f4a0cd977e</code>
-              <button type="button" class="copy" data-copy="sha" aria-describedby="sha-label">复制</button>
+          <div style="display:grid;gap:18px;">
+            <div class="ticket">
+              <h3>我的小屋 for Mac</h3>
+              <dl class="specs">
+                <div><dt>版本</dt><dd>v1.0.2</dd></div>
+                <div><dt>架构</dt><dd>Apple Silicon (arm64, M1–M4)</dd></div>
+                <div><dt>大小</dt><dd>6.2 MB</dd></div>
+              </dl>
+              <a class="btn btn--brass btn--full" href="/downloads/%E6%88%91%E7%9A%84%E5%B0%8F%E5%B1%8B-macOS.dmg" data-dmg>
+                <svg width="18" height="18" aria-hidden="true"><use href="#i-download"/></svg>
+                下载 macOS 安装包 (.dmg)
+              </a>
+              <p class="dmg-note" data-dmg-note></p>
+              <p class="ticket__label" id="sha-label">SHA-256 校验值</p>
+              <div class="copybox">
+                <code id="sha">e635aa13924706afac22c6fe714fd4991a6076c73d3139ed6401867a470653e6</code>
+                <button type="button" class="copy" data-copy="sha" aria-describedby="sha-label">复制</button>
+              </div>
             </div>
-            <p class="ticket__note">Intel Mac 或 iPad/iPhone 同学可直接点击「<a href="/arcade/">立即在网页游玩</a>」使用浏览器版。</p>
+
+            <div class="ticket">
+              <h3>我的小屋 for Windows</h3>
+              <dl class="specs">
+                <div><dt>版本</dt><dd>v1.0.2</dd></div>
+                <div><dt>系统</dt><dd>Windows 10 21H2+ / Windows 11 (64-bit)</dd></div>
+                <div><dt>大小</dt><dd>5.3 MB</dd></div>
+              </dl>
+              <a class="btn btn--brass btn--full" href="/downloads/MyLittleHouse-v1.0.2-win64-setup.exe">
+                <svg width="18" height="18" aria-hidden="true"><use href="#i-download"/></svg>
+                下载 Windows 安装包 (.exe)
+              </a>
+              <p class="ticket__label" id="sha-win-label">SHA-256 校验值</p>
+              <div class="copybox">
+                <code id="sha-win">a89178a0ef04338106d00710a387efb686c03aafef08be8a42eeeb87be2b9228</code>
+                <button type="button" class="copy" data-copy="sha-win" aria-describedby="sha-win-label">复制</button>
+              </div>
+              <p class="ticket__note">Intel Mac 或 iPad/iPhone 同学可直接点击「<a href="/arcade/">立即在网页游玩</a>」使用浏览器版。</p>
+            </div>
           </div>
 
           <ol class="steps">
             <li>
-              <h3>拖进应用程序</h3>
-              <p>下载 <code>.dmg</code> 并双击打开，把「我的小屋」拖进 <code>Applications（应用程序）</code>。</p>
+              <h3>安装客户端</h3>
+              <p><strong>Mac</strong>：双击 <code>.dmg</code>，把「我的小屋」拖进 <code>Applications（应用程序）</code>。<br><strong>Windows</strong>：直接双击 <code>MyLittleHouse-v1.0.2-win64-setup.exe</code> 按向导安装（无需管理员权限）。</p>
             </li>
             <li>
               <h3>允许首次打开</h3>
-              <p>若提示「无法验证开发者 / 已损坏」：打开「系统设置 → 隐私与安全性」，拉到底部点「仍要打开」。或者在终端运行这一行：</p>
+              <p><strong>Windows</strong>：若弹出「Windows 已保护你的电脑」，点<strong>更多信息 → 仍要运行</strong>即可。<br><strong>Mac</strong>：若提示「无法验证开发者 / 已损坏」，在「系统设置 → 隐私与安全性」点「仍要打开」，或在终端运行：</p>
               <div class="copybox">
                 <code id="xattr">xattr -dr com.apple.quarantine "/Applications/我的小屋.app"</code>
                 <button type="button" class="copy" data-copy="xattr" aria-label="复制终端命令">复制</button>
@@ -305,7 +326,7 @@
             </li>
             <li>
               <h3>进朋友的家</h3>
-              <p>打开 App，点右上角「🌐 联机」，在「去朋友家做客」框粘贴房主发来的邀请链接，即可敲门进入。</p>
+              <p>打开 App，点右上角「🌐 联机」，在「去朋友家做客」框粘贴房主发来的邀请链接即可敲门进入。游玩时按住 <kbd>Alt</kbd>（Win）或 <kbd>⌘</kbd>/<kbd>⌥</kbd>（Mac）可临时释放鼠标。</p>
             </li>
           </ol>
         </div>
@@ -320,18 +341,17 @@
           <span class="banner" aria-hidden="true">更新</span>
           <div>
             <h2>更新日志</h2>
-            <p><strong>v3.3.3</strong> · <time datetime="2026-12-17">2026-12-17</time></p>
+            <p><strong>v1.0.2</strong> · <time datetime="2026-12-25">2026-12-25</time></p>
           </div>
         </div>
 
         <ul class="timeline">
-          <li>打开「光之庭 / 花之厅」中央挑空横梁，改为橡木黄铜牛腿托架与两侧竖旗</li>
-          <li>Hi-Fi 音响升级为胡桃木黑胶听音台（4 张唱片封套 + 旋转唱盘 + 3D 金色音符）</li>
-          <li>新增双 Mac 网易云实时跟随同步（精确单曲链接、自动切歌/暂停与 &gt;2.5s 进度纠偏）</li>
-          <li>修复漫步模式顶部大屏卡默认页（<code>window.houseStereo</code> 导出）及「小屋 BGM ↔ 网易云」双向切源</li>
-          <li>3D 魔法窗间距扩至 7.6 m，同屏最多激活 1 扇（9 m 内）防头晕</li>
-          <li>将「游戏室」加入联机可选房间</li>
-          <li>合入许愿灯树、零晃动 1P 步态、空格跳跃及 macOS 3D 墙屏呈现同步抗抖</li>
+          <li>新增 <strong>Windows 原生桌面客户端</strong>（DirectComposition 贴墙屏 + WASAPI 7.1.4/6.1 声场 + 抗抖动帧同步）</li>
+          <li>书房新增 <strong>3D 精雕五子棋 &amp; 中国象棋对弈桌</strong>（实木共鸣与古筝磬声音效、两人对坐第一视角 + <code>X</code> 回正、好友实时 3D 围观与离线人机 AI）</li>
+          <li>影院升级<strong>双向推流与同步</strong>（开启影院共享遥控器后，客人也能推送本地电影与网页视频给房主）</li>
+          <li>大幅降低麦克风语音延迟，根治大厅音乐误判，并新增房主趣味开关<strong>「🔊 手持低音炮」</strong></li>
+          <li>新增 <strong>5 分钟断线免敲门重连</strong>（房主与客人掉线或误刷新均可原位回归）、全屋小游戏防误退确认、按住 <kbd>Alt</kbd>/<kbd>⌘</kbd> 临时露鼠标、影院 <code>X</code> 对正银幕及中心绿点开关</li>
+          <li>书房与编程室改为房主可随时自由开关参观（默认关闭保护隐私，绝不上传日记与本地代码）</li>
         </ul>
       </div>
     </section>
