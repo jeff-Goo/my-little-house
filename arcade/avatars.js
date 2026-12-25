@@ -270,8 +270,9 @@
     const part = (px, py, pz, w, h, d, c) =>
       draw(CUBE, chain(base, translate(px, py, pz), scale(w, h, d)), rgb(c));
     const limb = (px, py, len, angle, c, end) => {
-      const joint = chain(base, translate(px, py, 0), rotX(angle));
-      draw(CUBE, chain(joint, translate(0, -len / 2, 0), scale(0.2, len, 0.22)), rgb(c));
+      // The cloth ends where the hand (or shoe, 0.16 tall, centred at `len`) begins: they never share a surface.
+      const joint = chain(base, translate(px, py, 0), rotX(angle)), cloth = len - 0.08;
+      draw(CUBE, chain(joint, translate(0, -cloth / 2, 0), scale(0.2, cloth, 0.22)), rgb(c));
       draw(CUBE, chain(joint, translate(0, -len, 0.04), scale(0.22, 0.16, 0.3)), rgb(end));
     };
     const swing = walking ? Math.sin(peer.walk) * 0.7 : 0;

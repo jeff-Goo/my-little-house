@@ -200,9 +200,10 @@ function broadcastRoomAllowed(room, requiredRoom, type, fields, except) {
   }
 }
 
+// Only this peer ever learns `token`; it lets them take their slot back after a dropped connection.
 function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
   return {
-    ws, allowedRooms,
+    ws, allowedRooms, token: hex(24), offline: false, graceTimer: null, heldSeat: null,
     presenceBucket: { tokens: 6, last: performance.now() },
     pianoBucket: { tokens: 40, last: performance.now() },
     hatBucket: { tokens: 12, last: performance.now() },
@@ -267,6 +268,7 @@ export function createRelayServer({
   maxRooms = 16,
   heartbeatMs = 25_000,
   joinTimeoutMs = 10_000,
+  reconnectGraceMs = 300_000,
 } = {}) {
   const bindHost = host || '127.0.0.1';
   const root = path.resolve(arcadeDir);
@@ -276,6 +278,7 @@ export function createRelayServer({
   const server = createServer((req, res) => void serveStatic(req, res, root));
   const sessions = new Map();
   let shutdown;
+  let stopping = false;
   const heartbeat = heartbeatMs > 0 ? setInterval(() => {
     for (const [ws, session] of sessions) {
       if (!ws.isOpen()) continue;
@@ -345,12 +348,51 @@ export function createRelayServer({
     };
     rooms.set(roomId, room);
     Object.assign(session, { room, peer });
+    sendRoomCreated(room);
+  }
+
+  // TURN credentials outlive the invite when a long evening is resumed.
+  const rtcConfigFor = (room, peerId, resumed) => mintTurnCredentials({ peerId, turnSecret, turnUrls,
+    expiresAt: resumed ? Math.max(room.expiresAt, Date.now() + 3600_000) : room.expiresAt });
+
+  function sendRoomCreated(room, resumed = false) {
+    const { ws, token, info: { peerId } } = room.host;
     send(ws, 'room_created', {
-      rtcConfig: mintTurnCredentials({ peerId, expiresAt, turnSecret, turnUrls }),
-      roomId, inviteCode, peerId, expiresAt, allowedRooms: room.allowedRooms,
+      rtcConfig: rtcConfigFor(room, peerId, resumed),
+      roomId: room.roomId, inviteCode: room.inviteCode, peerId, expiresAt: room.expiresAt, allowedRooms: room.allowedRooms,
       seats: room.seats, cinema: room.cinema, webroom: room.webroom, stereo: room.stereo,
-      tableHosts: {}, cinemaSharedControl: true, jukeboxQueue: room.jukeboxQueue,
+      tableHosts: tableHostMap(room), cinemaSharedControl: room.cinemaSharedControl, jukeboxQueue: room.jukeboxQueue,
+      reconnectToken: token, reconnectGraceMs,
+      ...(resumed && { resumed: true, locked: room.locked, serverTime: Date.now(),
+        peers: [...room.peers.values()].filter(p => p !== room.host && !p.offline).map(p => ({ ...p.info, allowedRooms: p.allowedRooms })) }),
     });
+  }
+
+  function sendWelcome(room, peer, resumed = false) {
+    const { peerId } = peer.info;
+    send(peer.ws, 'welcome', {
+      rtcConfig: rtcConfigFor(room, peerId, resumed),
+      peerId, roomId: room.roomId, role: 'guest', hostName: room.host.info.name,
+      allowedRooms: peer.allowedRooms,
+      peers: [...room.peers.values()].filter(p => p !== peer && !p.offline).map(p => visiblePeerInfo(p, peer)),
+      seats: room.seats, cinema: room.cinema,
+      webroom: peer.allowedRooms.includes('网络房') ? room.webroom : null,
+      stereo: room.stereo, jukeboxQueue: room.jukeboxQueue,
+      tableHosts: tableHostMap(room), cinemaSharedControl: room.cinemaSharedControl,
+      xmasSanta: peer.allowedRooms.includes('大厅') ? room.xmasSanta : null,
+      serverTime: Date.now(),
+      reconnectToken: peer.token, reconnectGraceMs,
+      ...(resumed && { resumed: true, hostOffline: room.host.offline }),
+    });
+  }
+
+  // Only the host learns which rooms this guest may enter (it gates P2P photo sharing).
+  function announceJoin(room, peer, resumed = false) {
+    for (const other of room.peers.values()) {
+      if (other === peer) continue;
+      send(other.ws, 'peer_joined', { peer: visiblePeerInfo(peer, other), ...(resumed && { resumed: true }),
+        ...(other === room.host && { allowedRooms: peer.allowedRooms }) });
+    }
   }
 
   function rejectGuest(ws, reason) {
@@ -393,25 +435,20 @@ export function createRelayServer({
     const peer = makePeer(ws, peerId, 'guest', allowedRooms ?? room.allowedRooms, pending);
     session.knockId = undefined;
     session.peer = peer;
-    const peers = Array.from(room.peers.values(), other => visiblePeerInfo(other, peer));
     room.peers.set(peerId, peer);
-    send(ws, 'welcome', {
-      rtcConfig: mintTurnCredentials({ peerId, expiresAt: room.expiresAt, turnSecret, turnUrls }),
-      peerId, roomId: room.roomId, role: 'guest', hostName: room.host.info.name,
-      allowedRooms: peer.allowedRooms, peers, seats: room.seats, cinema: room.cinema,
-      webroom: peer.allowedRooms.includes('网络房') ? room.webroom : null,
-      stereo: room.stereo, jukeboxQueue: room.jukeboxQueue,
-      tableHosts: tableHostMap(room), cinemaSharedControl: room.cinemaSharedControl,
-      xmasSanta: peer.allowedRooms.includes('大厅') ? room.xmasSanta : null,
-      serverTime: Date.now(),
-    });
-    // Only the host learns which rooms this guest may enter (it gates P2P photo sharing).
-    for (const other of room.peers.values()) {
-      if (other.ws === ws) continue;
-      send(other.ws, 'peer_joined', other === room.host
-        ? { peer: peer.info, allowedRooms: peer.allowedRooms } : { peer: peer.info });
-    }
+    sendWelcome(room, peer);
+    announceJoin(room, peer);
   }
+
+  // Whoever stops working the cinema: a film stays up for the others, a live picture ends with its sender.
+  function releaseCinema(room, peerId, except) {
+    if (room.cinema.controllerId !== peerId) return;
+    room.cinema = { ...room.cinema, controllerId: '', controllerName: '', revision: room.cinema.revision + 1,
+      ...(room.cinema.mode === 'live' && { mode: 'none', src: '', title: '', playing: false, pos: 0, rate: 1, forced: false, serverTime: Date.now() }) };
+    broadcast(room, 'cinema_sync', { cinema: room.cinema }, except);
+  }
+  // A guest may put their own picture on the cinema's screen only while standing in the cinema.
+  const mayStream = (room, peer) => room.cinemaSharedControl && peer.allowedRooms.includes('影院') && peer.info.room === '影院';
 
   function clearSeat(room, peer) {
     const { seatId, peerId } = peer.info;
@@ -443,12 +480,10 @@ export function createRelayServer({
   function removeGuest(room, peer, kicked = false) {
     const { peerId } = peer.info;
     if (!room.peers.delete(peerId)) return;
+    clearTimeout(peer.graceTimer);
     if (clearSeat(room, peer)) broadcast(room, 'seat_update', { seats: room.seats });
     for (const game of Object.keys(room.tableHosts)) tableLeave(room, peerId, game);
-    if (room.cinema.controllerId === peerId) {
-      room.cinema = { ...room.cinema, controllerId: '', controllerName: '', revision: room.cinema.revision + 1 };
-      broadcast(room, 'cinema_sync', { cinema: room.cinema }, peer.ws);
-    }
+    releaseCinema(room, peerId, peer.ws);
     if (kicked) {
       send(peer.ws, 'kicked');
       peer.ws.close();
@@ -456,21 +491,93 @@ export function createRelayServer({
     broadcast(room, 'peer_left', { peerId });
   }
 
-  function disconnect(session) {
-    const { room, peer, knockId } = session;
-    if (!room || rooms.get(room.roomId) !== room) return;
-    if (knockId) room.pending.delete(knockId);
-    if (!peer) return;
-    if (peer !== room.host) return removeGuest(room, peer);
-
+  function closeRoom(room) {
+    if (rooms.get(room.roomId) !== room) return;
     rooms.delete(room.roomId);
+    for (const member of room.peers.values()) clearTimeout(member.graceTimer);
     const notify = ({ ws }) => {
-      if (ws === peer.ws) return;
+      if (ws === room.host.ws) return;
       send(ws, 'room_closed', { reason: 'host_left' });
       ws.close();
     };
     for (const member of room.peers.values()) notify(member);
     for (const pending of room.pending.values()) notify(pending);
+  }
+
+  // A socket that ended with a normal close was meant to end (an explicit leave, or a client too old to come
+  // back). Anything else - a lost network, a refreshed page, a missed heartbeat - keeps its slot for a while.
+  const meantToLeave = (session, code) => stopping || !(reconnectGraceMs > 0) || session.final || code === 1000 || code === 1005;
+
+  function disconnect(session, code = 1000) {
+    const { room, peer, knockId } = session;
+    if (!room || rooms.get(room.roomId) !== room) return;
+    if (knockId) room.pending.delete(knockId);
+    // A socket that was already replaced by a reconnect says nothing about its peer any more.
+    if (!peer || peer.ws !== session.ws || room.peers.get(peer.info.peerId) !== peer) return;
+    if (!meantToLeave(session, code)) return holdSlot(room, peer);
+    if (peer === room.host) closeRoom(room);
+    else removeGuest(room, peer);
+  }
+
+  // Offline: the others see the peer go (clients that know no better treat it as leaving), but the name, the
+  // open rooms and the cinema seat stay theirs until the grace period is over.
+  function holdSlot(room, peer) {
+    const { info } = peer, { peerId } = info, host = peer === room.host;
+    peer.offline = true;
+    peer.heldSeat = info.seatId;
+    Object.assign(info, { moving: false, mic: false, speaking: false, sharing: false, radio: false,
+      musicSharing: false, musicStreamId: '', musicTrackId: '', boombox: false });
+    if (clearSeat(room, peer)) broadcast(room, 'seat_update', { seats: room.seats }, peer.ws);
+    for (const game of Object.keys(room.tableHosts)) tableLeave(room, peerId, game);
+    releaseCinema(room, peerId, peer.ws);
+    if (host) broadcast(room, 'host_offline', { peerId, graceMs: reconnectGraceMs }, peer.ws);
+    else {
+      broadcast(room, 'peer_disconnected', { peerId, graceMs: reconnectGraceMs }, peer.ws);
+      broadcast(room, 'peer_left', { peerId, offline: true }, peer.ws);
+    }
+    clearTimeout(peer.graceTimer);
+    peer.graceTimer = setTimeout(() => {
+      if (!peer.offline || rooms.get(room.roomId) !== room) return;
+      if (host) closeRoom(room);
+      else removeGuest(room, peer);
+    }, reconnectGraceMs);
+    peer.graceTimer.unref();
+  }
+
+  function reconnect(ws, session, msg) {
+    const room = rooms.get(msg.roomId), peer = room?.peers.get(msg.peerId);
+    const given = Buffer.from(msg.reconnectToken, 'hex'), token = Buffer.from(peer ? peer.token : hex(24), 'hex');
+    if (given.length !== token.length || !timingSafeEqual(given, token) || !peer) {
+      send(ws, 'reconnect_failed', { reason: 'session_expired' });
+      ws.close();
+      return;
+    }
+    // The old socket may still look alive from here: retire it the same way first.
+    const old = peer.ws;
+    if (!peer.offline) holdSlot(room, peer);
+    clearTimeout(peer.graceTimer);
+    peer.graceTimer = null;
+    peer.ws = ws;
+    peer.offline = false;
+    old.close(4001, 'Replaced');
+    Object.assign(session, { room, peer });
+    const { info } = peer, seat = peer.heldSeat;
+    peer.heldSeat = null;
+    if (seat !== null && !room.seats[seat]) {
+      room.seats[seat] = info.peerId;
+      info.seatId = seat;
+    }
+    if (peer === room.host) {
+      sendRoomCreated(room, true);
+      for (const other of room.peers.values()) {
+        if (other !== peer) send(other.ws, 'host_reconnected', { peerId: info.peerId, peer: visiblePeerInfo(peer, other) });
+      }
+      for (const [knockId, { name, shirt }] of room.pending) send(ws, 'knock_request', { knockId, name, shirt });
+    } else {
+      sendWelcome(room, peer, true);
+      announceJoin(room, peer, true);
+    }
+    if (info.seatId !== null) broadcast(room, 'seat_update', { seats: room.seats }, ws);
   }
 
   function receive(ws, session, message) {
@@ -501,6 +608,7 @@ export function createRelayServer({
       const fast = FAST_GAMES.has(raw.game);
       if (!takeRateSlot(fast ? session.peer.arenaTimes : session.peer.tableTimes, now, fast ? 40 : 12, 2000)) return;
     } else if (!takeToken(session.msgBucket, now, 30, 60)) {
+      session.final = true;                            // thrown out, not dropped: nothing is held
       ws.close(1008, 'Rate limit exceeded');
       return;
     }
@@ -524,6 +632,16 @@ export function createRelayServer({
         clearTimeout(session.joinTimer);
         knock(ws, session, msg);
       }
+      if (msg.type === 'reconnect') {
+        clearTimeout(session.joinTimer);
+        reconnect(ws, session, msg);
+      }
+      return;
+    }
+    if (msg.type === 'leave') {
+      session.final = true;
+      disconnect(session);
+      ws.close();
       return;
     }
     if (!peer || !room.peers.has(peer.info.peerId) || !rooms.has(room.roomId)) return;
@@ -566,7 +684,7 @@ export function createRelayServer({
         break;
       }
       case 'rtc_state': {
-        const state = { mic: msg.mic, speaking: msg.speaking, sharing: isHost && msg.sharing, radio: msg.radio,
+        const state = { mic: msg.mic, speaking: msg.speaking, sharing: msg.sharing && (isHost || mayStream(room, peer)), radio: msg.radio,
           musicSharing: isHost && !!msg.musicSharing, musicStreamId: isHost && msg.musicSharing ? msg.musicStreamId : '',
           musicTrackId: isHost && msg.musicSharing ? msg.musicTrackId : '', boombox: isHost && !!msg.musicSharing && msg.boombox === true };
         Object.assign(peer.info, state);
@@ -643,6 +761,8 @@ export function createRelayServer({
         Object.assign(peer.info, { room: roomName, sub, x, z, lv, yaw, moving, ps: msg.ps, pn: msg.pn, y: msg.y, hat: msg.hat || 0 });
         peer.lastSeq = seq;
         broadcastPresence(room, peer);
+        // A guest's live picture does not outstay their visit to the cinema.
+        if (!isHost && roomName !== '影院' && room.cinema.mode === 'live') releaseCinema(room, peerId);
         break;
       }
       case 'update_rooms': {
@@ -695,7 +815,9 @@ export function createRelayServer({
       case 'claim_seat': {
         if (!takeRateSlot(peer.seatTimes, performance.now(), 6, 5000)) break;
         const { seatId } = msg;
-        const ownerPeerId = room.seats[seatId];
+        // A seat kept for someone whose connection dropped is taken too.
+        const ownerPeerId = room.seats[seatId]
+          || [...room.peers.values()].find(p => p.offline && p.heldSeat === seatId)?.info.peerId;
         if (ownerPeerId && ownerPeerId !== peerId) {
           send(ws, 'seat_denied', { seatId, ownerPeerId, ownerName: room.peers.get(ownerPeerId).info.name });
           break;
@@ -724,17 +846,19 @@ export function createRelayServer({
         if (!isHost) break;
         room.cinemaSharedControl = msg.allowGuests;
         broadcast(room, 'cinema_control', { allowGuests: msg.allowGuests });
-        if (!msg.allowGuests && room.cinema.controllerId && room.cinema.controllerId !== peerId) {
-          room.cinema = { ...room.cinema, controllerId: '', controllerName: '', revision: room.cinema.revision + 1 };
-          broadcast(room, 'cinema_sync', { cinema: room.cinema });
-        }
+        if (!msg.allowGuests && room.cinema.controllerId && room.cinema.controllerId !== peerId) releaseCinema(room, room.cinema.controllerId);
         break;
       }
       case 'cinema_state': {
         const { mode, src, title, playing, pos, rate } = msg;
-        // A guest may work the remote, but not share a screen, close the film, or talk over a live picture.
-        if (!isHost && (!room.cinemaSharedControl || !peer.allowedRooms.includes('影院')
-          || (mode !== 'site' && mode !== 'file') || room.cinema.mode === 'live')) break;
+        // A guest may work the remote, and from inside the cinema show their own live picture in place of anyone's.
+        // They may not close someone else's film, nor talk over a live picture except by opening a film themselves.
+        if (!isHost) {
+          if (!room.cinemaSharedControl || !peer.allowedRooms.includes('影院')) break;
+          const live = room.cinema.mode === 'live', ownLive = live && room.cinema.controllerId === peerId;
+          if (mode === 'none' ? !ownLive : mode === 'live' ? !mayStream(room, peer)
+            : live && !ownLive && !(msg.takeover && mayStream(room, peer))) break;
+        }
         room.cinema = { mode, src, title, playing, pos, rate, revision: room.cinema.revision + 1, serverTime: Date.now(),
           controllerId: peerId, controllerName: name, ...(msg.forced && { forced: true }) };
         broadcast(room, 'cinema_sync', { cinema: room.cinema });
@@ -788,7 +912,8 @@ export function createRelayServer({
       ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || remoteIp
       : remoteIp;
     const session = {
-      ip,
+      ip, ws,
+      final: false,
       awaitingPong: false,
       rtcBucket: { tokens: 120, last: performance.now() },
       rtcSdpBucket: { tokens: 12, last: performance.now() },
@@ -804,10 +929,10 @@ export function createRelayServer({
     sessions.set(ws, session);
     ws.on('pong', () => { session.awaitingPong = false; session.missedPongs = 0; });
     ws.on('message', message => receive(ws, session, message));
-    ws.on('close', () => {
+    ws.on('close', code => {
       clearTimeout(session.joinTimer);
       sessions.delete(ws);
-      disconnect(session);
+      disconnect(session, code);
     });
   });
 
@@ -838,6 +963,8 @@ export function createRelayServer({
 
   function close() {
     shutdown ??= new Promise((resolve, reject) => {
+      stopping = true;
+      for (const room of rooms.values()) for (const peer of room.peers.values()) clearTimeout(peer.graceTimer);
       if (heartbeat) clearInterval(heartbeat);
       for (const s of sessions.values()) clearTimeout(s.joinTimer);
       const drained = Promise.all(Array.from(sockets.clients, ws => new Promise(done => ws.once('close', done))));

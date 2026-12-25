@@ -364,7 +364,10 @@
     muteButton.setAttribute('aria-label', muted ? '已静音' : '声音开启');
   }
   function toggleMute() { showMuted(A.toggleMute()); }
+  // The house asks "really leave?" first and answers with `exit_ok`; until then the race goes on.
+  let sure = !EMBEDDED;
   function leave() {
+    if (!sure) { releaseAll(); post({ v: 1, type: 'exit', game: 'splash-dash' }); return; }
     A.stopAll();
     net.exit();
   }
@@ -541,6 +544,7 @@
   window.addEventListener('resize', resize);
   window.addEventListener('message', e => {
     if (e.source !== window.parent || !EMBEDDED || !e.data) return;
+    if (e.data.type === 'exit_ok') { sure = true; leave(); return; }
     if (e.data.type === 'init') {
       if (typeof e.data.selfName === 'string' && e.data.selfName) selfName = e.data.selfName.slice(0, 24);
       if (/^#[0-9a-f]{6}$/i.test(e.data.selfShirt)) selfShirt = e.data.selfShirt;

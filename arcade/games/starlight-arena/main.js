@@ -354,7 +354,10 @@
       if (match?.phase === 'over') hud.show(null);
       else showPause();
     }
+    // The house asks "really leave?" first and answers with `exit_ok`; until then the match goes on.
+    let sure = !framed;
     function exit() {
+      if (!sure) { pointer.release(); post('exit'); return; }
       net.leave();
       pointer.release();
       if (framed) post('exit');
@@ -530,7 +533,8 @@
         setMuted(!!d.muted);
         pointer.query();
         useRoom(d.net || null);
-      } else if (d.type === 'net_ctx') { useRoom(d.net); }
+      } else if (d.type === 'exit_ok') { sure = true; exit(); }
+      else if (d.type === 'net_ctx') { useRoom(d.net); }
       else if (d.type === 'table_recv') net.receive(d.msg);
       else if (typeof d.type === 'string' && d.type.startsWith('pointer_')) {
         // Native clicks arrive as messages, so no DOM gesture ever wakes the sound for them.

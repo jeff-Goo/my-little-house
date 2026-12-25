@@ -172,10 +172,16 @@ std::optional<Quad> read_quad(const Json& value) {
     out.viewport = *viewport;
     return out;
 }
+/// More than a quarter of a CSS pixel apart at any corner.
 bool has_moved(const Quad& a, const Quad& b) {
-    for (std::size_t i = 0; i < a.at.size(); ++i) { if (std::abs(a.at[i] - b.at[i]) > 0.5) return true; }
-    return std::abs(a.viewport - b.viewport) > 0.5;
+    for (std::size_t i = 0; i < a.at.size(); ++i) { if (std::abs(a.at[i] - b.at[i]) > 0.25) return true; }
+    return std::abs(a.viewport - b.viewport) > 0.25;
 }
+/// A quad on its way to the glass, and when it came in.
+struct QueuedQuad {
+    Quad quad;
+    double arrived = 0;
+};
 
 /// A docked page's place in the house's CSS pixels.
 struct Place { double x = 0, y = 0, width = 0, height = 0, viewport = 0; };
@@ -296,7 +302,11 @@ public:
         }
         wake_.notify_one();
     }
-    void taken() { posted_ = false; }
+    /// Called for each message; when the newest refresh began.
+    double taken() {
+        posted_ = false;
+        return refreshed_at_;
+    }
     void stop() {
         {
             const std::lock_guard guard(mutex_);
@@ -319,6 +329,7 @@ private:
             const double before = uptime();
             // Without a display (locked session, remote desktop) it fails or returns at once.
             if (FAILED(DwmFlush()) || uptime() - before < 0.0005) Sleep(8);
+            refreshed_at_ = uptime();
             if (!posted_.exchange(true) && !PostMessageW(window_, WM_APP_VSYNC, 0, 0)) posted_ = false;
         }
     }
@@ -327,6 +338,7 @@ private:
     std::condition_variable wake_;
     bool armed_ = false, stopping_ = false;
     std::atomic<bool> posted_{false};
+    std::atomic<double> refreshed_at_{0.0};
     std::thread thread_;
 };
 
@@ -339,7 +351,9 @@ struct WallSlot {
     bool parked = false, suspended = false, keep_audio = false, fill = false, is_private = false, private_requested = false;
     double base_width = 1120, base_height = 560;
     std::optional<Place> place;                             // docked
-    std::optional<Quad> shown, pending;                     // parked: on the glass, and waiting for the next refresh
+    std::optional<Quad> shown;                              // parked: on the glass
+    std::deque<QueuedQuad> pending;                         // and waiting for their refresh, oldest first
+    double moved_at = 0;                                    // when the picture last moved
     std::string command_url;                                // asked for and not committed yet
     std::string last_url;                                   // where it was, for when its browser is gone
     std::string error;
@@ -653,8 +667,14 @@ struct DcompShell::Impl {
             }
             return std::nullopt;                            // Windows gives the window the focus; WM_SETFOCUS passes it on
         case WM_SETFOCUS: give_focus(); return 0;
+        // Alt alone is the house's: held down it lends the cursor (immersion.js hears it in the page, which has the
+        // focus). When the bare window gets it instead, it must not open the window's menu or beep.
+        case WM_SYSKEYUP:
+            if (wp == VK_MENU) return 0;
+            return std::nullopt;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
+            if (wp == VK_MENU) return 0;
             if (on_key(static_cast<UINT>(wp), (lp & (LPARAM{1} << 30)) != 0, (lp & (LPARAM{1} << 29)) != 0)) return 0;
             return std::nullopt;
         // Unclaimed Alt combinations: no menu, no beep.
@@ -854,6 +874,8 @@ struct DcompShell::Impl {
             return false;
         }
         slot.effect->SetTransform3D(slot.matrix.get());
+        // A tree that names no mode is sampled nearest-neighbour: bent text and edges would crawl as the camera moves.
+        slot.container->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);
         slot.skirt->SetContent(skirt_colour.get());
         slot.container->AddVisual(slot.page.get(), TRUE, nullptr);
         slot.container->AddVisual(slot.skirt.get(), FALSE, slot.page.get());
@@ -935,29 +957,42 @@ struct DcompShell::Impl {
         slot.effect->SetOpacity(bent ? 1.0f : 0.0f);
     }
 
-    /// The house's cutout for the same camera reaches the glass one frame later than this. So while the camera moves,
-    /// a quad waits for the next refresh and only the newest is shown; a still one, and turning away, happen at once.
+    /// The house's cutout for the same camera reaches the glass one frame later than this. So every quad waits for the
+    /// first refresh that begins after it came in, one per refresh and in order: the delay is always the same. (Small
+    /// steps used to be shown at once and large ones a refresh later, and a refresh could already be on its way when
+    /// a quad came in: the page then shook against its frame.) The first quad and turning away happen at once.
     void apply_quad(WallSlot& slot, const std::optional<Quad>& quad) {
-        if (quad && slot.shown && has_moved(*slot.shown, *quad)) {
-            slot.pending = quad;
-            pace();
+        if (!quad || !slot.shown) {
+            slot.pending.clear();
+            show_quad(slot, quad);
+            slot.moved_at = uptime();
+            commit();
             return;
         }
-        slot.pending.reset();
-        show_quad(slot, quad);
-        commit();
+        const double now = uptime();
+        // Standing still: rounding noise from the renderer is not a movement. Measured from what is on the glass,
+        // so a slow drift still gets through.
+        if (slot.pending.empty() && now - slot.moved_at > 0.12 && !has_moved(*slot.shown, *quad)) return;
+        slot.pending.push_back({*quad, now});
+        while (slot.pending.size() > 2) slot.pending.pop_front();       // a stall: catch up, never lag behind
+        pace();
     }
 
     void pace() {
         const Slot slot = active();
-        ticker.arm(locked || sharing || (slot && slot->pending));
+        ticker.arm(locked || sharing || (slot && !slot->pending.empty()));
     }
     void on_vsync() {
-        ticker.taken();
+        const double refreshed = ticker.taken();
         if (closing) return;
-        if (const Slot slot = active(); slot && slot->pending) {
-            const auto quad = std::exchange(slot->pending, std::nullopt);
-            if (slot->parked && !slot->suspended) { show_quad(*slot, quad); commit(); }
+        if (const Slot slot = active(); slot && !slot->pending.empty() && slot->pending.front().arrived <= refreshed) {
+            const Quad quad = slot->pending.front().quad;
+            slot->pending.pop_front();
+            if (slot->parked && !slot->suspended) {
+                show_quad(*slot, quad);
+                slot->moved_at = uptime();
+                commit();
+            }
         }
         if (locked) flush_pointer();
         if (sharing) share_frame();
@@ -1251,7 +1286,7 @@ struct DcompShell::Impl {
             slot->parked = false;
             ++slot->park_token;
             slot->shown.reset();
-            slot->pending.reset();
+            slot->pending.clear();
             set_suspended(*slot, false);
             fill_wall(*slot, fill);
         }
@@ -1317,7 +1352,7 @@ struct DcompShell::Impl {
         slot.parked = true;
         ++slot.park_token;
         slot.shown.reset();
-        slot.pending.reset();
+        slot.pending.clear();
         set_suspended(slot, true);
         arrange(slot);
         commit();
@@ -1332,7 +1367,7 @@ struct DcompShell::Impl {
         slot->base_height = sized ? height : 560;
         slot->parked = true;
         slot->keep_audio = data.get("keepAudio").as_bool();
-        slot->pending.reset();
+        slot->pending.clear();
         set_suspended(*slot, false);
         sync_audio();
         const unsigned token = ++slot->park_token;

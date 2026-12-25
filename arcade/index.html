@@ -436,6 +436,16 @@
     .journalPage { height:128px }
   }
   #desk:has(> .hm-root) { max-height:calc(100dvh - 68px); padding:16px; }
+  /* "Leave the game?" Above every game, or inside the dialog that holds one. */
+  #exitConfirm { position:fixed; inset:0; z-index:90; display:flex; align-items:center; justify-content:center; background:rgba(20,14,12,.55); outline:none;
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; color:#f6e9d2 }
+  #exitConfirm[hidden] { display:none }
+  #exitConfirm .exit-card { padding:22px 26px 20px; border-radius:18px; background:#2b1d17; border:1px solid #c9a24a; box-shadow:0 24px 60px rgba(0,0,0,.5); text-align:center }
+  #exitConfirm strong { display:block; margin-bottom:16px; font-size:18px }
+  #exitConfirm .exit-row { display:flex; flex-wrap:wrap; justify-content:center; gap:10px }
+  #exitConfirm button { margin:0; min-height:44px; padding:0 18px; font:inherit; font-size:15px; border-radius:12px; border:1px solid rgba(201,162,74,.45); background:rgba(246,233,210,.07); color:#f6e9d2; cursor:pointer }
+  #exitConfirm #exitResume { background:#f3e3c3; border-color:#c9a24a; color:#33221a; font-weight:700 }
+  #exitConfirm button:focus-visible { outline:2px solid #c9a24a; outline-offset:2px }
 </style>
 <link rel="stylesheet" href="album-library.css">
 <link rel="stylesheet" href="touch.css">
@@ -811,6 +821,15 @@
   </div>
   <div id="doorLoader" aria-hidden="true"><div class="twinDoor"><div class="glow"></div><div class="leaf l"></div><div class="leaf r"></div></div><span id="doorCopy">正在推开木门…</span></div>
   <iframe id="game" title="game" allow="autoplay; microphone; fullscreen" allowfullscreen></iframe>
+</div>
+<div id="exitConfirm" role="alertdialog" aria-modal="true" aria-labelledby="exitConfirmTitle" tabindex="-1" hidden>
+  <div class="exit-card">
+    <strong id="exitConfirmTitle">正在游戏中，确定退出吗？</strong>
+    <div class="exit-row">
+      <button id="exitResume" type="button">继续游戏 (Esc)</button>
+      <button id="exitLeave" type="button">确认退出 (Enter)</button>
+    </div>
+  </div>
 </div>
 <!-- The house's scripts sit in an inert template so the splash paints first; the loader
      below then inserts them, in this order, one task each. -->

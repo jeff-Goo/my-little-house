@@ -222,6 +222,40 @@ const houseImmersion = (() => {
   const locked = () => !!look()?.locked();
   const playingGame = () => typeof playing !== 'undefined' && !!playing;
 
+  // ------------------------------------------------------------ holding Alt / Command: the cursor, for a moment
+  // Down: mouse-look lets go of the cursor, nothing else happens. Up: it takes it back, unless the hold turned
+  // out to be a shortcut (⌘C, Alt+Tab), or something that needs the cursor was opened meanwhile.
+  // Alt with a letter is no shortcut here: walking on while pointing at something is what the key is for.
+  const holdKey = code => /^(Alt|Meta|OS)(Left|Right)$/.test(code || '');
+  let held = '', holdSpoilt = false;
+  function holdDown(code) {
+    if (!holdKey(code)) return false;
+    if (held) {
+      if (code !== held) holdSpoilt = true;               // ⌘⌥ together starts a system shortcut
+      return true;
+    }
+    if (!locked() || menuOpen || hubOpen || playingGame()) return false;
+    held = code;
+    holdSpoilt = false;
+    // macOS never says that a key was let go while Command is down: nobody may keep walking on it.
+    if (!code.startsWith('Alt') && typeof clearKeys === 'function') clearKeys();
+    look()?.unlock();
+    return true;
+  }
+  function holdOther(code) {
+    if (held && !holdKey(code) && (!held.startsWith('Alt') || /^(Tab|Escape|Space|Enter|NumpadEnter|F\d+)$/.test(code || ''))) holdSpoilt = true;
+  }
+  function holdUp(code) {
+    if (!held || code !== held) return false;
+    const back = !holdSpoilt;
+    held = '';
+    holdSpoilt = false;
+    if (back && want && !hubOpen && !locked()) lock();     // lock() itself refuses while anything needs the cursor
+    return true;
+  }
+  // The window lost focus: whatever key was down, its release will never be heard.
+  function holdReset() { held = ''; holdSpoilt = false; }
+
   function state() {
     if (menuOpen) return 'MENU';
     if (hubOpen) return 'HUB';
@@ -242,6 +276,7 @@ const houseImmersion = (() => {
     if (hubOpen || menuOpen || playingGame() || !byId('houseHub')) return false;
     want = false;
     hubOpen = true;
+    holdReset();
     soundOpen = false;
     if (typeof clearKeys === 'function') clearKeys();
     look()?.unlock();
@@ -279,10 +314,11 @@ const houseImmersion = (() => {
   const isSafari = () => typeof navigator !== 'undefined' && /safari/i.test(navigator.userAgent || '')
     && !/chrome|crios|android|edg|firefox/i.test(navigator.userAgent || '');
   function relock() {
-    if (want && !hubOpen && !locked() && !look()?.blocked() && look()?.native?.()) lock();
+    if (want && !hubOpen && !held && !locked() && !look()?.blocked() && look()?.native?.()) lock();
   }
   // The window lost focus (and not to a screen or game of our own).
   function blur() {
+    holdReset();
     if (want && !surface() && !playingGame()) openHub();
   }
 
@@ -361,6 +397,7 @@ const houseImmersion = (() => {
     online: () => enterSurface(() => window.houseNet?.openPanel?.(true)),
     view: () => { toggleView(); renderHub(); },
     fullscreen: () => { houseFullscreen.toggle(); renderHub(); },
+    dot: () => { window.houseCenterDot?.set(!window.houseCenterDot.isOn()); renderHub(); },
     saves: () => { closeHub(); want = false; showMenu(); },
     hall: () => {
       if (albumRoom()) return enterSurface(() => galleryEscape());
@@ -414,6 +451,7 @@ const houseImmersion = (() => {
       music: typeof musicOn === 'undefined' ? true : !!musicOn, game: !window.houseGameSound?.isOff(), soundOpen,
       ambient: window.houseAmbient ? !window.houseAmbient.isOff() : null,
       fs: houseFullscreen.supported() ? houseFullscreen.active() : null,
+      dot: window.houseCenterDot ? !!window.houseCenterDot.isOn() : null, cinema: scene === '影院',
       voice: window.houseNet?.isOnline?.()
         ? { radio: !!window.houseNet.radioOn?.(), filter: window.houseSpatialVoice?.radioFilter?.() !== false } : null,
       festive: window.houseChristmas || window.houseWizardry ? festiveOn() : null,
@@ -486,6 +524,11 @@ const houseImmersion = (() => {
       const fb = button(grid, 'fullscreen', m.fs ? '退出全屏' : '全屏游玩', 'F11', hubActions.fullscreen);
       fb.setAttribute('aria-pressed', String(m.fs));
     }
+    if (m.dot !== null) {
+      const d = button(grid, 'dot', `中心绿点：${m.dot ? '开' : '关'}`, '', hubActions.dot);
+      d.setAttribute('role', 'switch');
+      d.setAttribute('aria-checked', String(m.dot));
+    }
     if (m.soundOpen) {
       const row = make('div', card, 'hub-grid');
       for (const [name, label, on] of [['music', '相册音乐', m.music], ['gameSound', '游戏音效', m.game]]) {
@@ -520,7 +563,7 @@ const houseImmersion = (() => {
         make('span', badge, 'hub-xmas-note', m.xmas.hat ? 'G 扔出圣诞套装 · E 捡起互换' : m.xmas.found ? 'Tab 打开背包换上' : '未获得（唤圣诞老人拆礼盒）');
       }
     }
-    make('p', card, 'hub-legend', 'WASD 走动 · 空格 跳 · C 蹲 · X 趴 · F 出拳 · E 交互 · M 地图 · O 联机 · Y 聊天 · T 说话 · R 对讲' + (m.xmas?.on ? ' · Tab 背包' : '') + (m.xmas?.hat ? ' · G 扔套装' : ''));
+    make('p', card, 'hub-legend', 'WASD 走动 · 空格 跳 · C 蹲 · X 趴 · F 出拳 · E 交互 · M 地图 · O 联机 · Y 聊天 · T 说话 · R 对讲' + (m.xmas?.on ? ' · Tab 背包' : '') + (m.xmas?.hat ? ' · G 扔套装' : '') + (m.cinema ? ' · 影院里 X 正对银幕' : '') + ' · 按住 Alt / ⌘ 临时用鼠标');
     (again || resumeButton)?.focus?.();
   }
   // Arrows and Tab move, Enter and Space press, M / O / V are direct. Esc is room.js's (its step 6).
@@ -586,7 +629,7 @@ const houseImmersion = (() => {
     if (!el) return;
     const act = locked() ? houseInteract.current() : null;
     // A browser only locks on a click or key press: say so while one is owed.
-    const owed = !act && want && mouse && !switching && !hubOpen && !locked() && !look()?.native() && look() && !look().blocked();
+    const owed = !act && want && !held && mouse && !switching && !hubOpen && !locked() && !look()?.native() && look() && !look().blocked();
     const id = act ? act.id : owed ? 'resume-hint' : null;
     if (id === promptId) return;
     promptId = id;
@@ -739,8 +782,9 @@ const houseImmersion = (() => {
     const blocked = !!look()?.blocked();
     // Native desktop shells re-lock instantly; browsers wait for a clean click instead of
     // triggering Safari's ghost-locked cursor banner right after closing a game iframe.
-    if (want && wasBlocked && !blocked && look()?.native?.()) lock();
-    wasBlocked = blocked;
+    if (held && (menuOpen || playingGame())) holdReset();
+    if (want && wasBlocked && !blocked && !held && look()?.native?.()) lock();
+    if (!held || blocked) wasBlocked = blocked;            // a dialog closed during a hold still owes the lock
     const hud = mouse && !menuOpen && !!look()?.lockable();   // the save menu keeps its corner buttons
     if (String(hud) !== hudSig) { hudSig = String(hud); doc()?.body?.classList.toggle('has-mouse', hud); }
     doc()?.body?.classList.toggle('cinema-seated',
@@ -759,6 +803,12 @@ const houseImmersion = (() => {
   if (typeof window !== 'undefined' && window.addEventListener) {
     // Capture: the hub and the pills answer before the room, the piano or a wall screen.
     window.addEventListener('keydown', e => {
+      if (holdKey(e.code)) {
+        // Swallowed, so that a browser on Windows does not jump to its menu when Alt comes up again.
+        if (holdDown(e.code)) e.preventDefault();
+        return;
+      }
+      holdOther(e.code);
       houseOnboard.onKey(e);
       if (e.code === 'F11' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !houseAlerts.typing(e.target) && houseFullscreen.supported()) {
         e.preventDefault();
@@ -778,8 +828,9 @@ const houseImmersion = (() => {
       }
       // In non-Safari browsers the next movement key takes the lock that Esc could not.
       // Safari hides the cursor with a double-Esc banner on keydown locks, so it waits for a click.
-      if (!isSafari() && want && !e.repeat && !locked() && /^Key[WASD]$/.test(e.code) && !e.metaKey && !e.ctrlKey && !look()?.blocked()) lock();
+      if (!isSafari() && want && !held && !e.repeat && !locked() && /^Key[WASD]$/.test(e.code) && !e.metaKey && !e.ctrlKey && !look()?.blocked()) lock();
     }, true);
+    window.addEventListener('keyup', e => { if (holdUp(e.code)) e.preventDefault(); }, true);
     window.addEventListener('blur', blur);
     window.addEventListener('focus', relock);
     window.addEventListener('pointerdown', e => {
@@ -801,7 +852,9 @@ const houseImmersion = (() => {
     }
   }
 
+  // holdDown / holdUp / holdChord: the desktop shells report the keys too (a menu shortcut never reaches the page).
   return Object.freeze({ enter, openHub, closeHub, resume: enter, lost, relock, tick, state,
+    holdDown, holdUp, holdChord: () => { if (held) holdSpoilt = true; }, get holding() { return !!held; },
     immersed: locked, get hubOpen() { return hubOpen; }, get want() { return want; }, onboard: houseOnboard, fullscreen: houseFullscreen });
 })();
 if (typeof window !== 'undefined') Object.assign(window, { houseInteract, houseAlerts, houseImmersion, houseOnboard: houseImmersion.onboard, houseFullscreen: houseImmersion.fullscreen });

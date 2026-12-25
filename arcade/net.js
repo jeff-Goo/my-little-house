@@ -24,11 +24,13 @@
     room_limit: '房间数量已达上限或操作太频繁，请稍后再试',
   };
 
-  let ws = null, status = 'offline';   // offline | connecting | knocking | online
+  let ws = null, status = 'offline';   // offline | connecting | knocking | online | reconnecting
   let role = null, peerId = null, roomId = '', inviteCode = '', expiresAt = 0;
   let allowedRooms = BASE_ROOMS.slice(), hostAllowed = BASE_ROOMS.slice();
   let seats = {}, mySeat = null, locked = false, serverUrl = '', hostName = '';
   const peers = new Map(), knocks = new Map();
+  // Friends whose connection dropped: gone from the room, but the relay keeps their place for a while.
+  const awayPeers = new Map();         // peerId -> { name, role }
   const tableListeners = new Set(), tableContextListeners = new Set(), noticeListeners = new Set();
   // What immersion.js turns into pills. While immersed the pill replaces the bottom toast.
   const immersed = () => !!root.houseImmersion?.immersed?.();
@@ -59,6 +61,7 @@
   let filmManualStopSrc = '';    // host pressed ⏹ on this film: no auto restart until a new film or a click
   let filmAutoFailSrc = '';      // auto start failed for this film: do not retry every tick
   let filmSharePending = false;
+  let yieldGen = 0;              // someone else took the screen: a share still starting up must not go on air
   // Mac app Shared TV: the host's native wall screen (any web page) streamed live with its sound.
   let roomGen = 0;               // incremented on every teardown to invalidate pending async starts
   let tvShare = null;            // { title, handle } while the Shared TV is live
@@ -250,7 +253,7 @@
   function sendCinemaState(payload) {
     if (!payload || !['none', 'file', 'site', 'live'].includes(payload.mode) || !canControlCinema()) return false;
     const mode = payload.mode;
-    if (!isHost() && mode !== 'site' && mode !== 'file') return false;
+    if (mode === 'live' && !canStreamCinema()) return false;
     const pos = Number.isFinite(Number(payload.pos)) ? Math.max(0, Number(payload.pos)) : 0;
     const rate = Number.isFinite(Number(payload.rate)) ? Math.max(0.5, Math.min(2, Number(payload.rate))) : 1;
     let src = '';
@@ -273,10 +276,13 @@
       return send({ type: 'cinema_state', mode, src: '', title, playing: true, pos: 0, rate: 1,
         ...(guestForcedLive && { forced: true }) });
     }
-    return send({ type: 'cinema_state', mode, src, title, playing, pos, rate });
+    return send({ type: 'cinema_state', mode, src, title, playing, pos, rate, ...(mode === 'site' && payload.takeover === true && { takeover: true }) });
   }
 
   const canControlCinema = () => isHost() || (isOnline() && relayHasTables && cinemaShared && allowedRooms.includes('影院'));
+  // Who may put their own picture (a film, the Shared TV, a tab) on the cinema's screen: the host from anywhere,
+  // a guest with the remote while standing in the cinema.
+  const canStreamCinema = () => isHost() || (isGuest() && canControlCinema() && String(lastState?.room ?? '') === CINEMA_ROOM);
   function setCinemaSharedControl(on) {
     if (!isHost() || !send({ type: 'cinema_control_policy', allowGuests: !!on })) return false;
     cinemaShared = !!on;
@@ -397,12 +403,13 @@
 
   // Keep the host's live stream synced on BOTH the 3D Cinema screen AND the 3D Network Room screen!
   function tickLive(room) {
+    pickLive();
     const cinema = cinemaApi();
     const web = webRoomApi();
     const inCinema = room === CINEMA_ROOM;
     const inWeb = room === WEB_ROOM;
     const liveActive = !!liveRemote && (!sync() || !sync().isLive || sync().isLive());
-    const title = (sync() && sync().liveTitle && sync().liveTitle()) || '房主的屏幕';
+    const title = (sync() && sync().liveTitle && sync().liveTitle()) || (isHost() ? '朋友的屏幕' : '房主的屏幕');
 
     if (cinema && cinema.openLiveStream) {
       const showing = !!(cinema.isLiveStreaming && cinema.isLiveStreaming());
@@ -418,34 +425,45 @@
     }
     if (web && web.openLiveStream) {
       const showingWeb = !!(web.isLiveStreaming && web.isLiveStreaming());
-      const wantedWeb = liveActive && inWeb;
+      // A guest's picture belongs to the cinema: it never takes over the page someone has open here.
+      const wantedWeb = liveActive && inWeb && peers.get(liveRemote.peerId)?.role === 'host';
       if (wantedWeb && !showingWeb) web.openLiveStream(liveRemote.stream, title);
       else if (!wantedWeb && showingWeb) web.closeLiveStream();
     }
     liveRoom = room;
   }
 
-  function onRemoteStream(fromPeerId, stream) {
-    const peer = peers.get(fromPeerId);
-    if (!peer || peer.role !== 'host' || !stream) return;   // only the host may project
-    const cinema = cinemaApi();
-    const web = webRoomApi();
-    if (liveRemote && liveRemote.stream !== stream) {
-      if (cinema && cinema.isLiveStreaming && cinema.isLiveStreaming()) cinema.closeLiveStream();
-      if (web && web.isLiveStreaming && web.isLiveStreaming()) web.closeLiveStream();
-    }
-    liveRemote = { peerId: fromPeerId, stream, shown: false };
+  // Every picture a friend is sending. Which one is on screen is the relay's word (cinema state 'live' and its
+  // controller), never the sender's: the relay only names someone who may show a picture.
+  const remoteScreens = new Map();
+  function liveSource() {
+    const by = sync()?.liveBy?.() || '';
+    if (by) return remoteScreens.has(by) ? by : null;
+    for (const id of remoteScreens.keys()) if (peers.get(id)?.role === 'host') return id;
+    return null;
+  }
+  function closeLiveScreens() {
+    const cinema = cinemaApi(), web = webRoomApi();
+    if (cinema?.closeLiveStream && (!cinema.isLiveStreaming || cinema.isLiveStreaming())) cinema.closeLiveStream();
+    if (web?.closeLiveStream && (!web.isLiveStreaming || web.isLiveStreaming())) web.closeLiveStream();
+  }
+  // One picture at a time: the old one leaves both screens before the next can be shown.
+  function pickLive() {
+    const id = liveSource(), stream = id ? remoteScreens.get(id) : null;
+    if ((liveRemote ? liveRemote.stream : null) === stream) return;
+    if (liveRemote) closeLiveScreens();
+    liveRemote = stream ? { peerId: id, stream, shown: false } : null;
     liveDismissed = false;
-    if (lastState) tickLive(lastState.room);
+  }
+
+  function onRemoteStream(fromPeerId, stream) {
+    if (!peers.has(fromPeerId) || !stream) return;
+    remoteScreens.set(fromPeerId, stream);
+    if (lastState) tickLive(lastState.room); else pickLive();
   }
 
   function onRemoteStreamEnd(fromPeerId) {
-    if (!liveRemote || liveRemote.peerId !== fromPeerId) return;
-    liveRemote = null;
-    const cinema = cinemaApi();
-    const web = webRoomApi();
-    if (cinema && cinema.closeLiveStream) cinema.closeLiveStream();
-    if (web && web.closeLiveStream) web.closeLiveStream();
+    if (remoteScreens.delete(fromPeerId)) pickLive();
   }
 
   function sendWebRoomState(url, title) {
@@ -763,9 +781,10 @@
   function startRtc(rtcConfig) {
     const r = rtc();
     if (!r) return;
-    const hostPeer = [...peers.values()].find(p => p.role === 'host');
-    r.configure(rtcConfig || null, {
-      peerId, hostPeerId: hostPeer ? hostPeer.peerId : '', role, send, mayHear,
+    rtcConfigKept = rtcConfig || null;
+    rtcHostKnown = isHost() || !!hostPeerId();
+    r.configure(rtcConfigKept, {
+      peerId, hostPeerId: isHost() ? '' : hostPeerId() || '', role, send, mayHear, canShare: canStreamCinema,
       onStateChange: onRtcState,
       onRemoteStream, onRemoteStreamEnd, onRemoteMusic, onRemoteMusicEnd,
       // 'house-photos' DataChannel: photos go peer to peer, never through the relay.
@@ -886,8 +905,11 @@
   function tvScreen() {
     const cinema = cinemaApi();
     if (cinema && cinema.hasNativeStream && cinema.hasNativeStream()) {
+      // A page that only follows a friend's film is theirs to share, not ours.
+      if (cinema.isRemoteStream?.() && sync()?.isController?.() === false) return null;
       return { title: cinema.currentStreamTitle ? cinema.currentStreamTitle() : '' };
     }
+    if (!isHost()) return null;                          // guests show pictures in the cinema only
     const web = webRoomApi();
     if (web && web.hasNativeScreen && web.hasNativeScreen()) {
       return { title: web.currentStreamTitle ? web.currentStreamTitle() : '' };
@@ -895,17 +917,17 @@
     return null;
   }
 
-  const tvAvailable = () => isHost() && tvSupported() && !!tvScreen();
+  const tvAvailable = () => canStreamCinema() && tvSupported() && !!tvScreen();
 
   function tvTitle(screen) {
     const raw = String((screen && screen.title) || '').replace(/^\(\d+\)\s*/, '')
       .replace(/(?:\s+-\s+YouTube|_哔哩哔哩_bilibili|\s*[-–—]\s*抖音|\s+on\s+Vimeo)$/i, '');
-    return clean(raw, 120) || '房主的电视';
+    return clean(raw, 120) || (isHost() ? '房主的电视' : '朋友的电视');
   }
 
   async function startTvShare(auto) {
     const r = rtc(), b = tvBridge();
-    if (!r || !b || typeof r.startExternalStream !== 'function' || tvPending || tvShare || !isHost()) return false;
+    if (!r || !b || typeof r.startExternalStream !== 'function' || tvPending || tvShare || !canStreamCinema()) return false;
     const study = typeof houseStudy !== 'undefined' ? houseStudy : null;
     if (study && (study.isOpen() || study.holdsWall())) return false;   // never share the study's screen
     const screen = tvScreen();
@@ -932,7 +954,7 @@
       return false;
     }
     // The TV closed, the room ended/reconnected, a stop was pressed, or host already switched to DIRECT.
-    if (gen !== roomGen || startGen !== tvStartGen || !isHost() || !tvScreen()
+    if (gen !== roomGen || startGen !== tvStartGen || !canStreamCinema() || !tvScreen()
       || (rtcState && rtcState.sharing) || (auto && (tvManualStop || isDirectCandidate()))) {
       handle.stop();
       return false;
@@ -993,7 +1015,7 @@
   // Cinema wall only (the Network Room always stays live): native page + 📺 满屏 ON + a
   // YouTube / Bilibili / Vimeo video page, and no guest asked for the live picture.
   function isDirectCandidate() {
-    if (!isHost() || guestForcedLive) return false;
+    if (!canStreamCinema() || guestForcedLive) return false;
     const cinema = cinemaApi(), s = sync();
     if (!cinema || !s || typeof s.isDirectEligible !== 'function') return false;
     if (!(cinema.hasNativeStream && cinema.hasNativeStream())) return false;
@@ -1032,9 +1054,12 @@
     return true;
   }
 
-  // Guest: ask the host to switch back to the Shared TV live picture.
+  // Whoever works the remote answers the two requests below: the host, or the guest showing the film.
+  const answersRequests = () => isOnline() && canStreamCinema() && (sync()?.isController?.() ?? isHost());
+
+  // Ask whoever shows the film to switch back to the Shared TV live picture.
   function requestLiveTv() {
-    if (!isGuest() || !isOnline() || !allowRate('emote')) return false;
+    if (!isOnline() || answersRequests() || !allowRate('emote')) return false;
     if (!send({ type: 'emote', kind: 'tvlive' })) return false;
     toast('📡 已请求远端直播串流…');
     return true;
@@ -1048,7 +1073,7 @@
   }
   let lastTvDirectReqAt = -Infinity;
   function onTvDirectRequest(msg) {
-    if (!isHost() || !guestForcedLive || peers.get(msg.peerId)?.role !== 'guest') return;
+    if (!answersRequests() || !guestForcedLive || !peers.has(msg.peerId)) return;
     if (Date.now() - lastTvDirectReqAt < 5000) return;
     lastTvDirectReqAt = Date.now();
     resumeAutoDirect();
@@ -1058,9 +1083,8 @@
   // Never overrides the host's explicit manual stop, only accepts during an active DIRECT cinema session,
   // and applies a 5-second host-side cooldown against spam.
   function onTvLiveRequest(msg) {
-    if (!isHost() || tvManualStop) return;
-    const peer = peers.get(msg.peerId);
-    if (!peer || peer.role !== 'guest') return;
+    if (!answersRequests() || tvManualStop) return;
+    if (!peers.has(msg.peerId)) return;                  // the relay echoes our own request too
     if (!isDirectCandidate()) return;
     const t = Date.now();
     if (t - lastTvLiveReqAt < 5000) return;
@@ -1080,7 +1104,7 @@
 
   // Host: undo a 📡 request so 📺 满屏 hands off to direct HD sync again.
   function resumeAutoDirect() {
-    if (isGuest()) return requestDirect();
+    if (isOnline() && !answersRequests()) return requestDirect();
     guestForcedLive = false;
     directReadySince = 0;
     toast('✨ 本地原画同步：YouTube / B站 / Vimeo / 抖音单条视频会自动同步');
@@ -1091,7 +1115,14 @@
   // follow the page title, stop the moment the TV screen closes, and switch between the
   // live picture and direct HD site sync (hybrid dual mode).
   function tickTvShare() {
-    if (!isHost() || !tvSupported()) return;
+    if (!tvSupported()) return;
+    if (!canStreamCinema()) {
+      // A guest who left the cinema, or lost the remote: their picture ends with it.
+      if (tvShare || tvPending) stopTvShare(false);
+      tvScreenOpen = false;
+      guestForcedLive = false;
+      return;
+    }
     const screen = tvScreen();
     const open = !!screen;
     if (open !== tvScreenOpen) {
@@ -1138,7 +1169,7 @@
   // tvstop | stop | tv | synced | film | tab | hidden: what the host's chat-bar share button means right now.
   function shareMode() {
     const s = rtcState;
-    if (!isHost() || !s || !s.supported) return 'hidden';
+    if (!canStreamCinema() || !s || !s.supported) return 'hidden';
     if (s.sharing) return s.shareKind === 'tv' ? 'tvstop' : 'stop';
     if (tvAvailable()) return 'tv';
     if (onlineSiteSynced()) return 'synced';
@@ -1156,8 +1187,8 @@
 
   async function startFilmShare(video, auto) {
     const r = rtc();
-    if (!r || !isHost() || filmSharePending || typeof r.startVideoElementShare !== 'function') return false;
-    const src = localFilmSrc(video);
+    if (!r || !canStreamCinema() || filmSharePending || typeof r.startVideoElementShare !== 'function') return false;
+    const src = localFilmSrc(video), gen = yieldGen;
     filmSharePending = true;
     let ok = false;
     try { ok = await r.startVideoElementShare(video, { auto: !!auto }); } catch { ok = false; } finally { filmSharePending = false; }
@@ -1169,7 +1200,7 @@
       renderVoice();
       return false;
     }
-    if (!isHost()) { r.stopScreenShare(); return false; }
+    if (!canStreamCinema() || gen !== yieldGen) { r.stopScreenShare(); return false; }
     filmShare = { src };
     filmManualStopSrc = '';
     filmAutoFailSrc = '';
@@ -1185,9 +1216,12 @@
   // Host side, every ~250 ms: auto-start the local film stream, follow film switches,
   // and stop cleanly when the film is closed (src cleared / the wall switched to a site).
   function tickFilmShare() {
-    if (!isHost()) return;
     const r = rtc();
     const s = rtcState;
+    if (!canStreamCinema()) {
+      if (s && s.sharing && s.shareKind !== 'tv' && r) r.stopScreenShare();
+      return;
+    }
     const video = cinemaVideoEl();
     const src = localFilmSrc(video);
     if (filmShare && s && s.sharing) {
@@ -1203,13 +1237,51 @@
     }
     if (!r || !s || !s.supported || s.sharing || filmSharePending || !peers.size || !src || onlineSiteSynced()) return;
     if (src === filmManualStopSrc || src === filmAutoFailSrc) return;
+    // A guest who opened the same film to follow along (SyncPlay) is watching, not showing.
+    if (isGuest() && sync()?.remoteMode?.() === 'file' && !sync()?.isController?.()) return;
     if (!(video.readyState >= 2) || video.paused) return;
     startFilmShare(video, true);
   }
 
+  // Someone else has the screen now: our own picture goes off the air without a word to the relay (it already
+  // knows), and does not come back by itself. The page or film stays ours to share again.
+  function yieldShare(name) {
+    yieldGen++;
+    tvManualStop = true;
+    guestForcedLive = false;
+    directReadySince = 0;
+    const film = localFilmSrc(cinemaVideoEl());
+    if (film) filmManualStopSrc = film;
+    const live = !!(rtcState && rtcState.sharing), starting = tvPending || filmSharePending;
+    if (tvShare || tvPending) stopTvShareSilent();
+    else if (live) rtc()?.stopScreenShare();
+    if (live || starting) toast(`📺 ${name} 开始放映，你的直播已让出银幕`);
+    renderVoice();
+  }
+
+  // One line that says at a glance whether a picture is really travelling.
+  function liveLine() {
+    if (!isOnline()) return '';
+    if (rtcState && rtcState.sharing) {
+      const s = rtc()?.shareStats?.() || {};
+      if (!peers.size) return '📡 直播已就绪 · 等朋友进门';
+      if (!s.height) return '📡 正在推送 · 正在建立连接…';
+      return `📡 正在推送 ${s.height}p · ${Math.round(s.fps)}fps · ${s.viewers} 位朋友`;
+    }
+    if (!sync()?.isLive?.()) return '';
+    const by = sync()?.liveBy?.() || hostPeerId(), name = nameOf(by);
+    return liveRemote ? `📡 正在接收来自 ${name} 的画面` : `⏳ ${name} 正在直播 · 等待画面…`;
+  }
+  function refreshLiveLine() {
+    if (!ui?.liveLine) return;
+    const text = liveLine();
+    if (ui.liveLine.textContent !== text) ui.liveLine.textContent = text;
+    ui.liveLine.hidden = !text;
+  }
+
   async function toggleShare(forceScreen = false) {
     const r = rtc();
-    if (!r || !isHost()) return;
+    if (!r || !canStreamCinema()) return;
     if (rtcState && rtcState.sharing) {
       // Remember a manual stop so the auto stream does not jump straight back on.
       if (rtcState.shareKind === 'tv') {
@@ -1247,7 +1319,8 @@
     toast('请在弹窗里选「标签页」里的 Netflix / 爱奇艺等网页并勾选音频（不要选整个屏幕）');
     const ok = await r.startScreenShare();
     if (!ok) { toast('没有开始投屏（浏览器不支持或已取消）'); return; }
-    const title = clean(shareTitle, 120) || '房主的影院画面';
+    if (!canStreamCinema()) { r.stopScreenShare(); return; }        // walked out while the picker was open
+    const title = clean(shareTitle, 120) || (isHost() ? '房主的影院画面' : '朋友的影院画面');
     if (sync() && sync().broadcastLive) sync().broadcastLive(title);
     toast(`📡 正在 1080p 投送到朋友的影院/网络房：《${title}》`);
   }
@@ -1326,8 +1399,19 @@
 
   // ------------------------------------------------------------ connection
 
-  function teardown(message) {
+  // `keep`: the connection dropped, or the page is going away. The place in the room is kept and taken back;
+  // otherwise this is goodbye, and the relay is told so.
+  function teardown(message, keep = false) {
     const wasOnline = isOnline();
+    clearTimeout(resumeTimer);
+    resumeTimer = 0;
+    if (!keep) {
+      if (wasOnline) send({ type: 'leave' });
+      forgetSession();
+    }
+    root.houseAlerts?.dismiss?.('host-offline');
+    awayPeers.clear();
+    remoteScreens.clear();
     stopKeepAliveWorker();
     setNativeKeepAlive(false);
     lastKeepAlivePingAt = 0;
@@ -1335,7 +1419,8 @@
     ws = null;
     photoCall('onSessionEnd');          // before rtc().reset(): cancel transfers, leave the host's albums
     if (sock) {
-      try { sock.close(1000); } catch { /* already closed */ }
+      // 1000 is a goodbye to the relay; anything else keeps the slot.
+      try { sock.close(keep ? 4000 : 1000); } catch { /* already closed */ }
     }
     timers.forEach(t => { clearTimeout(t); clearInterval(t); });
     timers = [];
@@ -1427,16 +1512,131 @@
       clearTimeout(timeout);
       send(hello);
     };
+    wire(sock);
+  }
+
+  function wire(sock) {
     sock.onmessage = event => {
       if (sock !== ws || typeof event.data !== 'string') return;
       let msg;
       try { msg = JSON.parse(event.data); } catch { return; }
       if (msg && msg.v === 1 && typeof msg.type === 'string') receive(msg);
     };
-    sock.onclose = () => {
+    sock.onclose = event => {
       if (sock !== ws) return;
+      const code = event ? event.code : 1006;
+      if (code === REPLACED) return teardown('这次联机已在另一个窗口继续');
+      if (status === 'reconnecting') { ws = null; retryLater(); return; }
+      // A normal close was meant, and 1008 is the relay showing us the door.
+      if (status === 'online' && resumeInfo && code !== 1000 && code !== 1008) return beginReconnect();
       teardown(status === 'online' ? '连接已断开' : '无法连接或加入房间');
     };
+  }
+
+  // ------------------------------------------------------------ coming back after a dropped connection
+
+  // The relay holds a lost player's place for five minutes. What it takes to claim it lives in sessionStorage:
+  // this tab only, gone with it, and wiped by an explicit leave.
+  const RESUME_KEY = 'mp.session', RESUME_MS = 5 * 60 * 1000, REPLACED = 4001;
+  const RETRY_MS = [400, 1000, 2000, 4000, 8000, 10000];
+  let resumeInfo = null, resumeTimer = 0, resumeTries = 0, rtcConfigKept = null, rtcHostKnown = true;
+
+  function writeSession() {
+    try { root.sessionStorage?.setItem(RESUME_KEY, JSON.stringify(resumeInfo)); } catch { /* this page load only */ }
+  }
+  function forgetSession() {
+    resumeInfo = null;
+    try { root.sessionStorage?.removeItem(RESUME_KEY); } catch { /* nothing was stored */ }
+  }
+  function rememberSession(msg) {
+    if (typeof msg.reconnectToken !== 'string' || !msg.reconnectToken) { forgetSession(); return; }   // an older relay
+    resumeInfo = { wsUrl: serverUrl, roomId, peerId, reconnectToken: msg.reconnectToken, role, name: myName, shirt: myShirt,
+      expiresAt: Date.now() + RESUME_MS };
+    writeSession();
+  }
+  // The five minutes count from the last moment we were surely connected.
+  function touchSession() {
+    if (!resumeInfo || !isOnline()) return;
+    resumeInfo.expiresAt = Date.now() + RESUME_MS;
+    writeSession();
+  }
+  function savedSession() {
+    let info;
+    try { info = JSON.parse(root.sessionStorage?.getItem(RESUME_KEY) || 'null'); } catch { return null; }
+    const text = (v, pattern) => typeof v === 'string' && pattern.test(v);
+    if (!info || !text(info.wsUrl, /^wss?:\/\//i) || !text(info.roomId, /^[a-f\d]{8,64}$/i) || !text(info.peerId, /^(?:host|guest)-[a-f\d]{8}$/)
+      || !text(info.reconnectToken, /^[a-f\d]{32,128}$/i) || !(info.expiresAt > Date.now())) return null;
+    return info;
+  }
+
+  function beginReconnect() {
+    touchSession();
+    const info = resumeInfo;
+    teardown('', true);
+    startReconnect(info, '连接中断，正在自动重连…');
+  }
+  function startReconnect(info, text) {
+    resumeInfo = info;
+    writeSession();
+    myName = clean(info.name, 24);
+    myShirt = String(info.shirt || '');
+    status = 'reconnecting';
+    notice = text;
+    resumeTries = 0;
+    toast(text);
+    render();
+    tryReconnect();
+  }
+  function tryReconnect() {
+    resumeTimer = 0;
+    const info = resumeInfo;
+    if (status !== 'reconnecting' || !info) return;
+    if (Date.now() >= info.expiresAt) { giveUp('重连超时，这次联机已结束'); return; }
+    let sock;
+    try { sock = new WebSocket(info.wsUrl); } catch { giveUp('无法重新连接'); return; }
+    ws = sock;
+    serverUrl = info.wsUrl;
+    // A socket that neither opens nor answers is given up on, not waited for.
+    timers.push(setTimeout(() => {
+      if (sock !== ws || status !== 'reconnecting') return;
+      ws = null;
+      try { sock.close(4000); } catch { /* never opened */ }
+      retryLater();
+    }, 8000));
+    sock.onopen = () => {
+      if (sock === ws) send({ type: 'reconnect', roomId: info.roomId, peerId: info.peerId, reconnectToken: info.reconnectToken });
+    };
+    wire(sock);
+  }
+  function retryLater() {
+    clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(tryReconnect, RETRY_MS[Math.min(resumeTries++, RETRY_MS.length - 1)]);
+  }
+  function giveUp(message) {
+    teardown(message);
+    if (invite && ui && !ui.knock) showKnockDialog();       // back to the invitation this page was opened with
+  }
+  // A page that was refreshed (or restored) within the five minutes walks straight back in.
+  function resumeSaved() {
+    if (status !== 'offline' || typeof WebSocket !== 'function') return false;
+    const info = savedSession();
+    if (!info || (invite && invite.roomId.toLowerCase() !== info.roomId.toLowerCase())) return false;
+    startReconnect(info, '正在回到刚才的联机房间…');
+    return true;
+  }
+
+  // A friend is out of the room but may be back any moment: everything treats them as gone, the list says why.
+  function setAway(id) {
+    const peer = peers.get(id);
+    if (!peer) return null;
+    peers.delete(id);
+    poseSeq.delete(id);
+    photoCall('onPeerLeft', id);
+    if (rtc()) rtc().onPeerLeft(id);
+    onRemoteStreamEnd(id);
+    if (avatars()) avatars().removePeer(id);
+    awayPeers.set(id, { name: peer.name, role: peer.role });
+    return peer;
   }
 
   function startOnline(hello = {}) {
@@ -1447,7 +1647,7 @@
     const ping = () => { lastKeepAlivePingAt = Date.now(); send({ type: 'ping', t0: lastKeepAlivePingAt }); };
     ping();
     [300, 600, 900].forEach(ms => timers.push(setTimeout(ping, ms)));
-    timers.push(setInterval(ping, 10000));
+    timers.push(setInterval(() => { ping(); touchSession(); }, 10000));
     const probe = () => send({ type: 'ping', ts: clockMs() });
     probe();
     timers.push(setInterval(probe, PROBE_MS));
@@ -1486,6 +1686,22 @@
     if (mySeat && seats[mySeat] && seats[mySeat] !== peerId) loseSeat(nameOf(seats[mySeat]));
   }
 
+  // Who was already on a mic, a walkie-talkie or the hall's music when we walked in.
+  function tellRtc(list) {
+    for (const p of Array.isArray(list) ? list : []) {
+      if (p && peers.has(p.peerId) && (p.mic || p.radio || p.musicSharing)) {
+        rtc()?.onPeerRtcState(p.peerId, { mic: !!p.mic, speaking: false, sharing: !!p.sharing, radio: !!p.radio,
+          musicSharing: !!p.musicSharing, musicStreamId: String(p.musicStreamId || ''),
+          musicTrackId: String(p.musicTrackId || ''), boombox: p.boombox === true });
+      }
+    }
+  }
+
+  // The relay kept our cinema seat, but after a page refresh nobody here is sitting in it.
+  function settleSeat(resumed) {
+    if (resumed && !mySeat && Object.values(seats).includes(peerId)) releaseSeat();
+  }
+
   const receivers = {
     room_created(msg) {
       role = 'host';
@@ -1493,17 +1709,63 @@
       expiresAt = msg.expiresAt;
       allowedRooms = Array.isArray(msg.allowedRooms) ? cleanRooms(msg.allowedRooms) : BASE_ROOMS.slice();
       hostAllowed = allowedRooms.slice();
+      locked = !!msg.locked;
       jukeboxQueue = cleanQueue(msg.jukeboxQueue);
+      peers.clear();
+      if (avatars()) avatars().clear();
+      const back = Array.isArray(msg.peers) ? msg.peers : [];       // friends already here when we come back
+      for (const p of back) addPeer(p, p && p.allowedRooms);
+      rememberSession(msg);
       startOnline(msg);
       startRtc(msg.rtcConfig);
+      tellRtc(back);
       applySeats(msg.seats);
+      settleSeat(msg.resumed);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: true });
       if (stereoApi() && stereoApi().broadcastStereo) stereoApi().broadcastStereo();
       // Gifts Santa left before the room was opened are everyone's too.
       const gifts = root.houseChristmas?.santaGifts?.() || [];
-      if (gifts.length) sendXmasHat({ type: 'santa', gifts });
+      if (gifts.length && !msg.resumed) sendXmasHat({ type: 'santa', gifts });
       photoCall('onHostSessionStart', allowedRooms.slice());
-      openPanel(true);
+      for (const id of peers.keys()) photoCall('onPeerJoined', id, peerAllowedRooms(id));
+      if (msg.resumed) toast('✅ 已重新连接，房间还在');
+      else openPanel(true);
+    },
+    reconnect_failed() {
+      giveUp('房间已经关闭，没能重新连上');
+    },
+    host_offline(msg) {
+      if (!isGuest()) return;
+      setAway(msg.peerId);
+      const text = '房主暂时掉线，等待重连中…';
+      if (!immersed()) toast(text);
+      root.houseAlerts?.push?.({ id: 'host-offline', text, urgent: true });
+      render();
+      tableContextChanged();
+    },
+    host_reconnected(msg) {
+      if (!isGuest() || !msg.peer) return;
+      awayPeers.delete(msg.peerId);
+      addPeer(msg.peer);
+      if (rtc()) {
+        // Voice was set up while nobody knew who the host was (both of us dropped): once more, properly.
+        if (!rtcHostKnown) startRtc(rtcConfigKept); else rtc().onPeerJoined(msg.peerId);
+      }
+      root.houseAlerts?.dismiss?.('host-offline');
+      photoCall('onSessionEnd');
+      photoCall('onGuestSessionStart', msg.peerId, allowedRooms.slice());
+      lastPresence = null;
+      if (avatars()) avatars().applySeats(seats);
+      toast('✅ 房主回来了');
+      render();
+      tableContextChanged();
+    },
+    peer_disconnected(msg) {
+      const peer = setAway(msg.peerId);
+      if (!peer) return;
+      if (!immersed()) toast(`${peer.name} 暂时掉线，5 分钟内会自动回来`);
+      render();
+      tableContextChanged();
     },
     knocking() {
       status = 'knocking';
@@ -1520,17 +1782,12 @@
       if (sync()) sync().reset();
       (Array.isArray(msg.peers) ? msg.peers : []).forEach(addPeer);
       jukeboxQueue = cleanQueue(msg.jukeboxQueue);
+      rememberSession(msg);
       startOnline(msg);
       startRtc(msg.rtcConfig);
-      // Who was already on a mic or a walkie-talkie when this guest walked in.
-      for (const p of Array.isArray(msg.peers) ? msg.peers : []) {
-        if (p && peers.has(p.peerId) && (p.mic || p.radio || p.musicSharing)) {
-          rtc()?.onPeerRtcState(p.peerId, { mic: !!p.mic, speaking: false, sharing: !!p.sharing, radio: !!p.radio,
-            musicSharing: !!p.musicSharing, musicStreamId: String(p.musicStreamId || ''),
-            musicTrackId: String(p.musicTrackId || ''), boombox: p.boombox === true });
-        }
-      }
+      tellRtc(msg.peers);
       applySeats(msg.seats);
+      settleSeat(msg.resumed);
       // The plaza is the host's: the same boxes, opened ones gone; any gifts of one's own are put away.
       root.houseChristmas?.applyRemoteHatEvent?.({ type: 'santa', gifts: msg.xmasSanta?.gifts || [], opened: msg.xmasSanta?.opened || [], late: true });
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: false });
@@ -1542,7 +1799,8 @@
       }
       photoCall('onGuestSessionStart', hostPeerId(), allowedRooms.slice());
       closeKnockDialog();
-      toast('欢迎进门！');
+      if (msg.hostOffline) root.houseAlerts?.push?.({ id: 'host-offline', text: '房主暂时掉线，等待重连中…', urgent: true });
+      toast(msg.resumed ? '✅ 已重新连接，不用再敲门' : '欢迎进门！');
     },
     denied(msg) {
       teardown(DENY_REASONS[msg.reason] || '没有进入房间');
@@ -1562,6 +1820,7 @@
       render();
     },
     peer_joined(msg) {
+      if (msg.peer) awayPeers.delete(msg.peer.peerId);
       addPeer(msg.peer, isHost() ? msg.allowedRooms : undefined);
       if (msg.peer && rtc() && typeof msg.peer.peerId === 'string') rtc().onPeerJoined(msg.peer.peerId);
       if (isHost() && msg.peer && peers.has(msg.peer.peerId)) {
@@ -1569,7 +1828,7 @@
       }
       if (msg.peer) {
         const name = clean(msg.peer.name, 24) || '朋友';
-        if (!immersed()) toast(`${name} 进来了`);
+        if (!immersed()) toast(msg.resumed ? `${name} 回来了` : `${name} 进来了`);
         notify({ type: 'join', name });
       }
       lastPresence = null;            // show ourselves to the newcomer quickly
@@ -1579,6 +1838,10 @@
       tableContextChanged();
     },
     peer_left(msg) {
+      if (awayPeers.has(msg.peerId)) {                   // `offline`: only dropped, peer_disconnected said so already
+        if (!msg.offline) { awayPeers.delete(msg.peerId); render(); }
+        return;
+      }
       if (!peers.has(msg.peerId)) return;
       if (!immersed()) toast(`${nameOf(msg.peerId)} 离开了`);
       notify({ type: 'leave', name: nameOf(msg.peerId) });
@@ -1695,7 +1958,8 @@
       render();
     },
     cinema_sync(msg) {
-      if (sync()) sync().onSync(msg.cinema, { isHost: isHost() });
+      if (sync()?.onSync(msg.cinema, { isHost: isHost() }) === true) yieldShare(nameOf(msg.cinema.controllerId));
+      refreshLiveLine();
     },
     webroom_sync(msg) {
       if (isHost() || !msg || !msg.webroom || !msg.webroom.url) return;
@@ -2005,8 +2269,13 @@
 
   function peerList() {
     ui.cards = new Map();
-    if (!peers.size) return el('p', { className: 'mp-muted', text: '还没有朋友在房间里' });
+    if (!peers.size && !awayPeers.size) return el('p', { className: 'mp-muted', text: '还没有朋友在房间里' });
     const voice = new Map(((rtcState && rtcState.remotePeers) || []).map(p => [p.peerId, p]));
+    const away = [...awayPeers].map(([id, peer]) => el('li', { className: 'mp-away' }, [
+      el('i', { className: 'mp-dot' }),
+      el('div', { className: 'mp-who' }, [el('b', { text: (peer.role === 'host' ? '👑 ' : '') + peer.name }), el('em', { text: '掉线 · 等待重连' })]),
+      isHost() && button('请出', () => send({ type: 'kick', peerId: id }), 'mp-danger'),
+    ]));
     return el('ul', { className: 'mp-friends' }, [...peers].map(([id, peer]) => {
       const v = voice.get(id);
       const mute = v && v.mic && button(v.muted ? '🔇 已静音' : '🔈 静音', () => {
@@ -2030,7 +2299,7 @@
         volume,
         isHost() && button('请出', () => send({ type: 'kick', peerId: id }), 'mp-danger'),
       ]);
-    }));
+    }).concat(away));
   }
 
   // Positions for the town map: where each friend is, in their own room's coordinates.
@@ -2125,10 +2394,14 @@
 
   function sharePage() {
     ui.shareSlot = el('div', { className: 'mp-slot' });
-    if (isHost()) return page('share', [shareTitleField() || el('p', { className: 'mp-muted', text: '这个浏览器不支持直播，在线视频仍会自动同步' }), jukeboxSection()]);
+    ui.liveLine = el('p', { className: 'mp-live-line', role: 'status', hidden: true });
+    if (isHost()) return page('share', [ui.liveLine, shareTitleField() || el('p', { className: 'mp-muted', text: '这个浏览器不支持直播，在线视频仍会自动同步' }), jukeboxSection()]);
     return page('share', [
+      ui.liveLine,
       sharedPageButton(),
       el('p', { className: 'mp-muted', text: '房主放的影片和共享的电视，会自动出现在影院和网络房的大屏上。' }),
+      canStreamCinema() ? shareTitleField()
+        : canControlCinema() && el('p', { className: 'mp-muted', text: '房主开放了影院遥控器：走进影院，你也可以放映给大家看。' }),
       jukeboxSection(),
     ]);
   }
@@ -2235,7 +2508,7 @@
       ui.shareSlot,
       !rtcState.sharing && (native && tv ? mode !== 'tv' && button(SHARE_LABELS.tv, () => toggleShare(false)) : tabButton),
       native && tv && guestForcedLive && button('✨ 本地原画同步', resumeAutoDirect),
-      lastState && lastState.room === WEB_ROOM && button('🌐 把当前网络房页面分享给朋友', () => {
+      isHost() && lastState && lastState.room === WEB_ROOM && button('🌐 把当前网络房页面分享给朋友', () => {
         if (tvShare) { toast('📺 共享电视进行中，朋友已经在实时看你的网络房屏幕'); return; }
         const web = webRoomApi();
         if (web && web.shareCurrentPage && web.shareCurrentPage()) toast('已分享当前网络房页面给朋友');
@@ -2248,27 +2521,30 @@
   function render() {
     if (!ui) return;
     ui.trigger.textContent = knocks.size ? `🌐 联机 (${knocks.size})`
-      : isOnline() ? `🌐 联机中 · ${peers.size + 1}` : '🌐 联机';
+      : status === 'reconnecting' ? '🌐 重连中…' : isOnline() ? `🌐 联机中 · ${peers.size + 1}` : '🌐 联机';
     ui.trigger.classList.toggle('mp-alert', knocks.size > 0);
     if (!isOnline()) onTab = 'friends';                  // the next room starts there
     placeChat();
     renderSelfSpeak();
     if (!isOnline()) { ui.log.replaceChildren(); ui.history.replaceChildren(); closeQuickChat(false); }
-    ui.status.textContent = !isOnline() ? '未联机' : isHost() ? `● 房主 · ${peers.size + 1} 人在线` : '● 做客中';
+    ui.status.textContent = status === 'reconnecting' ? '重连中…' : !isOnline() ? '未联机' : isHost() ? `● 房主 · ${peers.size + 1} 人在线` : '● 做客中';
     ui.status.classList.toggle('mp-on', isOnline());
     renderPing();
     renderVoice();
     // Only rebuild on real changes, so a half-typed form is not wiped.
     const key = isOnline()
-      ? JSON.stringify([role, roomId, hostName, locked, [...knocks], [...peers], allowedRooms, voiceKey(), guestForcedLive, shareMode(),
-        lastState?.room === WEB_ROOM, sharedWebRoom && [sharedWebRoom.url, sharedWebRoom.title]]) : `${status}|${notice}`;
+      ? JSON.stringify([role, roomId, hostName, locked, [...knocks], [...peers], [...awayPeers], allowedRooms, voiceKey(), guestForcedLive, shareMode(),
+        canStreamCinema(), canControlCinema(), lastState?.room === WEB_ROOM, sharedWebRoom && [sharedWebRoom.url, sharedWebRoom.title]]) : `${status}|${notice}`;
     if (key === ui.renderKey) { dock(); refreshCards(); refreshJukeboxPanel(); return; }
     ui.renderKey = key;
-    ui.cards = ui.photoSlot = ui.shareSlot = ui.filterSlot = ui.juke = null;
+    ui.cards = ui.photoSlot = ui.shareSlot = ui.filterSlot = ui.juke = ui.liveLine = null;
     ui.pages = {};
     renderStrip();
     let view;
     if (status === 'connecting') view = [el('p', { text: '正在连接…' }), button('取消', () => teardown(''))];
+    else if (status === 'reconnecting') view = [
+      el('p', { className: 'mp-muted', text: '你的位置会保留 5 分钟，连上后自动回到房间，不用重新敲门。' }),
+      button('放弃重连', () => teardown('已放弃重连'), 'mp-danger')];
     else if (status === 'knocking') view = [el('p', { text: '敲门中，等房主开门…' }), button('不等了', () => teardown(''))];
     else if (isOnline()) view = onlineView();
     else view = createView();
@@ -2305,6 +2581,7 @@
   function renderVoice() {
     if (!ui || !ui.voice) return;
     refreshCards();
+    refreshLiveLine();
     renderPing();
     if (ui.voice.radio) {
       const on = radioOn(), filtered = root.houseSpatialVoice?.radioFilter?.() !== false;
@@ -2387,6 +2664,7 @@
     if (!ui) return;
     ui.panel.hidden = !open;
     ui.trigger.setAttribute('aria-expanded', String(open));
+    if (open) render();                                  // what a guest may do here depends on the room they are in
     dock();
   }
   // Closed by the player: back to mouse-look if they were immersed.
@@ -2605,7 +2883,13 @@
     root.addEventListener('keydown', onKeyDown);
     root.addEventListener('keyup', event => { if (event.code === 'KeyT') releasePttKey(); });
     root.addEventListener('blur', releasePttKey);
-    root.addEventListener('pagehide', () => { if (isOnline() || status !== 'offline') teardown(''); });
+    // A refresh looks just like closing the page. Keep the place: a refreshed page walks back in (init()).
+    root.addEventListener('pagehide', () => {
+      if (status === 'offline') return;
+      touchSession();
+      teardown('', !!resumeInfo);
+    });
+    root.addEventListener('pageshow', event => { if (event && event.persisted) resumeSaved(); });
     render();
     renderVoice();
   }
@@ -2613,14 +2897,13 @@
   function init() {
     if (ui || typeof document === 'undefined' || !document.body || !document.createElement) return;
     buildUi();
-    if (typeof location === 'undefined' || typeof URLSearchParams !== 'function') return;
-    const query = new URLSearchParams(location.search);
-    const room = query.get('room'), code = query.get('invite');
-    const valid = v => /^[a-f0-9]{8,64}$/i.test(v || '');
-    if (valid(room) && valid(code)) {
-      invite = { roomId: room, inviteCode: code };
-      showKnockDialog();
+    if (typeof location !== 'undefined' && typeof URLSearchParams === 'function') {
+      const query = new URLSearchParams(location.search);
+      const room = query.get('room'), code = query.get('invite');
+      const valid = v => /^[a-f0-9]{8,64}$/i.test(v || '');
+      if (valid(room) && valid(code)) invite = { roomId: room, inviteCode: code };
     }
+    if (!resumeSaved() && invite) showKnockDialog();
   }
 
   function handleEscape() {
@@ -2637,7 +2920,8 @@
 
   root.houseNet = Object.freeze({
     peerOrder, getPeersSnapshot: peerOrder,
-    isOnline, isHost, isGuest, enterTable, leaveTable, canControlCinema, resumeAutoDirect, requestLiveTv,
+    isOnline, isHost, isGuest, enterTable, leaveTable, canControlCinema, canStreamCinema, liveLine, resumeAutoDirect, requestLiveTv,
+    connectionState: () => status,
     selfId: () => (isOnline() ? peerId : ''), isLiveForced: () => guestForcedLive, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, sendStereoState, tick, init,
     sendPianoNote, sendPetCat, stopShareForPrivacy, handleEscape, sendXmasHat, toggleMic: toggleMicUi, onVoice,
     currentSub, peerAllowedRooms, allowedRoomList, hostPeerId,

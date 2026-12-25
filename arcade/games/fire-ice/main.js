@@ -76,7 +76,10 @@
     release();
     Audio_.quiet();
   }
+  // The house asks "really leave?" first and answers with `exit_ok`; until then the temple stays open.
+  let sure = !EMBEDDED;
   function exit() {
+    if (!sure) { release(); post({ v: 1, type: 'exit', game: GAME }); return; }
     Audio_.stopAll();
     net.exit();
   }
@@ -202,6 +205,7 @@
 
   window.addEventListener('message', e => {
     if (e.source !== window.parent || !EMBEDDED || !e.data) return;
+    if (e.data.type === 'exit_ok') { sure = true; exit(); return; }
     net.receive(e.data);
   });
   window.addEventListener('pagehide', () => { net.dispose(); Audio_.stopAll(); });

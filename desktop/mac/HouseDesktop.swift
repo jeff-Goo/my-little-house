@@ -2305,6 +2305,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     /// The parked quad now on screen, the one waiting for the next vsync, and the link that delivers it.
     private var shownWallQuad: [String: Double]? { get { slot.shownQuad } set { slot.shownQuad = newValue } }
     private var pendingWallQuad: [String: Double]?
+    private var holdMonitor: Any?
     private var wallDisplayLink: AnyObject?
     private var screenMedia: [String: Any]? { get { slot.media } set { slot.media = newValue } }
     private var screenMediaAt: Date { get { slot.mediaAt } set { slot.mediaAt = newValue } }
@@ -2670,6 +2671,27 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             // Respect the same overlay priority as the browser: multiplayer dialogs before cinema/webroom.
             self.house?.evaluateJavaScript("(window.houseNet?.handleEscape?.() || (window.houseStudy?.isOpen?.() ? (window.houseStudy.handleEscape(), true) : (window.houseStereo?.isOpen?.() ? (window.houseStereo.handleEscape(), true) : (window.houseCinema?.isOpen?.() ? (window.houseCinema.handleEscape(), true) : (window.houseWebRoom?.handleEscape ? (window.houseWebRoom.handleEscape(), true) : (window.houseWebRoom?.close?.(), true))))))")
             return nil
+        }
+        // Holding Option or Command lends the cursor while mouse-look is on; immersion.js owns the rules and asks for
+        // the lock back on release. The page hears these keys itself, and hearing them twice changes nothing. What it
+        // cannot hear is a shortcut the menu bar takes (⌘C, ⌘W, ⌘Q): that hold must not end in a new lock.
+        holdMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            let flags = event.modifierFlags
+            if event.type == .keyDown {
+                if flags.contains(.command) { self.house?.evaluateJavaScript("window.houseImmersion?.holdChord?.();") }
+                return event
+            }
+            let key: (code: String, down: Bool)
+            switch event.keyCode {
+            case 55: key = ("MetaLeft", flags.contains(.command))
+            case 54: key = ("MetaRight", flags.contains(.command))
+            case 58: key = ("AltLeft", flags.contains(.option))
+            case 61: key = ("AltRight", flags.contains(.option))
+            default: return event
+            }
+            self.house?.evaluateJavaScript("window.houseImmersion?.\(key.down ? "holdDown" : "holdUp")?.('\(key.code)');")
+            return event
         }
         base.load(URLRequest(url: url))
         window.makeKeyAndOrderFront(nil)

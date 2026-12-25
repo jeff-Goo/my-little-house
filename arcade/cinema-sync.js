@@ -15,6 +15,7 @@
   let hostSite = null;        // host: { src, kind, title, startedAt, media: { t, paused, rate, at } | null }
   let follow = null;          // guest: { src, kind, playing, rate, cmdAt, seekAt, loadStart, loadAt }
   let hostLive = null;        // host: { title } while sharing the screen over WebRTC
+  let liveSentAt = 0;         // when we last claimed the screen with a live picture, until the relay echoes it
   let controllerId = '';      // who last worked the remote; empty: the host
   let actionUntil = 0, appliedAt = 0, matched = false, note = '', noteUntil = 0;
   let banner = null, dismissed = -1, autoLoaded = -1, blocked = false, controlledVideo = null, savedRate = null;
@@ -197,10 +198,15 @@
   }
 
   function publishSite(url, title, media, opened) {
+    let takeover = false;
     if (!iControl()) {
-      // The host opening something new over a friend's film simply takes the remote back.
-      if (isHost() && Date.now() < actionUntil && (!remote || remote.mode !== 'site')) controllerId = selfId();
-      else { followerReport(url, title, media, opened); return; }
+      // Opening something new while no page is being followed takes the remote: the host always, and a guest
+      // who has it (the first film of the evening may be a guest's, and so may the one after a live picture).
+      if (!canControl() || Date.now() >= actionUntil || (remote && remote.mode === 'site')) {
+        followerReport(url, title, media, opened);
+        return;
+      }
+      takeover = true;
     }
     // While Shared TV is streaming live, never cache URL-sync state (prevents leaking an old URL on stop).
     const r = root.houseRtc;
@@ -211,6 +217,7 @@
     if (!site) {
       // Unsupported page (e.g. a site home): clear stale site state, and stop advertising if not live.
       if (hostLive) { hostSite = null; return; }
+      if (takeover && !isHost()) return;
       if (opened || hostSite) broadcastStop();
       return;
     }
@@ -228,7 +235,7 @@
     // will emit sitePayload() immediately instead of dropping the new online video.
     if (hostLive) return;
     const state = sitePayload();
-    if (siteChanged(state)) send(state);
+    if (takeover || siteChanged(state)) send(takeover && remote && remote.mode === 'live' ? { ...state, takeover: true } : state);
   }
 
   // A new link was opened (or the wall page navigated to another video).
@@ -244,17 +251,20 @@
 
   const livePayload = () => ({ mode: 'live', src: '', title: hostLive.title, playing: true, pos: 0, rate: 1 });
 
+  // The host, or a guest with the remote: this player's picture is now the one on everybody's screen.
   function broadcastLive(title) {
-    if (!isHost()) return;
+    if (!canControl()) return false;
     const clean = protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120);
-    hostLive = { title: clean || '房主的屏幕' };
+    hostLive = { title: clean || (isHost() ? '房主的屏幕' : '朋友的屏幕') };
     hostSite = null;
-    send(livePayload());
+    if (!send(livePayload())) return false;
+    liveSentAt = Date.now();
+    return true;
   }
 
   // Same live stream, new title (the host clicked into another video on the Shared TV).
   function updateLiveTitle(title) {
-    if (!hostLive || !isHost()) return false;
+    if (!hostLive || !canControl()) return false;
     const clean = protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120);
     const next = clean || hostLive.title;
     if (next === hostLive.title) return false;
@@ -266,7 +276,7 @@
   // LIVE -> DIRECT hand-off: replace the live state with the site state in ONE message, so guests go
   // straight from the WebRTC picture to their own full-quality player with no 'none' gap in between.
   function liveToSite(url, title, media) {
-    if (!isHost()) return false;
+    if (!canControl()) return false;
     const site = parseSite(url);
     if (!site) return false;
     const clean = protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120);
@@ -292,7 +302,7 @@
   function broadcastLiveStop() {
     if (!hostLive) return;
     hostLive = null;
-    if (isHost()) send(hostSite ? sitePayload() : stopped());
+    if (isHost() || iControl()) send(hostSite ? sitePayload() : stopped());
   }
 
   function watch(video) {
@@ -533,7 +543,8 @@
     const noted = Date.now() < noteUntil;
     // The way back from the live picture cannot be dismissed away.
     const forced = !!remote && remote.mode === 'live' && remote.forced;
-    const show = !!remote && remote.mode !== 'none' && (isGuest() || noted)
+    const who = remote && remote.fromGuest ? remote.byName : '房主';
+    const show = !!remote && remote.mode !== 'none' && (isGuest() || noted || (isHost() && remote.mode === 'live'))
       && (dismissed !== lastRevisionKey() || forced || noted) && inLiveRoom;
     if (!show) {
       if (banner) banner.box.hidden = true;
@@ -546,10 +557,10 @@
     const title = remote.title || '未命名影片';
     const anyLiveOnScreen = liveOnScreen() || webLive;
     let message;
-    if (remote.mode === 'live') message = anyLiveOnScreen ? `房主正在实时投屏《${title}》`
-      : `房主正在实时投屏《${title}》· 正在接收画面…`;
+    if (remote.mode === 'live') message = anyLiveOnScreen ? `${who}正在实时投屏《${title}》`
+      : `${who}正在实时投屏《${title}》· 正在接收画面…`;
     else if (remote.mode === 'site') {
-      message = `房主正在播放《${title}》`;
+      message = `${who}正在播放《${title}》`;
       if (bilibiliOutOfSync()) {
         if (follow && follow.kind === 'douyin') {
           message += remote.playing ? ' · 抖音网页端无法同步进度条，点「重新播放」可重播' : ' · 房主已暂停（抖音网页端需手动暂停）';
@@ -558,12 +569,12 @@
         }
       } else if (!remote.playing) message += ' · 已暂停';
     }
-    else if (blocked) message = `房主正在放映《${title}》— 浏览器拦截了自动播放，请点一下播放键`;
-    else if (localVideo()) message = `正在与房主同步《${title}》`;
-    else message = `房主正在放映本地片《${title}》— 拖入或选择同一影片自动同步`;
+    else if (blocked) message = `${who}正在放映《${title}》— 浏览器拦截了自动播放，请点一下播放键`;
+    else if (localVideo()) message = `正在与${who}同步《${title}》`;
+    else message = `${who}正在放映本地片《${title}》— 拖入或选择同一影片自动同步`;
     if (noted) message = `${note} · ${message}`;
     if (banner.text.textContent !== message) banner.text.textContent = message;
-    banner.direct.hidden = !(forced && isGuest());
+    banner.direct.hidden = !forced;
     const cinema = cinemaApi();
     const onWall = remote.mode === 'site' && siteOnWall();
     const resync = remote.mode === 'site' && onWall && bilibiliOutOfSync() && remote.playing;
@@ -601,27 +612,33 @@
     if (openSite(false)) autoLoaded = remote.src;
   }
 
+  // True when somebody else now has the screen: net.js then ends this player's own live picture.
   function onSync(state, options) {
-    if (!state || !['none', 'file', 'site', 'live'].includes(state.mode)) return;
+    if (!state || !['none', 'file', 'site', 'live'].includes(state.mode)) return false;
     const revision = Number.isFinite(state.revision) ? state.revision : 0;
-    if (revision <= lastRevision) return;
+    if (revision <= lastRevision) return false;
     lastRevision = revision;
     const from = typeof state.controllerId === 'string' ? state.controllerId : '';
     const mine = from ? from === selfId() : !!(options && options.isHost);
+    // The relay puts all states in one order. What arrives between our claim and its echo came before the
+    // claim, so it must not make us give the screen up (two people pressing play at once would both stop).
+    if (!mine && liveSentAt && Date.now() - liveSentAt < 3000) return false;
+    if (mine) liveSentAt = 0;
+    // Heartbeats of someone we already follow take nothing from us.
+    const took = !!from && (from !== controllerId || (state.mode === 'live' && !(remote && remote.mode === 'live')));
     controllerId = from;
-    if (mine) return;
+    if (mine) {
+      if (remote && remote.mode === 'live') remote = null;      // their picture has given way to ours
+      return false;
+    }
     // Say so when someone else changes the film or its progress (heartbeats pass unremarked).
     if (from && remote && state.mode !== 'none') {
       const what = state.src !== remote.src ? '切换了影片'
         : state.playing !== remote.playing || Math.abs(state.pos - remoteTarget()) > EMBED_SEEK_S ? '调整了进度' : '';
       if (what) { note = `🎬 ${String(state.controllerName || '朋友').slice(0, 24)} ${what}`; noteUntil = Date.now() + 4000; }
     }
-    // The host following a friend drops its own idea of the film, so it cannot push it back.
-    if (options && options.isHost) {
-      if (!from) return;
-      hostSite = null;
-      lastSent = null;
-    }
+    // Whoever follows a friend drops their own idea of the film, so they cannot push it back.
+    if (from) hostSite = hostLive = lastSent = null;
     if (!remote || state.src !== remote.src) matched = false;
     appliedAt = Date.now();
     const prevAutoLoaded = autoLoaded;
@@ -634,6 +651,9 @@
       rate: Number.isFinite(state.rate) ? Math.max(0.5, Math.min(2, state.rate)) : 1,
       serverTime: Number.isFinite(state.serverTime) ? state.serverTime : serverNow(),
       forced: !!state.forced,
+      byPeerId: from,
+      byName: String(state.controllerName || '朋友').slice(0, 24),
+      fromGuest: !!from && from !== (net()?.hostPeerId?.() || from),
     };
     if (remote.mode !== 'site') {
       autoLoaded = -1;
@@ -645,14 +665,14 @@
     }
     if (remote.mode !== 'file') { releaseRate(); blocked = false; }
     tick();
+    return took;
   }
 
   function tick(force = false) {
     if (typeof document === 'undefined') return;
     const video = cinemaVideo();
     if (video) watch(video);
-    if (isHost() && (iControl() || hostLive)) hostTick(force);
-    else if (isGuest() && iControl()) hostTick(force);
+    if ((isHost() || isGuest()) && (iControl() || hostLive)) hostTick(force);
     else if (isGuest() || isHost()) {
       correctDrift();
       autoLoadSite();
@@ -670,7 +690,7 @@
     hostLive = null;
     follow = null;
     controllerId = '';
-    actionUntil = appliedAt = noteUntil = 0;
+    actionUntil = appliedAt = noteUntil = liveSentAt = 0;
     matched = false;
     lastRevision = -1;
     lastSent = null;
@@ -689,7 +709,11 @@
     reset, recordPong, serverNow, onSync, onLocalAction, tick, broadcastSite, updateSiteMedia, broadcastStop, broadcastLive, broadcastLiveStop,
     updateLiveTitle, parseSite, isDirectEligible, liveToSite, stopLiveSilent,
     isHostLive: () => !!(isHost() && hostLive),
-    hostSiteKind: () => (isHost() && hostSite && !hostLive ? hostSite.kind : ''),
+    hostSiteKind: () => (iControl() && hostSite && !hostLive ? hostSite.kind : ''),
+    isController: iControl,
+    // What someone else is showing, and who ('' for a relay too old to say: then it is the host).
+    remoteMode: () => (remote ? remote.mode : 'none'),
+    liveBy: () => (remote && remote.mode === 'live' ? remote.byPeerId : ''),
     isLive: () => !!(remote && remote.mode === 'live'),
     liveTitle: () => (remote && remote.mode === 'live' ? remote.title : ''),
   });

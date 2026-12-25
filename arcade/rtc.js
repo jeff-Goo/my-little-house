@@ -370,12 +370,12 @@
   function stereoMids(entry) {
     const mids = new Set(), sending = [...entry.musicSenders, ...entry.screenSenders];
     for (const t of entry.pc.getTransceivers()) if (t.mid && sending.includes(t.sender)) mids.add(String(t.mid));
-    if (opts && opts.hostPeerId && entry.peerId === opts.hostPeerId) {
-      const theirs = remoteSections(entry), state = remoteOf(entry.peerId);
-      const filmed = new Set(theirs.filter(s => s.kind === 'video' && s.streamId).map(s => s.streamId));
-      for (const s of theirs) {
-        if (s.kind === 'audio' && s.streamId && (s.stereo || filmed.has(s.streamId) || isMusicSection(s, state))) mids.add(s.mid);
-      }
+    // Any friend may be the one showing a film; only the host has hall music.
+    const theirs = remoteSections(entry), state = remoteOf(entry.peerId);
+    const fromHost = !!(opts && opts.hostPeerId && entry.peerId === opts.hostPeerId);
+    const filmed = new Set(theirs.filter(s => s.kind === 'video' && s.streamId).map(s => s.streamId));
+    for (const s of theirs) {
+      if (s.kind === 'audio' && s.streamId && (filmed.has(s.streamId) || (fromHost && (s.stereo || isMusicSection(s, state))))) mids.add(s.mid);
     }
     return mids;
   }
@@ -768,7 +768,7 @@
     if (!screenStream || entry.screenSenders.length) return;
     if (countMediaPeers('screen') >= maxPeers()) return;
     entry.scaleDown = 1;
-    entry.statPrev = null;
+    entry.statPrev = entry.lastStats = null;
     entry.badTicks = 0;
     entry.healthySince = 0;
     entry.screenStartedAt = now();
@@ -940,8 +940,7 @@
       if (fps === null) fps = Math.max(0, (frames - prev.frames) / dt);
       kbps = Math.max(0, ((bytesSent - prev.bytes) * 8) / 1000 / dt);
     }
-    if (commit) entry.statPrev = { t, bytes: bytesSent, frames };
-    return {
+    const read = {
       fps: fps === null ? 0 : Math.round(fps * 10) / 10,
       width: Number(out.frameWidth) || 0,
       height: Number(out.frameHeight) || 0,
@@ -949,6 +948,21 @@
       limitReason: typeof out.qualityLimitationReason === 'string' ? out.qualityLimitationReason : 'none',
       measured: !!prev,
     };
+    if (commit) { entry.statPrev = { t, bytes: bytesSent, frames }; entry.lastStats = read; }
+    return read;
+  }
+
+  // What is going out right now, from the monitor's last read (every 2 s): the best picture any friend gets.
+  // null while nothing is shared; height 0 before the first read.
+  function shareStats() {
+    if (!sharing) return null;
+    let best = { height: 0, fps: 0, viewers: 0 };
+    for (const entry of conns.values()) {
+      if (!entry.screenSenders.length) continue;
+      const s = entry.lastStats, viewers = best.viewers + 1;
+      best = s && s.height > best.height ? { height: s.height, fps: s.fps, viewers } : { ...best, viewers };
+    }
+    return best;
   }
 
   let qualityGen = 0;
@@ -1522,7 +1536,14 @@
     return relayOnly;
   }
 
-  // ------------------------------------------------------------ screen share (host only)
+  // ------------------------------------------------------------ screen share (host, or a guest with the remote)
+
+  // net.js says when a guest may: the cinema's remote is shared and they stand in the cinema.
+  function mayShare() {
+    if (!opts) return false;
+    if (opts.role === 'host') return true;
+    try { return typeof opts.canShare === 'function' && opts.canShare() === true; } catch { return false; }
+  }
 
   function activateHostStream(stream, ownsTracks) {
     const video = stream.getVideoTracks()[0];
@@ -1789,7 +1810,7 @@
         stream = new MediaStream([...videoTracks, ...audioTracks]);
       }
     }
-    if (!opts || opts.role !== 'host' || sharing) { stopTracks(stream); return false; }
+    if (!mayShare() || sharing) { stopTracks(stream); return false; }
     return activateFilm(f, stream);
   }
 
@@ -1820,7 +1841,7 @@
     f.owned.push(...canvasStream.getTracks());
     const hasAudioApi = typeof (root.AudioContext || root.webkitAudioContext) === 'function';
     const audioTracks = await attachFilmAudio(f);
-    if (gen !== sessionGen || !opts || opts.role !== 'host' || sharing) {
+    if (gen !== sessionGen || !mayShare() || sharing) {
       f.owned.forEach(t => { try { t.stop(); } catch {} });
       if (f.audio && f.dest) { try { f.audio.source.disconnect(f.dest); } catch {} }
       return false;
@@ -1864,7 +1885,7 @@
   }
 
   async function startVideoElementShare(videoEl, shareOpts) {
-    if (!opts || opts.role !== 'host' || !hasPc() || sharing || sharePending || !videoEl) return false;
+    if (!mayShare() || !hasPc() || sharing || sharePending || !videoEl) return false;
     const box = filmBox();
     const nativeCapture = typeof videoEl.captureStream === 'function' || typeof videoEl.mozCaptureStream === 'function';
     if (nativeCapture && videoEl.videoWidth <= box.w && videoEl.videoHeight <= box.h) {
@@ -1874,7 +1895,7 @@
   }
 
   async function startScreenShare() {
-    if (!opts || opts.role !== 'host' || !hasPc() || sharing) return sharing;
+    if (!mayShare() || !hasPc() || sharing) return sharing;
     if (sharePending) return sharePending;
     // The Mac app's WKWebView has no tab picker: getDisplayMedia would capture the game window itself.
     if (root.houseDesktop && root.houseDesktop.native) return false;
@@ -1890,7 +1911,7 @@
           preferCurrentTab: false,
           surfaceSwitching: 'include',
         });
-        if (gen !== sessionGen || !opts || opts.role !== 'host') {
+        if (gen !== sessionGen || !mayShare()) {
           stream.getTracks().forEach(t => t.stop());
           return false;
         }
@@ -1904,10 +1925,10 @@
     return sharePending;
   }
 
-  // A stream someone else built (the Mac app's Shared TV). Only the host may share; the stream's
-  // tracks become ours to stop, and onStop runs exactly once when the share ends for any reason.
+  // A stream someone else built (the desktop app's Shared TV). The stream's tracks become ours to stop,
+  // and onStop runs exactly once when the share ends for any reason.
   function startExternalStream(stream, kind = 'tv', onStop) {
-    if (!opts || opts.role !== 'host' || !hasPc() || sharing || sharePending || film) return false;
+    if (!mayShare() || !hasPc() || sharing || sharePending || film) return false;
     if (!stream || typeof stream.getVideoTracks !== 'function') return false;
     const label = typeof kind === 'string' && /^[a-z]{1,16}$/.test(kind) ? kind : 'tv';
     external = { kind: label, onStop: typeof onStop === 'function' ? onStop : null };
@@ -1950,7 +1971,7 @@
       peerId: typeof o.peerId === 'string' ? o.peerId : '',
       hostPeerId: typeof o.hostPeerId === 'string' ? o.hostPeerId : '',
       role: o.role === 'host' ? 'host' : 'guest',
-      send: o.send, onStateChange: o.onStateChange, mayHear: o.mayHear,
+      send: o.send, onStateChange: o.onStateChange, mayHear: o.mayHear, canShare: o.canShare,
       onRemoteStream: o.onRemoteStream, onRemoteStreamEnd: o.onRemoteStreamEnd,
       onRemoteMusic: o.onRemoteMusic, onRemoteMusicEnd: o.onRemoteMusicEnd,
       onDataOpen: o.onDataOpen, onDataMessage: o.onDataMessage, onDataClose: o.onDataClose,
@@ -1997,7 +2018,7 @@
     onOffer, onAnswer, onIce, onPeerRtcState,
     toggleMic, setMic, setPushToTalk, setPeerMuted, setPeerVolume,
     setRelayOnly, startScreenShare, startVideoElementShare, startExternalStream, stopScreenShare,
-    setVideoQuality, setContentHint, adaptPolicy, debugStats,
+    setVideoQuality, setContentHint, adaptPolicy, debugStats, shareStats,
     startMusicStream, stopMusicStream, setBoombox,
     setDataPeer, sendData, dataChannel, dataMaxMessageSize, sendPose, onPose, p2pRtt,
     setRadio, toggleRadio, refreshVoiceGate, getAudioContext: ctx,

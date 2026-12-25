@@ -166,6 +166,15 @@
           roomId: raw.roomId.toLowerCase(), inviteCode: raw.inviteCode.toLowerCase(),
         });
         break;
+      // Back into a slot the relay is still holding. The token is the only proof of identity.
+      case 'reconnect':
+        if (!validId(raw.roomId) || typeof raw.peerId !== 'string' || !/^(?:host|guest)-[a-f\d]{8}$/.test(raw.peerId)
+          || typeof raw.reconnectToken !== 'string' || !/^[a-f\d]{32,128}$/i.test(raw.reconnectToken)
+          || raw.reconnectToken.length % 2) return invalid;
+        Object.assign(msg, { roomId: raw.roomId.toLowerCase(), peerId: raw.peerId, reconnectToken: raw.reconnectToken.toLowerCase() });
+        break;
+      case 'leave':
+        break;
       case 'admit':
         if (!identifier(raw.knockId)) return invalid;
         msg.knockId = raw.knockId;
@@ -348,6 +357,8 @@
           playing: raw.playing, pos: raw.pos, rate: raw.rate,
         });
         if (raw.mode === 'live' && raw.forced === true) msg.forced = true;
+        // The player just opened this film themselves: it may replace someone else's live picture.
+        if (raw.mode === 'site' && raw.takeover === true) msg.takeover = true;
         break;
       case 'webroom_state':
         Object.assign(msg, {

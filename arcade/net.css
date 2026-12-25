@@ -185,6 +185,8 @@
 #mpPanel input.mp-volume { width: 72px; min-height: 0; padding: 0; border: 0; background: transparent; accent-color: var(--mp-brass); }
 .mp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mp-muted { color: var(--mp-sand); font-size: .85em; }
+.mp-live-line { padding: 6px 12px; border: 1px solid var(--mp-brass); border-radius: 999px; font-size: .85em; color: var(--mp-cream); font-variant-numeric: tabular-nums; }
+#mpPanel .mp-friends li.mp-away { opacity: .6; border-style: dashed; }
 .mp-notice { color: var(--mp-brass); }
 .mp-notice:empty { display: none; }
 :is(#mpPanel, #mpKnock) .mp-cta { min-height: 2.6rem; border-radius: 12px; }

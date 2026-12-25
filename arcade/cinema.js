@@ -672,6 +672,21 @@ const houseCinema = (() => {
     }
     rememberedView=rememberedPitch=null;
   }
+  // X in here: look straight at the middle of the screen, from wherever this player stands or sits. Standing, the
+  // view is level; a seat has its own lens, framed for looking at the screen's centre, so it gets that pitch back.
+  function faceScreen() {
+    if(!hasKid() || typeof scene==='undefined' || scene!=='影院') return false;
+    const s=seatOfKid(), at=s || kid;
+    kid.face=Math.atan2(-at.x, SCREEN_Z-at.z);
+    if(kid.posture===2) kid.posture=0;                          // a crawler gets up: X no longer does that here
+    if(typeof cameraRig!=='undefined') {
+      const eye=s ? leanEye(s) : null;
+      cameraRig.setPitch?.(eye ? Math.atan2(screen.dims[1]-eye.y, Math.hypot(eye.x, SCREEN_Z-eye.z)) : 0);
+      cameraRig.setElevation?.(0);
+      cameraRig.setYaw?.(kid.face-Math.PI);                     // third person: from behind, toward the screen
+    }
+    return true;
+  }
   // V while seated is the viewer's own choice: nothing to restore afterwards.
   function forgetView() { if(seatedNow()) rememberedView=rememberedPitch=null; }
   const seatOfKid=()=>seatedNow() && typeof scene!=='undefined' && scene==='影院'
@@ -1051,6 +1066,8 @@ const houseCinema = (() => {
   const currentSiteKind = () => (streamMode ? (streamBridge ? 'native' : siteEmbedKind) : '');
   // Mac app: a real web page is on the native TV screen (docked or parked), even a homepage.
   const hasNativeStream = () => !!(!away && streamMode && !!streamBridge && (wallDocked || wallParked));
+  // True while the page on the wall was opened by following a friend, not by this player.
+  const isRemoteStream = () => !!(streamMode && streamFromRemote);
   const currentStreamTitle = () => (streamMode ? String(streamTitle || '') : '');
   // Read-only views for the host's hybrid LIVE ⇄ DIRECT switch (net.js).
   const isStreamFilled = () => !!(streamMode && streamFill);
@@ -2312,6 +2329,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({seatView,seatWheel,forgetView,wallKey,leaveRoom,isHeld:()=>!!away,drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,verb,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isLiveStaged,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({seatView,seatWheel,forgetView,wallKey,leaveRoom,isHeld:()=>!!away,drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,verb,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,isRemoteStream,faceScreen,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isLiveStaged,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;

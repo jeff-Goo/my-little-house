@@ -573,8 +573,11 @@
     showMuted(muted);
     mic?.setDeafened(muted);
   }
+  // The house asks "really leave?" first and answers with `exit_ok`; until then the table plays on.
+  let sure = !EMBEDDED;
   function leave() {
     if (stopped) return;
+    if (!sure) { post({ v: 1, type: 'exit', game: GAME }); return; }
     stopped = true;
     A.stopAll();
     mic?.close();
@@ -654,6 +657,7 @@
   });
   window.addEventListener('message', e => {
     if (e.source !== window.parent || !EMBEDDED || !e.data) return;
+    if (e.data.type === 'exit_ok') { sure = true; leave(); return; }
     if (e.data.type === 'house-voice-speaking') { houseSpeaking(e.data); return; }
     table.receive(e.data);
     if (typeof e.data.parentMicOn === 'boolean') setParentMic(e.data.parentMicOn);

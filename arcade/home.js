@@ -988,7 +988,7 @@ if (typeof window !== 'undefined' && window.__houseOpening) {
 (()=>{
   if(typeof window==='undefined' || typeof document==='undefined' || !canvas) return;
   const LOOK_PER_PX=.0025, ESC_GRACE_MS=300, MAX_STEP_PX=400;
-  const LOOK_HINT='点击画面锁鼠标转视角 · 锁定后左键出拳 · Esc 显示鼠标 · V 切换第一人称';
+  const LOOK_HINT='点击画面锁鼠标转视角 · 锁定后左键出拳 · 按住 Alt / ⌘ 临时用鼠标 · Esc 显示鼠标 · V 切换第一人称';
   const dot=document.getElementById('lookDot');
   const nativeLock=()=>!!(window.houseDesktop && window.houseDesktop.native && window.houseDesktop.pointerLock
     && typeof window.houseDesktop.postMessage==='function');
@@ -998,12 +998,27 @@ if (typeof window !== 'undefined' && window.__houseOpening) {
   const IDLE_MS=20000, STILL_MS=2000;
   let locked=false, mode='', lockId=0, browserExitAt=0, selfExit=false, watching=false, lastMove=0;
 
+  // The player may switch the aim dot off (Esc menu); remembered, on by default.
+  const DOT_KEY='house-center-dot';
+  let dotWanted=true;
+  try { dotWanted=localStorage.getItem(DOT_KEY)!=='0'; } catch { /* private mode: on */ }
+
   // The green aim dot fades after 20 s without mouse movement and wakes at once on the next move.
   function wake() { lastMove=performance.now(); if(dot) dot.classList.remove('idle'); }
   function show() {
     if(document.body) document.body.classList.toggle('mouse-locked', locked);
-    if(dot) { dot.hidden=!locked; if(!locked) dot.classList.remove('idle'); }
+    if(dot) { dot.hidden=!locked || !dotWanted; if(!locked) dot.classList.remove('idle'); }
   }
+  window.houseCenterDot=Object.freeze({
+    isOn:()=>dotWanted,
+    set(on) {
+      dotWanted=!!on;
+      try { localStorage.setItem(DOT_KEY,dotWanted ? '1' : '0'); } catch { /* this visit only */ }
+      if(dotWanted) wake();
+      show();
+      return dotWanted;
+    },
+  });
   function lockedStateOff() { locked=false; mode=''; show(); }
 
   // Only what really needs the cursor ends mouse-look: the menu, the desk, a game, the photo
@@ -1044,7 +1059,8 @@ if (typeof window !== 'undefined' && window.__houseOpening) {
   function startWatch() { if(!watching) { watching=true; requestAnimationFrame(watch); } }
 
   function lock() {
-    if(locked || blocked() || !hasMouse()) return false;
+    // While Alt / Command lends the cursor (immersion.js), a click on the floor must not take it back.
+    if(locked || blocked() || !hasMouse() || window.houseImmersion?.holding) return false;
     if(nativeLock()) {
       const id=++lockId;
       locked=true; mode='native';

@@ -1763,7 +1763,7 @@ function drawPunchHand(pitch) {
   const reach = punchReach(kid.punch);
   const eye = 1.7 + eyeDrop() + (inRoom() ? kid.jumpY || 0 : kidLocalY());
   const at = chain(translate(kid.x, eye, kid.z), rotY(kid.face), rotX(-pitch), translate(-0.44 + 0.1 * reach, -0.3 + 0.07 * reach, 0.52 + 0.24 * reach));
-  draw(CUBE, chain(at, translate(0, 0, -0.11), scale(0.085, 0.085, 0.16)), rgb(world?.shirt || '#e52521'));
+  draw(CUBE, chain(at, translate(0, 0, -0.135), scale(0.085, 0.085, 0.16)), rgb(world?.shirt || '#e52521'));   // cuff meets the hand at -0.055
   draw(CUBE, chain(at, scale(0.11, 0.11, 0.11)), rgb('#ffc796'));
 }
 // The kid in any pose. o = { x, y, z, face, shirt, blend, punch, walk, moving, air, seated, only }.
@@ -1803,12 +1803,13 @@ function drawKidRig(o) {
     if (!drawKidSuit(o.hat, o.only, torso, arms, thighs, shins, !!o.seated || c > 0.35)) {
       thighs.forEach((joint, i) => {
         part(joint, 0, -0.14, 0, 0.2, 0.28, 0.22, '#2447c9');
-        part(shins[i], 0, -0.135, 0, 0.2, 0.27, 0.22, '#2447c9');
+        part(shins[i], 0, -0.095, 0, 0.2, 0.19, 0.22, '#2447c9');         // trouser ends where the shoe begins
         part(shins[i], 0, -0.27, 0.04, 0.22, 0.16, 0.3, '#6b3a12');
       });
       part(torso, 0, 0.92, 0, 0.58, 0.62, 0.34, o.shirt);
       for (const joint of arms) {
-        part(joint, 0, -0.24, 0, 0.2, 0.48, 0.22, o.shirt);
+        // The sleeve ends at the wrist (-0.40): inside the hand, their back faces fought for the same pixels.
+        part(joint, 0, -0.2, 0, 0.2, 0.4, 0.22, o.shirt);
         part(joint, 0, -0.48, 0.04, 0.22, 0.16, 0.3, '#ffc796');
       }
     }
@@ -1839,8 +1840,8 @@ function drawKid(only) {
   const part = (x, y, z, w, h, d, c) =>
     draw(CUBE, chain(base, translate(x, y, z), scale(w, h, d)), rgb(c));
   const limb = (x, y, len, angle, c, end) => {
-    const joint = chain(base, translate(x, y, 0), rotX(angle));
-    draw(CUBE, chain(joint, translate(0, -len / 2, 0), scale(0.2, len, 0.22)), rgb(c));
+    const joint = chain(base, translate(x, y, 0), rotX(angle)), cloth = len - 0.08;   // up to the hand / shoe, not into it
+    draw(CUBE, chain(joint, translate(0, -cloth / 2, 0), scale(0.2, cloth, 0.22)), rgb(c));
     draw(CUBE, chain(joint, translate(0, -len, 0.04), scale(0.22, 0.16, 0.3)), rgb(end));
   };
   const air = !seated && kid.jumpY > 0.06;
@@ -1876,9 +1877,11 @@ function open(machine) {
   if (machine.game.builtin === 'starcatch' && typeof starCatch !== 'undefined') {
     clearKeys();
     starCatch.open();
+    guardStarCatch();
     return;
   }
   playing = true;
+  exitSure = false;
   if (typeof EXTRA_CABINET_ART !== 'undefined' && EXTRA_CABINET_ART.attract) EXTRA_CABINET_ART.attract(null, true, clock);
   clearKeys();
   document.getElementById('name').textContent = machine.game.title;
@@ -1903,7 +1906,103 @@ function open(machine) {
   frameEl.src = machine.game.url;
 }
 
+// ---------------------------------------------------------------- leaving a game: asked first
+// Esc and every exit button only ask; Esc again goes on playing, Enter leaves. One dialog (#exitConfirm) for all
+// games. close() below never asks: it is for the house itself (a closed room, a relocation).
+const exitGuard = (() => {
+  let ask = null;                              // { leave, resume } while the question is up
+  const box = () => (typeof document !== 'undefined' ? document.getElementById('exitConfirm') : null);
+  function open({ host, leave, resume }) {
+    if (ask) return true;
+    const el = box();
+    if (!el || typeof host?.appendChild !== 'function') return false;    // nothing to ask with: the caller just leaves
+    ask = { leave, resume };
+    if (el.parentNode !== host) host.appendChild(el);                    // a modal dialog covers everything outside it
+    el.hidden = false;
+    window.focus?.();                          // the keys come out of the game's frame
+    el.focus?.({ preventScroll: true });
+    return true;
+  }
+  function dismiss() {
+    const was = ask;
+    ask = null;
+    const el = box();
+    if (was && el) {
+      el.hidden = true;
+      if (el.parentNode !== document.body) document.body?.appendChild?.(el);   // out of a dialog that is about to be emptied
+    }
+    return was;
+  }
+  function settle(leaving) {
+    const was = dismiss();
+    if (was) (leaving ? was.leave : was.resume)?.();
+    return !!was;
+  }
+  // While the question is up nothing else hears the keyboard. A held Esc is still the one that asked.
+  function key(e) {
+    if (!ask) return false;
+    e.stopImmediatePropagation?.();
+    const esc = e.code === 'Escape', enter = e.code === 'Enter' || e.code === 'NumpadEnter';
+    if (!esc && !enter) return true;           // Tab and Space work the two buttons
+    e.preventDefault();
+    if (!e.repeat) settle(enter);
+    return true;
+  }
+  return Object.freeze({ open, settle, dismiss, key, get active() { return !!ask; } });
+})();
+addEventListener('keydown', e => exitGuard.key(e), true);
+document.getElementById('exitResume')?.addEventListener?.('click', () => exitGuard.settle(false));
+document.getElementById('exitLeave')?.addEventListener?.('click', () => exitGuard.settle(true));
+
+let exitSure = false;                          // the player said yes: the game's own goodbye needs no second question
+function closeGame({ force = false } = {}) {
+  if (!playing) return false;
+  if (force || exitSure) { close(); return true; }
+  const asked = exitGuard.open({ host: player, leave: leaveGame, resume: () => frameEl.contentWindow?.focus?.() });
+  if (!asked) close();
+  else if (window.houseGamePointer?.native?.()) gamePointer(false);      // the buttons need the cursor
+  return true;
+}
+// Let the game say goodbye to its table and close its sounds, then shut it whether or not it answered.
+function leaveGame() {
+  const id = playingId;
+  exitSure = true;
+  toGame({ v: 1, type: 'exit_ok', game: id });
+  if (typeof setTimeout !== 'function') return close();
+  setTimeout(() => { if (playing && exitSure && playingId === id) close(); }, 180);
+}
+// 团子接星星 lives in the house's own dialog: its Esc, 关闭 × and 返回 ask too, until the round is over.
+function guardStarCatch() {
+  const d = document.getElementById('desk');
+  if (!d?.addEventListener || !d.open || typeof starCatch.debug !== 'function') return;
+  const running = () => { const s = starCatch.debug(); return s.open && !s.state?.over; };
+  const pause = on => { if (running() && starCatch.debug().paused !== on) d.querySelector?.('.sc-pause')?.click?.(); };
+  const ask = () => {
+    const paused = starCatch.debug().paused;
+    if (!exitGuard.open({ host: d, leave: () => d.close(), resume: () => { if (!paused) pause(false); d.querySelector?.('.sc-root')?.focus?.({ preventScroll: true }); } })) return false;
+    pause(true);
+    return true;
+  };
+  const onCancel = e => { if (e.target === d && running() && ask()) e.preventDefault(); };
+  const onClick = e => {
+    if (exitGuard.active || !running() || !(e.target?.closest?.('.sc-back') || e.target === d.firstElementChild)) return;
+    if (ask()) { e.preventDefault(); e.stopImmediatePropagation(); }
+  };
+  const done = () => {
+    if (d.open) return;
+    exitGuard.dismiss();
+    d.removeEventListener('cancel', onCancel);
+    d.removeEventListener('click', onClick, true);
+    d.removeEventListener('close', done);
+  };
+  d.addEventListener('cancel', onCancel);
+  d.addEventListener('click', onClick, true);
+  d.addEventListener('close', done);
+}
+
 function close() {
+  exitGuard.dismiss();
+  exitSure = false;
   if (typeof window !== 'undefined') window.houseGamePointer?.release?.();
   try {
     if (typeof document !== 'undefined' && document.pointerLockElement && typeof document.exitPointerLock === 'function')
@@ -2034,13 +2133,13 @@ function gamePointer(want) {
     else toGame({ v: 1, ...event, type: 'pointer_' + event.type });
   });
 }
-document.getElementById('back').addEventListener('click', close);
+document.getElementById('back').addEventListener('click', () => closeGame());
 addEventListener('message', e => {
   if (!playing || e.source !== frameEl.contentWindow) return;
-  if (e.data === 'arcade:exit') return close();
+  if (e.data === 'arcade:exit') return closeGame();
   const data = e.data;
   if (!data || data.v !== 1 || data.game !== playingId) return;
-  if (data.type === 'exit') close();
+  if (data.type === 'exit') closeGame();
   else if (data.type === 'ready') {
     player.classList?.add('ready');
     if (seamlessGame && canvas?.style) setTimeout(() => {
@@ -2119,7 +2218,7 @@ addEventListener('keydown', e => {
   if (document.getElementById('desk').open || switching || (typeof mediaRooms!=='undefined' && mediaRooms.overlayOpen())) return;
   if (typeof housePiano !== 'undefined' && housePiano.isOpen()) return;   // the keys are the piano's
   if (typeof houseStudy !== 'undefined' && houseStudy.isOpen()) return;
-  if (playing) { if (e.code === 'Escape') close(); return; }
+  if (playing) { if (e.code === 'Escape') { e.preventDefault(); closeGame(); } return; }
   if (menuOpen) { if (e.code === 'Escape') closeMenu(); return; }
   if (shown >= 0) { viewerKey(e); return; }
   // The house uses these keys itself, held ones too. An unclaimed key goes back to macOS, which answers with a beep.
@@ -2159,6 +2258,8 @@ addEventListener('keydown', e => {
     if (e.code !== 'KeyX' && typeof galleryKey === 'function' && galleryKey(e)) return;
     if (e.repeat || !kidActionAllowed(e.target)) return;
     e.preventDefault();
+    // In the cinema X looks straight at the screen, standing or seated; everywhere else it is the crawl.
+    if (e.code === 'KeyX' && scene === '影院' && typeof houseCinema !== 'undefined' && houseCinema.faceScreen?.()) return;
     if (e.code === 'KeyF') kidPunch();
     else togglePosture(e.code === 'KeyC' ? 1 : 2);
     return;

@@ -16,7 +16,7 @@
       init = { muted: !!d.muted, reducedMotion: !!d.reducedMotion };
       context = d.net || null;
     } else if (d.type === 'net_ctx') context = d.net || null;
-    else if (d.type !== 'table_recv') return;
+    else if (d.type !== 'table_recv' && d.type !== 'exit_ok') return;
     onRoom(d);
   });
   const exit = () => { post('exit'); if (!framed) location.href = '../../index.html'; };
@@ -114,7 +114,8 @@
     refresh();
   }
   onRoom = d => {
-    if (d.type === 'init') { setMuted(init.muted); setContext(context); }
+    if (d.type === 'exit_ok') { sure = true; leave(); }
+    else if (d.type === 'init') { setMuted(init.muted); setContext(context); }
     else if (d.type === 'net_ctx') setContext(context);
     else net.receive(d.msg);
   };
@@ -136,7 +137,12 @@
     Stage.show(data.config.kart, data.config.color);
     lobby.render(model());
   }
-  function leave() { Sound.exit(); net.leave(); exit(); }
+  // The house asks "really leave?" first and answers with `exit_ok`; until then the race goes on.
+  let sure = !framed;
+  function leave() {
+    if (!sure) return post('exit');
+    Sound.exit(); net.leave(); exit();
+  }
   // Build a track's meshes a slice at a time, in the background.
   function warm(id) {
     if (builtId === id) return;
