@@ -748,9 +748,9 @@ const houseStereo = (() => {
       S.watchLevels?.(inHall);                            // live meters, only while someone can see them
     } else {
       if (mine && now.source !== 'web') S.watchLevels?.(false);
-      // While online with friends, never tap the shared WebKit 'web' process: it also plays friends' WebRTC voices.
+      // While online with friends, only tap the shared WebKit 'web' process if the host explicitly enabled it.
       const online = !!houseNetwork()?.isOnline?.();
-      S.setWebSource?.('hall', source === 'web' && !online, 'web');
+      S.setWebSource?.('hall', source === 'web' && (!online || jukeboxWeb()), 'web');
     }
   }
   function resetWall() {
@@ -1077,18 +1077,22 @@ const houseStereo = (() => {
 
   // ------------------------------------------------------------ shared jukebox: the host's broadcast
   const JUKEBOX_KEY = 'house-jukebox-broadcast';
+  const JUKEBOX_WEB_KEY = 'house-jukebox-web';
   const jukeboxAuto = () => store.get(JUKEBOX_KEY) !== 'off';      // on unless the host turned it off
+  const jukeboxWeb = () => store.get(JUKEBOX_WEB_KEY) === 'on';    // opt-in: embedded web shares WebKit audio with voice
   const houseNetwork = () => (typeof window !== 'undefined' ? window.houseNet : null) || null;
   const musicTap = () => (typeof window !== 'undefined' ? window.houseMusicBridge : null) || null;
-  // What would go out now: 'local' (this page's player), a dedicated desktop app ('music' | 'netease'), or ''.
-  // Embedded 'web' shares WebKit's audio process with friends' WebRTC voices, so it is never tapped into the broadcast.
+  // What would go out now: 'local' (this page's player), a dedicated desktop app ('music' | 'netease'),
+  // or embedded 'web' when explicitly opted in by the host.
   function broadcastSource() {
     if (st.local.on) return 'local';
     if (!musicTap()?.supported?.()) return '';
     const chosen = preferred === 'music' || preferred === 'netease' ? st.native[preferred] : null;
     if (chosen && !chosen.web && chosen.state === 'playing') return preferred;
+    if (jukeboxWeb() && st.webVinyl?.playing && onWall()) return 'web';
     const native = nativeSource();
-    return native && native !== 'web' ? native : '';
+    if (native && (native !== 'web' || jukeboxWeb())) return native;
+    return '';
   }
   // This page's own music as a stereo stream, taken before the listening stage. Calling again only connects what
   // was not there yet (the element's source appears with the first record).
@@ -1136,6 +1140,13 @@ const houseStereo = (() => {
     if (on) store.remove(JUKEBOX_KEY); else store.set(JUKEBOX_KEY, 'off');
     juke.retryAt = juke.quietAt = juke.holdUntil = 0;
     if (on) tickJukebox(); else houseNetwork()?.stopMusicBroadcast?.();
+    refreshUi();
+  }
+  function setJukeboxWeb(on) {
+    if (on) store.set(JUKEBOX_WEB_KEY, 'on'); else store.remove(JUKEBOX_WEB_KEY);
+    juke.retryAt = juke.quietAt = juke.holdUntil = 0;
+    syncWebStage();
+    tickJukebox();
     refreshUi();
   }
   // The host puts a friend's request on the big screen. false: it could not be opened, so it stays in the queue.
@@ -1285,6 +1296,8 @@ const houseStereo = (() => {
     const top = box('deck-juke-top', u.juke);
     if (host) {
       j.toggle = mk('button', '📡 全房广播 256k 立体声', top, () => setJukeboxBroadcast(!jukeboxAuto()), 'deck-chip');
+      j.web = mk('button', '🌐 广播内嵌网页版', top, () => setJukeboxWeb(!jukeboxWeb()), 'deck-chip');
+      j.web.title = '默认仅广播本地音乐/网易云桌面端/Apple Music（防混入队友语音）；勾选后可同时广播大厅内嵌网页版网易云';
       j.boombox = mk('button', '🔊 手持低音炮', top, () => {
         const net = houseNetwork();
         net?.setBoombox?.(!net.isBoombox?.());
@@ -1333,6 +1346,7 @@ const houseStereo = (() => {
     const j = u.card;
     if (host) {
       j.toggle.setAttribute('aria-pressed', String(jukeboxAuto()));
+      if (j.web) j.web.setAttribute('aria-pressed', String(jukeboxWeb()));
       const carrying = !!net.isBoombox?.();
       j.boombox.setAttribute('aria-pressed', String(carrying));
       setText(j.status, net.isMusicBroadcasting?.() ? `已向 ${count - 1} 位好友广播 256k 立体声${carrying ? ' · 音乐跟着你走' : ''}`
