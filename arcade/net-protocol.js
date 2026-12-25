@@ -9,7 +9,7 @@
   const Z_MIN = -60, Z_MAX = 80;   // presence z: garden (north) .. storybook town (south)
   const MAX_SUB = 19;   // gallery album index (20 albums): presence 'sub' inside 照片厅
   const RTC_LIMITS = Object.freeze({
-    maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 4,
+    maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 6,
   });
   const CINEMA_SEATS = Object.freeze(Array.from({ length: 6 }, (_, index) => 'seat-' + index));
   const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄', tvlive: '📡', tvdirect: '✨',

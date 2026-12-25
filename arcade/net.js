@@ -1791,7 +1791,7 @@
       peers.clear();
       if (avatars()) avatars().clear();
       if (sync()) sync().reset();
-      (Array.isArray(msg.peers) ? msg.peers : []).forEach(addPeer);
+      (Array.isArray(msg.peers) ? msg.peers : []).forEach(p => addPeer(p));    // not the index as its rooms
       jukeboxQueue = cleanQueue(msg.jukeboxQueue);
       rememberSession(msg);
       startOnline(msg);

@@ -227,6 +227,11 @@ function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
 
 const FAST_GAMES = new Set(['starlight-arena', 'sunset-circuit', 'fire-ice', 'splash-dash']);
 
+// Every pair of players negotiates on its own, so one player talks to up to six friends at once: a microphone, the
+// hall's music and a film started together are three offers to each, plus the answers to theirs. A dropped one
+// leaves that pair silent.
+const RTC_SDP_RATE = { perSec: 12, burst: 48 }, RTC_ICE_RATE = { perSec: 120, burst: 240 };
+
 function takeRateSlot(times, now, max = 5, windowMs = 5000) {
   while (times.length && now - times[0] >= windowMs) times.shift();
   if (times.length >= max) return false;
@@ -617,9 +622,9 @@ export function createRelayServer({
     const now = performance.now();
     const isAdmitted = !!(session.peer && session.room && session.room.peers.has(session.peer.info.peerId));
     if (isAdmitted && raw?.type === 'rtc_ice') {
-      if (!takeToken(session.rtcBucket, now, 60, 120)) return;
+      if (!takeToken(session.rtcBucket, now, RTC_ICE_RATE.perSec, RTC_ICE_RATE.burst)) return;
     } else if (isAdmitted && (raw?.type === 'rtc_offer' || raw?.type === 'rtc_answer')) {
-      if (!takeToken(session.rtcSdpBucket, now, 6, 12)) return;
+      if (!takeToken(session.rtcSdpBucket, now, RTC_SDP_RATE.perSec, RTC_SDP_RATE.burst)) return;
     } else if (isAdmitted && raw?.type === 'piano_note') {
       if (!takeToken(session.peer.pianoBucket, now, 25, 40)) return;
     } else if (isAdmitted && raw?.type === 'xmas_hat') {
@@ -955,8 +960,8 @@ export function createRelayServer({
       ip, ws,
       final: false,
       awaitingPong: false,
-      rtcBucket: { tokens: 120, last: performance.now() },
-      rtcSdpBucket: { tokens: 12, last: performance.now() },
+      rtcBucket: { tokens: RTC_ICE_RATE.burst, last: performance.now() },
+      rtcSdpBucket: { tokens: RTC_SDP_RATE.burst, last: performance.now() },
       msgBucket: { tokens: 60, last: performance.now() },
       joinTimer: null,
     };

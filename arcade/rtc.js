@@ -6,7 +6,7 @@
   'use strict';
   const root = typeof window !== 'undefined' ? window : globalThis;
 
-  const LIMITS = { maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 4 };
+  const LIMITS = { maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 6 };
   const SPEAK_LEVEL = 0.022;       // RMS above this counts as talking
   const SPEAK_HANG_MS = 350;       // keep "speaking" for a moment after the last loud frame
   const PTT_RELEASE_MS = 8000;     // stop the mic device this long after a push-to-talk release
@@ -80,6 +80,9 @@
   const rtcConfiguration = () => ({
     iceServers,
     iceTransportPolicy: relayOnly && hasTurn ? 'relay' : 'all',
+    // One transport per friend from the first offer on. The default gathers one per kind of media, and every one of
+    // those costs a TURN allocation: with three players the relay's quota is what the last pair would run into.
+    bundlePolicy: 'max-bundle',
   });
 
   function signal(message) {
@@ -310,6 +313,8 @@
     if (!entry) return;
     conns.delete(peerId);
     clearTimeout(entry.iceTimer);
+    if (entry.watch) clearTimeout(entry.watch);
+    entry.watch = 0;
     if (entry.meter) entry.meter.stop();
     if (entry.spatial) spatialCall('detach', peerId);
     if (entry.audio) {
@@ -389,8 +394,10 @@
   const poseClock = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const poseOpen = entry => !!entry && !!entry.pose && entry.pose.readyState === 'open';
 
-  // One side of each pair opens it: the host, and between two guests the lower id.
-  const opensPose = (from, to) => from === 'host' || (!!opts.hostPeerId && to !== opts.hostPeerId && opts.peerId < to);
+  // One side of each pair opens it: the host, and between two guests the lower id. Asked on both ends, so it may
+  // only look at the pair itself, never at which of the two we are.
+  const opensPose = (from, to) => from === 'host'
+    || (!!opts.hostPeerId && from !== opts.hostPeerId && to !== opts.hostPeerId && from < to);
 
   function pingPose(entry) {
     if (!poseOpen(entry)) return;
@@ -578,6 +585,35 @@
     const sdp = enhanceOpusStereoSdp(desc.sdp, mapped ? stereoMids(entry) : shared ? null : new Set());
     if (bytes(sdp) > limits().maxSdpBytes) return;     // too big for the relay; drop silently
     signal({ type: desc.type === 'answer' ? 'rtc_answer' : 'rtc_offer', to: peerId, sdp });
+    supervise(peerId, entry);
+  }
+
+  // A lost offer or answer (a relay limit, a socket that blinked) would leave a pair silent for good: nothing else
+  // ever asks again. A few seconds after the last step, look whether it is finished, and repeat it if not.
+  const SUPERVISE_MS = 4000, SUPERVISE_TRIES = 5;
+  // The microphone was added, but no finished negotiation carries it (it lost a collision, say).
+  function micUnsent(entry) {
+    const { pc } = entry;
+    if (!entry.audioSender || !entry.sent || pc.signalingState !== 'stable' || typeof pc.getTransceivers !== 'function') return false;
+    const line = pc.getTransceivers().find(t => t.sender === entry.audioSender);
+    return !!line && !line.stopped && (line.mid === null || line.currentDirection === 'recvonly' || line.currentDirection === 'inactive');
+  }
+  function supervise(peerId, entry) {
+    if (typeof setTimeout !== 'function' || conns.get(peerId) !== entry) return;
+    if (entry.watch) clearTimeout(entry.watch);
+    entry.watch = setTimeout(async () => {
+      entry.watch = 0;
+      if (conns.get(peerId) !== entry) return;
+      const waiting = entry.pc.signalingState === 'have-local-offer';
+      if (!waiting && !micUnsent(entry)) { entry.watchTries = 0; return; }
+      if (entry.watchTries >= SUPERVISE_TRIES) return;
+      entry.watchTries++;
+      try {
+        if (waiting) await sendDescription(peerId, entry);
+        else if (!entry.makingOffer) await entry.pc.onnegotiationneeded();
+      } catch { /* the next look tries again */ }
+      if (!entry.watch) supervise(peerId, entry);
+    }, SUPERVISE_MS);
   }
 
   async function setLocal(pc, kind) {
@@ -602,7 +638,7 @@
       pendingIce: buffered.slice(0, 64), iceOut: [], iceTimer: 0,
       audioSender: null, screenSenders: [], audio: null, meter: null, screen: null, streams: new Map(),
       scaleDown: 1, statPrev: null, badTicks: 0, healthySince: 0, dc: null, dcRetries: 0, dcRetryTimer: 0,
-      pose: null, poseRtt: null,
+      pose: null, poseRtt: null, watch: 0, watchTries: 0, remoteSession: '',
       musicSenders: [], musicSpare: null, music: null, musicKeys: new Set(), voiceKey: '',
       arrivals: new Map(), hurried: new Set(),   // stream key -> [{ track, receiver, transceiver }]; receivers set to low delay
     };
@@ -690,6 +726,7 @@
       else {
         entry.audioSender = entry.pc.addTrack(track, micStream);
         tuneAudioSender(entry.audioSender, VOICE_BITRATE);
+        supervise(entry.peerId, entry);
       }
       entry.sent = track;
     } catch {}
@@ -1246,8 +1283,17 @@
 
   // ------------------------------------------------------------ signaling in
 
+  // The o= line names the other end's connection and stays the same for as long as that lives. A new name means they
+  // started over (a rejoin, a changed relay setting): our half of the old connection can never carry sound again.
+  const sessionOf = sdp => (/^o=\S+ (\S+)/m.exec(sdp) || [])[1] || '';
+  const startedOver = (entry, sdp) => {
+    const session = sessionOf(sdp);
+    return !!(entry && entry.remoteSession && session && session !== entry.remoteSession);
+  };
+
   async function onOffer(from, sdp) {
     if (!opts || typeof sdp !== 'string' || !sdp || bytes(sdp) > limits().maxSdpBytes) return;
+    if (startedOver(conns.get(from), sdp)) closeEntry(from);
     const entry = ensureConn(from);
     if (!entry) return;
     const pc = entry.pc;
@@ -1256,6 +1302,7 @@
     if (entry.ignoreOffer) return;
     try {
       await pc.setRemoteDescription({ type: 'offer', sdp });
+      entry.remoteSession = sessionOf(sdp);
       await drainIce(entry);
       await setLocal(pc, 'answer');
       if (conns.get(from) === entry) {
@@ -1270,10 +1317,16 @@
     const entry = conns.get(from);
     if (!entry || typeof sdp !== 'string' || !sdp || bytes(sdp) > limits().maxSdpBytes) return;
     if (entry.pc.signalingState !== 'have-local-offer') return;
+    if (startedOver(entry, sdp)) {               // their new connection answered our old one: start over too
+      closeEntry(from);
+      ensureConn(from);
+      return;
+    }
     try {
       entry.isSettingRemoteAnswerPending = true;
-      await entry.pc.setRemoteDescription({ type: 'answer', sdp });
       entry.ignoreOffer = false;
+      await entry.pc.setRemoteDescription({ type: 'answer', sdp });
+      entry.remoteSession = sessionOf(sdp);
       await drainIce(entry);
       retuneEntry(entry);
       retuneAudio(entry);
@@ -1292,7 +1345,8 @@
   async function onIce(from, cands) {
     if (!opts || typeof from !== 'string' || from === opts.peerId || !Array.isArray(cands)) return;
     const entry = conns.get(from);
-    if (entry && entry.ignoreOffer) return;
+    // Taken even while an offer of theirs is being ignored: candidates for their answer can come in while that answer
+    // is still being applied, and through TURN there may be no others. Strays from the ignored offer just fail below.
     for (const raw of cands.slice(0, limits().maxIceBatch)) {
       if (!raw || typeof raw.candidate !== 'string' || bytes(raw.candidate) > limits().maxCandidateBytes) continue;
       const c = {
