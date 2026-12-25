@@ -89,6 +89,7 @@
   .micstatus { color: #ffd36a; max-width: 240px; }
   .tag .name, .mine .name { position: relative; }
   .speaking .name { border-color: #ffd36a; }
+  .speaking .name::before { content: '🎙️'; margin-right: 4px; filter: drop-shadow(0 0 6px #7ee0a0); }
   .speaking .name::after { content: ''; position: absolute; inset: -4px; border-radius: 24px; border: 2px solid #7ee0a0;
     box-shadow: 0 0 12px #ffd36a; pointer-events: none; animation: talk .7s ease-out infinite; }
   @keyframes talk { from { transform: scale(.96); opacity: 1; } to { transform: scale(1.14); opacity: 0; } }

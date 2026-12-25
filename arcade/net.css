@@ -99,7 +99,7 @@
   z-index: 46;
   top: calc(64px + env(safe-area-inset-top, 0px));
   right: 12px;
-  width: min(94vw, 420px);
+  width: min(94vw, 400px);
   max-height: calc(100dvh - 88px - env(safe-area-inset-top, 0px));
 }
 #mpKnock { z-index: 48; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(92vw, 360px); max-height: 84dvh; }
@@ -133,15 +133,45 @@
 .mp-check input:checked + span { background: var(--mp-brass); border-color: var(--mp-brass); color: var(--mp-ink); font-weight: 700; }
 .mp-check input:focus-visible + span { outline: 2px solid var(--mp-cream); outline-offset: 2px; }
 .mp-private { color: var(--mp-sand); border-style: dashed; }
-.mp-deck .mp-check { gap: 6px; }
-#mpPanel .mp-deck label.mp-check input { position: static; width: auto; height: auto; opacity: 1; accent-color: var(--mp-brass); }
-.mp-deck .mp-check span { border: 0; padding: 0; }
-.mp-deck .mp-check input:checked + span { background: none; color: inherit; }
+.mp-voice-settings .mp-check { gap: 6px; }
+#mpPanel .mp-voice-settings label.mp-check input { position: static; width: auto; height: auto; opacity: 1; accent-color: var(--mp-brass); }
+.mp-voice-settings .mp-check span { border: 0; padding: 0; }
+.mp-voice-settings .mp-check input:checked + span { background: none; color: inherit; }
 
-.mp-strip, .mp-deck, .mp-knocks { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 12px; border: 1px solid var(--mp-hair); border-radius: 12px; }
-.mp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.mp-actions .mp-primary { flex: 1 1 auto; border-radius: 999px; }
-#mpPanel .mp-strip input { font-size: .8em; color: var(--mp-sand); }
+/* Offline: one card. The rest is folded away below it. */
+.mp-card { display: flex; flex-direction: column; gap: 12px; }
+.mp-or { display: flex; align-items: center; gap: 10px; font-size: .8em; color: var(--mp-sand); }
+.mp-or::before, .mp-or::after { content: ''; flex: 1; height: 1px; background: var(--mp-hair); }
+.mp-join { display: flex; gap: 6px; }
+#mpPanel .mp-join input { flex: 1; min-width: 0; }
+#mpPanel .mp-join button { white-space: nowrap; }
+.mp-fold { flex: none; border-top: 1px solid var(--mp-hair); }
+.mp-fold > summary { display: flex; align-items: center; justify-content: space-between; padding: 10px 2px 2px; font-size: .9em; color: var(--mp-sand); cursor: pointer; list-style: none; }
+.mp-fold > summary::-webkit-details-marker { display: none; }
+.mp-fold > summary::after { content: '▸'; color: var(--mp-brass); }
+.mp-fold[open] > summary::after { content: '▾'; }
+.mp-fold > summary:hover { color: var(--mp-parchment); }
+.mp-fold > :not(summary) { margin-top: 10px; }
+
+/* Online: a strip, the voice bar, three tabs. */
+#mpPanel .mp-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: none; }
+.mp-code { max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 10px; border: 1px solid var(--mp-brass); border-radius: 999px; font-size: .85em; font-weight: 700; letter-spacing: .05em; color: var(--mp-cream); }
+.mp-count { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; font-size: .85em; color: var(--mp-sand); white-space: nowrap; }
+.mp-count::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--mp-emerald); }
+#mpPanel .mp-strip button { border-radius: 999px; font-size: .85em; white-space: nowrap; }
+.mp-deck { flex: none; }
+#mpPanel .mp-tabs { flex: none; }
+#mpPanel .mp-tabs button.mp-alert { color: var(--mp-brass); font-weight: 700; }
+.mp-modes { display: flex; flex: 1 1 auto; padding: 2px; border: 1px solid var(--mp-hair); border-radius: 999px; }
+#mpPanel .mp-modes button { min-height: 1.6rem; border-color: transparent; border-radius: 999px; background: none; color: var(--mp-sand); }
+#mpPanel .mp-modes button[aria-pressed="true"] { background: var(--mp-brass); color: var(--mp-ink); font-weight: 700; }
+.mp-slot { display: flex; }
+.mp-slot > button { flex: 1; }
+.mp-group, .mp-share { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.mp-group { padding-top: 12px; border-top: 1px solid var(--mp-hair); }
+.mp-quality { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.mp-quality button { flex: 1 1 auto; white-space: nowrap; font-size: .85em; }
+.mp-knocks { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 12px; border: 1px solid var(--mp-hair); border-radius: 12px; }
 .mp-knocks { border-color: var(--mp-brass); background: rgba(201, 162, 74, .16); }
 .mp-knocks div { display: flex; align-items: center; gap: 8px; }
 .mp-knocks span { margin-right: auto; overflow-wrap: anywhere; }
@@ -236,7 +266,8 @@
   box-shadow: 0 0 0 2px rgba(201, 162, 74, .3);
 }
 #mpChatBar button.mp-speaking, #mpPanel button.mp-speaking { box-shadow: 0 0 0 3px rgba(95, 211, 154, .65); }
-.mp-deck .mp-voice { margin: 0; }
+.mp-deck .mp-voice { gap: 6px; margin: 0; }
+#mpPanel .mp-deck .mp-voice button { white-space: nowrap; }
 .mp-voice-settings { display: flex; flex-direction: column; gap: 4px; }
 
 /* Remote peer talking: warm golden halo on the name tag. */
@@ -357,3 +388,8 @@
   font-size: 13px; white-space: nowrap;
 }
 #mpSelfSpeak[hidden] { display: none; }
+
+/* The chat bar never sits on a docked screen, and keeps to its input line until it is wanted. */
+body:is(.cinema-docked, .study-docked, .piano-docked, .wall-docked) #mpChatBar:not(.mp-docked) { display: none !important; }
+#mpChatBar:not(.mp-docked):not(:focus-within):not(:hover) { width: min(46vw, 190px); padding: 4px; opacity: .72; }
+#mpChatBar:not(.mp-docked):not(:focus-within):not(:hover) > :not(form, .mp-log) { display: none; }

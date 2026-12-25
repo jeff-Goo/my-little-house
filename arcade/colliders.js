@@ -538,16 +538,20 @@ const houseColliders = (() => {
         structure(a, 'north', x, 2.5, gz - .2, galleryWidth, 5, .4);
         structure(a, 'north', x, .45, gz + .03, galleryWidth, .9, .06);
         structure(a, 'east', end + .2, 2.5, z, .4, 5, front - gz);
-        structure(a, 'south', x, 2.5, front + .2, galleryWidth, 5, .4);
-        if (opts.galleryAlbum ?? (typeof inRoom === 'function' && inRoom())) {
+        // Album rooms go on to `front`; the hallway's south wall mirrors its north one, doors and all.
+        const album = opts.galleryAlbum ?? (typeof inRoom === 'function' && inRoom()), south = album ? front : -gz;
+        structure(a, 'south', x, 2.5, (south + front + .4) / 2, galleryWidth, 5, front + .4 - south);
+        if (album) {
           structure(a, 'west', w - .2, 2.5, z, .4, 5, front - gz);
         }
         ceiling(a, w, end, gz, front);
-        for (const plantX of [w + .9, end - .8]) furniture(a, plantX, .9, 4.6, .9, 1.8, .9);
+        if (album) for (const plantX of [w + .9, end - .8]) furniture(a, plantX, .9, 4.6, .9, 1.8, .9);
+        else for (const f of typeof hallFurniture === 'function' ? hallFurniture() : []) furniture(a, f.x, f.h / 2, f.z, f.w, f.h, f.d);
         const exhibits = opts.galleryItems ?? (typeof items !== 'undefined' ? items : []);
         for (const item of exhibits) {
           const { x, type } = item;
-          if (type === 'door') mounted(a, 'north', x, 1.7, gz + .14, 2.6, 3.4, .26);
+          if (type === 'door' && item.side === 'S') mounted(a, 'south', x, 1.7, -gz - .14, 2.6, 3.4, .26);
+          else if (type === 'door') mounted(a, 'north', x, 1.7, gz + .14, 2.6, 3.4, .26);
           else if (type === 'photo' && item.w > 0 && item.h > 0) {
             const width = Math.min(3, 2.3 * item.w / item.h);
             mounted(a, 'north', x, 2.05, gz + .08, width + .36, width * item.h / item.w + .36, .12);

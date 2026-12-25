@@ -46,6 +46,9 @@ const houseInteract = (() => {
     const lantern = () => houseLanterns.performAction();
     if (wish?.kind === 'release') return act('lantern:release', '放飞灯', lantern);
     if (typeof houseStereo !== 'undefined' && houseStereo.action?.()) return act('stereo', '听音乐', () => houseStereo.openDesk());
+    // The holly wand by the hearth (hogwarts-magic.js); it stands where no other prop answers.
+    const spell = typeof houseWizardry !== 'undefined' && !kid.seated ? houseWizardry.action?.(kid, scene) : null;
+    if (spell) return act(spell.id, spell.verb, spell.run);
     if (scene === '大厅' && kid.z > 21.5) {
       const spot = typeof houseTownGames !== 'undefined' ? houseTownGames.nearest(kid.x, kid.z) : null;
       if (spot) return act('town:' + spot.id, TOWN[spot.id] || '看看', () => houseTownGames.activate(spot.id));
@@ -258,7 +261,15 @@ const houseImmersion = (() => {
   // The native lock was lost without the page asking: 'escape', 'blur', or nothing (a sheet, full screen).
   function lost(reason) {
     if (playingGame()) return;
-    if (reason === 'escape') return void openHub();
+    if (reason === 'escape') {
+      // Esc in the memory tunnel only frees the mouse; it comes back in the room the ride leads to.
+      const ride = typeof galleryTransitionRiding === 'function' && galleryTransitionRiding();
+      if (ride) {
+        ride.then(() => { retriedAt = performance.now(); setTimeout(relock, 300); });
+        return;
+      }
+      return void openHub();
+    }
     if (reason === 'blur') { if (want && !surface()) openHub(); return; }
     // Retry once; a second loss within two seconds waits for the next focus instead of looping.
     if (!want || performance.now() - retriedAt < 2000) return;
@@ -321,10 +332,18 @@ const houseImmersion = (() => {
     ambient: () => { window.houseAmbient?.setOff(!window.houseAmbient.isOff()); renderHub(); },
     radio: () => { window.houseNet?.toggleRadio?.(); renderHub(); },
     radioFilter: () => { window.houseNet?.toggleRadioFilter?.(); renderHub(); },
-    // The holiday row (holiday-christmas.js); without that file none of it is shown.
-    xmas: () => { window.houseChristmas.setEnabled(!window.houseChristmas.isEnabled()); renderHub(); },
+    // ✨ 奇幻圣诞: one switch for the holiday (holiday-christmas.js) and the wizardry (hogwarts-magic.js).
+    // After Christmas, drop the houseChristmas half: the two know nothing of each other.
+    xmas: () => {
+      const next = !festiveOn();
+      window.houseChristmas?.setEnabled(next);
+      window.houseWizardry?.setEnabled(next);
+      renderHub();
+    },
     santa: () => {
       enter();
+      const guest = window.houseChristmas.maySummon?.() === false;
+      if (guest) { window.houseChristmas.summonSanta(); return; }        // says why on its own
       const came = window.houseChristmas.summonSanta(), outside = scene === '大厅' && kid.z > 21.5;
       const text = !came ? '🎅 圣诞老人已经在路上了' : outside ? '🎅 听，铃铛声！抬头看看天空' : '🎅 圣诞老人正飞过小镇，快到门外看看！';
       houseAlerts.push({ id: 'xmas', text, ttl: 5000 });
@@ -332,6 +351,16 @@ const houseImmersion = (() => {
     bag: () => enterSurface(() => window.houseChristmas.openBag?.()),
     xmasReset: () => { window.houseChristmas.resetSeasonExperience?.(); renderHub(); },
   };
+  // What the master switch says: the holiday's own state, or the wizardry's once the holiday file is gone.
+  const festiveOn = () => !!(window.houseChristmas || window.houseWizardry)?.isEnabled();
+  // At startup a house whose Christmas is off starts without the wizardry too, unless the player chose it.
+  function syncFestive() {
+    const X = window.houseChristmas, W = window.houseWizardry;
+    if (!X || !W || X.isEnabled() || !W.isEnabled()) return;
+    let chosen = null;
+    try { chosen = localStorage.getItem(W.KEY); } catch { /* nothing remembered */ }
+    if (chosen === null) W.setEnabled(false);
+  }
   // Everything the card shows, so it is rebuilt only when something changes.
   function hubModel() {
     const knocks = window.houseNet?.pendingKnocks?.() || [], online = window.houseNet?.onlineCount?.() || 0;
@@ -346,6 +375,7 @@ const houseImmersion = (() => {
       ambient: window.houseAmbient ? !window.houseAmbient.isOff() : null,
       voice: window.houseNet?.isOnline?.()
         ? { radio: !!window.houseNet.radioOn?.(), filter: window.houseSpatialVoice?.radioFilter?.() !== false } : null,
+      festive: window.houseChristmas || window.houseWizardry ? festiveOn() : null,
       xmas: window.houseChristmas ? { on: window.houseChristmas.isEnabled(),
         hat: window.houseChristmas.OUTFITS[window.houseChristmas.currentOutfit() - 1]?.short || '',
         found: window.houseChristmas.unlockedSets?.().length || 0, fresh: !!window.houseChristmas.isFresh?.() } : null,
@@ -429,12 +459,12 @@ const houseImmersion = (() => {
         button(voice, 'radioFilter', '对讲电台滤镜', m.voice.filter ? '开' : '原声', hubActions.radioFilter);
       }
     }
-    if (m.xmas) {
+    if (m.festive !== null) {
       const row = make('div', card, 'hub-grid hub-xmas');
-      const b = button(row, 'xmas', '🎄 圣诞装饰', m.xmas.on ? '开' : '关', hubActions.xmas);
+      const b = button(row, 'xmas', '✨ 奇幻圣诞', m.festive ? '开' : '关', hubActions.xmas);
       b.setAttribute('role', 'switch');
-      b.setAttribute('aria-checked', String(m.xmas.on));
-      if (m.xmas.on) {
+      b.setAttribute('aria-checked', String(m.festive));
+      if (m.xmas?.on) {
         button(row, 'santa', '🎅 呼唤圣诞老人', '', hubActions.santa);
         button(row, 'bag', '🎒 背包换装', 'Tab', hubActions.bag);
         // For the host who tried everything the evening before the party.
@@ -511,7 +541,7 @@ const houseImmersion = (() => {
     if (!el) return;
     const act = locked() ? houseInteract.current() : null;
     // A browser only locks on a click or key press: say so while one is owed.
-    const owed = !act && want && mouse && !hubOpen && !locked() && !look()?.native() && look() && !look().blocked();
+    const owed = !act && want && mouse && !switching && !hubOpen && !locked() && !look()?.native() && look() && !look().blocked();
     const id = act ? act.id : owed ? 'resume-hint' : null;
     if (id === promptId) return;
     promptId = id;
@@ -697,6 +727,7 @@ const houseImmersion = (() => {
     window.addEventListener('pointerdown', e => {
       if (e.pointerType) { mouse = e.pointerType === 'mouse'; }
     }, true);
+    syncFestive();
     // net.js finishes its own start before this script runs.
     window.houseNet?.onNotice?.(houseAlerts.onNotice);
     if (typeof requestAnimationFrame === 'function') {

@@ -329,19 +329,31 @@ await test('walkie-talkie: no distance, no walls; the filter is a preference', (
   assert.equal(acoustics.worldPosition('不存在', { x: 0, y: 0, z: 0 }, {}), null);
 });
 
+await test('distance: full to 2 m, falls smoothly, silent from 30 m on, duller on the way', () => {
+  const at = d => plain(acoustics.distanceAcoustics(d));
+  for (const d of [0, 1, 2]) assert.deepEqual(at(d), { gain: 1, airHz: 20000 });
+  for (const d of [30, 31, 500]) assert.deepEqual(at(d), { gain: 0, airHz: 1800 });
+  near(at(7).gain, 0.5, 1e-9);
+  for (let d = 2.5; d < 30; d += 0.5) assert.ok(at(d).gain < at(d - 0.5).gain && at(d).airHz < at(d - 0.5).airHz, `falls at ${d} m`);
+  assert.ok(at(29.99).gain < 1e-3 && at(2.01).gain > 0.99);
+});
+
 // ---------------------------------------------------------------- the graph
 await test('graph: a voice is placed, muffled by a door, and follows it open', () => {
   const h = voiceHouse();
   h.poses.set('p', AT('游戏室', { x: 1, z: 2 }));
   assert.equal(h.api.attach('p', {}, { volume: 0.5 }), true);
   const [panner] = h.of('panner');
-  assert.deepEqual([panner.distanceModel, panner.refDistance, panner.rolloffFactor, panner.maxDistance], ['inverse', 2.8, 1.15, 45]);
+  assert.deepEqual([panner.panningModel, panner.distanceModel, panner.refDistance, panner.rolloffFactor, panner.maxDistance], ['HRTF', 'linear', 1, 0, 10000]);
   assert.deepEqual([panner.positionX.value, panner.positionY.value, panner.positionZ.value], [-26, 1.5, -1.5]);
-  near(h.api.inspect('p').output, 0.18);
+  const far = h.api.distanceAcoustics(Math.hypot(26, 1.5));          // the listener stands at the origin
+  near(h.api.inspect('p').output, 0.18 * far.gain, 1e-6);
   h.doors.游戏室 = 1;
   h.api.update(0.1, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  near(h.api.inspect('p').output, 0.48);
-  assert.equal(h.api.inspect('p').frequency, 14000);
+  near(h.api.inspect('p').output, 0.48 * far.gain, 1e-6);
+  assert.equal(h.api.inspect('p').output > 0, true);
+  assert.equal(h.api.inspect('p').frequency, 14000, 'the doorway verdict');
+  near([...h.of('biquad')].find(b => b.type === 'lowpass').frequency.value, far.airHz, 1e-6);
   assert.equal(h.ac.listener.positionY.value, 1.5);
   assert.equal(h.ac.listener.forwardZ.value, -1);
   h.api.setPeer('p', { volume: 1, muted: true });
@@ -359,7 +371,7 @@ await test('graph: radio goes through band-pass and saturation with static only 
   const hiss = () => [...[...h.of('buffer').find(b => b.loop).out][0].out][0].gain.value;
   assert.equal(hiss(), 0);
   h.api.setPeer('p', { radio: true, speaking: true });
-  near(hiss(), 0.014);
+  near(hiss(), 0.0045);
   h.api.setPeer('p', { radio: true, speaking: false });
   assert.equal(hiss(), 0);
   h.api.setRadioFilter(false);
@@ -382,7 +394,7 @@ await test('squelch on key-down, the two-tone Roger beep on key-up, for friends 
   h.api.setPeer('p', { radio: true, speaking: true });
   assert.equal(clicks(), 2, 'once per transmission');
   h.api.setPeer('p', { radio: true, speaking: false });
-  assert.deepEqual(beeps(), [1320, 1760]);
+  assert.deepEqual(beeps(), [880, 1180]);
   h.api.setLocal({ radio: true, speaking: true });
   h.api.setLocal({ radio: true, speaking: false });
   assert.equal(beeps().length, 4);
@@ -492,7 +504,7 @@ await test('net: a jump on the spot is sent at once, then at 20 Hz', () => {
   const sent = [];
   let clock = 10000;
   const env = context({ Date: { now: () => clock }, send: m => sent.push(m) > 0, subFor: () => -1,
-    isGuest: () => false, SEATS: [], toast: () => {}, kid: { jumpY: 0, level: 0 } });
+    isGuest: () => false, SEATS: [], toast: () => {}, kid: { jumpY: 0, level: 0 }, rtc: () => null });
   vm.runInContext('var allowedRooms=[], warnedRoom="", lastPresence=null, lastSentAt=0, seq=0;\n'
     + between(NET, '// Height of this player\'s jump', 'function tick(dt, state)'), env);
   const still = { room: '大厅', x: 0, z: 0, yaw: 0, moving: false, lv: 0 };

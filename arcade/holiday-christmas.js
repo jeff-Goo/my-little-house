@@ -61,7 +61,7 @@ const houseChristmas = (() => {
   function setEnabled(on) {
     enabled = !!on;
     write(KEY_ON, enabled ? 'on' : 'off');
-    if (!enabled) { santa = null; boxes = []; drops.clear(); sparks.length = 0; closeCard(); closeBag(); }
+    if (!enabled) { santa = null; boxes = []; plan = []; drops.clear(); sparks.length = 0; closeCard(); closeBag(); }
     return enabled;
   }
   const chosen = () => {
@@ -96,17 +96,32 @@ const houseChristmas = (() => {
     putOn(id);
     return true;
   }
+  // Online, Santa is the host's to call and to reset: one ceremony, the same boxes on every screen.
+  const net = () => (typeof window !== 'undefined' ? window.houseNet : null) || null;
+  const maySummon = () => !net()?.isOnline?.() || !!net().isHost?.();
+  function hostOnlyNote() {
+    const text = '🔔 请等房主把大家聚齐后呼唤圣诞老人送礼物';
+    if (typeof houseAlerts !== 'undefined' && houseAlerts?.push && window.houseLook?.locked?.()) houseAlerts.push({ id: 'xmas', text, ttl: 4200 });
+    else if (typeof indoorToast === 'function') indoorToast(text);
+    else if (typeof houseAlerts !== 'undefined') houseAlerts?.push?.({ id: 'xmas', text, ttl: 4200 });
+  }
+  // The plaza as before Santa came: what every screen in the room shares.
+  function clearPlaza() {
+    santa = null; boxes = []; plan = []; taken.clear(); drops.clear(); sparks.length = 0; arrived = false; summons = 0;
+  }
   // Everything as on the first evening: nothing worn, nothing found, nothing lying about, Santa still to come.
   function resetSeasonExperience() {
-    santa = null; boxes = []; drops.clear(); sparks.length = 0;
-    outTime = 0; autoDone = false; summons = 0; lastGift = 0;
+    if (!maySummon()) { hostOnlyNote(); return false; }
+    clearPlaza();
+    tell({ type: 'reset' });
+    lastGift = 0;
     closeCard();
     unlocked = new Set();
     write(KEY_BAG, '[]');
     putOn(0);
     return true;
   }
-  const isFresh = () => !chosen() && !owned().size && !santa && !boxes.length && !drops.size && !autoDone;
+  const isFresh = () => !chosen() && !owned().size && !santa && !boxes.length && !drops.size && !arrived;
   // Friends sort by peer id, the same on every machine: each has one of the four gifts with their name on it.
   function assignOutfitForPlayer(selfId, peersList) {
     const ids = new Set((Array.isArray(peersList) ? peersList : [])
@@ -875,8 +890,10 @@ const houseChristmas = (() => {
     return out;
   }
   // One 14 s arc, west to east, over the crown of the tree; four gifts fall onto the plaza on the way.
-  const FLIGHT_S = 14, DROP_AT = 5.7, DROP_GAP = .5, FALL_S = 6, AUTO_S = 18, GAITS = 8;
-  let santa = null, gifts = 4, boxes = [], outTime = 0, autoDone = false, manual = false, summons = 0;
+  const FLIGHT_S = 14, DROP_AT = 5.7, DROP_GAP = .5, FALL_S = 6, GAITS = 8;
+  // plan: this visit's gifts [{ id, hatId, spot }]; taken: the ids already unwrapped, here or by a friend.
+  let santa = null, gifts = 4, boxes = [], plan = [], arrived = false, manual = false, summons = 0;
+  const taken = new Set();
   function flightAt(t) {
     const k = 2 * t / FLIGHT_S - 1, dy = 21.6 * k, dz = 56 * k;
     return { x: 44 * k, y: 13.3 + 5.4 * k * k, z: TREE.z - 2 + 14 * k * k, yaw: Math.atan2(88, dz),
@@ -1217,6 +1234,8 @@ const houseChristmas = (() => {
   //   { type: 'drop',  dropId, hatId, room, x, y, z, vx, vy, vz }    a hat left a head
   //   { type: 'take',  dropId, hatId, room }                         a lying hat was picked up
   //   { type: 'unbox', boxId, hatId, room }                          a gift was opened
+  //   { type: 'santa', count, gifts: [{ id, hatId, spot }] }         the host called Santa
+  //   { type: 'reset' }                                              the host cleared the plaza
   // and applyRemoteHatEvent({ ...event, fromName }) plays a friend's. Flight is deterministic, so a thrown
   // hat comes down on the same stone everywhere.
   const GRAVITY = 11, MAX_DROPS = 24, HAT_REACH = 1.6, GIFT_REACH = 1.6, HAT_FLOAT = .16;
@@ -1305,6 +1324,7 @@ const houseChristmas = (() => {
     manual = true;
     b.opened = true;
     b.openAge = 0;
+    taken.add(id);
     lastGift = b.hatId;
     tell({ type: 'unbox', boxId: id, hatId: b.hatId, room: HOUSE });
     wear(b.hatId);
@@ -1316,8 +1336,11 @@ const houseChristmas = (() => {
   // A friend's hat or gift. Anything malformed is ignored.
   function applyRemoteHatEvent(ev) {
     if (!isEnabled() || !ev || typeof ev !== 'object') return false;
+    if (ev.type === 'reset') { clearPlaza(); closeCard(); return true; }
+    if (ev.type === 'santa') return arrive(ev.gifts, { opened: ev.opened, still: !!ev.late });
     if (ev.type === 'unbox') {
       const b = boxes.find(v => v.id === ev.boxId);
+      if (plan.some(g => g.id === ev.boxId)) taken.add(ev.boxId);    // perhaps still up in the sleigh here
       if (!b || b.opened) return false;
       const q = boxAt(b);
       b.opened = true;
@@ -1411,34 +1434,50 @@ const houseChristmas = (() => {
     return at >= 0 && at < gifts ? at + 1 : 0;
   }
   const flying = () => !!santa;
-  function summonSanta({ auto = false } = {}) {
-    if (!isEnabled() || flying()) return false;
-    if (!auto) manual = true;
-    autoDone = true;
-    summons++;
+  // Santa sets off with these gifts. still: somebody who walked in later finds them already on the plaza.
+  function arrive(list, { opened = [], still = false } = {}) {
+    const ids = new Set();
+    plan = (Array.isArray(list) ? list : []).filter(g => g && Number.isInteger(g.id) && !ids.has(g.id) && ids.add(g.id)
+      && !!outfitOf(g.hatId) && !!GIFT_SPOTS[g.spot]).map(({ id, hatId, spot }) => ({ id, hatId, spot }));
+    taken.clear();
+    for (const id of Array.isArray(opened) ? opened : []) taken.add(id);
     closeCard();
+    santa = null;
     boxes = [];
+    gifts = plan.length;
+    arrived = gifts > 0;
+    if (!gifts) return true;
+    summons++;
     // Reduced motion: no flight across the sky, the gifts are simply there.
-    gifts = giftCount();
-    if (calm()) for (let i = 1; i <= gifts; i++) letGo(i, true); else santa = { t: 0, rang: 0, let: 0 };
+    if (still || calm()) plan.forEach((g, k) => letGo(g, k, true)); else santa = { t: 0, rang: 0, let: 0 };
     jingle([0, 1, 2, 3, 0, 1, 2, 3]);
     return true;
   }
-  // Half a second apart; a bigger crowd's gifts tumble out faster, all of them over the plaza.
-  const dropTime = id => DROP_AT + (id - 1) * Math.min(DROP_GAP, 3 / Math.max(1, gifts - 1));
-  function letGo(id, still = false) {
-    const [x, z] = GIFT_SPOTS[id - 1];
-    boxes.push({ id, hatId: (id - 1) % 4 + 1, let: dropTime(id), x, y: GROUND_Y + .05, z, age: 0, still, opened: false, openAge: 0, down: still });
+  function summonSanta() {
+    if (!isEnabled() || flying()) return false;
+    if (!maySummon()) { hostOnlyNote(); return false; }
+    manual = true;
+    const list = Array.from({ length: giftCount() }, (_, k) => ({ id: k + 1, hatId: k % 4 + 1, spot: k }));
+    arrive(list);
+    tell({ type: 'santa', count: list.length, gifts: list });
+    return true;
   }
-  // Once per frame. state (all optional): { outdoors } — else the kid's own place decides.
+  // What a friend arriving now should find: the gifts not yet unwrapped.
+  const santaGifts = () => plan.filter(g => !taken.has(g.id)).map(g => ({ ...g }));
+  // Half a second apart; a bigger crowd's gifts tumble out faster, all of them over the plaza.
+  const dropTime = n => DROP_AT + n * Math.min(DROP_GAP, 3 / Math.max(1, gifts - 1));
+  function letGo(g, n, still = false) {
+    if (taken.has(g.id)) return;
+    const [x, z] = GIFT_SPOTS[g.spot];
+    boxes.push({ id: g.id, hatId: g.hatId, let: dropTime(n), x, y: GROUND_Y + .05, z, age: 0, still, opened: false, openAge: 0, down: still });
+  }
+  // Once per frame. Santa never comes by himself: only when somebody calls him.
   function tick(dt, state) {
     if (!isEnabled() || !(dt > 0) || !finite(dt)) return;
-    const outside = typeof state?.outdoors === 'boolean' ? state.outdoors : outdoors();
-    if (!autoDone && outside && (outTime += dt) >= AUTO_S) summonSanta({ auto: true });
     if (santa) {
       santa.t += dt;
       if (santa.rang < 1 && santa.t >= 4.6) { santa.rang = 1; jingle([0, 1, 2, 3, 2, 1]); }
-      while (santa.let < gifts && santa.t >= dropTime(santa.let + 1)) letGo(++santa.let);
+      while (santa.let < gifts && santa.t >= dropTime(santa.let)) { letGo(plan[santa.let], santa.let); santa.let++; }
       if (santa.t >= FLIGHT_S) santa = null;
     }
     for (const b of boxes) {
@@ -1958,14 +1997,14 @@ const houseChristmas = (() => {
     DEFAULT_ENABLED, TREE, PLAZA, BELL, HALL_TREE, ARCH, STALL, SNOWMEN, DEER, SIGNS, GIFT_SPOTS, OUTFITS, isEnabled, setEnabled,
     warmSteps, drawOutdoor, drawSnow, drawHall, drawSanta, drawOutfit, drawSuit, tick, summonSanta, blocks, hallBlocks, nearest,
     currentOutfit, setOutfit, unlockedSets, resetSeasonExperience, isFresh, giftCount, assignOutfitForPlayer, tossHat, tossSet,
-    openBag, closeBag, bagKey, isBagOpen: () => !!bag, takeHat, unbox, onHatEvent, applyRemoteHatEvent,
+    openBag, closeBag, bagKey, isBagOpen: () => !!bag, takeHat, unbox, onHatEvent, applyRemoteHatEvent, maySummon, santaGifts,
     // For the tests: every piece as batch items, what the cards hold, where things fly.
     pieces: () => Object.keys(ALL), items: name => make(name).items, glints: name => make(name).glints, fillCards, flightAt,
     flakes: (eye, t) => Array.from({ length: FLAKES }, (_, i) => flakeAt(i, eye, t)).filter(falls),
     state: () => ({ enabled: isEnabled(), phase: santa ? 'flight' : boxes.length ? 'gifts' : 'idle', t: santa ? santa.t : 0,
       landed: boxes.filter(b => boxAt(b).p >= 1).length, boxes: boxes.map(b => ({ id: b.id, hatId: b.hatId, opened: b.opened, ...boxAt(b) })),
       drops: [...drops.values()].map(({ dropId, hatId, room, x, y, z, level, rest, own }) => ({ dropId, hatId, room, x, y, z, level, rest, own })),
-      sparks: sparks.length, summons, lastGift, card: !!card, bag: !!bag, unlocked: unlockedSets(), outTime }),
+      sparks: sparks.length, summons, lastGift, card: !!card, bag: !!bag, unlocked: unlockedSets() }),
   });
 })();
 if (typeof window !== 'undefined') window.houseChristmas = houseChristmas;

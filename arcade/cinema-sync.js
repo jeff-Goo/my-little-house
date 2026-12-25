@@ -15,6 +15,8 @@
   let hostSite = null;        // host: { src, kind, title, startedAt, media: { t, paused, rate, at } | null }
   let follow = null;          // guest: { src, kind, playing, rate, cmdAt, seekAt, loadStart, loadAt }
   let hostLive = null;        // host: { title } while sharing the screen over WebRTC
+  let controllerId = '';      // who last worked the remote; empty: the host
+  let actionUntil = 0, appliedAt = 0, matched = false, note = '', noteUntil = 0;
   let banner = null, dismissed = -1, autoLoaded = -1, blocked = false, controlledVideo = null, savedRate = null;
   const watched = typeof WeakSet === 'function' ? new WeakSet() : null;
 
@@ -94,8 +96,8 @@
 
   const SITE_NAMES = { youtube: 'YouTube 视频', bilibili: 'Bilibili 视频', douyin: '抖音视频', vimeo: 'Vimeo 视频' };
   // Sites that guests can play directly in full quality: YouTube, canonical Bilibili BV, and Vimeo.
-  // Short b23.tv links wait for redirect resolution; Douyin stays Shared TV live.
-  const DIRECT_KINDS = ['youtube', 'bilibili', 'vimeo'];
+  // A single Douyin clip too. Short b23.tv links wait for redirect resolution.
+  const DIRECT_KINDS = ['youtube', 'bilibili', 'vimeo', 'douyin'];
   function isDirectEligible(url) {
     const site = parseSite(url);
     if (!site || !DIRECT_KINDS.includes(site.kind)) return false;
@@ -110,12 +112,50 @@
   // Browser embeds that cannot be paused or seeked from the house page: guests get a manual action.
   const MANUAL_SYNC_KINDS = ['bilibili', 'douyin'];
 
+  const selfId = () => net()?.selfId?.() || '';
+  const iControl = () => (controllerId ? controllerId === selfId() : isHost());
+  const canControl = () => isHost() || !!net()?.canControlCinema?.();
+
   function send(state) {
     const n = net();
-    if (!n || !n.isHost()) return false;
+    if (!n || !canControl()) return false;
     const ok = n.sendCinemaState(state);
     if (ok === false) return false;
     lastSent = { ...state, at: Date.now() };
+    controllerId = selfId();
+    return true;
+  }
+
+  // A key press on the screen: what the player reports next is this player's own doing.
+  // A local film has no player reports, so the press itself takes the remote; the next tick sends the result.
+  function onLocalAction() {
+    actionUntil = Date.now() + 4000;
+    const film = !(cinemaApi() && cinemaApi().isSiteOnWall && cinemaApi().isSiteOnWall()) && !!localVideo();
+    if (!iControl() && canControl() && film && (isHost() || (remote && remote.mode === 'file'))) {
+      controllerId = selfId();
+      lastSent = null;
+    }
+  }
+
+  // A report from a player that is following someone else. Loading, buffering and blocked autoplay also differ
+  // from what was asked, so only a key press, or a change on a docked screen that had caught up, takes over.
+  function followerReport(url, title, media, opened) {
+    const site = parseSite(url), m = cleanMedia(media);
+    if (!site || !canControl() || !remote || remote.mode !== 'site') return false;
+    const now = Date.now(), acted = now < actionUntil, other = site.src !== remoteSrc();
+    const differs = other || (!!m && (m.paused === remote.playing || Math.abs(m.t - remoteTarget()) > EMBED_SEEK_S));
+    if (!differs) { matched = true; return false; }
+    const docked = !!cinemaApi()?.isWallDocked?.();
+    if (now - appliedAt < 3000 && !acted) return false;
+    if (!acted && !(matched && docked)) return false;
+    if (other && !acted && !opened && !docked) return false;
+    hostSite = { src: site.src, kind: site.kind,
+      title: (protocol() ? protocol().sanitizeText(title || '', 120) : String(title || '').slice(0, 120)) || SITE_NAMES[site.kind],
+      startedAt: now - (m ? m.t * 1000 : 0), media: m };
+    if (!send(sitePayload())) return false;
+    remote = { ...sitePayload(), serverTime: serverNow() };
+    follow = null;
+    autoLoaded = site.src;
     return true;
   }
 
@@ -157,7 +197,11 @@
   }
 
   function publishSite(url, title, media, opened) {
-    if (!isHost()) return;
+    if (!iControl()) {
+      // The host opening something new over a friend's film simply takes the remote back.
+      if (isHost() && Date.now() < actionUntil && (!remote || remote.mode !== 'site')) controllerId = selfId();
+      else { followerReport(url, title, media, opened); return; }
+    }
     // While Shared TV is streaming live, never cache URL-sync state (prevents leaking an old URL on stop).
     const r = root.houseRtc;
     const tvLive = !!(hostLive && r && r.state && r.state().shareKind === 'tv');
@@ -265,7 +309,7 @@
       if (force || !lastSent || lastSent.mode !== 'live' || lastSent.title !== hostLive.title) send(livePayload());
       return;
     }
-    if (!isInCinema()) return;
+    if (!iControl() || !isInCinema()) return;
     const cinema = cinemaApi();
     const video = cinema && cinema.isSiteOnWall && cinema.isSiteOnWall() ? null : localVideo();
     if (video) {
@@ -286,7 +330,7 @@
     } else if (hostSite) {
       const state = sitePayload();
       if (force || siteChanged(state)) send(state);
-    } else if (lastSent && lastSent.mode !== 'none') {
+    } else if (isHost() && lastSent && lastSent.mode !== 'none') {
       send(stopped());
     }
   }
@@ -437,7 +481,7 @@
     });
     const unmute = document.createElement('button');
     unmute.type = 'button';
-    unmute.textContent = '🔊 打开声音';
+    unmute.textContent = '🔊 开启声音';
     unmute.addEventListener('click', () => {
       unmute.blur();
       const cinema = cinemaApi();
@@ -459,14 +503,18 @@
     // Direct sync not working for this guest (e.g. YouTube blocked on their network): ask for the live TV.
     const live = document.createElement('button');
     live.type = 'button';
-    live.textContent = '📡 改看房主直播';
+    live.textContent = '📡 远端直播串流';
     live.addEventListener('click', () => {
       live.blur();
       const n = net();
       if (n && typeof n.requestLiveTv === 'function') n.requestLiveTv();
     });
-    box.append(text, open, unmute, live, close);
-    return { box, text, open, unmute, live };
+    const direct = document.createElement('button');
+    direct.type = 'button';
+    direct.textContent = '✨ 切回本地原画同步';
+    direct.addEventListener('click', () => { direct.blur(); net()?.resumeAutoDirect?.(); });
+    box.append(text, open, unmute, live, direct, close);
+    return { box, text, open, unmute, live, direct };
   }
 
   // Heartbeats bump the revision; a dismissal lasts until the film changes.
@@ -482,7 +530,11 @@
     const web = typeof houseWebRoom !== 'undefined' ? houseWebRoom : root.houseWebRoom;
     const webLive = !!(web && web.isLiveStreaming && web.isLiveStreaming());
     const inLiveRoom = inDialog || room === CINEMA_ROOM || (remote && remote.mode === 'live' && room === '网络房');
-    const show = !!remote && remote.mode !== 'none' && isGuest() && dismissed !== lastRevisionKey() && inLiveRoom;
+    const noted = Date.now() < noteUntil;
+    // The way back from the live picture cannot be dismissed away.
+    const forced = !!remote && remote.mode === 'live' && remote.forced;
+    const show = !!remote && remote.mode !== 'none' && (isGuest() || noted)
+      && (dismissed !== lastRevisionKey() || forced || noted) && inLiveRoom;
     if (!show) {
       if (banner) banner.box.hidden = true;
       return;
@@ -509,7 +561,9 @@
     else if (blocked) message = `房主正在放映《${title}》— 浏览器拦截了自动播放，请点一下播放键`;
     else if (localVideo()) message = `正在与房主同步《${title}》`;
     else message = `房主正在放映本地片《${title}》— 拖入或选择同一影片自动同步`;
+    if (noted) message = `${note} · ${message}`;
     if (banner.text.textContent !== message) banner.text.textContent = message;
+    banner.direct.hidden = !(forced && isGuest());
     const cinema = cinemaApi();
     const onWall = remote.mode === 'site' && siteOnWall();
     const resync = remote.mode === 'site' && onWall && bilibiliOutOfSync() && remote.playing;
@@ -519,13 +573,13 @@
     const video = cinemaVideo();
     if (remote.mode === 'site') {
       const siteMuted = !!(cinema && cinema.isSiteEmbedMuted && cinema.isSiteEmbedMuted());
-      if (banner.unmute.textContent !== '🔊 点此开声音') banner.unmute.textContent = '🔊 点此开声音';
+      if (banner.unmute.textContent !== '🔊 开启声音') banner.unmute.textContent = '🔊 开启声音';
       banner.unmute.hidden = !siteMuted;
       banner.live.hidden = false;
     } else {
       banner.live.hidden = true;
-      const isMuted = (liveOnScreen() && video && video.muted) || (webLive && web && web.isLiveMuted && web.isLiveMuted());
-      if (banner.unmute.textContent !== '🔊 打开声音') banner.unmute.textContent = '🔊 打开声音';
+      const isMuted = (liveOnScreen() && video && video.muted && !cinemaApi()?.isLiveStaged?.()) || (webLive && web && web.isLiveMuted && web.isLiveMuted());
+      if (banner.unmute.textContent !== '🔊 开启声音') banner.unmute.textContent = '🔊 开启声音';
       banner.unmute.hidden = !(remote.mode === 'live' && anyLiveOnScreen && isMuted);
     }
     banner.box.hidden = false;
@@ -552,7 +606,24 @@
     const revision = Number.isFinite(state.revision) ? state.revision : 0;
     if (revision <= lastRevision) return;
     lastRevision = revision;
-    if (options && options.isHost) return;
+    const from = typeof state.controllerId === 'string' ? state.controllerId : '';
+    const mine = from ? from === selfId() : !!(options && options.isHost);
+    controllerId = from;
+    if (mine) return;
+    // Say so when someone else changes the film or its progress (heartbeats pass unremarked).
+    if (from && remote && state.mode !== 'none') {
+      const what = state.src !== remote.src ? '切换了影片'
+        : state.playing !== remote.playing || Math.abs(state.pos - remoteTarget()) > EMBED_SEEK_S ? '调整了进度' : '';
+      if (what) { note = `🎬 ${String(state.controllerName || '朋友').slice(0, 24)} ${what}`; noteUntil = Date.now() + 4000; }
+    }
+    // The host following a friend drops its own idea of the film, so it cannot push it back.
+    if (options && options.isHost) {
+      if (!from) return;
+      hostSite = null;
+      lastSent = null;
+    }
+    if (!remote || state.src !== remote.src) matched = false;
+    appliedAt = Date.now();
     const prevAutoLoaded = autoLoaded;
     remote = {
       mode: state.mode,
@@ -562,6 +633,7 @@
       pos: Number.isFinite(state.pos) ? state.pos : 0,
       rate: Number.isFinite(state.rate) ? Math.max(0.5, Math.min(2, state.rate)) : 1,
       serverTime: Number.isFinite(state.serverTime) ? state.serverTime : serverNow(),
+      forced: !!state.forced,
     };
     if (remote.mode !== 'site') {
       autoLoaded = -1;
@@ -579,8 +651,9 @@
     if (typeof document === 'undefined') return;
     const video = cinemaVideo();
     if (video) watch(video);
-    if (isHost()) hostTick(force);
-    else if (isGuest()) {
+    if (isHost() && (iControl() || hostLive)) hostTick(force);
+    else if (isGuest() && iControl()) hostTick(force);
+    else if (isGuest() || isHost()) {
       correctDrift();
       autoLoadSite();
     }
@@ -596,6 +669,9 @@
     hostSite = null;
     hostLive = null;
     follow = null;
+    controllerId = '';
+    actionUntil = appliedAt = noteUntil = 0;
+    matched = false;
     lastRevision = -1;
     lastSent = null;
     dismissed = -1;
@@ -610,7 +686,7 @@
   }
 
   root.houseCinemaSync = Object.freeze({
-    reset, recordPong, serverNow, onSync, tick, broadcastSite, updateSiteMedia, broadcastStop, broadcastLive, broadcastLiveStop,
+    reset, recordPong, serverNow, onSync, onLocalAction, tick, broadcastSite, updateSiteMedia, broadcastStop, broadcastLive, broadcastLiveStop,
     updateLiveTitle, parseSite, isDirectEligible, liveToSite, stopLiveSilent,
     isHostLive: () => !!(isHost() && hostLive),
     hostSiteKind: () => (isHost() && hostSite && !hostLive ? hostSite.kind : ''),

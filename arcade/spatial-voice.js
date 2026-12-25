@@ -7,7 +7,7 @@
   const root = typeof window !== 'undefined' ? window : globalThis;
 
   const FILTER_KEY = 'house-radio-filter';
-  const SMOOTH = 0.055, STATIC_GAIN = 0.014, EAR = 1.5, STEP_S = 0.05, DOOR_HEARD = 0.15;
+  const SMOOTH = 0.055, STATIC_GAIN = 0.0045, EAR = 1.5, STEP_S = 0.05, DOOR_HEARD = 0.15;
   const HIGH = 350, LOW = 3100;
 
   const peers = new Map();         // peerId -> graph and state
@@ -46,6 +46,17 @@
     if (open <= DOOR_HEARD) return make('occluded', 700, 0.36);
     const k = (open - DOOR_HEARD) / (1 - DOOR_HEARD);
     return make('doorway', 3200 + k * (14000 - 3200), 0.78 + k * (0.96 - 0.78));
+  }
+
+  // How far a talking voice carries, and how much brightness the air takes on the way. Full to 2 m, a steep
+  // conversational rolloff after that, and from 30 m on nothing at all.
+  function distanceAcoustics(dist) {
+    const d = Number.isFinite(dist) ? Math.max(0, dist) : 0;
+    if (d <= 2) return { gain: 1, airHz: 20000 };
+    if (d >= 30) return { gain: 0, airHz: 1800 };
+    const inv = 1 / (1 + Math.pow((d - 2) / 5.0, 1.55));
+    const tail = d <= 16 ? 1 : Math.cos(((d - 16) / 14) * Math.PI * 0.5);
+    return { gain: inv * tail, airHz: 20000 * Math.pow(2000 / 20000, (d - 2) / 28) };
   }
 
   // Room-local feet position -> world. wingOrigins: { name: {x,y,z} } or name => origin.
@@ -110,17 +121,37 @@
     p.hiss = null;
   }
 
+  // Warmth and level for quiet voices, ahead of distance and direction: the browser's noise suppression thins
+  // them. Whatever this audio engine lacks is left out.
+  function vocalChain(ac) {
+    const chain = [], shelf = filter(ac, 'lowshelf', 180, 0.7);
+    if (shelf.gain) { shelf.gain.value = 2.5; chain.push(shelf); }
+    if (typeof ac.createDynamicsCompressor === 'function') {
+      const comp = ac.createDynamicsCompressor(), makeup = ac.createGain();
+      for (const [key, value] of [['threshold', -24], ['knee', 18], ['ratio', 3.5], ['attack', 0.008], ['release', 0.18]]) {
+        if (comp[key]) comp[key].value = value;
+      }
+      makeup.gain.value = 1.45;
+      chain.push(comp, makeup);
+    }
+    return chain;
+  }
+
   // Rewire one peer. The output drops to silence first and glides back up, so nothing clicks.
   function route(p, path) {
     const ac = p.ac;
     p.out.gain.cancelScheduledValues?.(ac.currentTime);
     p.out.gain.setValueAtTime(0, ac.currentTime);
     p.gain = null;
-    for (const node of [p.source, p.lowpass, p.panner, ...(p.radioNodes || [])]) drop(node);
+    for (const node of [p.source, p.lowpass, p.panner, ...(p.vocal || []), ...(p.radioNodes || [])]) drop(node);
     stopStatic(p);
     p.radioNodes = null;
+    p.vocal = null;
     if (path === 'spatial') {
-      p.source.connect(p.lowpass);
+      p.vocal = vocalChain(ac);
+      let tail = p.source;
+      for (const node of p.vocal) { tail.connect(node); tail = node; }
+      tail.connect(p.lowpass);
       p.lowpass.connect(p.panner);
       p.panner.connect(p.out);
     } else if (path === 'clean') {
@@ -164,15 +195,20 @@
     // Without a house to place anyone in (no avatars, no listener) a voice plays as it is.
     else if (!avatars?.voicePose || !listener) acoustic = { mode: 'same', frequency: 20000, gain: 1, Q: 0.7 };
     else acoustic = computeAcoustics(listener, pose || { room: '' }, worldInfo());
+    let reach = 1;
     if (path === 'spatial') {
-      if (p.frequency !== acoustic.frequency) { glide(p.lowpass.frequency, acoustic.frequency, p.ac); p.frequency = acoustic.frequency; }
-      p.lowpass.Q.value = acoustic.Q;
       const at = pose && worldPosition(pose.room, pose, origins);
       const ear = listener && worldPosition(listener.room, listener, origins);
+      // The panner only gives the direction (HRTF); how loud and how dull with distance is worked out here.
+      const far = at && ear ? distanceAcoustics(Math.hypot(at.x - ear.x, at.y - ear.y, at.z - ear.z)) : null;
+      reach = far ? far.gain : 1;
+      const frequency = far ? Math.min(acoustic.frequency, far.airHz) : acoustic.frequency;
+      if (p.frequency !== frequency) { glide(p.lowpass.frequency, frequency, p.ac); p.frequency = frequency; }
+      p.lowpass.Q.value = acoustic.Q;
       // No position (same spot, or unknown): put the voice at the listener, so only `gain` counts.
       if (at || ear) place(p, at || ear);
     }
-    const gain = acoustic.gain * clamp01(state.volume) * (state.muted ? 0 : 1);
+    const gain = acoustic.gain * reach * clamp01(state.volume) * (state.muted ? 0 : 1);
     if (p.gain !== gain) { glide(p.out.gain, gain, p.ac); p.gain = gain; }
     if (p.hiss) glide(p.hiss.level.gain, state.speaking && !state.muted ? STATIC_GAIN : 0, p.ac);
     p.acoustic = acoustic;
@@ -200,7 +236,8 @@
       if (ac.state === 'suspended') ac.resume?.()?.catch?.(() => {});
       const p = { ac, source: ac.createMediaStreamSource(stream), out: ac.createGain(), lowpass: filter(ac, 'lowpass', 20000, 0.7),
         panner: ac.createPanner(), state: cleanState(state), path: '', radioNodes: null, hiss: null, gain: null, frequency: 0 };
-      Object.assign(p.panner, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 2.8, rolloffFactor: 1.15, maxDistance: 45 });
+      try { p.panner.panningModel = 'HRTF'; } catch { p.panner.panningModel = 'equalpower'; }
+      Object.assign(p.panner, { distanceModel: 'linear', refDistance: 1, maxDistance: 10000, rolloffFactor: 0 });
       p.out.gain.value = 0;
       p.out.connect(ac.destination);
       p.tx = p.state.radio && p.state.speaking;
@@ -218,7 +255,7 @@
     if (!p) return;
     peers.delete(peerId);
     stopStatic(p);
-    for (const node of [p.source, p.lowpass, p.panner, p.out, ...(p.radioNodes || [])]) drop(node);
+    for (const node of [p.source, p.lowpass, p.panner, p.out, ...(p.vocal || []), ...(p.radioNodes || [])]) drop(node);
   }
 
   function setPeer(peerId, state) {
@@ -283,8 +320,8 @@
     try {
       const ac = sfx(), v = clamp01(volume);
       if (!ac || !v) return false;
-      burst(ac, ac.currentTime, 0.012, 0.11 * v);        // the click
-      burst(ac, ac.currentTime + 0.012, 0.035, 0.05 * v);
+      burst(ac, ac.currentTime, 0.012, 0.030 * v);       // a soft click
+      burst(ac, ac.currentTime + 0.012, 0.035, 0.015 * v);
       return true;
     } catch { return false; }
   }
@@ -294,9 +331,9 @@
       const ac = sfx(), v = clamp01(volume);
       if (!ac || !v) return false;
       const t = ac.currentTime;
-      tone(ac, t, 0.055, 1320, 0.06 * v);
-      tone(ac, t + 0.055, 0.07, 1760, 0.06 * v);
-      burst(ac, t + 0.125, 0.025, 0.06 * v);
+      tone(ac, t, 0.055, 880, 0.018 * v);
+      tone(ac, t + 0.055, 0.07, 1180, 0.018 * v);
+      burst(ac, t + 0.125, 0.025, 0.018 * v);
       return true;
     } catch { return false; }
   }
@@ -368,6 +405,6 @@
   root.houseSpatialVoice = Object.freeze({
     attach, detach, setPeer, setLocal, live, update, reset, inspect,
     radioFilter: () => radioFilter, setRadioFilter, setInGame, playSquelchStart, playRogerBeep,
-    computeAcoustics, worldPosition,
+    computeAcoustics, distanceAcoustics, worldPosition,
   });
 })();

@@ -22,14 +22,18 @@ const housePhotoTunnel = (() => {
   const PREVIEW_RANGE = 14, MAX_PREVIEWS = 5;
   // The tunnel: a great round vault, cut by a mirror-dark floor at y = 0. Distances along it are
   // `s` in metres from the arch; the eye starts S0 (still in the hallway) and stops at S1.
-  const LENGTH = 28, RADIUS = 3.8, AXIS = 2.2, S0 = -3.6, S1 = 19.4;
+  const LENGTH = 37, RADIUS = 3.8, AXIS = 2.2, S0 = -3.6, S1 = 28;
   const FLOOR_HALF = Math.sqrt(RADIUS * RADIUS - AXIS * AXIS);
   const PHI = Math.PI - Math.acos(AXIS / RADIUS);          // where the vault meets the floor, from the top
   // Seconds: the glide (the dive through the arch is its first part), the change of rooms, the last of the veil.
-  const GLIDE_S = 8.4, END_S = 9.0, VEIL_S = 7.6;
+  const GLIDE_S = 32.0, END_S = 33.5, VEIL_S = 30.6;
   const FOV = 65 * Math.PI / 180;
-  // Memories hang left and right in turn.
-  const SLOTS = 12, SLOT_FIRST = 4.2, SLOT_STEP = 1.8, SLOT_SIDE = 2.05, PHOTO_W = 2.8, PHOTO_H = 2.15, BORDER = .07;
+  // Memories come to rest left and right in turn. Each one first waits on the centre line, WAIT_BACK metres
+  // nearer than its place; it wakes when the traveller is WAKE metres from that place and has settled at REST.
+  const SLOTS = 12, SLOT_FIRST = 4.6, SLOT_STEP = 2.35, SLOT_SIDE = 2.05, PHOTO_W = 2.8, PHOTO_H = 2.15, BORDER = .07;
+  const WAIT_BACK = 2.5, WAKE = 7.5, REST = 2.4, STAGE = 9.6;
+  // How far the traveller may turn their head: about 58 degrees to each side, 22 up and down.
+  const LOOK_YAW = 1.0, LOOK_PITCH = .38, LOOK_HOME_S = 2.5;
   const TITLE_AT = 8.6, TITLE_Y = 3.95;
   const MIDNIGHT = rgb('#141530'), STARLIGHT = rgb('#ffe9a8'), GOLD = rgb('#fff27a'), GLASS = rgb('#bfe6ff'),
     DUSK = rgb('#3b2233');
@@ -49,7 +53,6 @@ const housePhotoTunnel = (() => {
   }
   const IDENTITY = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const MIRROR = Object.freeze([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);   // under the floor
-  const shifted = (x, y, z) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
   // A flat w x h card centred at p, spanned by unit vectors r and u.
   const card = (p, r, u, w, h) => {
     const n = cross(r, u);
@@ -72,7 +75,7 @@ const housePhotoTunnel = (() => {
     for (let i = 0; CURVE_FROM + i * CURVE_STEP <= LENGTH + 4; i++) {
       const s = CURVE_FROM + i * CURVE_STEP;
       out.push([x, z, a]);
-      a += .066 * ramp(1, 6.5, s) * (1 - .75 * ramp(18, 27, s)) * CURVE_STEP;
+      a += .066 * ramp(1, 6.5, s) * (1 - .75 * ramp(20, 33, s)) * CURVE_STEP;
       x += Math.sin(a) * CURVE_STEP;
       z -= Math.cos(a) * CURVE_STEP;
     }
@@ -167,13 +170,15 @@ const housePhotoTunnel = (() => {
       const corner = (p, n, u, v, k) => data.push(p[0], p[1], p[2], n[0], n[1], n[2], u, v, k);
       return { data, face: (c, k) => { for (const i of [0, 1, 2, 0, 2, 3]) corner(c[i][0], c[i][1], c[i][2], c[i][3], k); } };
     };
+    // Whole rings of corners share one place on the curve: work it out once.
+    const places = new Map(), place = s => { let c = places.get(s); if (!c) places.set(s, c = along(s)); return c; };
     const vault = (s, phi, r) => {
-      const c = along(s), side = r * Math.sin(phi);
+      const c = place(s), side = r * Math.sin(phi);
       return [[c.p[0] + c.r[0] * side, AXIS + r * Math.cos(phi), c.p[2] + c.r[2] * side],
         [-c.r[0] * Math.sin(phi), -Math.cos(phi), -c.r[2] * Math.sin(phi)], s, phi];
     };
-    const wall = sheet(), ribs = sheet(), floor = sheet(), dust = sheet(), plate = sheet();
-    const N = 84, M = 30;
+    const wall = sheet(), ribs = sheet(), floor = sheet(), dust = sheet(), plate = sheet(), ribbon = sheet(), sparks = sheet();
+    const N = 111, M = 30;
     for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
       const a = LENGTH * i / N, b = LENGTH * (i + 1) / N, p = PHI * (2 * j / M - 1), q = PHI * (2 * (j + 1) / M - 1);
       wall.face([vault(a, p, RADIUS), vault(a, q, RADIUS), vault(b, q, RADIUS), vault(b, p, RADIUS)], 0);
@@ -193,11 +198,11 @@ const housePhotoTunnel = (() => {
     }
     // Two rails of light where the vault meets the floor.
     const flat = (s, x, y) => {
-      const c = along(s);
+      const c = place(s);
       return [[c.p[0] + c.r[0] * x, y, c.p[2] + c.r[2] * x], [0, 1, 0], s, x];
     };
-    for (let i = 0; i < 56; i++) {
-      const a = LENGTH * i / 56, b = LENGTH * (i + 1) / 56;
+    for (let i = 0; i < 74; i++) {
+      const a = LENGTH * i / 74, b = LENGTH * (i + 1) / 74;
       floor.face([flat(a, -FLOOR_HALF, 0), flat(a, FLOOR_HALF, 0), flat(b, FLOOR_HALF, 0), flat(b, -FLOOR_HALF, 0)], 0);
       for (const side of [-1, 1]) {
         const x = side * (FLOOR_HALF - .1), y = side * (FLOOR_HALF - .16);
@@ -207,7 +212,7 @@ const housePhotoTunnel = (() => {
     // Star dust: the same sky every time.
     let seed = 7;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 760; i++) {
+    for (let i = 0; i < 1000; i++) {
       const s = LENGTH * random(), phi = PHI * .96 * (2 * random() - 1), r = 1.2 + 2.4 * Math.sqrt(random());
       const [p] = vault(s, phi, r), { f } = along(s), k = random();
       if (p[1] < .08) continue;
@@ -215,7 +220,18 @@ const housePhotoTunnel = (() => {
     }
     const n = [0, 0, 1];
     plate.face([[[-.5, -.5, 0], n, 0, 1], [[.5, -.5, 0], n, 1, 1], [[.5, .5, 0], n, 1, 0], [[-.5, .5, 0], n, 0, 0]], 0);
-    return { wall: wall.data, ribs: ribs.data, floor: floor.data, dust: dust.data, plate: plate.data };
+    // The light a waking memory leaves behind. Both live in the space of its flight path, which the shader
+    // knows: x is how far along the path. Three strands of ribbon, one broad and soft, two fine ones round it.
+    for (let k = 0; k < 3; k++) for (let i = 0; i < 40; i++) {
+      const at = (u, v) => [[u, 0, 0], [0, 0, 0], u, v];
+      ribbon.face([at(i / 40, -1), at(i / 40, 1), at((i + 1) / 40, 1), at((i + 1) / 40, -1)], k);
+    }
+    // Sparks: x where on the path it is shed, y its angle, z its own chance; dir.x = 1 circles the frame instead.
+    for (let i = 0; i < 132; i++) {
+      const at = [random(), 2 * Math.PI * random(), random()], dir = [i % 3 === 0 ? 1 : 0, 0, 0], k = random();
+      sparks.face([[at, dir, -1, -1], [at, dir, 1, -1], [at, dir, 1, 1], [at, dir, -1, 1]], k);
+    }
+    return { wall: wall.data, ribs: ribs.data, floor: floor.data, dust: dust.data, plate: plate.data, ribbon: ribbon.data, sparks: sparks.data };
   }
 
   // Soft clouds that tile, two of them, with mipmaps: cheap in the shader, calm far away.
@@ -242,7 +258,8 @@ const housePhotoTunnel = (() => {
   }
 
   // ------------------------------------------------------------ the tunnel's shader
-  const WALL = 0, RIB = 1, FLOOR = 2, PHOTO = 3, HALO = 4, TITLE = 5, DUST = 6, GATE = 7, VEIL = 8, SHADE = 9;
+  const WALL = 0, RIB = 1, FLOOR = 2, PHOTO = 3, HALO = 4, TITLE = 5, DUST = 6, GATE = 7, VEIL = 8, SHADE = 9,
+    RIBBON = 10, SPARKS = 11, BURST = 12;
   const PRECISION = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -253,10 +270,44 @@ precision mediump float;
   const VERTEX = `
 precision highp float;
 attribute vec3 aPos, aDir; attribute vec2 aUv; attribute float aKind;
-uniform mat4 uVP, uM; uniform vec3 uEye; uniform float uMode, uTime, uStreak;
+uniform mat4 uVP, uM, uCard; uniform vec3 uEye, uP0, uP1, uP2, uP3; uniform float uMode, uTime, uStreak, uHas;
 varying vec2 vUv; varying vec3 vPos, vDir; varying float vKind, vDist;
+// The flight path of one memory, and its direction.
+vec3 path(float u) { float v = 1.0 - u; return uP0 * v * v * v + uP1 * 3.0 * v * v * u + uP2 * 3.0 * v * u * u + uP3 * u * u * u; }
+vec3 heading(float u) { float v = 1.0 - u; return normalize((uP1 - uP0) * v * v + (uP2 - uP1) * 2.0 * v * u + (uP3 - uP2) * u * u + vec3(0.0, 0.0, 0.0001)); }
 void main() {
-  vec3 p = aPos;
+  vec3 p = aPos, given = aDir;
+  // Under the floor everything turns to the mirrored eye.
+  vec3 eye = uM[1][1] < 0.0 ? vec3(uEye.x, -uEye.y, uEye.z) : uEye;
+  if (uMode > 9.5 && uMode < 10.5) {
+    float u = aPos.x;
+    vec3 t = heading(u), b = normalize(cross(t, vec3(0.0, 1.0, 0.0))), n = cross(b, t);
+    float turn = u * 8.5 - uTime * 1.1 + aKind * 2.0944, wide = step(aKind, 0.5);
+    p = path(u) + (b * cos(turn) + n * sin(turn)) * (0.05 + 0.62 * u * (1.0 - u)) * (1.0 - 0.6 * wide);
+    vec3 side = normalize(cross(t, normalize(eye - p)) + vec3(0.0, 0.0001, 0.0));
+    p += side * aUv.y * mix(0.035, 0.17, wide) * (0.35 + 0.65 * sin(3.1416 * min(u * 1.1, 1.0)));
+  } else if (uMode > 10.5 && uMode < 11.5) {
+    float lit, chance = aPos.z;
+    if (aDir.x > 0.5) {
+      // Motes circling the frame, each at its own pace.
+      float a = aPos.y + uTime * (0.16 + 0.30 * aKind);
+      vec2 rim = vec2(cos(a), sin(a)) * (0.60 + 0.12 * chance + 0.03 * sin(uTime * 0.9 + aPos.y * 5.0));
+      p = (uCard * vec4(rim, 0.0, 1.0)).xyz + uCard[2].xyz * 0.16 * sin(a * 2.0 + aKind * 6.0);
+      lit = smoothstep(0.02 + 0.5 * chance, 0.2 + 0.7 * chance, uHas);
+    } else {
+      // Stardust shed along the path: it drifts outward, sinks a little and goes out.
+      float age = uHas * 1.45 - aPos.x;
+      vec3 t = heading(aPos.x), b = normalize(cross(t, vec3(0.0, 1.0, 0.0))), n = cross(b, t);
+      float out_ = 0.07 + 0.75 * max(age, 0.0) * (0.35 + chance);
+      p = path(min(aPos.x + 0.06 * max(age, 0.0), 1.0)) + (b * cos(aPos.y + age * 2.0) + n * sin(aPos.y + age * 2.0)) * out_;
+      p.y += 0.06 * sin(uTime * 0.8 + aKind * 30.0) - 0.22 * max(age, 0.0);
+      lit = smoothstep(0.0, 0.05, age) * (1.0 - smoothstep(0.35 + 0.4 * chance, 0.65 + 0.8 * chance, age));
+    }
+    vec3 look = normalize(eye - p), w = normalize(cross(vec3(0.0, 1.0, 0.0), look) + vec3(0.0001, 0.0, 0.0)), u = cross(look, w);
+    float size = mix(0.022, 0.085, aKind * aKind * aKind) * (0.4 + 0.6 * lit);
+    p += w * aUv.x * size + u * aUv.y * size;
+    given = vec3(lit, 0.0, 0.0);
+  }
   if (uMode > 5.5 && uMode < 6.5) {
     // A mote turns to the eye and stretches along the way it is passed.
     float phase = aKind * 40.0;
@@ -268,7 +319,7 @@ void main() {
   }
   vec4 world = uM * vec4(p, 1.0);
   gl_Position = uVP * world;
-  vUv = aUv; vKind = aKind; vPos = world.xyz; vDir = aDir; vDist = gl_Position.w;
+  vUv = aUv; vKind = aKind; vPos = world.xyz; vDir = given; vDist = gl_Position.w;
 }`;
   const FRAGMENT = PRECISION + `
 uniform sampler2D uTex;
@@ -317,12 +368,14 @@ vec3 wall() {
   for (int i = 0; i < 4; i++) {
     float k = float(i), side = k < 1.5 ? -1.0 : 1.0;
     float at = side * (0.55 + 0.85 * mod(k, 2.0)) + 0.26 * sin(s * 0.30 + k * 1.9 - uTime * 0.40) + 0.07 * sin(s * 0.95 + k + uTime * 0.70);
-    float d = (a - at) * 3.8, flow = 0.55 + 0.45 * sin(s * 0.85 - uTime * 2.6 + k * 2.1);
+    float d = (a - at) * 3.8, flow = 0.55 + 0.45 * sin(s * 0.85 - uTime * 1.5 + k * 2.1);
     vec3 tint = k < 0.5 ? AMBER : k < 1.5 ? VIOLET * 1.7 : k < 2.5 ? CHAMPAGNE : TEAL * 2.0;
     c += tint * (bell(d * 9.0) * 0.95 * flow + bell(d * 1.7) * 0.15 * (0.5 + flow));
   }
   c = c * (1.0 - 0.35 * dawn(s)) + vec3(0.62, 0.27, 0.09) * dawn(s) * 0.30;
-  return distance_(c, s);
+  // The last metres are lit by the gate itself, so its rim melts into the vault.
+  float lit = exp(-max(uBeyond - s, 0.0) * 0.42);
+  return mix(distance_(c, s), vec3(0.42, 0.27, 0.13), lit * 0.85);
 }
 // Satin gold with a line of light inside; a slow pulse runs ahead of the traveller.
 vec3 rib() {
@@ -330,7 +383,7 @@ vec3 rib() {
   vec3 look = normalize(uEye - vPos);
   float sheen = pow(max(dot(normalize(vDir), look), 0.0), 2.0);
   float crown = 0.5 + 0.5 * cos(vUv.y);
-  float pulse = bell((mod(reach - uTime * 5.0, 15.0) - 7.5) * 0.62);
+  float pulse = bell((mod(reach - uTime * 2.6, 15.0) - 7.5) * 0.62);
   if (vKind > 1.5) return distance_(mix(AMBER, CHAMPAGNE, 0.55) * (0.72 + 0.5 * pulse), s);
   vec3 metal = mix(vec3(0.17, 0.085, 0.06), vec3(0.80, 0.52, 0.24), 0.18 + 0.44 * sheen + 0.24 * crown);
   if (vKind < 0.25) {
@@ -393,9 +446,11 @@ void main() {
   } else if (uMode < 7.5) {
     vec2 p = (vUv - 0.5) * 2.0;
     float r = length(p), turn = atan(p.y, p.x);
-    float rays = 0.5 + 0.28 * sin(turn * 9.0 + uTime * 0.35) + 0.22 * sin(turn * 17.0 - uTime * 0.5);
-    float g = exp(-r * r * 11.0) + exp(-r * 2.6) * (0.42 + 0.50 * rays);
-    g *= smoothstep(1.0, 0.62, r);
+    float rays = 0.5 + 0.20 * sin(turn * 9.0 + uTime * 0.20) + 0.14 * sin(turn * 14.0 - uTime * 0.27) + 0.12 * sin(turn * 5.0 + uTime * 0.13);
+    // The far end is all light, softest at its rim: no dark sky shows round it.
+    float g = 0.75 * exp(-r * r * 9.0) + 0.62 * exp(-r * 2.1) * (0.55 + 0.55 * rays) + 0.16;
+    g *= smoothstep(1.0, 0.74, r);
+    g = 1.0 - exp(-g * 1.25);
     c = vec4(mix(AMBER * 0.92, vec3(1.0, 0.80, 0.48), exp(-r * r * 9.0)), clamp(g * uGlow, 0.0, 0.88));
   } else if (uMode < 8.5) {
     vec2 p = (vUv - 0.5) * vec2(uSize.x, 1.0);
@@ -403,13 +458,39 @@ void main() {
     vec3 v = mix(vec3(0.46, 0.27, 0.115), vec3(0.062, 0.040, 0.105), smoothstep(0.0, 0.78, r));
     v += CHAMPAGNE * (stars(p * 15.0 + vec2(0.0, uTime * 0.10), 0.86) * 0.55 + bell(r * 3.6) * 0.07 * sin(uTime * 1.6));
     c = vec4(v + (hash(gl_FragCoord.xy) - 0.5) / 160.0, uGlow);
+  } else if (uMode > 9.5 && uMode < 10.5) {
+    // The ribbon is brightest just behind the photo and thins out toward where it came from.
+    float u = vUv.x, v = vUv.y, gap = uHas - u, broad = step(vKind, 0.5);
+    float body = smoothstep(0.0, 0.035, gap) * exp(-gap * 2.3) * smoothstep(0.0, 0.10, u);
+    float silk = 0.62 + 0.38 * sin(u * 26.0 - uTime * 2.2 + vKind * 2.0);
+    float across = mix(bell(v * 1.9) * 1.1, (0.30 * bell(v * 1.35) + 0.22 * bell((v - 0.55 * sin(u * 9.0 - uTime)) * 3.2)) * (1.0 - v * v), broad);
+    vec3 tint = broad > 0.5 ? mix(AMBER, ROSE, 0.30 + 0.30 * sin(u * 7.0 - uTime * 0.7)) : mix(CHAMPAGNE, AMBER, vKind - 1.0);
+    c = vec4(tint, clamp(body * across * silk * uGlow, 0.0, 1.0));
+  } else if (uMode > 10.5 && uMode < 11.5) {
+    // A tiny four-pointed star with a soft heart.
+    vec2 q = abs(vUv);
+    float r = max(1.0 - length(vUv), 0.0), rays = max(1.0 - q.x, 0.0) * exp(-q.y * 13.0) + max(1.0 - q.y, 0.0) * exp(-q.x * 13.0);
+    float tw = 0.55 + 0.45 * sin(uTime * (1.6 + 2.6 * vKind) + vKind * 80.0);
+    c = vec4(mix(CHAMPAGNE, vec3(0.80, 0.86, 1.0), step(0.82, fract(vKind * 7.0))),
+      clamp((r * r * r * 1.4 + rays * r * 0.8) * tw * vDir.x * uGlow * smoothstep(0.3, 1.2, vDist), 0.0, 1.0));
+  } else if (uMode > 11.5) {
+    // Starlight opening behind a memory: a breathing heart, fine rays and one ring that widens as it wakes.
+    vec2 p = (vUv - 0.5) * 2.0;
+    float r = length(p), turn = atan(p.y, p.x), edge = smoothstep(1.0, 0.55, r);
+    float rays = pow(0.5 + 0.5 * sin(turn * 12.0 + uTime * 0.22), 5.0) + 0.7 * pow(0.5 + 0.5 * sin(turn * 7.0 - uTime * 0.31), 7.0);
+    // Two fine circles with a dial of ticks between them, turning slowly against each other.
+    float at = 0.34 + 0.44 * uHas, awake = 4.0 * uHas * (1.0 - uHas);
+    float ticks = smoothstep(0.55, 0.95, sin(turn * 36.0 + uTime * 0.5)) * bell((r - at - 0.045) * 34.0);
+    float ring = (bell((r - at) * 70.0) + 0.7 * bell((r - at - 0.09) * 90.0) + 0.75 * ticks + 0.16 * bell((r - at) * 9.0)) * awake;
+    c = vec4(mix(AMBER, CHAMPAGNE, 0.35 + 0.4 * ring), clamp((0.42 * exp(-r * r * 5.0) + 0.42 * rays * exp(-r * 2.6) + 0.75 * ring) * edge * uGlow, 0.0, 0.9));
   } else {
     float r = length((vUv - 0.5) * vec2(1.0, 0.9));
     c = vec4(INK * 0.3, smoothstep(0.34, 0.78, r) * uGlow);
   }
   gl_FragColor = c;
 }`;
-  const UNIFORMS = ['uVP', 'uM', 'uEye', 'uMode', 'uTime', 'uStreak', 'uTex', 'uSize', 'uHas', 'uGlow', 'uBeyond'];
+  const UNIFORMS = ['uVP', 'uM', 'uEye', 'uMode', 'uTime', 'uStreak', 'uTex', 'uSize', 'uHas', 'uGlow', 'uBeyond',
+    'uCard', 'uP0', 'uP1', 'uP2', 'uP3'];
   const LAYOUT = [['aPos', 3, 0], ['aDir', 3, 12], ['aUv', 2, 24], ['aKind', 1, 32]];
 
   // Program, buffers and cloud texture, made once for each GL context; null where it cannot be.
@@ -460,7 +541,7 @@ void main() {
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.SRC_ALPHA, kind === 'add' ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     };
-    // o: { model, tex, size, has, glow, blend: 'add' | 'mix', write: depth }
+    // o: { model, tex, size, has, glow, blend: 'add' | 'mix', write: depth, path + card for RIBBON and SPARKS }
     const put = (name, mode, o = {}) => {
       const m = E.M[name];
       if (mesh !== m) {
@@ -475,6 +556,10 @@ void main() {
       gl.uniform2f(U.uSize, o.size ? o.size[0] : 1, o.size ? o.size[1] : 1);
       gl.uniform1f(U.uHas, o.has ?? 0);
       gl.uniform1f(U.uGlow, o.glow ?? 1);
+      if (o.path) {
+        gl.uniformMatrix4fv(U.uCard, false, o.card);
+        o.path.forEach((p, i) => gl.uniform3f(U['uP' + i], p[0], p[1], p[2]));
+      }
       gl.bindTexture(gl.TEXTURE_2D, o.tex || E.clouds);
       count();
       gl.drawArrays(gl.TRIANGLES, 0, m.count);
@@ -501,29 +586,53 @@ void main() {
     const w = Math.min(PHOTO_W, PHOTO_H * m.w / m.h);
     return [(w + 2 * BORDER) * k, (w * m.h / m.w + 2 * BORDER) * k];
   }
-  // Where memory i hangs for a traveller at `eye`: turned to face the way they come from, and
-  // a little more toward them as they pass. `lead` 0..1: the album's cover, waiting in the
-  // middle of the arch at 0, has moved aside to its place at 1.
-  function photoPose(i, eye, clock, lead = 1) {
-    const side = i % 2 ? 1 : -1, own = SLOT_FIRST + SLOT_STEP * i, s = 2.1 + (own - 2.1) * lead, c = along(s);
-    const reach = side * SLOT_SIDE * lead, y = (1.95 + .16 * Math.sin(i * 2.4)) * lead + 1.55 * (1 - lead) + .045 * Math.sin(clock * .9 + i * 1.7);
-    const p = [c.p[0] + c.r[0] * reach, y, c.p[2] + c.r[2] * reach], d = eye.map((v, k) => v - p[k]);
-    const ahead = Math.max(2.6, -dot(d, c.f)), over = -side * dot(d, c.r) / ahead * .85;
-    const turn = lead * -side * Math.max(.26, Math.min(.6, over));
-    const n = normal([0, 1, 2].map(k => -c.f[k] + c.r[k] * turn)), r = normal(cross([0, 1, 0], n));
-    return { s, p, n, r, scale: .62 + .38 * lead };
+  // The flight of memory i, one cubic curve in the world: from the centre line, a breath back against the
+  // turn, up and round to its place on the wall. Fixed for good, so the light it leaves lies exactly on it.
+  const FLIGHTS = Array.from({ length: SLOTS }, (_, i) => {
+    const side = i % 2 ? 1 : -1, own = SLOT_FIRST + SLOT_STEP * i, from = along(own - WAIT_BACK), to = along(own);
+    const go = (c, ahead, right, y) => [c.p[0] + c.f[0] * ahead + c.r[0] * right, y, c.p[2] + c.f[2] * ahead + c.r[2] * right];
+    const y = 1.95 + .16 * Math.sin(i * 2.4);
+    return { side, own, path: [go(from, 0, 0, 1.55), go(from, .55, -side * .42, 2.0), go(to, -.75, side * 1.45, y + .62), go(to, 0, side * SLOT_SIDE, y)] };
+  });
+  const bezier = (P, u) => {
+    const v = 1 - u, k = [v * v * v, 3 * v * v * u, 3 * v * u * u, u * u * u];
+    return [0, 1, 2].map(j => k[0] * P[0][j] + k[1] * P[1][j] + k[2] * P[2][j] + k[3] * P[3][j]);
+  };
+  // How far memory i has woken (0 waiting on the centre line, 1 at rest on its side) for a traveller at eyeS.
+  const wakeAt = (i, eyeS) => 1 - ramp(REST, WAKE, SLOT_FIRST + SLOT_STEP * i - eyeS);
+  // Only the next one shows on the centre line: the one behind it condenses out of the dark as it leaves.
+  const stageAt = (i, eyeS) => (i ? 1 - ramp(WAKE - .3, STAGE, SLOT_FIRST + SLOT_STEP * i - eyeS) : 1);
+  // How many memories have woken by the time t (gallery.js rings a small bell for each).
+  const wokenAt = (t, from) => Math.max(0, Math.min(SLOTS, Math.floor((distanceAt(t, from) + WAKE - .9 - SLOT_FIRST) / SLOT_STEP) + 1));
+  // Where memory i is for a traveller at `eye`, eyeS metres along: on its flight path, turned to face them,
+  // and more and more so as they pass. `lead` 0..1 holds the album's cover in the middle of the arch at 0.
+  function photoPose(i, eye, clock, lead = 1, eyeS = null) {
+    const { side, own, path } = FLIGHTS[i], home = along(own);
+    if (!Number.isFinite(eyeS)) eyeS = own + eye.reduce((a, v, k) => a + (k === 1 ? 0 : (v - home.p[k]) * home.f[k]), 0);
+    const wake = wakeAt(i, eyeS) * lead, p = bezier(path, wake), arc = Math.sin(Math.PI * wake);
+    const s = own - WAIT_BACK * (1 - wake), c = along(s);
+    p[1] += (.045 - .015 * wake) * Math.sin(clock * .9 + i * 1.7);
+    const d = eye.map((v, k) => v - p[k]), ahead = Math.max(.9, -dot(d, c.f)), over = -side * dot(d, c.r) / ahead * .85;
+    const turn = wake * -side * Math.max(.26, Math.min(1.7, over));
+    const n = normal([0, 1, 2].map(k => -c.f[k] + c.r[k] * turn)), flat = normal(cross([0, 1, 0], n));
+    // It leans into the curve like something with wings, and blooms a touch past full size on the way.
+    const lean = -side * .11 * arc, cl = Math.cos(lean), sl = Math.sin(lean);
+    const r = flat.map((v, k) => v * cl + (k === 1 ? sl : 0)), u = flat.map((v, k) => -v * sl + (k === 1 ? cl : 0));
+    return { s, own, p, n, r, u, wake, path, scale: .62 + .38 * wake + .2 * arc };
   }
 
   // The whole passage, from any eye. scene: { eye, eyeS, clock, streak, viewProj, photos, lead, title, titleGlow, gate }
   function passage(put, scene) {
     const { eye, eyeS, clock } = scene, photos = scene.photos || [], poses = [];
     for (let i = 0; i < Math.min(SLOTS, photos.length); i++) {
-      const m = photos[i], has = known(m) ? clamp01(m.a ?? 1) : 0;
-      if (!has) continue;                                    // still loading, or a place left open
-      const pose = photoPose(i, eye, clock, i ? 1 : scene.lead);
-      if (pose.s < eyeS - .4) continue;
+      const m = photos[i], has = known(m) ? clamp01(m.a ?? 1) * stageAt(i, eyeS) : 0;
+      if (!(has > .004)) continue;                           // still loading, a place left open, or not its turn yet
+      const pose = photoPose(i, eye, clock, i ? 1 : scene.lead, eyeS);
+      if (pose.s < eyeS - 3.4) continue;                     // out of sight even over the shoulder
       const size = photoSize(m, pose.scale);
-      poses.push({ size, has, tex: m.tex, blend: has < 1 ? 'mix' : null, write: true, pose, model: card(pose.p, pose.r, [0, 1, 0], size[0], size[1]) });
+      poses.push({ size, has, tex: m.tex, blend: has < 1 ? 'mix' : null, write: true, pose, model: card(pose.p, pose.r, pose.u, size[0], size[1]),
+        // Its magic wakes with it, and rests once the traveller has gone by.
+        magic: has * ramp(.015, .2, pose.wake) * ramp(-1.2, 1.6, pose.own - eyeS) });
       stats.photos++;
     }
     poses.sort((a, b) => b.pose.s - a.pose.s);
@@ -533,18 +642,32 @@ void main() {
     put('wall', WALL, { model: MIRROR });
     put('ribs', RIB, { model: MIRROR });
     put('plate', GATE, { model: multiply(MIRROR, gate), blend: 'add', glow });
-    for (const m of poses) put('plate', PHOTO, { ...m, model: multiply(MIRROR, m.model) });
+    for (const m of poses) {
+      if (m.magic > .01) {
+        put('ribbon', RIBBON, { model: MIRROR, path: m.pose.path, card: m.model, has: m.pose.wake, blend: 'add', glow: m.magic });
+        put('sparks', SPARKS, { model: MIRROR, path: m.pose.path, card: m.model, has: m.pose.wake, blend: 'add', glow: m.magic });
+      }
+      put('plate', PHOTO, { ...m, model: multiply(MIRROR, m.model) });
+    }
     // 2. The dark glass over it, then the vault.
     put('floor', FLOOR, { blend: 'mix', write: true });
     put('wall', WALL);
     put('ribs', RIB);
     put('plate', GATE, { model: gate, blend: 'add', glow });
-    // 3. The memories, far to near, each in its own light.
+    // 3. The memories, far to near. First all their light, then the pictures over it: neither its own nor
+    // a neighbour's starlight ever washes out a photo.
     for (const m of poses) {
-      const { p, n, r } = m.pose, back = p.map((v, k) => v - n[k] * .06), big = [m.size[0] + 1.7, m.size[1] + 1.7];
-      put('plate', HALO, { model: card(back, r, [0, 1, 0], big[0], big[1]), size: big, blend: 'add', glow: .46 * m.has });
-      put('plate', PHOTO, m);
+      const { p, n, r, u, wake } = m.pose, behind = d => p.map((v, k) => v - n[k] * d), big = [m.size[0] + 1.7, m.size[1] + 1.7];
+      // Starlight behind it: a quiet breath while it waits, wide open in mid-flight, gone once it hangs.
+      const wide = 3.4 + 1.9 * wake, open = m.has * (.42 * (1 - wake) * (1 + .12 * Math.sin(clock * 1.3)) + 1.1 * Math.sin(Math.PI * wake));
+      if (open > .01) put('plate', BURST, { model: card(behind(.12), r, u, wide, wide), has: wake, blend: 'add', glow: open });
+      put('plate', HALO, { model: card(behind(.06), r, u, big[0], big[1]), size: big, blend: 'add', glow: .46 * m.has });
+      if (m.magic > .01) {
+        put('ribbon', RIBBON, { path: m.pose.path, card: m.model, has: wake, blend: 'add', glow: m.magic });
+        put('sparks', SPARKS, { path: m.pose.path, card: m.model, has: wake, blend: 'add', glow: m.magic });
+      }
     }
+    for (const m of poses) put('plate', PHOTO, m);
     // 4. The album's name hangs in the air, and gives way as the eye comes through.
     if (known(scene.title)) {
       const at = along(TITLE_AT), away = TITLE_AT - eyeS;
@@ -585,23 +708,41 @@ void main() {
     gl.stencilFunc(s.func, s.ref, s.valueMask);
     gl.stencilOp(s.fail, s.zfail, s.zpass);
   }
-  const at = (ctx, x, y, z, s = 1) => ctx.chain(ctx.translate(x, y, z), ctx.scale(s, s, 1));
+  // A door's own frame: (dx, y, dz) is to its right, up, and out into the hallway. On the north wall
+  // (rotY 0) that is the hallway's own x and z; a door on the south wall (rotY PI) is the same, turned round.
+  const doorTurn = d => { const a = Number.isFinite(d.rotY) ? d.rotY : d.side === 'S' ? Math.PI : 0; return { a, c: Math.round(Math.cos(a)), s: Math.round(Math.sin(a)) }; };
+  const planeOf = (d, z) => (Number.isFinite(d.z) ? d.z : doorTurn(d).c < 0 ? -z : z);
+  function at(ctx, d, z, dx, y, dz, w = 1, h = w) {
+    const { a, c } = doorTurn(d), put = ctx.translate(d.x + c * dx, y, planeOf(d, z) + c * dz);
+    return a ? ctx.chain(put, ctx.rotY(a), ctx.scale(w, h, 1)) : ctx.chain(put, ctx.scale(w, h, 1));
+  }
+  function doorFrame(d, z) {
+    const { c, s } = doorTurn(d);
+    return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, d.x, 0, planeOf(d, z), 1]);
+  }
+  // Is any of the arch on the screen? (All four corners beyond one edge: no.)
+  function onScreen(ctx, d, z) {
+    const m = ctx.localViewProj || ctx.viewProj, pz = planeOf(d, z);
+    if (!m || !Number.isFinite(m[0])) return true;
+    const p = [[-HALF, 0], [HALF, 0], [-HALF, SPRING + HALF], [HALF, SPRING + HALF]]
+      .map(([dx, y]) => [0, 1, 3].map(r => m[r] * (d.x + dx) + m[4 + r] * y + m[8 + r] * pz + m[12 + r]));
+    return !(p.every(c => c[2] <= 0) || [0, 1].some(k => p.every(c => c[k] > c[2]) || p.every(c => c[k] < -c[2])));
+  }
 
   // A painted arch for far doors, reduced motion and GPUs without a stencil buffer:
   // night, receding rings of gold, and the album's cover.
   function painted(ctx, m, d, z, put) {
-    const x = d.x;
-    put(m.arch, at(ctx, x, 0, z), NIGHT, 1);
+    put(m.arch, at(ctx, d, z, 0, 0, 0), NIGHT, 1);
     for (let k = 0; k < 4; k++) {
-      put(m.rib, at(ctx, x + .05 * k * k, .1 * k, z + .003 * (k + 1), .92 - .16 * k), mix(BRASS, NIGHT, .15 + .16 * k), 1);
+      put(m.rib, at(ctx, d, z, .05 * k * k, .1 * k, .003 * (k + 1), .92 - .16 * k), mix(BRASS, NIGHT, .15 + .16 * k), 1);
     }
     if (!known(d.cover)) return;
     const w = Math.min(1.5, 1.15 * d.cover.w / d.cover.h), h = w * d.cover.h / d.cover.w;
-    put(ctx.QUAD, ctx.chain(ctx.translate(x, 1.5, z + .018), ctx.scale(w + .08, h + .08, 1)), BRASS, 1);
-    put(ctx.QUAD, ctx.chain(ctx.translate(x, 1.5, z + .022), ctx.scale(w, h, 1)), null, 1, d.cover.tex);
+    put(ctx.QUAD, at(ctx, d, z, 0, 1.5, .018, w + .08, h + .08), BRASS, 1);
+    put(ctx.QUAD, at(ctx, d, z, 0, 1.5, .022, w, h), null, 1, d.cover.tex);
   }
   function window3d(ctx, E, m, d, z, ref, put, opts) {
-    const gl = ctx.gl, x = d.x;
+    const gl = ctx.gl, arch = at(ctx, d, z, 0, 0, 0);
     // 1. Mark the arch, only where nothing nearer already stands.
     gl.disable(gl.BLEND);
     gl.stencilMask(0xff);
@@ -612,7 +753,7 @@ void main() {
     gl.depthFunc(gl.LEQUAL);
     gl.stencilFunc(gl.ALWAYS, ref, 0xff);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-    put(m.arch, at(ctx, x, 0, z), NIGHT, 1);
+    put(m.arch, arch, NIGHT, 1);
     // 2. Night at the far plane: clears the depth inside the arch for what lies behind.
     gl.stencilFunc(gl.EQUAL, ref, 0xff);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
@@ -620,11 +761,11 @@ void main() {
     gl.depthMask(true);
     gl.depthFunc(gl.ALWAYS);
     gl.depthRange(1, 1);
-    put(m.arch, at(ctx, x, 0, z), NIGHT, 1);
+    put(m.arch, arch, NIGHT, 1);
     // 3. The real tunnel behind the wall, far larger than the doorway.
     gl.depthRange(0, 1);
     gl.depthFunc(gl.LEQUAL);
-    const viewProj = multiply(ctx.localViewProj || ctx.viewProj, shifted(x, 0, z)), eye = eyeOf(viewProj);
+    const viewProj = multiply(ctx.localViewProj || ctx.viewProj, doorFrame(d, z)), eye = eyeOf(viewProj);
     const scene = { eye, eyeS: Math.min(0, -eye[2]), clock: opts.clock || 0, viewProj, streak: d.streak,
       photos: d.photos || [d.cover || null], lead: d.lead ?? 0, title: d.title, titleGlow: d.titleGlow };
     withPen(ctx, E, scene, () => { stats.portalDraws++; }, pen => passage(pen, scene));
@@ -633,21 +774,23 @@ void main() {
     gl.depthMask(true);
     gl.colorMask(false, false, false, false);
     gl.depthFunc(gl.ALWAYS);
-    put(m.arch, at(ctx, x, 0, z), NIGHT, 1);
+    put(m.arch, arch, NIGHT, 1);
   }
 
-  // doors: [{ x, cover?, and for the door being entered: photos, lead, title, titleGlow, streak }]
-  // on the wall at opts.z (just proud of the wainscot). opts.clock: seconds, for all that drifts.
+  // doors: [{ x, side?, z?, rotY?, cover?, and for the door being entered: photos, lead, title, titleGlow, streak }]
+  // on the wall at opts.z (just proud of the wainscot); side 'S' (or rotY PI) is the wall opposite, at -opts.z,
+  // looking back. opts.clock: seconds, for all that drifts.
   function drawPortal(ctx, doors, eye, opts = {}) {
     stats.portalDraws = stats.previews = stats.photos = 0;
     stats.stencil = false;
     if (!ctx || !ctx.gl || !Array.isArray(doors) || !doors.length) return 0;
     const gl = ctx.gl, m = meshes(ctx), z = Number.isFinite(opts.z) ? opts.z : -4.92;
     const put = (mesh, model, color, glow, tex = null) => { stats.portalDraws++; ctx.draw(mesh, model, color, tex, glow); };
-    const distance = d => Math.hypot(d.x - eye.x, z - eye.z);
+    const distance = d => Math.hypot(d.x - eye.x, planeOf(d, z) - eye.z);
     const able = !opts.reducedMotion && ctx.stencil !== false && gl.getParameter(gl.STENCIL_BITS) > 0;
-    const near = able ? doors.filter(d => distance(d) <= PREVIEW_RANGE)
-      .sort((a, b) => distance(a) - distance(b)).slice(0, MAX_PREVIEWS) : [];
+    // With doors on both walls more are near than can be opened: those in sight first, then the nearest.
+    const near = able ? doors.filter(d => distance(d) <= PREVIEW_RANGE).map(d => [d, onScreen(ctx, d, z) ? 0 : 1, distance(d)])
+      .sort((a, b) => a[1] - b[1] || a[2] - b[2]).slice(0, MAX_PREVIEWS).map(e => e[0]) : [];
     const E = near.length ? engine(ctx) : null;
     for (const d of doors) if (!E || !near.includes(d)) painted(ctx, m, d, z, put);
     if (!E) return stats.portalDraws;
@@ -718,15 +861,23 @@ void main() {
   }
 
   // ------------------------------------------------------------ the glide
-  // Sets off gently, holds one calm pace, and comes to rest: distance 0..1 at time 0..1.
-  const EASE = .25;
-  const glide = p => (p < EASE ? p * p / (2 * EASE * (1 - EASE)) : p > 1 - EASE ? 1 - glide(1 - p) : (p - EASE / 2) / (1 - EASE));
+  // Sets off gently, holds one calm pace, and comes slowly to rest: distance 0..1 at time 0..1.
+  const EASE_IN = .1, EASE_OUT = .2, CRUISE = 1 / (1 - (EASE_IN + EASE_OUT) / 2);
+  const glide = p => (p < EASE_IN ? CRUISE * p * p / (2 * EASE_IN)
+    : p > 1 - EASE_OUT ? 1 - CRUISE * (1 - p) * (1 - p) / (2 * EASE_OUT) : CRUISE * (p - EASE_IN / 2));
+  // The other way round, for anywhere before it begins to slow: the time at a distance.
+  const reached = d => (d < CRUISE * EASE_IN / 2 ? Math.sqrt(2 * EASE_IN * d / CRUISE) : d / CRUISE + EASE_IN / 2);
   // `from`: where along the path this traveller sets off (S0 seen from behind, nearer through
   // their own eyes), so the dive only ever goes forward.
   const startFrom = z => (Number.isFinite(z) ? Math.max(S0, Math.min(-.8, -z)) : S0);
   const distanceAt = (t, from = S0) => from + (S1 - from) * glide(clamp01(t / GLIDE_S));
   // The moment the eye is about to pass the arch: from here the tunnel replaces the hallway.
-  const enterAt = (from = S0) => GLIDE_S * Math.sqrt((-.3 - from) / (S1 - from) * 2 * EASE * (1 - EASE));
+  const enterAt = (from = S0) => GLIDE_S * reached((-.3 - from) / (S1 - from));
+  // Where the traveller's own gaze points: kept as they left it, and led back to the light at the very end.
+  function gazeAt(t, lookYaw = 0, lookPitch = 0) {
+    const free = 1 - ramp(GLIDE_S - LOOK_HOME_S, GLIDE_S - .2, t), hold = (v, m) => (Number.isFinite(v) ? Math.max(-m, Math.min(m, v)) * free : 0);
+    return { yaw: hold(lookYaw, LOOK_YAW), pitch: hold(lookPitch, LOOK_PITCH) };
+  }
 
   function lens(eye, yaw, pitch, roll, tanHalf, aspect, far = 90) {
     // yaw 0 looks along -z and grows to the right; positive pitch looks up.
@@ -745,35 +896,37 @@ void main() {
   const wide = aspect => (aspect > 0 && Number.isFinite(aspect) ? aspect : 1);
   function pose(t, aspect, from) {
     const p = clamp01(t / GLIDE_S), s = distanceAt(t, from), c = along(s), ahead = along(s + 2.2);
-    const turn = ahead.a - c.a, pace = Math.min(p, 1 - p) < EASE ? Math.min(p, 1 - p) / EASE : 1;
+    const turn = ahead.a - c.a, pace = Math.min(1, p / EASE_IN, (1 - p) / EASE_OUT);
     return { p, s, pace, eye: [c.p[0], 1.72 + .1 * Math.sin(s * .32) * ramp(0, 4, s), c.p[2]], yaw: c.a + turn * .55, pitch: .015,
       roll: turn * .42 * pace,
       // Tall screens get a taller lens, so the walls stay in view.
       tanHalf: Math.tan((FOV + .10 * pace) / 2) * Math.max(1, Math.min(1.7, 1.15 / aspect)) };
   }
   // The traveller's eye at t seconds, in the tunnel's own coordinates (the arch is at z = 0).
-  function cameraAt(t, aspect, from) {
-    const a = wide(aspect), q = pose(t, a, from);
-    return { ...lens(q.eye, q.yaw, q.pitch, q.roll, q.tanHalf, a), p: q.p, s: q.s, streak: .16 * q.pace };
+  // lookYaw / lookPitch: where they have turned their head (radians; right and up are positive).
+  function cameraAt(t, aspect, from, lookYaw, lookPitch) {
+    const a = wide(aspect), q = pose(t, a, from), look = gazeAt(t, lookYaw, lookPitch);
+    return { ...lens(q.eye, q.yaw + look.yaw, q.pitch + look.pitch, q.roll, q.tanHalf, a), p: q.p, s: q.s, lookYaw: look.yaw, lookPitch: look.pitch, streak: .07 * q.pace };
   }
   // The dive: from wherever the house's camera stands to the traveller's eye. cam needs eyeLocal,
-  // view and tanHalfFov; door is { x, z } of the arch in the same coordinates.
-  function approachAt(t, cam, door, aspect, from) {
-    const a = wide(aspect), q = pose(t, a, from), v = cam.view, k = smooth(clamp01(t / (enterAt(from) - .07)));
-    const to = [q.eye[0] + door.x, q.eye[1], q.eye[2] + door.z], eye = [cam.eyeLocal.x, cam.eyeLocal.y, cam.eyeLocal.z];
+  // view and tanHalfFov; door is { x, z, rotY? } of the arch in the same coordinates.
+  function approachAt(t, cam, door, aspect, from, lookYaw, lookPitch) {
+    const a = wide(aspect), q = pose(t, a, from), look = gazeAt(t, lookYaw, lookPitch), v = cam.view, k = smooth(clamp01(t / (enterAt(from) - .07)));
+    const { a: turned, c, s } = doorTurn(door);
+    const to = [c * q.eye[0] + s * q.eye[2] + door.x, q.eye[1], c * q.eye[2] - s * q.eye[0] + door.z], eye = [cam.eyeLocal.x, cam.eyeLocal.y, cam.eyeLocal.z];
     const yaw = Math.atan2(-v[2], v[10]), pitch = Math.asin(Math.max(-1, Math.min(1, -v[6])));
-    const turn = Math.atan2(Math.sin(q.yaw - yaw), Math.cos(q.yaw - yaw));
+    const turn = Math.atan2(Math.sin(q.yaw - turned - yaw), Math.cos(q.yaw - turned - yaw));
     const tan = cam.tanHalfFov > 0 ? cam.tanHalfFov : q.tanHalf;
-    return lens(eye.map((n, i) => n + (to[i] - n) * k), yaw + turn * k, pitch + (q.pitch - pitch) * k, q.roll * k,
+    return lens(eye.map((n, i) => n + (to[i] - n) * k), yaw + (turn + look.yaw) * k, pitch + (q.pitch + look.pitch - pitch) * k, q.roll * k,
       tan + (q.tanHalf - tan) * k, a);
   }
 
-  // Dark warm veil: gathers from 7.6 s, full at the 8.4 s change of rooms, gone by 9.0 s.
+  // Dark warm veil: gathers from 30.6 s, full at the 32 s change of rooms, gone by 33.5 s.
   const veilAt = t => (t < GLIDE_S ? smooth(clamp01((t - VEIL_S) / (GLIDE_S - VEIL_S)))
     : 1 - smooth(clamp01((t - GLIDE_S) / (END_S - GLIDE_S))));
   // How far the cover has moved aside, and how bright the name is, on the way in.
-  const leadAt = t => ramp(.2, 1.5, t);
-  const titleAt = t => ramp(.6, 2.0, t);
+  const leadAt = t => ramp(.4, 4.2, t);
+  const titleAt = t => ramp(1.0, 4.0, t);
 
   // A sheet over the whole frame; `streaks` adds stars rushing past. The lift's.
   function veil(ctx, alpha, color = DUSK, streaks = null) {
@@ -809,7 +962,7 @@ void main() {
   }
 
   // state: { t, clock?, echoTextures?: [{ tex, w, h, a? } | null (still loading) | false (none)], title?: { tex, w, h },
-  // from?: where the glide set off (startFrom),
+  // from?: where the glide set off (startFrom), lookYaw?, lookPitch?: the traveller's gaze,
   // veil?, veilOnly? }, or { t, ride: ±1 } for the lift
   function drawTunnel(ctx, state, aspect) {
     stats.tunnelDraws = stats.photos = 0;
@@ -825,7 +978,7 @@ void main() {
     const E = engine(ctx);
     if (!E) throw new Error('memory tunnel: no shader');       // the caller goes straight to the room
     const clock = Number.isFinite(state?.clock) ? state.clock : t, count = () => { stats.tunnelDraws++; };
-    const enter = enterAt(state?.from), cam = cameraAt(t, aspect, state?.from), eye = [cam.eye.x, cam.eye.y, cam.eye.z];
+    const enter = enterAt(state?.from), cam = cameraAt(t, aspect, state?.from, state?.lookYaw, state?.lookPitch), eye = [cam.eye.x, cam.eye.y, cam.eye.z];
     const before = saveState(gl);
     try {
       gl.disable(gl.STENCIL_TEST);
@@ -842,7 +995,7 @@ void main() {
       gl.disable(gl.DEPTH_TEST);
       const sheet = new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
       withPen(ctx, E, { viewProj: IDENTITY, eye, clock }, count, put => {
-        const shade = state?.veilOnly ? 0 : .6 * ramp(enter, enter + .7, t);
+        const shade = state?.veilOnly ? 0 : .6 * ramp(enter, enter + 1.6, t);
         if (shade > 0) put('plate', SHADE, { model: sheet, blend: 'mix', glow: shade });
         if (alpha > 0) put('plate', VEIL, { model: sheet, blend: 'mix', glow: alpha, size: [wide(aspect), 1] });
       });
@@ -852,7 +1005,7 @@ void main() {
 
   const TIMING = Object.freeze({ commit: GLIDE_S, end: END_S });
   const debug = () => ({ ...stats });
-  return Object.freeze({ drawPortal, drawTunnel, drawLift, cameraAt, approachAt, startFrom, enterAt, rideAt, leadAt, titleAt, photoPose, ringFaces, ready,
-    TIMING, SLOTS, ARCH: Object.freeze({ half: HALF, spring: SPRING }), debug });
+  return Object.freeze({ drawPortal, drawTunnel, drawLift, cameraAt, approachAt, startFrom, enterAt, rideAt, leadAt, titleAt, photoPose, wakeAt, stageAt, wokenAt, ringFaces, ready,
+    TIMING, SLOTS, LOOK: Object.freeze({ yaw: LOOK_YAW, pitch: LOOK_PITCH, homeS: LOOK_HOME_S }), ARCH: Object.freeze({ half: HALF, spring: SPRING }), debug });
 })();
 if (typeof globalThis !== 'undefined') globalThis.housePhotoTunnel = housePhotoTunnel;

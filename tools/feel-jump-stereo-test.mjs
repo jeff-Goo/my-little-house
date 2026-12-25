@@ -633,3 +633,69 @@ test('10. Dual-Mac real-time NetEase sync: host prefers songUrl over homepage, g
   }, 8000);
   assert.equal(G.posted.some(m => m.action === 'syncStereo'), false, 'closing wall disables follow mode');
 });
+
+test('11. One sound at a time: each source that starts pauses the others, once, and a late status cannot take it back', () => {
+  const M = stereoHarness({ native: true });
+  const { S, ctx, posted, clock } = M;
+  const toasts = [], tapped = [];
+  let album = 0;
+  ctx.indoorToast = text => toasts.push(text);
+  ctx.window.houseStopWelcomeBgm = () => (album ? (album = 0, true) : false);
+  ctx.window.houseAudioStage = { webStatus: () => ({}), setWebSource: (...a) => tapped.push(a), setRoom() {}, watchLevels() {}, getSpectrum: () => false,
+    onChange: () => () => {}, getState: () => ({ mode: 'headphones' }), getChannelLevels: () => ({}), stopChannelSweep() {} };
+  const sent = (app, cmd) => posted.filter(m => m.action === 'stereo' && m.app === app && m.cmd === cmd).length;
+  const web = () => posted.filter(m => m.action === 'syncStereo' && m.playing === false).length;
+
+  assert.equal(S.openMusicScreen(), true);
+  const cam = S.dockCamera({ eyeLocal: { x: 0, y: 1.7, z: 0 }, view: new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]) }, 16 / 9, 1.0);
+  S.syncWallViewport(cam.viewProj, 1280, 720);
+  S.onWebVinylState({ title: '晴天', artist: '周杰伦', playing: true });
+  S.parkWall();
+  album = 1; posted.length = 0;
+
+  // NetEase app starts: the parked page is paused and muted, the album song stops.
+  S.onNativeStatus({ app: 'netease', running: true, state: 'playing', title: '稻香' });
+  assert.equal(web(), 1);
+  assert.ok(posted.some(m => m.action === 'park' && m.keepAudio === false));
+  assert.equal(album, 0);
+  assert.equal(S.preferredSource(), 'netease');
+  assert.deepEqual(tapped.at(-1), ['hall', true, 'netease']);
+  assert.match(toasts.at(-1), /已自动暂停网易云巨幕、小屋 BGM，切换至网易云 App 6\.1 声场/);
+
+  // The page's last "playing" arrives late: ignored, nothing flips back.
+  S.onWebVinylState({ title: '晴天', artist: '周杰伦', playing: true });
+  assert.equal(sent('netease', 'pause'), 0);
+
+  // Apple Music starts: NetEase is told to pause exactly once.
+  S.onNativeStatus({ app: 'music', running: true, state: 'playing', title: '夜曲' });
+  assert.equal(sent('netease', 'pause'), 1);
+  assert.deepEqual(tapped.at(-1), ['hall', true, 'music']);
+  S.onNativeStatus({ app: 'netease', running: true, state: 'playing', title: '稻香' });
+  assert.equal(sent('music', 'pause'), 0, 'a stale report does not take the hall back');
+  S.onNativeStatus({ app: 'netease', running: true, state: 'playing', title: '稻香' });
+  clock.now += 10000;
+  S.onNativeStatus({ app: 'netease', running: true, state: 'playing', title: '稻香' });
+  assert.equal(sent('music', 'pause'), 0, 'nor later, when the pause simply did not work');
+
+  // A title read off a window never interrupts anything.
+  S.onNativeStatus({ app: 'netease', running: true, state: 'stopped' });
+  S.onNativeStatus({ app: 'netease', running: true, state: 'playing', title: '?', inferred: true });
+  assert.equal(sent('music', 'pause'), 0);
+
+  // The page plays again: both apps pause and it gets its voice back.
+  clock.now += 10000; posted.length = 0;
+  S.onWebVinylState({ title: '晴天', artist: '周杰伦', playing: false });
+  S.onWebVinylState({ title: '晴天', artist: '周杰伦', playing: true });
+  assert.equal(sent('music', 'pause'), 1);
+  assert.equal(sent('netease', 'pause'), 1);
+  assert.ok(posted.some(m => m.action === 'park' && m.keepAudio === true));
+  assert.equal(S.preferredSource(), 'web');
+  assert.deepEqual(tapped.at(-1), ['hall', true, 'web']);
+
+  // Choosing the NetEase sleeve while the page plays: the page stays the source until the app is started.
+  S.openDesk('local');
+  M.desk.find('sleeve-netease').fire('click');
+  M.desk.button('打开网易云 App').fire('click');
+  assert.equal(S.preferredSource(), 'netease');
+  assert.deepEqual(tapped.at(-1), ['hall', true, 'netease'], 'handed over at once');
+});

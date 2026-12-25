@@ -61,13 +61,16 @@ function ceiling(x0, x1, z0, z1, color) {
 
 // Photo gallery front wall and ceiling.
 function drawIndoors() {
-  const end = galleryEnd(), mid = FRONT_Z + 0.2;
+  const end = galleryEnd();
+  // The hallway's south wall stands nearer, as far from the middle as the north one: doors hang on both.
+  const face = !inRoom() && typeof SZ !== 'undefined' ? SZ : FRONT_Z, back = FRONT_Z + 0.4;
   const warm = inRoom() ? COLORS[place % COLORS.length][1] : '#f3e6cc';
   const tagged = typeof cutGroup === 'function' ? cutGroup : (group, fn) => fn();
   if (inRoom() && typeof drawBase === 'function') drawBase(WALL - .4, end + .4, GZ - .4, FRONT_Z + .4);
   tagged('gallery-south', () => {
-    box((WALL + end) / 2, 2.5, mid, end - WALL, 5, 0.4, warm);
+    box((WALL + end) / 2, 2.5, (face + back) / 2, end - WALL, 5, back - face, warm);
     if (inRoom() && typeof drawGallerySouth === 'function') drawGallerySouth();
+    if (!inRoom() && typeof drawHallWall === 'function') drawHallWall('S');
   });
   tagged('gallery-ceil', () => ceiling(WALL, end, GZ, FRONT_Z, '#e9dcc0'));
 }

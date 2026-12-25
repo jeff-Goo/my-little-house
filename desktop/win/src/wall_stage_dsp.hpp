@@ -243,7 +243,9 @@ private:
         kWarm = 122, kLow = 123, kMud = 124, kPresence = 125, kAir = 126, kAirHz = 127, kClean = 128,
         kCross = 129, kWallHz = 130, kSubBell = 131, kSubBoost = 132, kDevice = 133,
         kFeedback = 147,
-        kThreshold = 151, kSlope = 152, kKnee = 153, kAttack = 154, kRelease = 155, kBounce = 156, kCount = 162
+        kThreshold = 151, kSlope = 152, kKnee = 153, kAttack = 154, kRelease = 155, kBounce = 156,
+        /// The one-pole coefficient of the doorway low-pass heard from outside the hall; 1 = indoors, no filter.
+        kOuter = 162, kCount = 163
     };
     using Block = std::array<float, kCount>;
     static constexpr int kRing = 16384, kMask = kRing - 1, kRings = 11, kChunk = 128, kLookAhead = 64;
@@ -287,6 +289,7 @@ private:
         int ahead = 0;
         bool ringing = false;                           // the diffuse tail holds sound
         float l1 = 0, l2 = 0, l3 = 0, r1 = 0, r2 = 0, r3 = 0;
+        float far_l = 0, far_l2 = 0, far_r = 0, far_r2 = 0;     // the hall heard from outside
     };
 
     /// The control side's way into the mailbox.
@@ -346,9 +349,22 @@ private:
             console = 0.55 * t * t * (3 - 2 * t);
             stage = std::sqrt(1 - console * console);
         }
+        // Outside the front doors the hall falls away, silent 28 m out, duller all the way; its room sound is
+        // gone after 8 m. The same curve as audio-stage.js.
+        double out_gain = 1.0, out_room = 1.0, outer = 1.0;
+        if (hall && at_z > 21.5) {
+            const double ox = at_x * 0.65, oz = at_z - 21.5;
+            const double out_dist = std::sqrt(ox * ox + oz * oz);
+            const double out_ratio = std::max<double>(0, std::min<double>(1, out_dist / 28.0));
+            out_gain = out_ratio >= 1 ? 0 : std::pow(1 - out_ratio, 1.85) * std::cos(out_ratio * pi * 0.5);
+            const double out_cutoff = 20000 * std::pow(650.0 / 20000, std::pow(out_ratio, 0.72));
+            out_room = std::max<double>(0, 1 - out_dist / 8);
+            outer = 1 - std::exp(-2 * pi * std::min<double>(out_cutoff, rate * 0.45) / rate);
+        }
+        put(kOuter, outer);
         // How far the room reaches out of the head: the wet level, and everything that is not in front.
         const bool natural = request.depth == "natural", imax = request.depth == "imax";
-        const double wet = natural ? 0.62 : imax ? 1.45 : 1.0;
+        const double wet = (natural ? 0.62 : imax ? 1.45 : 1.0) * out_room;
         const double around = natural ? 0.80 : imax ? 1.32 : 1.0;
         for (std::size_t i = 0; i < kPlaces.size(); ++i) {
             const Speaker& speaker = kPlaces[i];
@@ -394,7 +410,7 @@ private:
         const auto curve = device_curve(request.device);
         for (std::size_t i = 0; i < curve.size(); ++i) put(kDevice + i, curve[i]);
         // The first bounce off the west and the east wall, each from where that wall lies for this head.
-        put(kWalls, headphones ? 0.075 : 0);
+        put(kWalls, headphones ? 0.075 * out_room : 0);
         put(kWallHz, hall ? 5200 : 3800);
         const double half = hall ? 6.1 : 12.0, x = std::max<double>(-half, std::min<double>(half, at_x));
         for (std::size_t wall = 0; wall < 2; ++wall) {
@@ -411,7 +427,7 @@ private:
         put(kThreshold, tone.threshold); put(kSlope, slope); put(kKnee, tone.knee);
         put(kAttack, 1 - std::exp(-16 / (tone.attack * rate)));
         put(kRelease, 1 - std::exp(-16 / (tone.release * rate)));
-        put(kPost, std::pow(10.0, (make_up + tone.post) / 20));
+        put(kPost, std::pow(10.0, (make_up + tone.post) / 20) * out_gain);
     }
 
     void process(const float* source, int channels, int frames, float* out) noexcept {
@@ -611,7 +627,7 @@ private:
 
         // The two side walls: their delays glide slowly (80 ms), so walking bends no pitch.
         if (walls0 < 1e-5f && walls_up <= 0) {
-            for (std::size_t i = kBounce; i < kCount; ++i) now_[i] = aim_[i];
+            for (std::size_t i = kBounce; i < kOuter; ++i) now_[i] = aim_[i];
         } else {
             const float slow = pole(0.08f);
             for (std::size_t wall = 0; wall < 2; ++wall) {
@@ -685,7 +701,7 @@ private:
         const float attack = aim_[kAttack], release = aim_[kRelease];
         const float listen = pole(0.010f), follow = pole(0.002f), recover = pole(0.120f), rise = 1.0f / (0.060f * rate_);
         const float top = kCeiling;
-        const float warm = now_[kWarm], thin = now_[kDevice];
+        const float warm = now_[kWarm], thin = now_[kDevice], outer = now_[kOuter];
         for (std::size_t n = 0; n < count; ++n) {
             head += head_up; spk += spk_up; post += post_up;
             float l = acc_l_[n] * head + flat_l_[n] * spk, r = acc_r_[n] * head + flat_r_[n] * spk;
@@ -733,8 +749,17 @@ private:
             s.ahead = s.ahead + 1 == kLookAhead ? 0 : s.ahead + 1;
             s.fade = std::min<float>(1.0f, s.fade + rise);
             const float level = s.ceiling * s.fade;
-            out_l_[n] = std::max<float>(-top, std::min<float>(top, old_l * level));
-            out_r_[n] = std::max<float>(-top, std::min<float>(top, old_r * level));
+            float far_l = std::max<float>(-top, std::min<float>(top, old_l * level));
+            float far_r = std::max<float>(-top, std::min<float>(top, old_r * level));
+            if (outer < 0.9999f) {                              // two gentle poles: the sound through a doorway
+                s.far_l += (far_l - s.far_l) * outer; s.far_l2 += (s.far_l - s.far_l2) * outer;
+                s.far_r += (far_r - s.far_r) * outer; s.far_r2 += (s.far_r - s.far_r2) * outer;
+                far_l = s.far_l2; far_r = s.far_r2;
+            } else {
+                s.far_l = far_l; s.far_l2 = far_l; s.far_r = far_r; s.far_r2 = far_r;
+            }
+            out_l_[n] = far_l;
+            out_r_[n] = far_r;
         }
         state_ = s;
     }

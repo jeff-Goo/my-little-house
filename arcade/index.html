@@ -96,6 +96,7 @@
   #prompt { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
     background: #000b; padding: 10px 22px; border-radius: 30px; font-size: 20px;
     white-space: nowrap; }
+  #prompt:empty { display: none; }
   #player { position: fixed; inset: 0; background: #111; display: flex; flex-direction: column; z-index: 70; }
   #player[hidden] { display: none; }
   /* Stepping through a doorway: two leaves open onto light in that game's colour (--door, set by
@@ -259,7 +260,8 @@
   #menuNote { min-height: 1.4em; color: #ffd23f; }
   #viewHint { position: fixed; top: 14px; left: 14px; background: #000b; padding: 7px 14px;
     border-radius: 20px; font-size: 15px; white-space: pre; pointer-events: none; }
-  #photoButtons { position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; }
+  /* Above the Esc menu (#houseHub, 46), so its veil never swallows a click meant for these. */
+  #photoButtons { position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; z-index: 48; }
   #photoButtons[hidden], #photoButtons button[hidden] { display: none; }
   #photoButtons button { font: inherit; font-size: 15px; padding: 7px 14px; border-radius: 20px;
     border: 0; background: #ffd23f; cursor: pointer; }
@@ -559,7 +561,7 @@
   <div id="cinemaWallEmbed" class="cinema-wall-embed" hidden>
     <iframe id="cinemaEmbedFrame" title="影院在线视频" referrerpolicy="strict-origin-when-cross-origin"
       allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-      sandbox="allow-scripts allow-same-origin allow-presentation" allowfullscreen hidden></iframe>
+      sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox allow-forms" allowfullscreen hidden></iframe>
     <div id="cinemaEmbedCard" class="cinema-embed-card" hidden>
       <h3 id="cinemaEmbedSite"></h3>
       <p id="cinemaEmbedMsg"></p>
@@ -836,6 +838,7 @@
 <script src="workbench.js"></script>
 <script src="album-library.js"></script>
 <script src="touch.js"></script>
+<script src="hogwarts-magic.js"></script>
 <script src="viewer-actions.js"></script>
 <script src="plotter-files.js"></script>
 <script src="plotter.js"></script>

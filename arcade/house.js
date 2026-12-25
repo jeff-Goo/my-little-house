@@ -197,7 +197,8 @@ function interior(area,x,z) {
   const villa=typeof houseIndoorVilla!=='undefined' ? houseIndoorVilla : null;
   if(area===hall) return z<=20.45 && (typeof houseLevels!=='undefined' ? houseLevels.walkable(x,z,0)
     : Math.abs(x)<=6.05 && z>=-22.45) && !villa?.blocksHall(x,z,0) &&
-    !(typeof houseChristmas!=='undefined' && houseChristmas.hallBlocks(x,z));
+    !(typeof houseChristmas!=='undefined' && houseChristmas.hallBlocks(x,z)) &&
+    !(typeof houseWizardry!=='undefined' && houseWizardry.hallBlocks(x,z));
   if(villa && (area.name==='音乐室' || area.name==='编程室' || area.name==='日记室'))
     return Math.abs(x)<=11.45 && z>=-5.45 && z<=5.45 && !villa.blocksRoom(area.name,x,z);
   if(villa && area.name==='回忆馆')
@@ -209,7 +210,8 @@ function interior(area,x,z) {
     z>=BACK+.8 && z<=5.4 && !machineBlocks(x,z) &&
     !(typeof gameRoomDecor!=='undefined' && gameRoomDecor.blocks(x,z));
   if(area.name==='照片厅') return x>=WALL+.55 && x<=galleryEnd()-.5 &&
-    z>=GZ+.8 && z<=5.4 && !(Math.abs(x-EASEL.x)<.9 && Math.abs(z-EASEL.z)<.6);
+    z>=GZ+.8 && z<=-GZ-.6 && !(Math.abs(x-EASEL.x)<.9 && Math.abs(z-EASEL.z)<.6) &&
+    !(typeof hallBlocked==='function' && hallBlocked(x,z));
   if(area.annex || typeof mediaArea==='function' && mediaArea(area.name))
     return typeof mediaRooms!=='undefined' && !!mediaRooms.walkable(area.name,x,z);
   return Math.abs(x)<=11.45 && z>=-4 && z<=5.45 && !(Math.abs(x)<2.1 && z< -1.6);
@@ -254,6 +256,9 @@ function walkHouse(dx,dz) {
       if(typeof houseIndoorVilla!=='undefined' && houseIndoorVilla.blocksHall(x,z,step.level) &&
         !houseIndoorVilla.blocksHall(kid.x,kid.z,lv)) return;
       if(step.level===0 && typeof houseChristmas!=='undefined' && houseChristmas.hallBlocks(x,z)) return;
+      // The wand's stand: solid too, but switching it on around someone never holds them.
+      if(step.level===0 && typeof houseWizardry!=='undefined' && houseWizardry.hallBlocks(x,z) &&
+        !houseWizardry.hallBlocks(kid.x,kid.z)) return;
     } else if(!interior(area,x-area.x,z-area.z)) return;
   }
   if(area!==old) {
@@ -434,6 +439,11 @@ function pickScene(e) {
       local('exhibit',i,[it.x-.75,0,EASEL.z-.1],[it.x+.75,2.25,EASEL.z+.15],{target:it});
     else if(it.type==='lift')
       local('exhibit',i,[it.x-1.1,0,LIFT_Z-1.1],[it.x+1.1,3.55,LIFT_Z+1.1],{target:it});
+    else if(it.side==='S') {
+      // A south door fills its slot on the south wall; cut away, its nameplate on the floor answers for it.
+      if(!hallSideHidden('S')) local('exhibit',i,[it.x-1.65,0,-GZ-.3],[it.x+1.65,4.2,-GZ],{target:it});
+      else local('exhibit',i,[it.x-1,0,FLOOR_PLAQUE_Z-.35],[it.x+1,.08,FLOOR_PLAQUE_Z+.35],{target:it});
+    }
     else if(!hidden('gallery-north')) {
       // Photos answer only on their frame; doors and the story fill their slot.
       const f=it.type==='photo' ? photoFrame(it) : {y:2.1,width:3.3,height:4.2};
@@ -1116,6 +1126,7 @@ function drawHouse() {
     if(!drawStill('base',()=>rects.flatMap(rect=>baseBoxes(...rect)))) for(const rect of rects) drawBase(...rect);
     if(typeof hallCourt!=='undefined') hallCourt.plaque();
     if(typeof houseChristmas!=='undefined') houseChristmas.drawHall(clock);
+    if(typeof houseWizardry!=='undefined') houseWizardry.drawHall(clock);
   } finally {
     if(hallLit) endIndoor();
   }

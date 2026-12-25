@@ -327,6 +327,9 @@ export function createRelayServer({
       peers: new Map([[peerId, peer]]), pending: new Map(), seats: {},
       cinema: { mode: 'none', src: '', title: '', playing: false, pos: 0, rate: 1, revision: 0, serverTime: Date.now() },
       webroom: { url: '', title: '', revision: 0, serverTime: Date.now() },
+      xmasSanta: null,                   // { gifts, opened: [ids] } while the host's Santa gifts are out
+      tableHosts: {},                    // game -> { hostId, players: Set<peerId> }, in order of arrival
+      cinemaSharedControl: true,         // may guests work the cinema remote
       stereo: { source: 'none', url: '', title: '', artist: '', playing: false, pos: 0, dur: 0, rate: 1, lyricWindow: [], lyricActive: -1, revision: 0, serverTime: Date.now() },
     };
     rooms.set(roomId, room);
@@ -335,6 +338,7 @@ export function createRelayServer({
       rtcConfig: mintTurnCredentials({ peerId, expiresAt, turnSecret, turnUrls }),
       roomId, inviteCode, peerId, expiresAt, allowedRooms: room.allowedRooms,
       seats: room.seats, cinema: room.cinema, webroom: room.webroom, stereo: room.stereo,
+      tableHosts: {}, cinemaSharedControl: true,
     });
   }
 
@@ -386,6 +390,8 @@ export function createRelayServer({
       allowedRooms: peer.allowedRooms, peers, seats: room.seats, cinema: room.cinema,
       webroom: peer.allowedRooms.includes('网络房') ? room.webroom : null,
       stereo: room.stereo,
+      tableHosts: tableHostMap(room), cinemaSharedControl: room.cinemaSharedControl,
+      xmasSanta: peer.allowedRooms.includes('大厅') ? room.xmasSanta : null,
       serverTime: Date.now(),
     });
     // Only the host learns which rooms this guest may enter (it gates P2P photo sharing).
@@ -404,10 +410,34 @@ export function createRelayServer({
     return true;
   }
 
+  // The first to sit down at a game runs its table; when they go, the next in line takes over.
+  function tableHostMap(room) {
+    return Object.fromEntries(Object.entries(room.tableHosts).map(([game, table]) => [game, table.hostId]));
+  }
+  function tableEnter(room, peerId, game) {
+    const table = room.tableHosts[game];
+    if (table) return void table.players.add(peerId);
+    room.tableHosts[game] = { hostId: peerId, players: new Set([peerId]) };
+    broadcast(room, 'table_host', { game, hostId: peerId });
+  }
+  function tableLeave(room, peerId, game) {
+    const table = room.tableHosts[game];
+    if (!table || !table.players.delete(peerId) || table.hostId !== peerId) return;
+    const next = table.players.values().next().value ?? null;
+    if (next === null) delete room.tableHosts[game];
+    else table.hostId = next;
+    broadcast(room, 'table_host', { game, hostId: next });
+  }
+
   function removeGuest(room, peer, kicked = false) {
     const { peerId } = peer.info;
     if (!room.peers.delete(peerId)) return;
     if (clearSeat(room, peer)) broadcast(room, 'seat_update', { seats: room.seats });
+    for (const game of Object.keys(room.tableHosts)) tableLeave(room, peerId, game);
+    if (room.cinema.controllerId === peerId) {
+      room.cinema = { ...room.cinema, controllerId: '', controllerName: '', revision: room.cinema.revision + 1 };
+      broadcast(room, 'cinema_sync', { cinema: room.cinema }, peer.ws);
+    }
     if (kicked) {
       send(peer.ws, 'kicked');
       peer.ws.close();
@@ -496,10 +526,21 @@ export function createRelayServer({
         send(target.ws, msg.type, { from: peerId, ...payload });
         break;
       }
+      case 'table_enter': {
+        tableEnter(room, peerId, msg.game);
+        // The newcomer is always told who runs the table, changed or not.
+        send(ws, 'table_host', { game: msg.game, hostId: room.tableHosts[msg.game].hostId });
+        break;
+      }
+      case 'table_leave':
+        tableLeave(room, peerId, msg.game);
+        break;
       case 'table_msg': {
+        tableEnter(room, peerId, msg.game);
         // Identity comes from the session record only. Payloads are never logged.
         const envelope = {
-          game: msg.game, from: peerId, name, shirt: peer.info.shirt, isHost, payload: msg.payload, ts: Date.now(),
+          game: msg.game, from: peerId, name, shirt: peer.info.shirt,
+          isHost: peerId === room.tableHosts[msg.game].hostId, payload: msg.payload, ts: Date.now(),
         };
         if (msg.to === null) {
           broadcast(room, 'table_msg', envelope, ws);
@@ -523,8 +564,19 @@ export function createRelayServer({
         }, ws);
         break;
       case 'xmas_hat': {
-        if (NEVER_SHARED.includes(msg.room) || !peer.allowedRooms.includes(msg.room)) break;
         const { v, type, ...hat } = msg;
+        if (msg.kind === 'santa' || msg.kind === 'reset') {      // the host's ceremony only
+          if (!isHost) break;
+          room.xmasSanta = msg.kind === 'santa' && msg.gifts.length ? { gifts: msg.gifts, opened: [] } : null;
+          broadcastRoomAllowed(room, '大厅', 'xmas_hat', { ...hat, peerId, name }, ws);
+          break;
+        }
+        if (NEVER_SHARED.includes(msg.room) || !peer.allowedRooms.includes(msg.room)) break;
+        if (msg.kind === 'unbox') {                              // each box opens once; the first press wins
+          const record = room.xmasSanta;
+          if (!record?.gifts.some(g => g.id === msg.boxId) || record.opened.includes(msg.boxId)) break;
+          record.opened.push(msg.boxId);
+        }
         broadcastRoomAllowed(room, msg.room, 'xmas_hat', { ...hat, peerId, name }, ws);
         break;
       }
@@ -652,10 +704,23 @@ export function createRelayServer({
           broadcast(room, 'emote', { peerId, name, kind: msg.kind, icon: EMOTES[msg.kind], ts: Date.now() });
         }
         break;
-      case 'cinema_state': {
+      case 'cinema_control_policy': {
         if (!isHost) break;
+        room.cinemaSharedControl = msg.allowGuests;
+        broadcast(room, 'cinema_control', { allowGuests: msg.allowGuests });
+        if (!msg.allowGuests && room.cinema.controllerId && room.cinema.controllerId !== peerId) {
+          room.cinema = { ...room.cinema, controllerId: '', controllerName: '', revision: room.cinema.revision + 1 };
+          broadcast(room, 'cinema_sync', { cinema: room.cinema });
+        }
+        break;
+      }
+      case 'cinema_state': {
         const { mode, src, title, playing, pos, rate } = msg;
-        room.cinema = { mode, src, title, playing, pos, rate, revision: room.cinema.revision + 1, serverTime: Date.now() };
+        // A guest may work the remote, but not share a screen, close the film, or talk over a live picture.
+        if (!isHost && (!room.cinemaSharedControl || !peer.allowedRooms.includes('影院')
+          || (mode !== 'site' && mode !== 'file') || room.cinema.mode === 'live')) break;
+        room.cinema = { mode, src, title, playing, pos, rate, revision: room.cinema.revision + 1, serverTime: Date.now(),
+          controllerId: peerId, controllerName: name, ...(msg.forced && { forced: true }) };
         broadcast(room, 'cinema_sync', { cinema: room.cinema });
         break;
       }

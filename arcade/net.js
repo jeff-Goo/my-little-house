@@ -44,6 +44,8 @@
   }
   let myShirt = '';
   let rtt = null;                      // smoothed round trip to the relay, ms
+  const poseSeq = new Map();           // peerId -> newest position applied, by either path
+  let lastRelayAt = 0;
   let seq = 0, lastPresence = null, lastSentAt = 0, lastCinemaTick = 0, lastState = null, lastStereoSig = '';
   let timers = [], warnedRoom = '', notice = '', lastLockToast = 0;
   let rates = { chat: [], emote: [], piano: [], pet: [] };
@@ -155,14 +157,30 @@
   const clockOffset = () => Math.round((sync()?.serverNow?.() ?? Date.now()) - Date.now());
   let tableOffset = 0;
 
-  function getTableContext() {
+  // Who runs each game's table: the first to sit down, as the relay says; the house host where nobody is.
+  let tableHosts = {}, myGame = '', relayHasTables = false, cinemaShared = true;
+  const tableHostOf = game => (game && tableHosts[game]) || hostPeerId();
+  function enterTable(game) {
+    myGame = String(game || '');
+    if (!myGame || !isOnline() || !relayHasTables) return false;
+    if (!tableHosts[myGame]) tableHosts[myGame] = peerId;          // empty table: ours, until the relay says otherwise
+    return send({ type: 'table_enter', game: myGame });
+  }
+  function leaveTable(game) {
+    if (myGame === game) myGame = '';
+    if (!isOnline() || !relayHasTables) return false;
+    return send({ type: 'table_leave', game });
+  }
+
+  function getTableContext(game = myGame) {
     const online = isOnline();
+    const tableHost = online ? tableHostOf(game) : null;
     if (online) tableOffset = clockOffset();
     return {
       ...(online && { clockOffset: tableOffset }),
-      online, isHost: isHost(), hostId: online ? hostPeerId() : null,
+      online, isHost: online ? peerId === tableHost : isHost(), hostId: tableHost,
       self: { peerId: online ? peerId : null, name: myName, shirt: myShirt },
-      peers: online ? [...peers].map(([id, p]) => ({ peerId: id, name: p.name, shirt: p.shirt, isHost: p.role === 'host' })) : [],
+      peers: online ? [...peers].map(([id, p]) => ({ peerId: id, name: p.name, shirt: p.shirt, isHost: id === tableHost })) : [],
     };
   }
 
@@ -226,8 +244,9 @@
   }
 
   function sendCinemaState(payload) {
-    if (!isHost() || !payload || !['none', 'file', 'site', 'live'].includes(payload.mode)) return false;
+    if (!payload || !['none', 'file', 'site', 'live'].includes(payload.mode) || !canControlCinema()) return false;
     const mode = payload.mode;
+    if (!isHost() && mode !== 'site' && mode !== 'file') return false;
     const pos = Number.isFinite(Number(payload.pos)) ? Math.max(0, Number(payload.pos)) : 0;
     const rate = Number.isFinite(Number(payload.rate)) ? Math.max(0.5, Math.min(2, Number(payload.rate))) : 1;
     let src = '';
@@ -247,9 +266,17 @@
     } else if (mode === 'live') {
       // Live screen share: only a title, no timeline and never a URL.
       title = clean(payload.title, 120) || '房主的屏幕';
-      return send({ type: 'cinema_state', mode, src: '', title, playing: true, pos: 0, rate: 1 });
+      return send({ type: 'cinema_state', mode, src: '', title, playing: true, pos: 0, rate: 1,
+        ...(guestForcedLive && { forced: true }) });
     }
     return send({ type: 'cinema_state', mode, src, title, playing, pos, rate });
+  }
+
+  const canControlCinema = () => isHost() || (isOnline() && relayHasTables && cinemaShared && allowedRooms.includes('影院'));
+  function setCinemaSharedControl(on) {
+    if (!isHost() || !send({ type: 'cinema_control_policy', allowGuests: !!on })) return false;
+    cinemaShared = !!on;
+    return true;
   }
 
   // ------------------------------------------------------------ per frame
@@ -301,10 +328,51 @@
     // A jump on the spot is movement too.
     const wait = changed ? 0 : next.moving || lastPresence.y !== next.y ? 50 : 500;
     if (t - lastSentAt < wait) return;
-    if (send({ type: 'presence', seq: seq++, ...next })) {
+    const message = { type: 'presence', seq: seq++, ...next };
+    // Friends with a direct channel get it there. The relay still hears every change, everything while anyone
+    // is without one, and once a second otherwise, so that what it lets each friend see stays true.
+    const direct = rtc()?.sendPose?.(JSON.stringify({ v: 1, ...message }), id => mayPose(id, room)) || [];
+    const covered = direct.length > 0 && [...peers.keys()].every(id => direct.includes(id));
+    if (!changed && covered && t - lastRelayAt < 1000) {
       lastSentAt = t;
       lastPresence = next;
+      return;
     }
+    if (send(message)) {
+      lastSentAt = lastRelayAt = t;
+      lastPresence = next;
+    }
+  }
+
+  // The relay's rule about who may see where someone is, kept on the direct path too: never a private room;
+  // the host sends a guest only rooms open to that guest; guests send each other only the rooms always open.
+  function mayPose(id, room) {
+    const never = protocol()?.NEVER_SHARED || ['日记室', '编程室'];
+    if (!room || never.includes(room) || !peers.has(id)) return false;
+    if (!isHost() && peers.get(id).role === 'host') return true;
+    return BASE_ROOMS.includes(room) || (isHost() && peerAllowedRooms(id).includes(room));
+  }
+
+  // Both paths can carry the same position, and either can be late: only the newest moves a friend. The relay's
+  // blanked position ("they are somewhere you may not see") always counts.
+  function applyPose(msg, relayed) {
+    if (Number.isInteger(msg.seq)) {
+      const last = poseSeq.get(msg.peerId) ?? -1;
+      // The relay repeats its last number when it re-issues a position under new permissions, so a tie from
+      // the relay still applies.
+      if (relayed ? msg.seq < last && msg.room !== '' : msg.seq <= last) return;
+      poseSeq.set(msg.peerId, Math.max(last, msg.seq));
+    }
+    if (avatars()) avatars().applyPresence(msg);
+  }
+  function onDirectPose(id, data) {
+    if (!isOnline() || !peers.has(id)) return;
+    const checked = protocol()?.validateClientMessage?.({ ...data, v: 1 });
+    if (!checked?.ok || checked.msg.type !== 'presence') return;
+    const never = protocol().NEVER_SHARED || [];
+    if (never.includes(checked.msg.room)) return;
+    const { v, type, ...pose } = checked.msg;
+    applyPose({ ...pose, peerId: id }, false);
   }
 
   function tick(dt, state) {
@@ -517,6 +585,7 @@
       onDataMessage: (id, data) => photoCall('onDataMessage', id, data),
       onDataClose: id => photoCall('onDataClose', id),
     });
+    r.onPose?.(onDirectPose);
     r.syncPeers([...peers.keys()]);
   }
 
@@ -739,7 +808,6 @@
     const cinema = cinemaApi(), s = sync();
     if (!cinema || !s || typeof s.isDirectEligible !== 'function') return false;
     if (!(cinema.hasNativeStream && cinema.hasNativeStream())) return false;
-    if (!(cinema.isStreamFilled && cinema.isStreamFilled())) return false;
     return !!s.isDirectEligible(cinema.currentStreamUrl ? cinema.currentStreamUrl() : '');
   }
 
@@ -771,7 +839,7 @@
     const media = cinema.currentStreamMedia ? cinema.currentStreamMedia() : null;
     if (!s.liveToSite(url, title, media)) return false;   // the site state goes out FIRST
     stopTvShareSilent();
-    toast('✨ 满屏播放中：已自动切为高清原画同步（退满屏或回首页自动切回共享电视）');
+    toast('✨ 本地原画同步：朋友各自播放原画（回到首页自动切回远端直播串流）');
     return true;
   }
 
@@ -779,11 +847,25 @@
   function requestLiveTv() {
     if (!isGuest() || !isOnline() || !allowRate('emote')) return false;
     if (!send({ type: 'emote', kind: 'tvlive' })) return false;
-    toast('📡 已通知房主切回共享电视直播…');
+    toast('📡 已请求远端直播串流…');
     return true;
   }
 
-  // Host: a guest pressed 📡 改看房主直播.
+  // Guest: ask the host to go back to each side playing the original.
+  function requestDirect() {
+    if (!isOnline() || !allowRate('emote') || !send({ type: 'emote', kind: 'tvdirect' })) return false;
+    toast('✨ 已请求切回本地原画同步…');
+    return true;
+  }
+  let lastTvDirectReqAt = -Infinity;
+  function onTvDirectRequest(msg) {
+    if (!isHost() || !guestForcedLive || peers.get(msg.peerId)?.role !== 'guest') return;
+    if (Date.now() - lastTvDirectReqAt < 5000) return;
+    lastTvDirectReqAt = Date.now();
+    resumeAutoDirect();
+  }
+
+  // Host: a guest pressed 📡 远端直播串流.
   // Never overrides the host's explicit manual stop, only accepts during an active DIRECT cinema session,
   // and applies a 5-second host-side cooldown against spam.
   function onTvLiveRequest(msg) {
@@ -802,16 +884,17 @@
     directReadySince = 0;
     directCandidateUrl = '';
     tvFailAt = 0;
-    toast('📡 朋友请求改看共享电视直播，已自动切回实时画面');
+    toast('📡 朋友请求远端直播串流，已切到实时画面');
     if (tvAvailable() && !tvShare && !tvPending) startTvShare(true);
     render();
   }
 
   // Host: undo a 📡 request so 📺 满屏 hands off to direct HD sync again.
   function resumeAutoDirect() {
+    if (isGuest()) return requestDirect();
     guestForcedLive = false;
     directReadySince = 0;
-    toast('✨ 已恢复：满屏播放 YouTube / B站 / Vimeo 时自动切为高清原画同步');
+    toast('✨ 本地原画同步：YouTube / B站 / Vimeo / 抖音单条视频会自动同步');
     render();
   }
 
@@ -1033,7 +1116,11 @@
     peers.clear();
     knocks.clear();
     lastPresence = null;
-    lastSentAt = 0;
+    lastSentAt = lastRelayAt = 0;
+    poseSeq.clear();
+    tableHosts = {};
+    relayHasTables = false;
+    cinemaShared = true;
     rtt = null;
     rates = { chat: [], emote: [], piano: [], pet: [] };
     if (rtc()) rtc().reset();
@@ -1112,7 +1199,7 @@
     };
   }
 
-  function startOnline() {
+  function startOnline(hello = {}) {
     status = 'online';
     notice = '';
     const ping = () => send({ type: 'ping', t0: Date.now() });
@@ -1125,6 +1212,10 @@
     // Not tied to the render loop, so the host heartbeat survives a hidden tab.
     timers.push(setInterval(tickCinema, 250));
     if (lastState && SEATS.includes(lastState.seatId)) claimSeat(lastState.seatId);
+    relayHasTables = !!hello.tableHosts;
+    tableHosts = { ...hello.tableHosts };
+    cinemaShared = hello.cinemaSharedControl !== false;
+    if (myGame) enterTable(myGame);
     render();
     tableContextChanged();
     emit('house:net-welcome');
@@ -1160,11 +1251,14 @@
       expiresAt = msg.expiresAt;
       allowedRooms = Array.isArray(msg.allowedRooms) ? cleanRooms(msg.allowedRooms) : BASE_ROOMS.slice();
       hostAllowed = allowedRooms.slice();
-      startOnline();
+      startOnline(msg);
       startRtc(msg.rtcConfig);
       applySeats(msg.seats);
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: true });
       if (stereoApi() && stereoApi().broadcastStereo) stereoApi().broadcastStereo();
+      // Gifts Santa left before the room was opened are everyone's too.
+      const gifts = root.houseChristmas?.santaGifts?.() || [];
+      if (gifts.length) sendXmasHat({ type: 'santa', gifts });
       photoCall('onHostSessionStart', allowedRooms.slice());
       openPanel(true);
     },
@@ -1182,7 +1276,7 @@
       if (avatars()) avatars().clear();
       if (sync()) sync().reset();
       (Array.isArray(msg.peers) ? msg.peers : []).forEach(addPeer);
-      startOnline();
+      startOnline(msg);
       startRtc(msg.rtcConfig);
       // Who was already on a mic or a walkie-talkie when this guest walked in.
       for (const p of Array.isArray(msg.peers) ? msg.peers : []) {
@@ -1191,8 +1285,10 @@
         }
       }
       applySeats(msg.seats);
+      // The plaza is the host's: the same boxes, opened ones gone; any gifts of one's own are put away.
+      root.houseChristmas?.applyRemoteHatEvent?.({ type: 'santa', gifts: msg.xmasSanta?.gifts || [], opened: msg.xmasSanta?.opened || [], late: true });
       if (sync() && msg.cinema) sync().onSync(msg.cinema, { isHost: false });
-      if (msg.webroom && msg.webroom.url) sharedWebRoom = msg.webroom;
+      if (msg.webroom && msg.webroom.url) { sharedWebRoom = msg.webroom; render(); }
       if (msg.stereo && stereoApi() && stereoApi().applyRemoteState) {
         const now = Number.isFinite(msg.serverTime) ? msg.serverTime
           : (sync() && sync().serverNow ? sync().serverNow() : Date.now());
@@ -1241,6 +1337,7 @@
       if (!immersed()) toast(`${nameOf(msg.peerId)} 离开了`);
       notify({ type: 'leave', name: nameOf(msg.peerId) });
       peers.delete(msg.peerId);
+      poseSeq.delete(msg.peerId);
       photoCall('onPeerLeft', msg.peerId);
       if (rtc()) rtc().onPeerLeft(msg.peerId);
       onRemoteStreamEnd(msg.peerId);
@@ -1248,12 +1345,23 @@
       render();
       tableContextChanged();
     },
+    table_host(msg) {
+      if (typeof msg.game !== 'string') return;
+      if (msg.hostId) tableHosts[msg.game] = msg.hostId;
+      else delete tableHosts[msg.game];
+      tableContextChanged();
+    },
+    cinema_control(msg) {
+      cinemaShared = msg.allowGuests !== false;
+      if (ui) ui.renderKey = '';
+      render();
+    },
     table_msg(msg) {
       if (!isOnline() || !peers.has(msg.from)) return;
       notifyTable(tableListeners, msg);
     },
     peer_presence(msg) {
-      if (avatars()) avatars().applyPresence(msg);
+      applyPose(msg, true);
     },
     seat_update(msg) {
       applySeats(msg.seats);
@@ -1270,6 +1378,7 @@
       if (msg.peerId !== peerId) notify({ type: 'chat', name: clean(msg.name, 24) || '朋友', text });
     },
     emote(msg) {
+      if (msg.kind === 'tvdirect') { onTvDirectRequest(msg); return; }
       if (msg.kind === 'tvlive') { onTvLiveRequest(msg); return; }   // a request, not a floating emote
       const icon = EMOTES[msg.kind];
       if (!icon) return;
@@ -1424,6 +1533,9 @@
     return node;
   }
 
+  // A folded section: a line to press, and what it hides.
+  const fold = (text, children, open) => el('details', { className: 'mp-fold', open: !!open }, [el('summary', { text }), ...children]);
+
   const button = (text, onClick, className) => el('button', {
     type: 'button', text, className: className || '',
     onclick: event => { if (event.detail) event.currentTarget.blur(); onClick(); },
@@ -1447,7 +1559,7 @@
         event.target.blur();
         closePanel();
         event.stopPropagation();
-      } else if (tag === 'INPUT' || (tag === 'BUTTON' && (event.code === 'Enter' || event.code === 'Space'))) {
+      } else if (tag === 'INPUT' || ((tag === 'BUTTON' || tag === 'SUMMARY') && (event.code === 'Enter' || event.code === 'Space'))) {
         if (event.code === 'Enter' && (event.isComposing || event.keyCode === 229)) event.preventDefault();
         event.stopPropagation();
       }
@@ -1518,11 +1630,12 @@
           type: 'text', value: defaultServer(), spellcheck: false, autocomplete: 'off',
           placeholder: '填写你的域名（如 example.com）或 ws://127.0.0.1:8790/ws',
         });
-    const nodes = [
+    const who = [
       el('label', { text: '昵称' }, [name]),
       el('div', { className: 'mp-field' }, [el('span', { text: '衣服颜色' }), el('div', { className: 'mp-swatches' }, [shirt, ...swatches])]),
-      server && el('label', { text: '联机服务器（填域名即可，自动记住）' }, [server]),
     ];
+    const where = server && el('label', { text: '联机服务器（填域名即可，自动记住）' }, [server]);
+    const nodes = [...who, where];
     const read = () => {
       const value = {
         name: clean(name.value, 24) || fallbackName,
@@ -1534,7 +1647,7 @@
       if (server) { server.value = value.url; store('server', value.url); }
       return value;
     };
-    return { nodes, read };
+    return { nodes, who, where, read };
   }
 
   function parseInviteInput(raw) {
@@ -1552,18 +1665,16 @@
     }
   }
 
-  let offTab = 0;                  // 邀请好友来做客 | 去朋友小屋做客
-
+  // Offline: who you are, open a room, or knock at a friend's. Everything else is folded away.
   function createView() {
     const fields = identityFields('小房主');
-    const identity = el('div', { className: 'mp-identity' }, fields.nodes);
     const passInput = el('input', {
       type: 'password', maxLength: 128, value: load('passcode', ''),
       placeholder: '服务器未设暗号可留空', autocomplete: 'off',
     });
     const boxes = EXTRA_ROOMS.map(room => el('input', { type: 'checkbox', value: room, checked: hostAllowed.includes(room) }));
     const joinInput = el('input', {
-      type: 'text', placeholder: '粘贴朋友的邀请链接 https://.../?room=...&invite=...',
+      type: 'text', placeholder: '粘贴朋友发来的邀请链接', 'aria-label': '邀请链接',
       spellcheck: false, autocomplete: 'off',
     });
     const create = button('创建联机房间', () => {
@@ -1586,35 +1697,24 @@
       connect(parsed.wsUrl, {
         type: 'knock', roomId: parsed.roomId, inviteCode: parsed.inviteCode, name: me.name, shirt: me.shirt,
       });
-    }, 'mp-primary mp-cta');
-    const slots = [el('div'), el('div')];
-    const panes = [
-      el('div', { className: 'mp-pane', role: 'tabpanel' }, [
-        el('p', { className: 'mp-muted', text: '开一个房间，把邀请链接发给朋友。朋友敲门后由你决定放不放进来。' }),
-        slots[0],
-        el('label', { className: 'mp-field' }, [el('span', { text: '建房暗号（仅当房主需要）' }), passInput]),
-        roomGrid(boxes, '朋友可以去哪里（大厅、影院固定开放）'),
-        create,
-      ]),
-      el('div', { className: 'mp-pane', role: 'tabpanel' }, [
-        el('p', { className: 'mp-muted', text: '向朋友要一条邀请链接，敲门后等 TA 开门。' }),
-        slots[1],
-        el('label', { className: 'mp-field' }, [el('span', { text: '邀请链接' }), joinInput]),
-        knock,
-      ]),
-    ];
-    const tabs = ['邀请好友来做客', '去朋友小屋做客'].map((text, i) => {
-      const b = button(text, () => pick(i), 'mp-tab');
-      b.setAttribute('role', 'tab');
-      return b;
     });
-    function pick(n) {
-      offTab = n;
-      panes.forEach((pane, i) => { pane.hidden = i !== n; tabs[i].setAttribute('aria-selected', String(i === n)); });
-      slots[n].appendChild(identity);
-    }
-    pick(offTab);
-    return [el('div', { className: 'mp-tabs', role: 'tablist' }, tabs), ...panes];
+    joinInput.addEventListener('keydown', event => {
+      if ((event.code === 'Enter' || event.code === 'NumpadEnter') && !event.isComposing && event.keyCode !== 229) knock.click();
+    });
+    return [
+      el('div', { className: 'mp-card' }, [
+        el('div', { className: 'mp-identity' }, fields.who),
+        create,
+        el('div', { className: 'mp-or', text: '或者去朋友家' }),
+        el('div', { className: 'mp-join' }, [joinInput, knock]),
+      ]),
+      fold('⚙️ 开放房间权限', [roomGrid(boxes, '朋友可以去哪里（大厅、影院固定开放）')]),
+      // Opened by itself after a failed try: the reason is usually in here.
+      fold(fields.where ? '🔑 建房暗号与服务器' : '🔑 建房暗号', [
+        el('label', { className: 'mp-field' }, [el('span', { text: '建房暗号（仅当房主需要）' }), passInput]),
+        fields.where,
+      ], !!notice),
+    ];
   }
 
   // Which rooms friends may walk into, as pills. The two private rooms are shown, and cannot be opened.
@@ -1701,16 +1801,95 @@
     return el('div', { className: 'mp-voice-settings' }, nodes);
   }
 
-  // The mic / push-to-talk / walkie-talkie buttons dock into this deck while the panel is open.
-  function voiceDeck(...extra) {
-    ui.deckSlot = el('div', { className: 'mp-deck-slot' });
-    return el('section', { className: 'mp-deck' }, [el('h3', { text: '语音与对讲' }), ui.deckSlot, ...extra]);
+  // ---- online: a strip, the voice bar, and three tabs. The strip, the bar and the tabs are made once;
+  // only the pages below them are rebuilt, so a pressed microphone never loses its button.
+  const TABS = [['friends', '👥 好友'], ['share', '📺 共享'], ['settings', '⚙️ 设置']];
+  let onTab = 'friends';
+  function pickTab(id, focus) {
+    onTab = id;
+    TABS.forEach(([name], i) => {
+      const tab = ui.tabs[i], here = name === id;
+      tab.setAttribute('aria-selected', String(here));
+      tab.setAttribute('tabindex', here ? '0' : '-1');
+      if (here && focus) tab.focus();
+      if (ui.pages[name]) ui.pages[name].hidden = !here;
+    });
+    placeChat();
+  }
+  const page = (id, children) => (ui.pages[id] = el('div', { id: 'mpPage-' + id, className: 'mp-pane', role: 'tabpanel',
+    'aria-label': TABS.find(t => t[0] === id)[1], hidden: id !== onTab }, children));
+
+  // One press: the link is on the clipboard. Where that is refused, the link itself is shown, selected.
+  function copyInvite() {
+    const manual = () => { pickTab('settings'); ui.link?.select?.(); toast('请按 Ctrl/⌘+C 复制'); };
+    const clip = root.navigator && root.navigator.clipboard;
+    if (clip) clip.writeText(inviteLink()).then(() => toast('链接已复制'), manual);
+    else manual();
   }
 
-  function hostView() {
-    const link = el('input', { type: 'text', readOnly: true, value: inviteLink(), 'aria-label': '邀请链接' });
-    const url = new URL(link.value);
-    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  function renderStrip() {
+    ui.strip.hidden = ui.deck.hidden = ui.tabRow.hidden = !isOnline();
+    ui.status.hidden = isOnline();                       // the strip says it
+    if (!isOnline()) { ui.strip.replaceChildren(); return; }
+    const host = isHost(), n = peers.size + 1;
+    const code = el('span', { className: 'mp-code', text: host ? `${locked ? '🔒' : '👑'} ${roomId.slice(0, 6).toUpperCase()}` : `🏠 ${hostName || '朋友'}的家`,
+      title: host ? (locked ? '房间已锁门' : '你的房间') : '你在这里做客' });
+    ui.strip.replaceChildren(...[
+      code,
+      el('span', { className: 'mp-count', text: `${n} 人在线` }),
+      host && button('📋 复制邀请', copyInvite, 'mp-primary'),
+      button('退出', () => teardown(host ? '房间已关闭' : '你已离开房间'), 'mp-danger'),
+    ].filter(Boolean));
+    ui.tabs[0].textContent = knocks.size ? `👥 好友 (${knocks.size})` : TABS[0][1];
+    ui.tabs[0].classList.toggle('mp-alert', knocks.size > 0);
+  }
+
+  function friendsPage() {
+    ui.photoSlot = el('div', { className: 'mp-slot' });
+    return page('friends', [
+      isHost() && knocks.size > 0 && el('section', { className: 'mp-knocks' }, [...knocks].map(([id, knock]) => el('div', {}, [
+        el('span', { text: `🔔 ${knock.name} 正在敲门` }),
+        button('开门', () => answerKnock(id, 'admit'), 'mp-primary'),
+        button('拒绝', () => answerKnock(id, 'deny'), 'mp-danger'),
+      ]))),
+      peerList(),
+      ui.photoSlot,
+      el('p', { className: 'mp-muted', text: '走动时按 Y 快速聊天 · 按住 T 说话' }),
+    ]);
+  }
+
+  const sharedPageButton = () => sharedWebRoom && sharedWebRoom.url && allowedRooms.includes(WEB_ROOM)
+    && button(`🌐 打开房主分享的网络房页面${sharedWebRoom.title ? `（${clean(sharedWebRoom.title, 20)}）` : ''}`, () => {
+      const web = webRoomApi();
+      if (web && web.openRemoteUrl) { openPanel(false); web.openRemoteUrl(sharedWebRoom.url, sharedWebRoom.title); }
+    }, 'mp-primary');
+
+  function sharePage() {
+    ui.shareSlot = el('div', { className: 'mp-slot' });
+    if (isHost()) return page('share', [shareTitleField() || el('p', { className: 'mp-muted', text: '这个浏览器不支持直播，在线视频仍会自动同步' })]);
+    return page('share', [
+      sharedPageButton(),
+      el('p', { className: 'mp-muted', text: '房主放的影片和共享的电视，会自动出现在影院和网络房的大屏上。' }),
+    ]);
+  }
+
+  function settingsPage() {
+    ui.filterSlot = el('div', { className: 'mp-slot' });
+    ui.link = null;
+    const voice = el('section', { className: 'mp-group' }, [
+      el('h3', { text: '语音与对讲' }),
+      voiceSettings(),
+      ui.filterSlot,
+      el('p', { className: 'mp-muted', text: '按 R 切换：3D 空间随距离和门墙变化，对讲全图清晰。对讲开口有一声咔嗒，收声有一声提示音。' }),
+    ]);
+    if (!isHost()) {
+      return page('settings', [
+        el('section', { className: 'mp-group' }, [el('h3', { text: '开放区域' }), el('p', { text: allowedRooms.join('、') })]),
+        voice,
+      ]);
+    }
+    const link = ui.link = el('input', { type: 'text', readOnly: true, value: inviteLink(), 'aria-label': '邀请链接' });
+    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(link.value).hostname);
     // Live toggle: the relay moves guests out of rooms that close and tells everyone.
     const roomBoxes = EXTRA_ROOMS.map(room => el('input', {
       type: 'checkbox', value: room, checked: allowedRooms.includes(room),
@@ -1730,34 +1909,22 @@
         }
       },
     }));
-    return [
-      el('section', { className: 'mp-strip' }, [
-        el('p', { text: locked ? '房间已锁门，新朋友暂时进不来' : '房间开着门，把链接发给朋友' }),
-        link,
-        el('div', { className: 'mp-actions' }, [
-          button('复制邀请链接', () => {
-            const manual = () => { link.select(); toast('请按 Ctrl/⌘+C 复制'); };
-            const clip = root.navigator && root.navigator.clipboard;
-            if (clip) clip.writeText(link.value).then(() => toast('链接已复制'), manual);
-            else manual();
-          }, 'mp-primary'),
-          button(locked ? '🔒 解锁' : '🔓 锁门', () => send({ type: 'lock_room', locked: !locked })),
-          button('离开房间', () => teardown('房间已关闭'), 'mp-danger'),
-        ]),
+    return page('settings', [
+      roomGrid(roomBoxes, '开放区域（随时可开关）', '照片厅、回忆馆默认关闭；照片只通过点对点通道直接发给朋友，不经过服务器。书房、编程室永不开放。'),
+      el('section', { className: 'mp-group' }, [el('h3', { text: '影院遥控器' }), el('label', {}, [el('input', {
+        type: 'checkbox', checked: cinemaShared, onchange: e => setCinemaSharedControl(e.target.checked),
+      }), el('span', { text: ' 朋友也可以换片、暂停、调进度' })])]),
+      el('section', { className: 'mp-group' }, [
+        el('h3', { text: '邀请与门锁' }),
+        el('div', { className: 'mp-join' }, [link, button(locked ? '🔒 解锁' : '🔓 锁门', () => send({ type: 'lock_room', locked: !locked }))]),
+        locked && el('p', { className: 'mp-muted', text: '房间已锁门，新朋友暂时进不来' }),
         loopback && el('p', { className: 'mp-muted', text: '这个链接只能在本机打开。要邀请远方朋友，请用公网域名访问后再开房。' }),
         expiresAt > 0 && el('p', { className: 'mp-muted', text: `链接有效至 ${new Date(expiresAt).toLocaleTimeString()}` }),
       ]),
-      knocks.size > 0 && el('section', { className: 'mp-knocks' }, [...knocks].map(([id, knock]) => el('div', {}, [
-        el('span', { text: `🔔 ${knock.name} 正在敲门` }),
-        button('开门', () => answerKnock(id, 'admit'), 'mp-primary'),
-        button('拒绝', () => answerKnock(id, 'deny'), 'mp-danger'),
-      ]))),
-      voiceDeck(voiceSettings(), shareTitleField()),
-      el('h3', { text: '房间里的朋友' }),
-      peerList(),
-      roomGrid(roomBoxes, '开放区域（随时可开关）', '照片厅、回忆馆默认关闭；照片只通过点对点通道直接发给朋友，不经过服务器。书房、编程室永不开放。'),
-    ];
+      voice,
+    ]);
   }
+  const onlineView = () => [friendsPage(), sharePage(), settingsPage()];
 
   const videoQuality = () => (rtcState && rtcState.videoQuality === 'smooth' ? 'smooth' : 'hd');
 
@@ -1782,7 +1949,6 @@
       option('hd', '✨ 清晰 720p（默认）'),
       option('smooth', '⚡ 省流 540p'),
     ]);
-    row.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:4px';
     return row;
   }
 
@@ -1798,39 +1964,25 @@
       : native
       ? `${hostTag}：YouTube/B站/抖音/Vimeo 放到影院自动同步；本地影片一播放就自动直播；投其他网页请用 Chrome 打开小屋。`
       : '📺 YouTube/B站/抖音/Vimeo 放到影院自动同步；本地影片一播放就自动直播；只有 Netflix/爱奇艺等才需要「🖥️ 投浏览器标签页」（只选那个标签页并勾选音频）。';
-    const tabButton = !native && rtcState.shareSupported
+    // The share button itself (docked here, see dock()) starts and stops what shareMode() says; this one is
+    // for what it does not offer right now.
+    const mode = shareMode();
+    const tabButton = !native && rtcState.shareSupported && mode !== 'tab'
       && button('🖥️ 投浏览器标签页（Netflix / 爱奇艺 / 其他网站）', () => toggleShare(true));
-    return el('div', { className: 'mp-voice-settings' }, [
+    return el('div', { className: 'mp-share' }, [
       el('label', { text: '📡 直播到影院/网络房时显示的片名' }, [input]),
-      el('p', { className: 'mp-muted', text: explain }),
       qualityToggle(),
-      rtcState.sharing
-        ? button(rtcState.shareKind === 'tv' ? SHARE_LABELS.tvstop : '⏹ 停止直播', () => toggleShare(false))
-        : (native && tv ? button(SHARE_LABELS.tv, () => toggleShare(false)) : tabButton),
-      native && tv && guestForcedLive && button('✨ 恢复满屏自动高清同步', resumeAutoDirect),
+      ui.shareSlot,
+      !rtcState.sharing && (native && tv ? mode !== 'tv' && button(SHARE_LABELS.tv, () => toggleShare(false)) : tabButton),
+      native && tv && guestForcedLive && button('✨ 本地原画同步', resumeAutoDirect),
       lastState && lastState.room === WEB_ROOM && button('🌐 把当前网络房页面分享给朋友', () => {
         if (tvShare) { toast('📺 共享电视进行中，朋友已经在实时看你的网络房屏幕'); return; }
         const web = webRoomApi();
         if (web && web.shareCurrentPage && web.shareCurrentPage()) toast('已分享当前网络房页面给朋友');
         else toast('请先在网络房里打开一个页面');
       }),
+      fold('怎样一起看？', [el('p', { className: 'mp-muted', text: explain })]),
     ]);
-  }
-
-  function guestView() {
-    return [
-      el('p', { text: `你在 ${hostName || '朋友'} 的家里做客` }),
-      el('p', { className: 'mp-muted', text: `开放区域：${allowedRooms.join('、')}` }),
-      sharedWebRoom && sharedWebRoom.url && allowedRooms.includes(WEB_ROOM)
-        && button(`🌐 打开房主分享的网络房页面${sharedWebRoom.title ? `（${clean(sharedWebRoom.title, 20)}）` : ''}`, () => {
-          const web = webRoomApi();
-          if (web && web.openRemoteUrl) { openPanel(false); web.openRemoteUrl(sharedWebRoom.url, sharedWebRoom.title); }
-        }, 'mp-primary'),
-      voiceDeck(voiceSettings()),
-      el('h3', { text: '房间里的朋友' }),
-      peerList(),
-      button('离开房间', () => teardown('你已离开房间'), 'mp-danger'),
-    ];
   }
 
   function render() {
@@ -1838,7 +1990,8 @@
     ui.trigger.textContent = knocks.size ? `🌐 联机 (${knocks.size})`
       : isOnline() ? `🌐 联机中 · ${peers.size + 1}` : '🌐 联机';
     ui.trigger.classList.toggle('mp-alert', knocks.size > 0);
-    ui.chatBar.hidden = !isOnline();
+    if (!isOnline()) onTab = 'friends';                  // the next room starts there
+    placeChat();
     renderSelfSpeak();
     if (!isOnline()) { ui.log.replaceChildren(); ui.history.replaceChildren(); closeQuickChat(false); }
     ui.status.textContent = !isOnline() ? '未联机' : isHost() ? `● 房主 · ${peers.size + 1} 人在线` : '● 做客中';
@@ -1847,17 +2000,20 @@
     renderVoice();
     // Only rebuild on real changes, so a half-typed form is not wiped.
     const key = isOnline()
-      ? JSON.stringify([role, locked, [...knocks], [...peers], allowedRooms, voiceKey(), guestForcedLive]) : `${status}|${notice}`;
+      ? JSON.stringify([role, roomId, hostName, locked, [...knocks], [...peers], allowedRooms, voiceKey(), guestForcedLive, shareMode(),
+        lastState?.room === WEB_ROOM, sharedWebRoom && [sharedWebRoom.url, sharedWebRoom.title]]) : `${status}|${notice}`;
     if (key === ui.renderKey) { dock(); refreshCards(); return; }
     ui.renderKey = key;
-    ui.cards = ui.deckSlot = null;
+    ui.cards = ui.photoSlot = ui.shareSlot = ui.filterSlot = null;
+    ui.pages = {};
+    renderStrip();
     let view;
     if (status === 'connecting') view = [el('p', { text: '正在连接…' }), button('取消', () => teardown(''))];
     else if (status === 'knocking') view = [el('p', { text: '敲门中，等房主开门…' }), button('不等了', () => teardown(''))];
-    else if (isHost()) view = hostView();
-    else if (isGuest()) view = guestView();
+    else if (isOnline()) view = onlineView();
     else view = createView();
     ui.body.replaceChildren(...[notice && el('p', { className: 'mp-notice', text: notice }), ...view].filter(Boolean));
+    if (isOnline()) pickTab(onTab);
     dock();
     refreshCards();
     renderKnockDialog();
@@ -1873,13 +2029,15 @@
   // Round trip to the relay, and while voice is in use which way it is asked to travel.
   function renderPing() {
     if (!ui || !ui.ping) return;
-    const known = isOnline() && rtt !== null;
+    // A direct round trip when there is one (not while everything is forced through TURN), else the relay's.
+    const direct = isOnline() && !rtcState?.relayOnly ? rtc()?.p2pRtt?.() : null;
+    const known = isOnline() && (rtt !== null || Number.isFinite(direct));
     ui.ping.hidden = !known;
     if (!known) return;
-    const ms = Math.round(rtt);
+    const ms = Math.round(Number.isFinite(direct) ? direct : rtt);
     const voice = rtcState && (rtcState.micOpen || (rtcState.remotePeers || []).some(p => p.mic));
-    const path = voice ? (rtcState.relayOnly ? ' · 中继稳定' : ' · P2P 优先') : '';
-    const text = `${ms < 80 ? '🟢' : ms < 180 ? '🟡' : '🔴'} ${ms} ms${path}`;
+    const path = voice && rtcState.relayOnly ? ' · 中继稳定' : '';
+    const text = Number.isFinite(direct) ? `⚡ P2P 直连 ${ms}ms` : `${ms < 80 ? '🟢' : ms < 180 ? '🟡' : '🔴'} 中继 ${ms}ms${path}`;
     if (ui.ping.textContent !== text) ui.ping.textContent = text;
   }
 
@@ -1890,12 +2048,16 @@
     renderPing();
     if (ui.voice.radio) {
       const on = radioOn(), filtered = root.houseSpatialVoice?.radioFilter?.() !== false;
-      const supported = !!(rtcState && rtcState.supported);
-      ui.voice.radio.hidden = !supported;
+      const supported = !!(rtcState && rtcState.supported), docked = ui.voice.row.parentNode === ui.deck;
+      // Floating: one button that names the mode. In the panel: both modes side by side.
+      ui.voice.radio.hidden = !supported || docked;
+      ui.voice.modes.hidden = !supported || !docked;
+      ui.voice.mode3d.setAttribute('aria-pressed', String(!on));
+      ui.voice.modeRadio.setAttribute('aria-pressed', String(on));
       ui.voice.radio.textContent = on ? '📻 对讲机 (R)' : '🎧 空间语音 (R)';
       ui.voice.radio.setAttribute('aria-pressed', String(on));
       ui.voice.radio.classList.toggle('mp-live', on);
-      ui.voice.filter.hidden = !supported || !on || !root.houseSpatialVoice;
+      ui.voice.filter.hidden = !supported || !(on || docked) || !root.houseSpatialVoice;
       ui.voice.filter.textContent = filtered ? '电台滤镜：开' : '电台滤镜：原声';
     }
     const s = rtcState;
@@ -1948,14 +2110,17 @@
     const radio = button('🎧 空间语音 (R)', toggleRadio);
     radio.title = '空间语音：随距离和门墙变化；对讲机：全图清晰';
     radio.setAttribute('aria-pressed', 'false');
+    const mode3d = button('3D 空间', () => { if (radioOn()) toggleRadio(); });
+    const modeRadio = button('📻 对讲', () => { if (!radioOn()) toggleRadio(); });
+    const modes = el('div', { className: 'mp-modes', role: 'group', 'aria-label': '语音模式 (R)', hidden: true }, [mode3d, modeRadio]);
     const filter = button('电台滤镜：开', toggleRadioFilter);
     filter.hidden = true;
     const share = button(SHARE_LABELS.tab, () => toggleShare(false));
     share.hidden = true;
     const photo = button('📸 拍张合影', takePostcard);
     photo.title = '把此刻的画面做成明信片，只保存在本机';
-    const row = el('div', { className: 'mp-voice', hidden: true }, [mic, ptt, radio, filter, share, photo]);
-    return { row, mic, ptt, radio, filter, share, photo };
+    const row = el('div', { className: 'mp-voice', hidden: true }, [mic, ptt, radio, modes, filter, share, photo]);
+    return { row, mic, ptt, radio, modes, mode3d, modeRadio, filter, share, photo };
   }
 
   function openPanel(open) {
@@ -1976,19 +2141,30 @@
     if (ui.panel.hidden) openPanel(true); else closePanel();
   }
 
-  // One set of voice and chat controls: floating when the panel is shut, inside the dashboard when open.
+  // One set of voice and chat controls: floating when the panel is shut, inside it when open. There the
+  // microphone and the voice mode stay in the bar above the tabs; the rest goes to the page it belongs to.
   function dock() {
     if (!ui || !ui.voice) return;
-    const inside = !ui.panel.hidden && isOnline() && !!ui.deckSlot;
-    const row = ui.voice.row;
+    const inside = !ui.panel.hidden && isOnline(), v = ui.voice, row = v.row;
     if (inside) {
-      if (row.parentNode !== ui.deckSlot) ui.deckSlot.appendChild(row);
+      if (row.parentNode !== ui.deck) ui.deck.appendChild(row);
       if (ui.chatBar.parentNode !== ui.panel) ui.panel.appendChild(ui.chatBar);
+      for (const [node, slot] of [[v.photo, ui.photoSlot], [v.share, ui.shareSlot], [v.filter, ui.filterSlot]]) {
+        const home = slot || row;
+        if (node.parentNode !== home) home.appendChild(node);
+      }
     } else {
       if (row.parentNode !== ui.chatBar) ui.chatBar.insertBefore?.(row, ui.emotes);
+      if ([v.filter, v.share, v.photo].some(node => node.parentNode !== row)) for (const node of [v.filter, v.share, v.photo]) row.appendChild(node);
       if (ui.chatBar.parentNode !== document.body) document.body.appendChild(ui.chatBar);
     }
     ui.chatBar.classList.toggle('mp-docked', inside);
+    placeChat();
+    renderVoice();
+  }
+  // In the panel the chat belongs to the friends page.
+  function placeChat() {
+    ui.chatBar.hidden = !isOnline() || (ui.chatBar.classList.contains('mp-docked') && onTab !== 'friends');
   }
 
   // Y while walking: one line at the bottom, Enter sends, Esc gives up, and straight back to the house.
@@ -2113,11 +2289,29 @@
     trigger.id = 'mpTrigger';
     const bar = el('div', { id: 'mpBar' }, [trigger]);
     const body = el('div', { className: 'mp-body' });
+    const strip = el('div', { id: 'mpStrip', className: 'mp-strip', hidden: true });
+    const deck = el('div', { id: 'mpDeck', className: 'mp-deck', hidden: true });
+    const tabs = TABS.map(([id, text]) => {
+      const b = button(text, () => pickTab(id), 'mp-tab');
+      b.id = 'mpTab-' + id;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-controls', 'mpPage-' + id);
+      return b;
+    });
+    const tabRow = el('div', { id: 'mpTabs', className: 'mp-tabs', role: 'tablist', 'aria-label': '联机面板', hidden: true }, tabs);
+    tabRow.addEventListener('keydown', event => {
+      const step = event.code === 'ArrowRight' ? 1 : event.code === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const at = TABS.findIndex(t => t[0] === onTab);
+      pickTab(TABS[(at + step + TABS.length) % TABS.length][0], true);
+    });
     const statusPill = el('span', { className: 'mp-status', text: '未联机' });
     const pingPill = el('span', { className: 'mp-status', hidden: true, title: '到服务器的往返延迟' });
     const panel = el('div', { id: 'mpPanel', hidden: true, role: 'dialog', 'aria-label': '联机与好友' }, [
       el('div', { className: 'mp-row mp-head' }, [el('h2', { text: '联机与好友' }), statusPill, pingPill, button('✕ (O / Esc)', closePanel, 'mp-close')]),
-      body,
+      strip, deck, tabRow, body,
     ]);
     const input = el('input', { type: 'text', maxLength: 140, placeholder: '说点什么…', autocomplete: 'off', 'aria-label': '聊天内容' });
     const form = el('form', {
@@ -2140,9 +2334,9 @@
     const history = el('div', { className: 'mp-history' });
     const chatBar = el('div', { id: 'mpChatBar', hidden: true }, [log, history, voice.row, emotes, form]);
     if (!document.getElementById('mpOverlay')) document.body.appendChild(el('div', { id: 'mpOverlay' }));
-    ui = { trigger, panel, body, chatBar, log, toast: el('div', { id: 'mpToast', hidden: true, role: 'status' }),
+    ui = { trigger, panel, body, strip, deck, tabRow, tabs, pages: {}, link: null, chatBar, log, toast: el('div', { id: 'mpToast', hidden: true, role: 'status' }),
       selfSpeak: el('div', { id: 'mpSelfSpeak', hidden: true, role: 'status' }),
-      toastTimer: 0, renderKey: '', knock: null, voice, status: statusPill, ping: pingPill, history, emotes, cards: null, deckSlot: null, quick: null };
+      toastTimer: 0, renderKey: '', knock: null, voice, status: statusPill, ping: pingPill, history, emotes, cards: null, photoSlot: null, shareSlot: null, filterSlot: null, quick: null };
     guardKeys(panel);
     guardKeys(chatBar);
     guardKeys(trigger);
@@ -2183,7 +2377,8 @@
 
   root.houseNet = Object.freeze({
     peerOrder, getPeersSnapshot: peerOrder,
-    isOnline, isHost, isGuest, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, sendStereoState, tick, init,
+    isOnline, isHost, isGuest, enterTable, leaveTable, canControlCinema, resumeAutoDirect, requestLiveTv,
+    selfId: () => (isOnline() ? peerId : ''), isLiveForced: () => guestForcedLive, canEnterRoom, notifyRoomLocked, claimSeat, releaseSeat, sendCinemaState, sendWebRoomState, sendStereoState, tick, init,
     sendPianoNote, sendPetCat, stopShareForPrivacy, handleEscape, sendXmasHat, toggleMic: toggleMicUi, onVoice,
     currentSub, peerAllowedRooms, allowedRoomList, hostPeerId,
     requestLiveTv, isTvHandlingSite,

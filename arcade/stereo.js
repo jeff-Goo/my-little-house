@@ -44,6 +44,68 @@ const houseStereo = (() => {
     return (st.local.on || S?.webStatus?.().live) && S?.getSpectrum?.(bands) ? bands : null;
   };
 
+  // ------------------------------------------------------------ one sound at a time
+  // The five sources: 'web' (the big screen's page), 'netease' and 'music' (Mac apps), 'local' (files and
+  // album tracks) and 'bgm' (the house's ambient and welcome music, and a photo album's own song).
+  const SOURCE_NAME = Object.freeze({ web: '网易云巨幕', netease: '网易云 App', music: 'Apple Music', local: '无损黑胶', bgm: '小屋 BGM' });
+  const SETTLE_MS = 3000;          // a source just paused may still report "playing" this long
+  const PENDING_MS = 10000;        // an app just told to play takes this long to say so
+  const held = { web: 0, music: 0, netease: 0 };
+  let preferred = null;            // 'web' | 'netease' | 'music' | null: what the player last chose or started
+  let pending = null;              // { app, until }
+  const settling = key => Date.now() - held[key] < SETTLE_MS;
+  function notify(text) {
+    st.note = text;
+    if (typeof window !== 'undefined' && window.houseAlerts?.push && window.houseLook?.locked?.()) window.houseAlerts.push({ id: 'audio-arbiter', text, ttl: 3600 });
+    else if (typeof indoorToast === 'function') indoorToast(text);
+  }
+  function pauseWeb() {
+    if (!wall.nativeOpened || !st.webVinyl?.playing) return false;
+    held.web = Date.now();
+    follow.on = false; follow.sig = '';
+    postWall('syncStereo', { songId: '', playing: false, pos: 0, dur: 0 });
+    st.webVinyl.playing = false;
+    if (wall.parked) yieldWallToLocal();                 // parked: silent too, until it is played again
+    return true;
+  }
+  // `winner` has started (or is being started): the other four fall silent.
+  function arbitrateAudio(winner) {
+    if (!Object.hasOwn(SOURCE_NAME, winner)) return [];
+    const paused = [];
+    if (winner in held) held[winner] = 0;
+    if (winner === 'web' || winner === 'netease' || winner === 'music') preferred = winner;
+    else preferred = null;
+    if (pending?.app !== winner) pending = null;
+    if (winner !== 'web' && pauseWeb()) paused.push('web');
+    for (const app of ['music', 'netease']) {
+      const n = st.native[app];
+      if (winner === app || !n || n.web || n.state !== 'playing' || !bridge()) continue;
+      held[app] = Date.now();
+      send(app, 'pause');
+      n.state = 'paused';
+      paused.push(app);
+    }
+    // 'local' and 'bgm' share this page's player: starting one already replaces the other.
+    if (winner !== 'local' && winner !== 'bgm' && st.local.on) {
+      paused.push(st.local.kind === 'ambient' ? 'bgm' : 'local');
+      pauseLocal();
+    }
+    if (winner !== 'bgm' && typeof window !== 'undefined' && window.houseStopWelcomeBgm?.()) paused.push('bgm');
+    if (winner === 'web' && wall.mutedByLocal) {          // the page has the hall again: give it back its voice
+      wall.keepAudio = true; wall.mutedByLocal = false;
+      if (wall.parked && wall.nativeOpened) postWall('park', { keepAudio: true, fillVideo: wall.vinyl, baseWidth: 1280, baseHeight: 720, quad: wall.vinyl ? null : wall.quad });
+    }
+    const others = [...new Set(paused)];
+    if (others.length) {
+      const stage = winner === 'web' || winner === 'netease' || winner === 'music' ? ' 6.1 声场' : '';
+      notify(`已自动暂停${others.map(k => SOURCE_NAME[k]).join('、')}，切换至${SOURCE_NAME[winner]}${stage}`);
+    }
+    stage.key = '';
+    return others;
+  }
+  // Something of another source is sounding: an album's own song then waits its turn.
+  const externalSounding = () => !!(st.webVinyl?.playing && onWall()) || nativePlaying() || (st.local.on && st.local.kind !== 'ambient');
+
   // ------------------------------------------------------------ 3D (<= 5 draws)
   let staticBatch, dynBatch;
   const WALNUT = '#6b4328', BRASS = '#c9a24a', CLOTH = '#241b17', AMBER = '#ffb347', GOLD = '#ffd23f';
@@ -662,7 +724,13 @@ const houseStereo = (() => {
     const S = audioStage();
     if (!S) return;
     const page = onWall() && wall.nativeOpened, app = bridge()?.native ? nativeSource() : null;
-    const source = st.local.on ? null : page && !(app && st.webVinyl && !st.webVinyl.playing) ? 'web' : app;
+    // The app the player chose wins over a web page left on the wall: when it plays, when it has just been told
+    // to, or when the page is not playing anyway.
+    const mine_ = bridge()?.native && (preferred === 'music' || preferred === 'netease') ? st.native[preferred] : null;
+    const chosen = (pending && pending.app === preferred && Date.now() < pending.until && bridge()?.native)
+      || (mine_ && !mine_.web && (mine_.state === 'playing' || (mine_.running && page && !st.webVinyl?.playing))) ? preferred : null;
+    const source = st.local.on ? null : chosen ? chosen
+      : page && (preferred === 'web' || !(app && st.webVinyl && !st.webVinyl.playing)) ? 'web' : app;
     const now = S.webStatus?.(), mine = now?.owner === 'hall', inHall = typeof scene !== 'undefined' && scene === '大厅';
     if (source && source !== 'web') {
       if (now?.active && !mine) return;
@@ -767,8 +835,8 @@ const houseStereo = (() => {
   function openMusicScreen() {
     const inHall = typeof scene !== 'undefined' && scene === '大厅';
     if (!wallBridge() || !inHall || typeof document === 'undefined' || !wireWall()) { openDesk('screen'); return false; }
-    if (st.local.on) pauseLocal();
     st.mode = 'screen';
+    arbitrateAudio('web');
     if (wall.mutedByLocal) { wall.keepAudio = true; wall.mutedByLocal = false; }
     if (!wall.nativeOpened) wall.vinyl = false;
     stage.key = '';
@@ -813,11 +881,17 @@ const houseStereo = (() => {
     return d && typeof d.postMessage === 'function' ? d : null;
   };
   function send(app, cmd, value) {
-    if ((cmd === 'playpause' || cmd === 'launch' || cmd === 'openweb') && st.local.on) pauseLocal();
+    // Play, launch (and play/pause of an app not known to be playing) make this app the hall's one source.
+    const starts = cmd === 'play' || cmd === 'launch' || (cmd === 'playpause' && st.native[app]?.state !== 'playing');
+    if (cmd === 'openweb' && st.local.on) pauseLocal();
+    if (starts) arbitrateAudio(app);
     const b = bridge();
     if (!b) return false;
-    try { b.postMessage(value === undefined ? { action: 'stereo', app, cmd } : { action: 'stereo', app, cmd, value }); return true; }
+    try { b.postMessage(value === undefined ? { action: 'stereo', app, cmd } : { action: 'stereo', app, cmd, value }); }
     catch { return false; }
+    if (starts) { pending = { app, until: Date.now() + PENDING_MS }; syncWebSound(); }
+    else if (cmd === 'pause' || cmd === 'playpause') { if (pending?.app === app) pending = null; }
+    return true;
   }
   function onNativeStatus(p) {
     if (!p || typeof p !== 'object') return;
@@ -835,7 +909,8 @@ const houseStereo = (() => {
       pos: secs(p.pos), dur: secs(p.dur), at: Date.now(), inferred: Boolean(p.inferred),
     };
     // `inferred`: read off a window title, which cannot tell playing from paused. It never interrupts anything.
-    if (st.native[app].state === 'playing' && !wasPlaying && !p.inferred && st.local.on) pauseLocal();
+    if (st.native[app].state === 'playing' && !wasPlaying && !p.inferred && !settling(app)) arbitrateAudio(app);
+    if (pending?.app === app && st.native[app].state === 'playing') pending = null;
     stage.key = '';
     watchNative();
     broadcastStereo(); refreshUi();
@@ -909,7 +984,7 @@ const houseStereo = (() => {
       } catch { wv.coverData = ''; }
     }
     if (wv.title && st.native.netease?.web) st.native.netease = null;   // the live state knows better than a page title
-    if (wv.playing && st.local.on && (wall.docked || !prev?.playing)) pauseLocal();
+    if (wv.playing && !settling('web') && (!prev?.playing || wall.docked && st.local.on)) arbitrateAudio('web');
     stage.key = '';
     broadcastStereo(); refreshUi();
   }
@@ -1076,6 +1151,7 @@ const houseStereo = (() => {
     if (!ensureAudio()) return false;
     try { ctx.resume?.(); } catch {}
     audioStage()?.setRoom?.('hall');
+    arbitrateAudio('bgm');
     st.local.on = true; st.local.track = -1; st.local.kind = 'ambient'; st.mode = 'local';
     yieldWallToLocal();
     nextT = ctx.currentTime + 0.05; step = 0;
@@ -1172,6 +1248,7 @@ const houseStereo = (() => {
       audioStage()?.attachMedia?.(el, 'hall');
       audioStage()?.setRoom?.('hall');
       st.note = '';
+      arbitrateAudio('local');
       const p = el.play();
       st.local.on = true; st.local.kind = kind; st.local.track = index; st.mode = 'album';
       yieldWallToLocal();
@@ -1724,8 +1801,13 @@ const houseStereo = (() => {
   }
   // The big screen rises at one click; once it is up, its sleeve shows its controls like any other.
   function chooseSource(key) {
+    preferred = key === 'screen' ? 'web' : key === 'netease' || key === 'music' ? key : preferred;
     if (key === 'screen' && wallBridge() && !wall.parked) openMusicScreen();
-    else showRecord(key);
+    else {
+      if ((key === 'netease' || key === 'music') && st.native[key]?.state === 'playing') arbitrateAudio(key);
+      showRecord(key);
+      syncWebSound();
+    }
   }
   // 相册配乐 and this visit's files share one set of keys.
   function toggleRecord() {
@@ -1747,6 +1829,7 @@ const houseStereo = (() => {
     if (!wall.parked || !wall.nativeOpened) return;
     wall.keepAudio = !!on; wall.mutedByLocal = false;
     if (on && st.local.on) stopByHand();
+    if (on && st.webVinyl?.playing) arbitrateAudio('web');
     if (wall.ui?.audio) { wall.ui.audio.setAttribute('aria-pressed', String(wall.keepAudio)); wall.ui.audio.textContent = wall.keepAudio ? '♪ 留声' : '♪ 静音'; }
     postWall('park', { keepAudio: wall.keepAudio, fillVideo: wall.vinyl, baseWidth: 1280, baseHeight: 720, quad: wall.vinyl ? null : wall.quad });
     refreshUi();
@@ -1867,6 +1950,7 @@ const houseStereo = (() => {
     POS, BOX, REACH, PROMPT, SCREEN_BOX, SCREEN_CENTER: SC, DOCK_TARGET, DOCK_FOV,
     action, draw, openDesk, openMusicScreen, isOpen, isWallDocked, isWallParked: () => wall.parked, dockCamera, syncWallViewport, flushWallQuad,
     projectWallQuad, parkWall, handleEscape, wallKey, closeWall, welcome, fireTarget, tickFire, lightFire, nativeState, onNativeStatus, connectionStatus, onWebVinylState, applyRemoteState, broadcastStereo, pauseLocal, isPlaying,
+    arbitrateAudio, externalSounding, preferredSource: () => preferred,
     trackFormat, trackNames, importFiles, playlist: () => st.files.map(({ name, artist, format, lossless }) => ({ name, artist, format, lossless })),
     get playing() { return isPlaying(); },
     performAction: () => openDesk(),

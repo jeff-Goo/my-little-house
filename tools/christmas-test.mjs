@@ -45,7 +45,7 @@ const fly = (X, seconds, state = { outdoors: true }) => { for (let t = 0; t < se
 const GIFTS_DOWN = 15;                                     // seconds from the bell until all four boxes lie there
 const stand = (p, x, z, more = {}) => Object.assign(p.env.kid, { x, z, level: 0, y: z > 21.5 ? -1.2 : 0, face: 0, ...more });
 const gift = (p, id) => { const [x, z] = p.X.GIFT_SPOTS[id - 1]; stand(p, x, z - .8); return p.X.nearest(p.env.kid.x, p.env.kid.z); };
-const events = p => { const list = []; p.X.onHatEvent(e => list.push(plain(e))); return list; };
+const events = p => { const list = []; p.X.onHatEvent(e => { if (e.type !== 'santa') list.push(plain(e)); }); return list; };   // hats only
 
 test('bare VM: loads with nothing at all, touches nothing, frozen API, no unsafe code', () => {
   const ctx = vm.createContext({});
@@ -165,18 +165,49 @@ test('unboxing: the hat goes on, sparks fly, the card says so; the hat worn befo
   assert.equal(X.state().boxes.length, 0);
 });
 
-test('Santa comes by himself once, 18 s after stepping outside, and never touches the hat you wear', () => {
+test('Santa never comes by himself, however long you stand outside', () => {
   const { X } = page({ store: { ...ALL_SETS } });
   X.setOutfit(3);
-  fly(X, 60, { outdoors: false });
-  assert.equal(X.state().summons, 0);
-  fly(X, 17);
-  assert.equal(X.state().summons, 0);
-  fly(X, 2);
-  assert.equal(X.state().summons, 1);
-  fly(X, 90);
-  assert.equal(X.state().summons, 1);
-  assert.equal(X.currentOutfit(), 3);
+  fly(X, 600, { outdoors: true });
+  assert.deepEqual([X.state().summons, X.state().boxes.length, X.state().phase, X.currentOutfit()], [0, 0, 'idle', 3]);
+});
+
+test('online: only the host calls and resets; every screen has the same boxes, and each opens once', () => {
+  const host = page(), guest = page(), late = page(), sent = [];
+  host.env.houseNet = { isOnline: () => true, isHost: () => true };
+  guest.env.houseNet = { isOnline: () => true, isHost: () => false };
+  host.X.onHatEvent(e => sent.push(e));
+  assert.equal(guest.X.summonSanta(), false);
+  assert.equal(guest.X.resetSeasonExperience(), false);
+  assert.equal(host.X.summonSanta(), true);
+  assert.equal(sent[0].type, 'santa');
+  assert.deepEqual(plain(sent[0].gifts), [1, 2, 3, 4].map(id => ({ id, hatId: id, spot: id - 1 })));
+  assert.equal(guest.X.applyRemoteHatEvent(plain(sent[0])), true);
+  fly(host.X, GIFTS_DOWN); fly(guest.X, GIFTS_DOWN);
+  const places = p => plain(p.X.state().boxes.map(b => [b.id, b.hatId, b.x.toFixed(2), b.z.toFixed(2)]));
+  assert.deepEqual(places(guest), places(host));
+  gift(host, 2).run();
+  const unbox = sent.find(e => e.type === 'unbox');
+  assert.equal(guest.X.applyRemoteHatEvent(plain(unbox)), true);
+  assert.equal(guest.X.applyRemoteHatEvent(plain(unbox)), false, 'already open');
+  assert.equal(guest.X.unbox(2), false);
+  late.X.applyRemoteHatEvent({ type: 'santa', gifts: plain(sent[0].gifts), opened: [2], late: true });
+  assert.deepEqual(plain(late.X.state().boxes.map(b => b.id)), [1, 3, 4]);
+  assert.equal(late.X.state().landed, 3, 'already on the plaza');
+  assert.deepEqual(plain(host.X.santaGifts().map(g => g.id)), [1, 3, 4]);
+  guest.X.setOutfit(0);
+  host.X.resetSeasonExperience();
+  assert.equal(sent.at(-1).type, 'reset');
+  guest.X.applyRemoteHatEvent(plain(sent.at(-1)));
+  assert.deepEqual([guest.X.state().boxes.length, guest.X.state().phase], [0, 'idle']);
+});
+
+test('an unwrap that arrives before that box has dropped here keeps it from appearing', () => {
+  const { X } = page();
+  X.applyRemoteHatEvent({ type: 'santa', gifts: [{ id: 1, hatId: 1, spot: 0 }, { id: 2, hatId: 2, spot: 1 }] });
+  X.applyRemoteHatEvent({ type: 'unbox', boxId: 2 });
+  fly(X, 30);
+  assert.deepEqual(plain(X.state().boxes.map(b => b.id)), [1]);
 });
 
 test('reduced motion: no flight, the gifts are simply there', () => {
@@ -191,7 +222,7 @@ test('reduced motion: no flight, the gifts are simply there', () => {
 
 test('bells: silent before any interaction and while muted', () => {
   const quiet = page();
-  fly(quiet.X, 35);
+  quiet.X.applyRemoteHatEvent({ type: 'santa', gifts: [{ id: 1, hatId: 1, spot: 0 }] }); fly(quiet.X, 35);      // a friend's host called him
   assert.equal(quiet.X.state().summons, 1);
   assert.equal(quiet.sound.contexts, 0);
   const muted = page({ active: true, muted: true });
@@ -572,15 +603,14 @@ test('reset: from nothing again, Santa included; the evening before leaves no tr
   assert.equal(X.isFresh(), false);
   assert.equal(X.resetSeasonExperience(), true);
   const s = plain(X.state());
-  assert.deepEqual([X.currentOutfit(), s.unlocked, s.drops, s.boxes, s.sparks, s.phase, s.summons, s.outTime, s.card], [0, [], [], [], 0, 'idle', 0, 0, false]);
+  assert.deepEqual([X.currentOutfit(), s.unlocked, s.drops, s.boxes, s.sparks, s.phase, s.summons, s.card], [0, [], [], [], 0, 'idle', 0, false]);
   assert.deepEqual([store['house-xmas-outfit'], store['house-xmas-bag'], X.isEnabled(), X.isFresh()], ['0', '[]', true, true]);
   assert.ok(body.textContent.includes('已收集 0/4'), 'an open bag shows it at once');
   X.closeBag();
   X.summonSanta(); fly(X, 3); X.resetSeasonExperience();
   assert.equal(X.state().phase, 'idle', 'even with Santa in the air');
-  fly(X, 17); assert.equal(X.state().summons, 0);
-  fly(X, 2); assert.equal(X.state().summons, 1, 'and he comes by himself again');
-  fly(X, GIFTS_DOWN); assert.equal(X.state().landed, 4);
+  fly(X, 60); assert.equal(X.state().summons, 0, 'he waits to be called');
+  X.summonSanta(); fly(X, GIFTS_DOWN); assert.equal(X.state().landed, 4);
 });
 
 test('Tab: opens the bag while strolling and closes it; in a game, a menu or a text field it is never touched', () => {
@@ -655,7 +685,7 @@ test('Tab: opens the bag while strolling and closes it; in a game, a menu or a t
   X.openBag(); X.setEnabled(false); assert.ok(!bagNode(), 'off: the bag goes too');
 });
 
-test('Esc hub: the switch and Santa, and only a label for the hat', () => {
+test('Esc hub: ✨ 奇幻圣诞 and Santa, and only a label for the hat', () => {
   const hub = p => { vm.runInContext(IMMERSION, p.env); return p; };
   const base = { menuOpen: false, playing: false, houseMap() {}, currentRoomName: () => '小镇' };
   const p = hub(page({ store: { ...ALL_SETS }, extra: base }));
@@ -664,15 +694,20 @@ test('Esc hub: the switch and Santa, and only a label for the hat', () => {
   p.env.houseImmersion.openHub();
   assert.deepEqual(names(), ['resume', 'map', 'online', 'view', 'saves', 'hall', 'sound', 'xmas', 'santa', 'bag', 'xmasReset'], 'no free sets');
   assert.ok(p.nodes.houseHubCard.textContent.includes('已收集 4/4'));
+  assert.ok(p.nodes.houseHubCard.all().find(n => n.dataset.act === 'xmas').textContent.includes('✨ 奇幻圣诞'), 'the one master switch');
+  assert.ok(!p.nodes.houseHubCard.textContent.includes('圣诞装饰'));
+  let magic = true;
+  p.env.houseWizardry = { isEnabled: () => magic, setEnabled: on => { magic = on; } };
   p.X.setOutfit(1);
   press('sound');
   assert.ok(p.nodes.houseHubCard.textContent.includes('穿着 🎅 圣诞老人礼服') && p.nodes.houseHubCard.textContent.includes('G 扔出圣诞套装'));
   assert.doesNotMatch(IMMERSION, /cycleOutfit|圣诞装扮/);
   press('xmas');
-  assert.equal(p.X.isEnabled(), false);
+  assert.deepEqual([p.X.isEnabled(), magic], [false, false], 'the holiday and the wizardry together');
   assert.deepEqual(names().filter(n => ['xmas', 'santa', 'bag', 'xmasReset', 'outfit'].includes(n)), ['xmas'], 'off: only the switch is left');
   assert.ok(!p.nodes.houseHubCard.textContent.includes('圣诞套装') && !p.nodes.houseHubCard.textContent.includes('Tab 背包'));
   press('xmas');
+  assert.deepEqual([p.X.isEnabled(), magic], [true, true]);
   p.X.resetSeasonExperience();
   press('sound');
   assert.ok(p.nodes.houseHubCard.textContent.includes('未获得（唤圣诞老人拆礼盒）') && p.nodes.houseHubCard.textContent.includes('✓ 全新'));

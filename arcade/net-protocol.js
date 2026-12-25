@@ -12,7 +12,7 @@
     maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 4,
   });
   const CINEMA_SEATS = Object.freeze(Array.from({ length: 6 }, (_, index) => 'seat-' + index));
-  const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄', tvlive: '📡',
+  const EMOTES = Object.freeze({ wave: '👋', clap: '👏', heart: '❤️', popcorn: '🍿', laugh: '😄', tvlive: '📡', tvdirect: '✨',
     santa: '🎅', gift: '🎁', snow: '❄️' });
   const LIMITS = Object.freeze({
     maxName: 24, maxChat: 140, maxTitle: 120, maxUrl: 512, maxRoomGuests: 6, presenceHz: 20,
@@ -39,6 +39,18 @@
 
   const TABLE_GAMES = Object.freeze(['liars-tavern', 'splash-dash', 'fire-ice', 'starlight-arena', 'sunset-circuit']);
   const TABLE_LIMITS = Object.freeze({ maxBytes: 2048, maxDepth: 5, maxTo: 64 });
+  const XMAS_GIFTS = 12;                 // holiday-christmas.js GIFT_SPOTS
+  function xmasGifts(list) {
+    if (!Array.isArray(list) || list.length > XMAS_GIFTS) return null;
+    const out = [], ids = new Set();
+    for (const g of list) {
+      if (!g || !Number.isInteger(g.id) || g.id < 1 || g.id > 64 || ids.has(g.id) || !Number.isInteger(g.hatId) || g.hatId < 1 || g.hatId > 4
+        || !Number.isInteger(g.spot) || g.spot < 0 || g.spot >= XMAS_GIFTS) return null;
+      ids.add(g.id);
+      out.push({ id: g.id, hatId: g.hatId, spot: g.spot });
+    }
+    return out;
+  }
 
   // A plain JSON tree from any realm: bounded depth, finite numbers, no prototype keys or local paths.
   function safeTree(value, depth) {
@@ -257,6 +269,14 @@
         break;
       case 'xmas_hat': {
         // holiday-christmas.js calls this field `type`; on the wire it is `kind`. Hats live in the hall only.
+        // The host's Santa ceremony: the gift list, or clearing the plaza.
+        if (raw.kind === 'reset') { msg.kind = 'reset'; break; }
+        if (raw.kind === 'santa') {
+          const gifts = xmasGifts(raw.gifts);
+          if (!gifts) return invalid;
+          Object.assign(msg, { kind: 'santa', gifts, count: gifts.length });
+          break;
+        }
         if (!['drop', 'take', 'unbox'].includes(raw.kind) || raw.room !== '大厅'
           || !Number.isInteger(raw.hatId) || raw.hatId < 1 || raw.hatId > 4) return invalid;
         Object.assign(msg, { kind: raw.kind, hatId: raw.hatId, room: raw.room });
@@ -287,6 +307,15 @@
         });
         break;
       }
+      case 'table_enter':
+      case 'table_leave':
+        if (!TABLE_GAMES.includes(raw.game)) return invalid;
+        msg.game = raw.game;
+        break;
+      case 'cinema_control_policy':
+        if (typeof raw.allowGuests !== 'boolean') return invalid;
+        msg.allowGuests = raw.allowGuests;
+        break;
       case 'cinema_state':
         if (!['none', 'file', 'site', 'live'].includes(raw.mode) || typeof raw.playing !== 'boolean'
           || !finite(raw.pos) || raw.pos < 0 || !finite(raw.rate) || raw.rate < 0.5
@@ -295,6 +324,7 @@
           mode: raw.mode, src: sanitizeMediaUrl(raw.src), title: sanitizeText(raw.title, LIMITS.maxTitle),
           playing: raw.playing, pos: raw.pos, rate: raw.rate,
         });
+        if (raw.mode === 'live' && raw.forced === true) msg.forced = true;
         break;
       case 'webroom_state':
         Object.assign(msg, {

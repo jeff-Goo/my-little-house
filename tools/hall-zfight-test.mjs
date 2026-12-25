@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openHall, zFights, facesOfDraws } from './hall-geometry.mjs';
+import { read } from './hall-test-fixture.mjs';
 
 const GAP = .008;
 const list = pairs => pairs.slice(0, 8).map(p => `${p.a.group || '-'} #${p.a.look} | ${p.b.group || '-'} #${p.b.look}: ${(p.gap * 1000).toFixed(1)} mm apart at ${p.at}`).join('\n  ');
@@ -27,6 +28,9 @@ test('the auditor itself: finds a coplanar pair, a 5 mm pair and back-to-back fa
 
 const worst = [];
 const hall = openHall();
+// The floating candles and the wand's stand (hogwarts-magic.js): on by default, so they count in every check here.
+hall.run(read('hogwarts-magic.js'), 'hogwarts-magic.js');
+assert.ok(hall.count('houseWizardry.drawHall(1)') > 0, 'the wizardry is on');
 const clean = (name, view, only = () => true) => {
   const { faces, calls } = hall.frame(view);
   assert.ok(faces.length > 15000, `${name}: the whole hall was drawn (${faces.length} faces)`);

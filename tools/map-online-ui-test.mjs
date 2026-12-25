@@ -266,49 +266,155 @@ function netWorld() {
     receive({ type: 'peer_joined', peer: { peerId: 'g1', name: '甲', role: 'guest', shirt: '#2f8fd8', allowedRooms: ['大厅', '影院'] } });
   };
   const key = (type, code, extra) => { const e = press(code, extra); (listeners[type] || []).forEach(fn => fn(e)); };
-  return { c, document, panel, sent, ptt, receive, goOnline, key, unlocks: () => unlocks, relocks: () => relocks };
+  return { c, document, panel, sent, ptt, receive, goOnline, open: () => socket.onopen(), key, unlocks: () => unlocks, relocks: () => relocks };
 }
 
-await test('offline: O toggles the panel, the two tabs switch, T explains itself', () => {
+const shownNodes = root => root.children.flatMap(c => (c.hidden || c.tagName === 'DETAILS' && !c.open ? [] : [c, ...shownNodes(c)]));
+const tabOf = (n, id) => n.document.getElementById('mpTab-' + id), pageOf = (n, id) => n.document.getElementById('mpPage-' + id);
+
+await test('offline: one compact card; permissions, passcode and server folded away; T and Y explain themselves', () => {
   const n = netWorld(), net = n.c.houseNet;
   assert.equal(n.panel().hidden, true);
   net.togglePanel();
   assert.equal(n.panel().hidden, false);
   assert.match(n.panel().textContent, /联机与好友未联机✕ \(O \/ Esc\)/);
-  const panes = n.panel().all().filter(x => x.className === 'mp-pane');
-  assert.deepEqual(panes.map(p => p.hidden), [false, true]);
-  const inputs = () => n.panel().all().filter(x => x.tagName === 'INPUT');
-  assert.deepEqual(inputs().slice(0, 2).map(i => i.type), ['text', 'color']);
-  byText(n.panel(), '去朋友小屋做客').click();
-  assert.deepEqual(panes.map(p => p.hidden), [true, false]);
-  assert.ok(panes[1].contains(inputs().find(i => i.type === 'color')), 'nickname and colour follow the tab');
-  assert.ok(byText(panes[1], '敲门进入'));
-  assert.match(panes[0].textContent, /日记室 🔒 始终私密编程室 🔒 始终私密/);
-  net.togglePanel();
-  assert.equal(n.panel().hidden, true);
-  assert.equal(n.relocks(), 1);
-  net.quickChat();
-  assert.equal(n.document.getElementById('quickChatBar'), null);
-  assert.match(n.document.getElementById('mpToast').textContent, /联机后可按 Y 聊天/);
+  const seen = shownNodes(n.panel()), inputs = seen.filter(x => x.tagName === 'INPUT');
+  assert.deepEqual(inputs.map(i => i.type), ['text', 'color', 'text'], 'nickname, colour, invitation');
+  assert.ok(byText(n.panel(), '创建联机房间') && byText(n.panel(), '敲门进入'));
+  assert.ok(!seen.some(x => ['mpStrip', 'mpDeck', 'mpTabs'].includes(x.id)), 'no dashboard yet');
+  const folds = n.panel().all().filter(x => x.tagName === 'DETAILS');
+  assert.deepEqual(folds.map(f => f.open), [false, false]);
+  assert.match(folds[0].textContent, /^⚙️ 开放房间权限/);
+  assert.match(folds[0].textContent, /日记室 🔒 始终私密编程室 🔒 始终私密/);
+  assert.ok(folds[0].all().filter(x => x.type === 'checkbox').length >= 5);
+  assert.ok(folds[1].find(x => x.type === 'password'));
+  // What is ticked in the fold is what the room opens with, and the invitation is still checked.
+  const box = folds[0].find(x => x.type === 'checkbox' && !x.checked);
+  box.checked = true;
+  byText(n.panel(), '敲门进入').click();
+  assert.match(n.document.getElementById('mpToast').textContent, /邀请链接格式不对/);
+  n.goOnline();
+  const create = n.sent.find(m => m.type === 'create_room');
+  assert.ok(create.allowedRooms.includes(box.value) && create.name === '小房主' && create.shirt === '#e52521');
+  const m = netWorld();
+  inputs.length = 0;
+  m.panel().all().find(x => x.placeholder === '粘贴朋友发来的邀请链接').value = 'https://x.test/arcade/?room=aaaaaaaa&invite=bbbbbbbb';
+  byText(m.panel(), '敲门进入').click();
+  assert.match(m.panel().textContent, /正在连接/);
+  const quiet = netWorld();
+  quiet.c.houseNet.togglePanel(); quiet.c.houseNet.togglePanel();
+  assert.equal(quiet.panel().hidden, true);
+  assert.equal(quiet.relocks(), 1);
+  quiet.c.houseNet.quickChat();
+  assert.equal(quiet.document.getElementById('quickChatBar'), null);
+  assert.match(quiet.document.getElementById('mpToast').textContent, /联机后可按 Y 聊天/);
 });
 
-await test('online: dashboard with the docked voice deck; Esc closes and undocks', () => {
+await test('online: a strip, the voice bar and three tabs, one page at a time', () => {
   const n = netWorld(), net = n.c.houseNet;
   net.togglePanel();
-  byText(n.panel(), '邀请好友来做客')?.click();
   n.goOnline();
-  const text = n.panel().textContent;
-  for (const word of [/● 房主 · 2 人在线/, /复制邀请链接/, /🔓 锁门/, /离开房间/, /按住说话 \(T\)/, /空间语音 \(R\)/, /甲/]) assert.match(text, word);
-  assert.ok(n.panel().find(x => x.className === 'mp-volume'));
+  const strip = n.document.getElementById('mpStrip'), deck = n.document.getElementById('mpDeck');
+  assert.match(strip.textContent, /AAAAAA2 人在线📋 复制邀请退出/);
+  assert.deepEqual(['friends', 'share', 'settings'].map(id => tabOf(n, id).textContent), ['👥 好友', '📺 共享', '⚙️ 设置']);
+  const open = () => ['friends', 'share', 'settings'].filter(id => !pageOf(n, id).hidden);
+  assert.deepEqual(open(), ['friends'], 'friends first');
   const chat = n.document.getElementById('mpChatBar');
-  assert.ok(chat.classList.contains('mp-docked') && n.panel().contains(chat));
+  assert.ok(chat.classList.contains('mp-docked') && n.panel().contains(chat) && !chat.hidden);
+  for (const id of ['share', 'settings', 'friends']) {
+    tabOf(n, id).click();
+    assert.deepEqual(open(), [id]);
+    assert.deepEqual(['friends', 'share', 'settings'].map(t => tabOf(n, t).getAttribute('aria-selected') === 'true'), ['friends', 'share', 'settings'].map(t => t === id));
+    assert.equal(chat.hidden, id !== 'friends', 'the chat is with the friends');
+    assert.ok(shownNodes(deck).some(x => /点击开麦/.test(x.textContent)), 'the microphone on every tab');
+  }
+  n.document.getElementById('mpTabs').dispatch('keydown', { code: 'ArrowLeft' });
+  assert.deepEqual(open(), ['settings']);
+  assert.equal(n.document.activeElement, tabOf(n, 'settings'));
+  // Nothing that was in the old dashboard is lost.
+  assert.match(deck.textContent, /按住说话 \(T\)/);
+  assert.match(pageOf(n, 'friends').textContent, /甲[\s\S]*静音[\s\S]*请出[\s\S]*拍张合影[\s\S]*按 Y/);
+  assert.ok(pageOf(n, 'friends').find(x => x.className === 'mp-volume'));
+  assert.match(pageOf(n, 'share').textContent, /片名[\s\S]*清晰 720p[\s\S]*省流 540p[\s\S]*投浏览器标签页/);
+  assert.match(pageOf(n, 'settings').textContent, /开放区域[\s\S]*始终私密[\s\S]*🔓 锁门[\s\S]*语音与对讲[\s\S]*电台滤镜[\s\S]*提示音/);
+  const link = pageOf(n, 'settings').find(x => x.readOnly);
+  assert.match(link.value, /room=aaaaaaaa&invite=bbbbbbbb/);
+  // The chosen page and the microphone's own button survive whatever happens in the room.
+  const mic = byText(deck, '🎙️ 点击开麦');
   n.receive({ type: 'knock_request', knockId: 'k1', name: '乙' });
-  assert.match(n.panel().textContent, /🔔 乙 正在敲门开门拒绝/);
+  assert.deepEqual(open(), ['settings']);
+  assert.equal(byText(deck, '🎙️ 点击开麦'), mic);
+  assert.equal(tabOf(n, 'friends').textContent, '👥 好友 (1)');
+  assert.ok(tabOf(n, 'friends').classList.contains('mp-alert'));
+  tabOf(n, 'friends').click();
+  assert.match(pageOf(n, 'friends').textContent, /^🔔 乙 正在敲门开门拒绝/, 'at the top');
+  byText(pageOf(n, 'friends'), '开门').click();
+  assert.ok(n.sent.some(m => /knock|admit/.test(JSON.stringify(m)) && JSON.stringify(m).includes('k1')));
+  const boxes = pageOf(n, 'settings').all().filter(x => x.type === 'checkbox'), before = n.sent.length;
+  boxes[0].checked = !boxes[0].checked;
+  boxes[0].dispatch('change');
+  assert.equal(n.sent.at(-1).type, 'update_rooms');
+  assert.ok(n.sent.length > before);
+  byText(pageOf(n, 'settings'), '🔓 锁门').click();
+  assert.deepEqual([n.sent.at(-1).type, n.sent.at(-1).locked], ['lock_room', true]);
   assert.equal(net.mapFriends().length, 0, 'no avatars module, no positions');
+});
+
+await test('one press copies the invitation; where the clipboard is refused the link is shown to copy by hand', async () => {
+  const n = netWorld(), copied = [];
+  n.c.houseNet.togglePanel();
+  n.goOnline();
+  n.c.navigator = { clipboard: { writeText: async text => { copied.push(text); } } };
+  byText(n.panel(), '📋 复制邀请').click();
+  await null; await null;
+  assert.match(copied[0], /room=aaaaaaaa&invite=bbbbbbbb/);
+  assert.match(n.document.getElementById('mpToast').textContent, /链接已复制/);
+  n.c.navigator = undefined;
+  byText(n.panel(), '📋 复制邀请').click();
+  assert.equal(pageOf(n, 'settings').hidden, false);
+  assert.match(n.document.getElementById('mpToast').textContent, /Ctrl/);
+});
+
+await test('voice mode: a two-way switch in the panel, one button in the floating bar; Esc closes and puts everything back', () => {
+  const n = netWorld(), net = n.c.houseNet;
+  let toggles = 0;
+  n.c.houseRtc.toggleRadio = () => { toggles++; return true; };
+  net.togglePanel();
+  n.goOnline();
+  const deck = n.document.getElementById('mpDeck'), chat = n.document.getElementById('mpChatBar'), names = root => shownNodes(root).filter(x => x.tagName === 'BUTTON').map(x => x.textContent);
+  assert.deepEqual(names(deck), ['🎙️ 点击开麦', '🗣️ 按住说话 (T)', '3D 空间', '📻 对讲']);
+  assert.deepEqual(['3D 空间', '📻 对讲'].map(t => byText(deck, t).getAttribute('aria-pressed')), ['true', 'false']);
+  byText(deck, '3D 空间').click();
+  assert.equal(toggles, 0, 'already there');
+  byText(deck, '📻 对讲').click();
+  assert.equal(toggles, 1);
   assert.equal(net.handleEscape(), true);
   assert.equal(n.panel().hidden, true);
   assert.equal(chat.parentNode, n.document.body);
-  assert.ok(chat.find(x => x.className === 'mp-voice'), 'voice buttons back in the floating bar');
+  const row = chat.find(x => x.className === 'mp-voice');
+  assert.ok(row, 'voice buttons back in the floating bar');
+  assert.ok(names(row).includes('🎧 空间语音 (R)') && !names(row).includes('3D 空间') && names(row).includes('📸 拍张合影'));
+  net.togglePanel(); tabOf(n, 'share').click(); net.togglePanel();
+  assert.equal(chat.hidden, false, 'the floating chat does not depend on the tab');
+  net.togglePanel();
+  byText(n.panel(), '退出').click();
+  assert.match(n.panel().textContent, /创建联机房间/);
+  assert.equal(chat.hidden, true);
+  assert.ok(!shownNodes(n.panel()).some(x => ['mpStrip', 'mpDeck', 'mpTabs'].includes(x.id)));
+});
+
+await test('a guest: the same three tabs, without the host\'s controls', () => {
+  const n = netWorld();
+  n.c.houseNet.togglePanel();
+  n.panel().all().find(x => x.placeholder === '粘贴朋友发来的邀请链接').value = 'https://x.test/arcade/?room=aaaaaaaa&invite=bbbbbbbb';
+  byText(n.panel(), '敲门进入').click();
+  n.open();
+  n.receive({ type: 'welcome', peerId: 'g9', roomId: 'aaaaaaaa', hostName: '房主甲', allowedRooms: ['大厅', '影院'], peers: [{ peerId: 'h', name: '房主甲', role: 'host', shirt: '#2f8fd8', allowedRooms: ['大厅', '影院'] }] });
+  assert.match(n.document.getElementById('mpStrip').textContent, /🏠 房主甲的家2 人在线退出/);
+  assert.equal(byText(n.panel(), '📋 复制邀请'), undefined);
+  assert.match(pageOf(n, 'settings').textContent, /开放区域大厅、影院/);
+  assert.ok(!/锁门|请出/.test(n.panel().textContent));
+  assert.match(pageOf(n, 'share').textContent, /自动出现在影院和网络房/);
 });
 
 await test('Y opens quick chat, Enter sends and returns, Esc cancels; T is push-to-talk and P is not', () => {

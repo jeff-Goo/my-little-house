@@ -245,3 +245,73 @@ test('room.js bridge: source and game checked, unsubscribed on close', () => {
   say({ v: 1, type: 'exit', game: 'liars-tavern' });
   assert.ok(!classes.has('ready') && !classes.has('seamless') && subs.msg.size === 0 && subs.ctx.size === 0);
 });
+
+test('relay: the first to sit down runs the table, without the house host, and it passes on when they go', async () => {
+  const relay = createRelayServer({ port: 0, heartbeatMs: 0, joinTimeoutMs: 0 });
+  const { port } = await relay.start();
+  try {
+    const host = await client(port);
+    host.send({ type: 'create_room', name: '房主', shirt: '#e52521' });
+    const room = await host.until(m => m.type === 'room_created', 'room_created');
+    assert.deepEqual(room.tableHosts, {});
+    const join = async name => {
+      const c = await client(port);
+      c.send({ type: 'knock', roomId: room.roomId, inviteCode: room.inviteCode, name, shirt: '#2266ff' });
+      const knock = await host.until(m => m.type === 'knock_request' && m.name === name, 'knock');
+      host.send({ type: 'admit', knockId: knock.knockId });
+      c.welcome = await c.until(m => m.type === 'welcome', 'welcome');
+      c.id = c.welcome.peerId;
+      return c;
+    };
+    const a = await join('甲'), b = await join('乙');
+    b.send({ type: 'table_enter', game: 'fire-ice' });
+    await a.until(m => m.type === 'table_host' && m.game === 'fire-ice' && m.hostId === b.id, 'B is table host');
+    a.send({ type: 'table_enter', game: 'fire-ice' });
+    await a.sync(1);
+    b.send({ type: 'table_msg', game: 'fire-ice', payload: { k: 'start' } });
+    assert.equal((await a.until(m => m.type === 'table_msg', 'from table host')).isHost, true);
+    a.send({ type: 'table_msg', game: 'fire-ice', payload: { k: 'join' } });
+    assert.equal((await b.until(m => m.type === 'table_msg', 'from player')).isHost, false);
+    const late = await join('丙');
+    assert.deepEqual(late.welcome.tableHosts, { 'fire-ice': b.id });
+    b.close();
+    await a.until(m => m.type === 'table_host' && m.hostId === a.id, 'A takes over');
+    a.send({ type: 'table_leave', game: 'fire-ice' });
+    await late.until(m => m.type === 'table_host' && m.hostId === null, 'empty table');
+    // A first table_msg seats its sender, so a game that never says table_enter still has a host.
+    late.send({ type: 'table_msg', game: 'splash-dash', payload: { k: 'hi' } });
+    await a.until(m => m.type === 'table_host' && m.game === 'splash-dash' && m.hostId === late.id, 'auto seat');
+  } finally {
+    for (const ws of sockets.splice(0)) ws.close();
+    await relay.close();
+  }
+});
+
+test('relay: a guest works the cinema remote until the host says no', async () => {
+  const relay = createRelayServer({ port: 0, heartbeatMs: 0, joinTimeoutMs: 0 });
+  const { port } = await relay.start();
+  try {
+    const host = await client(port);
+    host.send({ type: 'create_room', name: '房主', shirt: '#e52521' });
+    const room = await host.until(m => m.type === 'room_created', 'room_created');
+    const a = await client(port);
+    a.send({ type: 'knock', roomId: room.roomId, inviteCode: room.inviteCode, name: '甲', shirt: '#2266ff' });
+    const knock = await host.until(m => m.type === 'knock_request', 'knock');
+    host.send({ type: 'admit', knockId: knock.knockId });
+    const me = (await a.until(m => m.type === 'welcome', 'welcome')).peerId;
+    const state = { type: 'cinema_state', mode: 'site', src: 'https://vimeo.com/123456', title: 'x', playing: true, pos: 3, rate: 1 };
+    a.send(state);
+    const got = (await host.until(m => m.type === 'cinema_sync', 'host hears the guest')).cinema;
+    assert.deepEqual([got.controllerId, got.controllerName, got.revision], [me, '甲', 1]);
+    a.send({ ...state, mode: 'none', src: '' });
+    host.send({ type: 'cinema_control_policy', allowGuests: false });
+    await a.until(m => m.type === 'cinema_control' && m.allowGuests === false, 'policy');
+    host.log.length = 0;
+    a.send(state);
+    await a.sync(2); await host.sync(3);
+    assert.equal(host.log.filter(m => m.type === 'cinema_sync').length, 0);
+  } finally {
+    for (const ws of sockets.splice(0)) ws.close();
+    await relay.close();
+  }
+});

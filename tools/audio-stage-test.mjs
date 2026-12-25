@@ -935,3 +935,26 @@ test('13. Wiring: script order, camera, cinema, film share, the Mac bridge, and 
   const windows = swift.slice(swift.indexOf('private func neteaseWindowTrack'), swift.indexOf('CGWindowListCopyWindowInfo('));
   assert.match(windows, /CGPreflightScreenCaptureAccess\(\)/, 'window titles are read only where that is already allowed');
 });
+
+test('31. Outside the front doors the hall fades to nothing by 28 m, duller all the way; indoors nothing changes', () => {
+  const H = load();
+  H.stage.getInput('hall');
+  const at = (x, z) => H.stage.outdoorAcoustics(x, z);
+  assert.deepEqual(plain(at(0, 21.5)), { gain: 1, cutoff: 20000, room: 1 });
+  assert.deepEqual(plain(at(6, 0)), { gain: 1, cutoff: 20000, room: 1 });
+  let last = at(0, 21.6);
+  for (let z = 22; z < 49.5; z += 0.5) {
+    const now = at(0, z);
+    assert.ok(now.gain < last.gain && now.cutoff < last.cutoff && now.room <= last.room, 'falls at ' + z);
+    last = now;
+  }
+  near(at(0, 49.5).gain, 0); near(at(0, 49.5).cutoff, 650); assert.equal(at(0, 29.5).room, 0);
+  const door = () => H.audio.all('biquad').find(b => b.type === 'lowpass' && b.frequency.value >= 20000);
+  assert.ok(door(), 'indoors the doorway filter sits at Nyquist');
+  const swift = read('desktop/mac/HouseDesktop.swift'), win = read('desktop/win/src/wall_stage_dsp.hpp');
+  for (const source of [swift, win]) {
+    assert.match(source, /hall && [\w.]+ > 21\.5/);
+    assert.match(source, /pow\(1 - \w+, 1\.85\) \* [\w:]*cos\(/);
+    assert.match(source, /20000 \* [\w:]*pow\(650(\.0)? \/ 20000, [\w:]*pow\(\w+, 0\.72\)\)/);
+  }
+});

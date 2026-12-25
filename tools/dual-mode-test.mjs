@@ -262,12 +262,12 @@ const BILI = 'https://www.bilibili.com/video/BV1xx411c7mD?spm=123';
 const VIMEO = 'https://vimeo.com/76979871';
 const DOUYIN = 'https://www.douyin.com/video/7300000000000000000';
 
-test('cinema-sync.js isDirectEligible: YouTube / Bilibili / Vimeo only (Douyin stays live)', () => {
+test('cinema-sync.js isDirectEligible: YouTube / Bilibili / Vimeo and single Douyin clips', () => {
   const { sync } = makeSyncHarness();
   assert.equal(sync.isDirectEligible(YT), true);
   assert.equal(sync.isDirectEligible(BILI), true);
   assert.equal(sync.isDirectEligible(VIMEO), true);
-  assert.equal(sync.isDirectEligible(DOUYIN), false);
+  assert.equal(sync.isDirectEligible(DOUYIN), true);
   assert.equal(sync.isDirectEligible('https://b23.tv/abc123'), false, 'short b23.tv waits for canonical BV redirect');
   assert.equal(sync.isDirectEligible('https://www.youtube.com/'), false, 'homepage is not a video');
   assert.equal(sync.isDirectEligible('https://www.bilibili.com/'), false);
@@ -362,7 +362,7 @@ test('net.js / cinema.js / tvbridge.js wiring is in place and bare-VM safe', () 
   assert.match(net, /videoQuality === 'smooth' \? 'smooth' : 'hd'/);
   assert.match(net, /DIRECT_STABLE_MS = 1200/);
   assert.match(net, /setContentHint\(screenPlaying\(\) \? 'motion' : 'detail'\)/);
-  assert.match(net, /'✨ 恢复满屏自动高清同步'/);
+  assert.match(net, /'✨ 本地原画同步'/);
   assert.match(net, /kind: 'tvlive'/);
   // The hand-off sends the site state BEFORE the silent teardown.
   const hand = net.slice(net.indexOf('function handOffToDirect'), net.indexOf('function requestLiveTv'));
@@ -392,7 +392,7 @@ test('net.js / cinema.js / tvbridge.js wiring is in place and bare-VM safe', () 
   assert.match(tv, /imageSmoothingQuality = 'high'/);
 
   const sync = readArcade('cinema-sync.js');
-  assert.match(sync, /'📡 改看房主直播'/);
+  assert.match(sync, /'📡 远端直播串流'/);
   assert.match(sync, /requestLiveTv/);
 
   const swift = readFileSync(path.join(ROOT, 'desktop/mac/HouseDesktop.swift'), 'utf8');

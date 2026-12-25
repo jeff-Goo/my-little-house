@@ -104,6 +104,54 @@ test('relay: hats reach friends who may see the hall, only the host drives the c
   }
 });
 
+test('relay: the Santa ceremony is the host\'s, each box opens once, and late friends see what is left', async () => {
+  const gifts = [1, 2, 3, 4].map(id => ({ id, hatId: id, spot: id - 1 }));
+  assert.equal(check({ type: 'xmas_hat', kind: 'santa', gifts }).msg.count, 4);
+  assert.equal(check({ type: 'xmas_hat', kind: 'reset' }).ok, true);
+  for (const bad of [null, [{ id: 1, hatId: 9, spot: 0 }], [gifts[0], gifts[0]], [{ id: 1, hatId: 1, spot: 12 }]])
+    assert.equal(check({ type: 'xmas_hat', kind: 'santa', gifts: bad }).ok, false, JSON.stringify(bad));
+  const relay = createRelayServer({ port: 0, heartbeatMs: 0, joinTimeoutMs: 0 });
+  const { port } = await relay.start();
+  const open = [];
+  const join = async (host, room, name) => {
+    const guest = await client(port);
+    open.push(guest);
+    guest.send({ type: 'knock', roomId: room.roomId, inviteCode: room.inviteCode, name, shirt: '#3b82f6' });
+    host.send({ type: 'admit', knockId: (await host.next('knock_request')).knockId });
+    return [guest, await guest.next('welcome')];
+  };
+  const settle = () => new Promise(done => setTimeout(done, 120));
+  const unbox = { type: 'xmas_hat', kind: 'unbox', boxId: 2, hatId: 2, room: '大厅' };
+  try {
+    const host = await client(port);
+    open.push(host);
+    host.send({ type: 'create_room', name: '房主', shirt: '#e52521', allowedRooms: [] });
+    const created = await host.next('room_created');
+    const [guest, first] = await join(host, created, '甲');
+    assert.equal(first.xmasSanta, null);
+    guest.send({ type: 'xmas_hat', kind: 'santa', gifts });
+    await settle();
+    assert.equal(host.count('xmas_hat'), 0, 'a guest cannot call Santa');
+    host.send({ type: 'xmas_hat', kind: 'santa', gifts });
+    assert.deepEqual((await guest.next('xmas_hat')).gifts, gifts);
+    guest.send(unbox);
+    assert.equal((await host.next('xmas_hat')).boxId, 2);
+    host.send(unbox);
+    await settle();
+    assert.equal(guest.count('xmas_hat'), 0, 'the second press on the same box goes nowhere');
+    const [, late] = await join(host, created, '乙');
+    assert.deepEqual(late.xmasSanta, { gifts, opened: [2] });
+    guest.send({ type: 'xmas_hat', kind: 'reset' });
+    host.send({ type: 'xmas_hat', kind: 'reset' });
+    assert.equal((await guest.next('xmas_hat')).kind, 'reset');
+    const [, after] = await join(host, created, '丙');
+    assert.equal(after.xmasSanta, null);
+  } finally {
+    for (const c of open) c.close();
+    await relay.close();
+  }
+});
+
 test('net.js: outfit events go out as `kind` and come back as `type` with the thrower name', () => {
   const sent = [], applied = [];
   const env = vm.createContext({ isOnline: () => true, protocol: () => protocol, send: m => sent.push(m), root: { houseChristmas: { applyRemoteHatEvent: e => applied.push(e) } } });

@@ -324,13 +324,11 @@
       if (!at) stage.recenter();                         // face the barrel
       gun.arm(at, chair, folk, chair.clone().multiplyScalar(at ? 0.86 : 0.55));
       vignette.classList.toggle('self', !at);
-      vignette.classList.add('on');
     }
     const shotKey = view.shot ? `${roundKey}:${view.shot.seat}:${view.shot.k}` : '';
     if (shotKey && shotKey !== seen.shot) {
       seen.shot = shotKey;
       const at = local(view.shot.seat), live = view.shot.live;
-      vignette.classList.remove('on');
       gun.fire(live);
       if (live && !at) {
         blind.classList.remove('on');
@@ -351,6 +349,9 @@
         voice(winner, 'laugh', true);
       });
     }
+    // The orange border is a plain function of the state: on only while a trigger is waiting to be pulled.
+    const inRoulette = !!(s && s.phase === 'roulette' && view.reveal && !view.shot);
+    vignette.classList.toggle('on', inRoulette);
     seen.phase = s?.phase || '';
     // Your own fall waits for the shot to be heard before the view sinks.
     stage.setEliminated(!!s && view.mySeat !== null && !s.alive[view.mySeat]);
@@ -514,6 +515,14 @@
     (at ? tags[at - 1].root : mine).classList.toggle('speaking', on);
     if (on && at) folk?.talk(at, 0.22);
   }
+  // Friends talking on the house voice. Only seats lit from here are put out from here.
+  const houseLit = new Set();
+  function houseSpeaking(data) {
+    const talking = new Set(Array.isArray(data.speakingPeers) ? data.speakingPeers : []);
+    if (data.localSpeaking) talking.add('self');
+    for (const id of talking) { houseLit.add(id); speaking(id, true); }
+    for (const id of [...houseLit]) if (!talking.has(id)) { houseLit.delete(id); speaking(id, false); }
+  }
   const mic = globalThis.TavernVoice?.create({
     send: (to, payload) => table.sendRtc(to, payload), onSpeaking: speaking, onStatus: micSay,
     onChange(state) {
@@ -645,6 +654,7 @@
   });
   window.addEventListener('message', e => {
     if (e.source !== window.parent || !EMBEDDED || !e.data) return;
+    if (e.data.type === 'house-voice-speaking') { houseSpeaking(e.data); return; }
     table.receive(e.data);
     if (typeof e.data.parentMicOn === 'boolean') setParentMic(e.data.parentMicOn);
   });

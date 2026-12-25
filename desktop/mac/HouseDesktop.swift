@@ -377,6 +377,33 @@ private func neteaseAccessibility(pid: pid_t) -> (playing: Bool?, title: String,
     return found
 }
 
+/// Presses 控制 → 暂停 in the NetEase app. Unlike the play/pause media key it can never start anything, or reach
+/// another player. False when Accessibility is not allowed or the menu has no such item.
+private func neteasePressPause(pid: pid_t) -> Bool {
+    guard AXIsProcessTrusted() else { return false }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.4)
+    func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    func list(_ element: AXUIElement) -> [AXUIElement] {
+        ((read(element, kAXChildrenAttribute) as? [AnyObject]) ?? []).compactMap {
+            CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil
+        }
+    }
+    func title(_ element: AXUIElement) -> String { read(element, kAXTitleAttribute) as? String ?? "" }
+    guard let bar = read(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return false }
+    for heading in list(bar as! AXUIElement) where ["控制", "Controls"].contains(title(heading)) {
+        for menu in list(heading) {
+            for item in list(menu) where ["暂停", "Pause"].contains(title(item)) {
+                return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+            }
+        }
+    }
+    return false
+}
+
 /// Dedicated host NSView wrapping WallWebView so CoreAnimation 3D homography transforms
 /// live on a layer we own (never fighting WKWebView's internal layer geometry).
 private final class WallHostView: NSView {
@@ -1112,6 +1139,7 @@ private final class WallStageDSP: @unchecked Sendable {
         var ahead = 0
         var ringing = false                                              // the diffuse tail holds sound
         var l1: Float = 0, l2: Float = 0, l3: Float = 0, r1: Float = 0, r2: Float = 0, r3: Float = 0
+        var farL: Float = 0, farL2: Float = 0, farR: Float = 0, farR2: Float = 0    // the hall heard from outside
     }
     /// Places in the parameter block: 19 speakers of six values, then these.
     /// `device` starts 14 values (see `device(_:)`); `feedback` starts four, one per line of the diffuse tail;
@@ -1121,7 +1149,9 @@ private final class WallStageDSP: @unchecked Sendable {
         static let warm = 122, low = 123, mud = 124, presence = 125, air = 126, airHz = 127, clean = 128
         static let cross = 129, wallHz = 130, subBell = 131, subBoost = 132, device = 133
         static let feedback = 147
-        static let threshold = 151, slope = 152, knee = 153, attack = 154, release = 155, bounce = 156, count = 162
+        static let threshold = 151, slope = 152, knee = 153, attack = 154, release = 155, bounce = 156
+        /// The one-pole coefficient of the doorway low-pass heard from outside the hall; 1 = indoors, no filter.
+        static let outer = 162, count = 163
     }
     private static let speakerCount = 19, ringSize = 16384, ringCount = 11, chunk = 128, lookAhead = 64
     private static let filterCount = 55, meterCount = 9
@@ -1300,8 +1330,21 @@ private final class WallStageDSP: @unchecked Sendable {
             console = 0.55 * t * t * (3 - 2 * t)
             stage = (1 - console * console).squareRoot()
         }
+        // Outside the front doors the hall falls away, silent 28 m out, duller all the way; its room sound is
+        // gone after 8 m. The same curve as audio-stage.js.
+        var outGain = 1.0, outRoom = 1.0, outer = 1.0
+        if hall && request.z > 21.5 {
+            let x = request.x * 0.65, z = request.z - 21.5
+            let outDist = (x * x + z * z).squareRoot()
+            let outRatio = max(0, min(1, outDist / 28.0))
+            outGain = outRatio >= 1 ? 0 : pow(1 - outRatio, 1.85) * cos(outRatio * Double.pi * 0.5)
+            let outCutoff = 20000 * pow(650.0 / 20000, pow(outRatio, 0.72))
+            outRoom = max(0, 1 - outDist / 8)
+            outer = 1 - exp(-2 * Double.pi * min(outCutoff, rate * 0.45) / rate)
+        }
+        p[P.outer] = Float(outer)
         // How far the room reaches out of the head: the wet level, and everything that is not in front.
-        let wet = request.depth == "natural" ? 0.62 : request.depth == "imax" ? 1.45 : 1.0
+        let wet = (request.depth == "natural" ? 0.62 : request.depth == "imax" ? 1.45 : 1.0) * outRoom
         let around = request.depth == "natural" ? 0.80 : request.depth == "imax" ? 1.32 : 1.0
         for (i, speaker) in Self.speakers.enumerated() {
             let dx = speaker.x - request.x, dy = speaker.y - ear, dz = speaker.z - request.z
@@ -1343,7 +1386,7 @@ private final class WallStageDSP: @unchecked Sendable {
         p[P.warm] = request.preset == "hifi" ? 1 : 0
         for (i, value) in Self.device(request.device).enumerated() { p[P.device + i] = Float(value) }
         // The first bounce off the west and the east wall, each from where that wall lies for this head.
-        p[P.walls] = headphones ? 0.075 : 0
+        p[P.walls] = headphones ? Float(0.075 * outRoom) : 0
         p[P.wallHz] = hall ? 5200 : 3800
         let half = hall ? 6.1 : 12.0, x = max(-half, min(half, request.x))
         for wall in 0..<2 {
@@ -1360,7 +1403,7 @@ private final class WallStageDSP: @unchecked Sendable {
         p[P.threshold] = Float(tone.threshold); p[P.slope] = Float(slope); p[P.knee] = Float(tone.knee)
         p[P.attack] = Float(1 - exp(-16 / (tone.attack * rate)))
         p[P.release] = Float(1 - exp(-16 / (tone.release * rate)))
-        p[P.post] = Float(pow(10, (makeUp + tone.post) / 20))
+        p[P.post] = Float(pow(10, (makeUp + tone.post) / 20) * outGain)
     }
 
     private func distance(_ x: Double, _ y: Double, _ z: Double) -> Double { (x * x + y * y + z * z).squareRoot() }
@@ -1531,6 +1574,7 @@ private final class WallStageDSP: @unchecked Sendable {
         let head0 = now[P.head], spk0 = now[P.speakers], theatre0 = now[P.theatre], control0 = now[P.control], post0 = now[P.post]
         let walls0 = now[P.walls]
         for i in P.head..<P.bounce { now[i] += (aim[i] - now[i]) * glide }
+        now[P.outer] += (aim[P.outer] - now[P.outer]) * glide
         retune()
         let wallsUp = (now[P.walls] - walls0) * step
         let headUp = (now[P.head] - head0) * step, spkUp = (now[P.speakers] - spk0) * step, postUp = (now[P.post] - post0) * step
@@ -1616,7 +1660,7 @@ private final class WallStageDSP: @unchecked Sendable {
 
         // The two side walls: their delays glide slowly (80 ms), so walking bends no pitch.
         if walls0 < 1e-5 && wallsUp <= 0 {
-            for i in P.bounce..<P.count { now[i] = aim[i] }
+            for i in P.bounce..<P.outer { now[i] = aim[i] }
         } else {
             let slow: Float = 1 - expf(-1 / (0.08 * rate))
             for wall in 0..<2 {
@@ -1645,7 +1689,7 @@ private final class WallStageDSP: @unchecked Sendable {
         let listen: Float = 1 - expf(-1 / (0.010 * rate)), follow: Float = 1 - expf(-1 / (0.002 * rate))
         let recover: Float = 1 - expf(-1 / (0.120 * rate)), rise: Float = 1 / (0.060 * rate)
         let top: Float = 0.891, window = Self.lookAhead
-        let warm = now[P.warm], thin = now[P.device]
+        let warm = now[P.warm], thin = now[P.device], outer = now[P.outer]
         for n in 0..<count {
             head += headUp; spk += spkUp; post += postUp
             var l = accL[n] * head + flatL[n] * spk, r = accR[n] * head + flatR[n] * spk
@@ -1688,8 +1732,16 @@ private final class WallStageDSP: @unchecked Sendable {
             s.ahead = s.ahead + 1 == window ? 0 : s.ahead + 1
             s.fade = min(1, s.fade + rise)
             let level = s.ceiling * s.fade
-            outL[n] = max(-top, min(top, oldL * level))
-            outR[n] = max(-top, min(top, oldR * level))
+            var farL = max(-top, min(top, oldL * level)), farR = max(-top, min(top, oldR * level))
+            if outer < 0.9999 {                              // two gentle poles: the sound through a doorway
+                s.farL += (farL - s.farL) * outer; s.farL2 += (s.farL - s.farL2) * outer
+                s.farR += (farR - s.farR) * outer; s.farR2 += (s.farR - s.farR2) * outer
+                farL = s.farL2; farR = s.farR2
+            } else {
+                s.farL = farL; s.farL2 = farL; s.farR = farR; s.farR2 = farR
+            }
+            outL[n] = farL
+            outR[n] = farR
         }
         s.write = (start + count) & mask
         state.pointee = s
@@ -1781,6 +1833,7 @@ private final class NativeWallAudioStage: @unchecked Sendable {
         if old != wanted { link?.dsp.set(wanted) }
         if timer == nil || quick != wanted.meters { startTimer(quick: wanted.meters) }
         if let old, old.source != wanted.source {        // never go on tapping the app that was left
+            probes = 0; failures = 0                     // a new source gets its full set of tries at once
             retry(after: 0)
             lastState = ""
             say("waiting")
@@ -4108,6 +4161,24 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         return (track, true)
     }
 
+    /// "Pause" must never start NetEase, and the media key goes to whoever played last. So: only when NetEase is
+    /// seen playing; its own menu first; the key only while Apple Music is certainly not playing.
+    private nonisolated func pauseNetease(pid: pid_t, musicPid: pid_t?) -> String {
+        let menu = neteaseAccessibility(pid: pid).playing
+        if menu == false { return "" }
+        var sounding = false
+        if #available(macOS 14.2, *) { sounding = NativeWallAudioStage.helpers(for: "netease").contains { $0.running } }
+        guard menu == true || sounding else { return "" }
+        if neteasePressPause(pid: pid) { return "" }
+        if musicPid != nil {
+            let (rc, state, _) = runProcess("/usr/bin/osascript", ["-e", "tell application \"Music\" to player state as string"])
+            var musicPlaying = rc == 0 && state.trimmingCharacters(in: .whitespacesAndNewlines) == "playing"
+            if rc != 0, #available(macOS 14.2, *) { musicPlaying = NativeWallAudioStage.helpers(for: "music").contains { $0.running } }
+            if musicPlaying { return "Apple Music 正在播放，未发送媒体键；请在网易云音乐里暂停" }
+        }
+        return postMediaKey(16) ? "" : "提示：开启「系统设置 → 辅助功能」授权后可一键暂停网易云，或使用键盘 F8 媒体键"
+    }
+
     private func handleStereo(_ data: [String: Any]) {
         let app = (data["app"] as? String) ?? "music"
         let cmd = (data["cmd"] as? String) ?? "status"
@@ -4121,6 +4192,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
 
         let pid = musicAppPid(app)
+        let musicPid = app == "netease" && cmd == "pause" ? musicAppPid("music") : nil
         let artwork = artworkCache
 
         stereoQueue.async { [weak self] in
@@ -4226,7 +4298,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             var hint = ""
             if cmd == "volume", let v = volVal {
                 _ = self.runProcess("/usr/bin/osascript", ["-e", "set volume output volume \(v)"])
-            } else if cmd == "playpause" || cmd == "play" || cmd == "pause" {
+            } else if cmd == "pause" {
+                if let pid { hint = self.pauseNetease(pid: pid, musicPid: musicPid) }
+            } else if cmd == "playpause" || cmd == "play" {
                 if !self.postMediaKey(16) {
                     hint = "提示：开启「系统设置 → 辅助功能」授权后可一键遥控网易云播放/切歌，或使用键盘 F8 媒体键"
                 }

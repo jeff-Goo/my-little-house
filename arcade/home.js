@@ -1092,8 +1092,10 @@ if (typeof window !== 'undefined' && window.__houseOpening) {
     dx=Number(dx); dy=Number(dy);
     if(!Number.isFinite(dx) || !Number.isFinite(dy)) return;
     if(dx || dy) wake();
-    if(lookPaused()) return;
     dx=clamp(dx,-MAX_STEP_PX,MAX_STEP_PX); dy=clamp(dy,-MAX_STEP_PX,MAX_STEP_PX);
+    // Gliding through the memory tunnel the mouse turns the traveller's head, not the room's camera (gallery.js).
+    if(typeof galleryTransitionLook==='function' && galleryTransitionLook(dx,dy)) return;
+    if(lookPaused()) return;
     // Mouse right = turn right, mouse up = look up (same sense as a drag).
     if(firstPerson) kid.face-=dx*LOOK_PER_PX;
     else cameraRig.turn(-dx*LOOK_PER_PX);

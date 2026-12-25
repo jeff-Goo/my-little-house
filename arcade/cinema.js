@@ -719,9 +719,17 @@ const houseCinema = (() => {
   function wallKey(code) {
     if(!ARROWS.has(code) || (!wallParked && !wallDocked)) return false;
     if(typeof scene==='undefined' || scene!=='影院') return false;
+    noteAction();
     if(streamMode && streamBridge) {
       if(!streamNativeOpened) return false;
       streamBridge.postMessage({ owner: 'cinema', action:'key', url:streamURL, key:code });
+      return true;
+    }
+    if(streamMode && (siteEmbedKind==='youtube' || siteEmbedKind==='vimeo') && (code==='ArrowLeft' || code==='ArrowRight')) {
+      const at=siteEmbedTime(), step=code==='ArrowLeft' ? -5 : 5;
+      if(at===null || !controlSiteEmbed('seekTo',[Math.max(0,at+step),true])) return false;
+      osd(step<0 ? '« 5 秒' : '5 秒 »');
+      window.houseCinemaSync?.updateSiteMedia?.(streamURL,streamTitle,{t:Math.max(0,at+step),paused:siteEmbedPlaying()===false,rate:1});
       return true;
     }
     if(wallDocked || !ui?.video || !hasVideo()) return false;   // docked film: keyboard() has it
@@ -740,6 +748,7 @@ const houseCinema = (() => {
     return true;
   }
 
+  const noteAction=()=>{ if(typeof window!=='undefined') window.houseCinemaSync?.onLocalAction?.(); };
   function resolutionBadge(width,height) {
     if(!(width>0 && height>0)) return '';
     const tier=width>=7680 && height>=4320?'8K UHD':width>=3840 && height>=2160?'4K UHD'
@@ -839,17 +848,19 @@ const houseCinema = (() => {
   // Site opened by the multiplayer host (never echoed back), and the in-page YouTube/Bilibili embed state.
   let streamFromRemote=false, parkAfterOpen=false, siteEmbedMuted=false, siteEmbedKind='', siteClock=null, ytListening=false;
   const ARROWS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
-  const YT_ORIGIN = 'https://www.youtube-nocookie.com';
+  const YT_ORIGIN = 'https://www.youtube.com';
+  const YT_ORIGINS = new Set([YT_ORIGIN, 'https://www.youtube-nocookie.com']);
   const VIMEO_ORIGIN = 'https://player.vimeo.com';
   const YT_COMMANDS = new Set(['playVideo', 'pauseVideo', 'seekTo', 'mute', 'unMute', 'setPlaybackRate']);
   // Live WebRTC screen share from the host (multiplayer). Lives in #cinemaVideo.srcObject.
-  let liveStream=null, liveTitle='', liveMutedBefore=false;
+  let liveStream=null, liveTitle='', liveMutedBefore=false, liveHandle=null;
   const DOCK_EYE = { x: 0, y: 2.67, z: 1.05 };
   const DOCK_TARGET = { x: 0, y: 2.67, z: -4.94 };
   const DOCK_FOV = 0.85;
   const FRAME_TOP = 4.91;   // walnut header bar over the screen (northParts)
   const WALL_BASE_W = 1280, WALL_BASE_H = 720;  // = inner screen 7.36 × 4.14 m (16:9, no stretch)
   const WALL_FILL_BASE_W = WALL_BASE_W, WALL_FILL_BASE_H = WALL_BASE_H;
+  const paintDocked=()=>{ if(typeof document!=='undefined') document.body?.classList?.toggle?.('cinema-docked',!!wallDocked); };
   const isOpen=()=>!!ui?.dialog.open || wallDocked;
   const isWallDocked=()=>wallDocked;
   const hasVideo=()=>!!videoURL || !!liveStream;
@@ -961,7 +972,7 @@ const houseCinema = (() => {
       } catch {}
     });
     window.addEventListener('message', e => {
-      if (e.origin !== YT_ORIGIN || siteEmbedKind !== 'youtube' || !ui?.embedFrame || e.source !== ui.embedFrame.contentWindow) return;
+      if (!YT_ORIGINS.has(e.origin) || siteEmbedKind !== 'youtube' || !ui?.embedFrame || e.source !== ui.embedFrame.contentWindow) return;
       if (typeof e.data !== 'string' || e.data.length > 20000) return;
       let data;
       try { data = JSON.parse(e.data); } catch { return; }
@@ -976,7 +987,7 @@ const houseCinema = (() => {
       if (info.muted === false) siteEmbedMuted = false;
       siteClock = clock;
       // A host watching in a plain browser shares the real embed position too.
-      if (streamMode && !streamBridge && !streamFromRemote && clock.playing !== null) {
+      if (streamMode && !streamBridge && (!streamFromRemote || window.houseNet?.canControlCinema?.()) && clock.playing !== null) {
         window.houseCinemaSync?.updateSiteMedia?.(streamURL, streamTitle,
           { t: clock.t, paused: !clock.playing, rate: clock.rate });
       }
@@ -1353,7 +1364,7 @@ const houseCinema = (() => {
     if(sweepStep) return `正在巡检：${sweepStep.label} (${sweepStep.index}/${sweepStep.total})`;
     if(streamMode && streamURL) return audioStage()?.webStatus?.().live
       ? '在线音轨经本机实时处理 · 头部追踪已开启' : (window.houseDesktop?.platform === 'windows' ? '在线网页音轨由 Windows 桌面端接管；本地影片始终可用 7.1.4 声场' : '在线网页音轨由 Mac 桌面端接管；本地影片始终可用 7.1.4 声场');
-    if(liveStream) return '房主的实时投屏走系统原声';
+    if(liveStream) return liveHandle ? '远端直播串流 · 7.1.4 虚拟全景声实时声场' : '远端直播串流 · 系统原声';
     if(!videoURL) return '播放本地影片后，声场自动生效';
     if(filmStaged===false) return '这部影片正以原声播放（声场暂不可用）';
     if(state.mode==='speakers') return '外放澄澈 · 不经过 HRTF 与混响';
@@ -1466,6 +1477,7 @@ const houseCinema = (() => {
     const preset = Object.hasOwn(streamSites, siteOrUrl) ? streamSites[siteOrUrl] : null;
     const url = preset ? preset.url : normalizeStreamURL(siteOrUrl);
     if (!url) return false;
+    if (!opts.fromRemote) noteAction();
     if (!ui && typeof document !== 'undefined' && document.getElementById('cinemaOverlay')) init();
     const native = typeof window !== 'undefined' && window.houseDesktop?.native &&
       typeof window.houseDesktop.postMessage === 'function' ? window.houseDesktop : null;
@@ -1481,6 +1493,7 @@ const houseCinema = (() => {
       if (ui?.streamURL) ui.streamURL.value = url;
       if (ui?.dialog?.open) ui.dialog.close();
       wallDocked = true;
+      paintDocked();
       wallParked = false;
       lastDockKey = '';
       lastQuadKey = '';
@@ -1529,6 +1542,7 @@ const houseCinema = (() => {
       }
     } else {
       wallDocked = true;
+      paintDocked();
       wallParked = false;
       streamOpenSent = false;
       lastStreamRect = null;
@@ -1570,6 +1584,7 @@ const houseCinema = (() => {
       if (ui?.dialog?.open) ui.dialog.close();
       // Stay in 3D roaming: the film appears on the cinema wall with depth occlusion.
       wallDocked = false;
+      paintDocked();
       wallParked = true;
       lastDockKey = '';
       lastQuadKey = '';
@@ -1644,7 +1659,7 @@ const houseCinema = (() => {
       siteClock = { t: media.t, at: Date.now(), playing: !media.paused, rate: media.rate };
       streamLastMedia = media;
     }
-    if (u && !streamFromRemote && typeof window !== 'undefined') {
+    if (u && typeof window !== 'undefined' && (!streamFromRemote || window.houseNet?.canControlCinema?.())) {
       // Douyin feed: the address bar never changes while scrolling, so share the playing clip's own link.
       const vid = m && typeof m === 'object' && typeof m.vid === 'string' && /^\d{15,22}$/.test(m.vid) ? m.vid : '';
       const shared = vid && isDouyinFeed(u) ? 'https://www.douyin.com/video/' + vid : u;
@@ -1663,7 +1678,7 @@ const houseCinema = (() => {
     if (!ui && document.getElementById('cinemaOverlay')) init();
     if (!ui?.video) return false;
     const label = String(title ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120);
-    if (liveStream === stream) { liveTitle = label; syncDock(); return true; }
+    if (liveStream === stream) { liveTitle = label; stageLive(); syncDock(); return true; }
     resetSiteEmbed();
     if (streamMode) {
       clearBrowserEmbed();
@@ -1710,15 +1725,36 @@ const houseCinema = (() => {
           if (liveStream !== stream || !ui?.video) return;
           ui.video.muted = false;
           ui.video.play?.()?.catch?.(() => {});
+          stageLive();
           syncDock();
         };
         for (const ev of ['pointerdown', 'keydown', 'touchend']) document.addEventListener(ev, unlock, true);
       }
       syncDock();
     });
+    stageLive();
     syncDock();
     return true;
   }
+  // The friend's copy of the host's sound goes through the room's speakers. The element stays muted while it
+  // does; with no running WebAudio it simply plays as it always did.
+  function stageLive() {
+    if (!liveStream || liveHandle || !ui?.video || !liveStream.getAudioTracks?.().length) return;
+    const handle = audioStage()?.attachStream?.(liveStream, 'cinema');
+    if (!handle) return;
+    liveHandle = { ...handle, muted: false };
+    ui.video.muted = true;
+    audioStage()?.setRoom?.('cinema');
+    ui.video.addEventListener?.('volumechange', stageVolume);
+    stageVolume();
+    syncAcoustic();
+  }
+  function stageVolume() {
+    if (!liveHandle || !ui?.video) return;
+    if (!ui.video.muted) { liveHandle.muted = false; ui.video.muted = true; }      // an "unmute" press
+    liveHandle.setVolume(liveHandle.muted ? 0 : ui.video.volume ?? 1);
+  }
+  const isLiveStaged = () => !!liveHandle;
   function closeLiveStream() {
     if (!liveStream) return false;
     try { ui.video.pause(); } catch {}
@@ -1750,6 +1786,11 @@ const houseCinema = (() => {
     if (!liveStream) return;
     liveStream=null;
     liveTitle='';
+    if (liveHandle) {
+      ui?.video?.removeEventListener?.('volumechange', stageVolume);
+      liveHandle.detach();
+      liveHandle=null;
+    }
     if (ui?.video) {
       try { ui.video.srcObject=null; } catch {}
       ui.video.muted=liveMutedBefore;
@@ -1773,6 +1814,7 @@ const houseCinema = (() => {
     const fillVideo = (reason === AUTO_REMOTE_PARK && streamFromRemote) ? true : streamFill;
     if (!hasActiveMedia() || (streamMode && !streamBridge && !streamEmbedURL(streamURL))) { closeScreen(); return; }
     wallDocked = false;
+    paintDocked();
     wallParked = true;
     lastDockKey = '';
     lastQuadKey = '';
@@ -1800,6 +1842,7 @@ const houseCinema = (() => {
     if (wallDocked) { parkWall(); return; }
     wallParked = true;
     wallDocked = false;
+    paintDocked();
     lastDockKey = '';
     lastQuadKey = '';
     if (ui.dialog.open) ui.dialog.close();
@@ -1831,6 +1874,7 @@ const houseCinema = (() => {
     lastStreamQuad = null;
     wallParked = false;
     wallDocked = false;
+    paintDocked();
     lastDockKey = '';
     lastQuadKey = '';
     if (ui?.dock) ui.dock.hidden = true;
@@ -1865,6 +1909,7 @@ const houseCinema = (() => {
     lastStreamRect = null;
     lastStreamQuad = null;
     wallDocked = false;
+    paintDocked();
     wallParked = false;
     lastDockKey = '';
     lastQuadKey = '';
@@ -1970,6 +2015,7 @@ const houseCinema = (() => {
     syncDock();
   }
   async function select(index, autoPlay=false) {
+    noteAction();
     const file=files[index];
     if(!file) return;
     releaseVideo();
@@ -2061,6 +2107,8 @@ const houseCinema = (() => {
     if(code==='Space' && target?.tagName==='BUTTON') return;
     if(!['Space','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyM','KeyF'].includes(code)) return;
     event.preventDefault();
+    noteAction();
+    if(code==='KeyM' && !event.repeat && liveHandle) { liveHandle.muted=!liveHandle.muted; stageVolume(); return; }
     if(code==='Space' && !event.repeat && videoURL) {
       if(video.paused) video.play().catch(()=>{ui.status.textContent='无法播放此视频';});
       else video.pause();
@@ -2203,6 +2251,7 @@ const houseCinema = (() => {
     }
     button('cinemaDockPlay',()=>{
       if(!videoURL && !liveStream) return;
+      noteAction();
       if(ui.video.paused) ui.video.play().catch(()=>{}); else ui.video.pause();
       syncDock();
     });
@@ -2235,6 +2284,7 @@ const houseCinema = (() => {
     ++session;
     if(canUseWallMode()) {
       wallDocked=true;
+      paintDocked();
       wallParked=false;
       lastDockKey='';
       lastQuadKey='';
@@ -2262,6 +2312,6 @@ const houseCinema = (() => {
     ui.video.focus();
   }
 
-  return Object.freeze({seatView,seatWheel,forgetView,wallKey,leaveRoom,isHeld:()=>!!away,drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,verb,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
+  return Object.freeze({seatView,seatWheel,forgetView,wallKey,leaveRoom,isHeld:()=>!!away,drawRoom,drawCeiling,hit,obstacles,seats,seatCoords,currentTitle,sitIn,standUp,prompt,verb,use,open,openStream,openRemoteSite,controlSiteEmbed,unmuteSiteEmbed,isSiteEmbedMuted,isSiteOnWall,hasNativeStream,currentStreamTitle,siteEmbedTime,siteEmbedPlaying,currentSiteKind,openLiveStream,closeLiveStream,isLiveStreaming,isLiveStaged,isStreamFilled,currentStreamUrl,currentStreamMedia,nativeState,close,isOpen,isWallDocked,isWallProjecting,dockCamera,syncWallViewport,flushWallQuad,parkWall,handleEscape,projectToWall,stopWallProjection,srtToVtt,resolutionBadge,movieCodec});
 })();
 if(typeof window!=='undefined') window.houseCinema=houseCinema;

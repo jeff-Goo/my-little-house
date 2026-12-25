@@ -960,6 +960,8 @@ const houseIndoorVilla = (() => {
       }
     }
     flames(11.32, .2, 0, true, 'diary-east', '日记室');
+    // Floating books, the quill and the star-rings (hogwarts-magic.js).
+    if (typeof houseWizardry !== 'undefined') houseWizardry.drawStudy(typeof clock === 'number' ? clock : 0);
   }
 
   // ---------------------------------------------------------------- gallery

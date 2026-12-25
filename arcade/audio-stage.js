@@ -96,6 +96,15 @@
       ['galSW', '西南回廊'], ['LFE', '大厅低音炮']],
   });
   const BURST_S = 0.55;
+  /* The hall heard from outside its front doors (z > 21.5): gain falls to nothing 28 m out, the top is taken off
+     on the way (20 kHz -> 650 Hz) and the room sound is gone after 8 m. The same in HouseDesktop.swift. */
+  const DOOR_Z = 21.5;
+  function outdoorAcoustics(x, z) {
+    if (!(z > DOOR_Z)) return { gain: 1, cutoff: 20000, room: 1 };
+    const dist = Math.hypot((x || 0) * 0.65, z - DOOR_Z), ratio = Math.max(0, Math.min(1, dist / 28));
+    return { gain: ratio >= 1 ? 0 : Math.pow(1 - ratio, 1.85) * Math.cos(ratio * Math.PI * 0.5),
+      cutoff: 20000 * Math.pow(650 / 20000, Math.pow(ratio, 0.72)), room: Math.max(0, 1 - dist / 8) };
+  }
 
   const prefs = { loaded: false, mode: 'headphones', preset: null, device: 'flat', depth: 'wide', webTap: true };    // preset null: each room's own
   let sweep = null;                   // { room, list, at, onStep, node, gate } while the speakers are being checked
@@ -271,7 +280,9 @@
     // The hall's stage and console pairs stand still; only their gains follow the listener (placeHall).
     if (!cinema) {
       bus.stageGain = gain(1); bus.consoleGain = gain(0); bus.gallery = gain(0);
-      for (const node of [bus.stageGain, bus.consoleGain, bus.gallery]) node.connect(bus.head);
+      for (const node of [bus.stageGain, bus.consoleGain]) node.connect(bus.head);
+      bus.galleryOut = gain(1);
+      chain(bus.gallery, bus.galleryOut, bus.head);
       const airy = [0, 1].map(channel => {
         const high = biquad('highpass', 180, 0.7);
         fold.connect(high, channel);
@@ -354,11 +365,14 @@
 
     // ---- the room itself, and the control room it turns into with the studio preset
     const send = chain(stereo, biquad('highpass', 180, 0.7));
+    // The hall's own room sound (reverb, walls, gallery) has one more hand on it, for whoever steps outside.
+    let roomOut = sum;
+    if (!cinema) { roomOut = bus.roomOut = gain(1); roomOut.connect(sum); }
     for (const [key, ir] of [['wet', spec.ir], ['control', CONTROL_ROOM]]) {
       const convolver = ctx.createConvolver();
       convolver.buffer = impulse(ir);
       bus[key] = gain(0);
-      chain(send, convolver, bus[key], sum);
+      chain(send, convolver, bus[key], roomOut);
     }
 
     // ---- the first bounce off the west and the east wall; placeWalls says how late, and at which ear
@@ -372,7 +386,7 @@
       l.connect(ears, 0, 0); r.connect(ears, 0, 1);
       return { wall, delay, left: l, right: r };
     });
-    chain(ears, bus.walls, sum);
+    chain(ears, bus.walls, roomOut);
     placeWalls(bus, [...spec.ear, 0, 0, -1]);
 
     // ---- tone, tube warmth, compression, the output device, limiter and true-peak ceiling
@@ -390,7 +404,12 @@
     chain(bus.air, ...shaper(tube, '2x'), biquad('highpass', 20, BUTTERWORTH), bus.warm, bus.comp);
     const eq = bus.device = { hp: biquad('highpass', 2, BUTTERWORTH), low: biquad('lowshelf', 45, undefined, 0), a: biquad('peaking', 280, 1.1, 0),
       b: biquad('peaking', 3000, 1.2, 0), c: biquad('peaking', 5800, 2.2, 0), high: biquad('highshelf', 11500, undefined, 0) };
-    bus.ceiling = chain(bus.comp, bus.post, eq.hp, eq.low, eq.a, eq.b, eq.c, eq.high, bus.limiter, ...shaper(ceiling, '4x'));
+    const through = [];
+    if (!cinema) {                                          // wide open indoors: a low-pass at Nyquist passes all
+      bus.doorway = biquad('lowpass', (ctx.sampleRate || 48000) / 2, BUTTERWORTH);
+      through.push(bus.doorway, bus.outGain = gain(1));
+    }
+    bus.ceiling = chain(bus.comp, bus.post, eq.hp, eq.low, eq.a, eq.b, eq.c, eq.high, bus.limiter, ...through, ...shaper(ceiling, '4x'));
     bus.ceiling.connect(ctx.destination);
     bus.ceiling.connect(analyser);
     apply(bus, true);
@@ -515,6 +534,24 @@
       if (ok) changed();
       return ok;
     } catch { return false; }
+  }
+  // A live MediaStream (the host's shared TV) as this room's source. null: play it the ordinary way.
+  function attachStream(stream, name = 'cinema') {
+    try {
+      if (!ensure() || !ctx.createMediaStreamSource) return null;
+      const bus = busOf(known(name));
+      wake();
+      if (!running()) return null;
+      const node = ctx.createMediaStreamSource(stream), gain = ctx.createGain();
+      node.connect(gain);
+      gain.connect(bus.input);
+      setMulti(bus, false);
+      changed();
+      return {
+        setVolume(v) { gain.gain.value = Math.max(0, Math.min(1, v)); },
+        detach() { try { node.disconnect(); gain.disconnect(); } catch { /* already apart */ } },
+      };
+    } catch { return null; }
   }
   function getInput(name = 'hall') {
     try {
@@ -755,6 +792,12 @@
       if (bus.placed && param.setTargetAtTime) param.setTargetAtTime(value, ctx.currentTime, 0.16);
       else param.value = value;
     }
+    const out = outdoorAcoustics(at[0], at[2]), open = (ctx.sampleRate || 48000) / 2;
+    for (const [param, value] of [[bus.doorway.frequency, at[2] > DOOR_Z ? Math.min(out.cutoff, open) : open],
+      [bus.outGain.gain, out.gain], [bus.roomOut.gain, out.room], [bus.galleryOut.gain, out.room]]) {
+      if (bus.placed && param.setTargetAtTime) param.setTargetAtTime(value, ctx.currentTime, 0.16);
+      else param.value = value;
+    }
     bus.placed = true;
   }
   /* Image sources: a wall `d` metres away answers 2d / 343 s later (never sooner than 14 ms: earlier it would only
@@ -866,7 +909,7 @@
   }
 
   root.houseAudioStage = Object.freeze({
-    MODES, PRESETS, DEVICES, DEPTHS, LAYOUT, attachMedia, getInput, tap, setRoom, setMode, setPreset, setDevice, setDepth, getState, onChange,
+    MODES, PRESETS, DEVICES, DEPTHS, LAYOUT, outdoorAcoustics, attachMedia, attachStream, getInput, tap, setRoom, setMode, setPreset, setDevice, setDepth, getState, onChange,
     runChannelSweep, stopChannelSweep,
     updateListener, getSpectrum, getChannelLevels, getContext: () => ctx,
     setWebSource, setWebTap, webStatus, watchLevels, onNativeTap,

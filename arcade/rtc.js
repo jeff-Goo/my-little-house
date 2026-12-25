@@ -7,7 +7,7 @@
   const root = typeof window !== 'undefined' ? window : globalThis;
 
   const LIMITS = { maxSdpBytes: 16384, maxIceBatch: 8, maxCandidateBytes: 1024, maxVoicePeers: 4 };
-  const SPEAK_LEVEL = 0.045;       // RMS above this counts as talking
+  const SPEAK_LEVEL = 0.022;       // RMS above this counts as talking
   const SPEAK_HANG_MS = 350;       // keep "speaking" for a moment after the last loud frame
   const PTT_RELEASE_MS = 8000;     // stop the mic device this long after a push-to-talk release
   const DUCK_RATIO = 0.35;         // movie volume while someone talks
@@ -308,7 +308,101 @@
     if (entry.dcRetryTimer) clearTimeout(entry.dcRetryTimer);
     entry.dcRetryTimer = 0;
     dropData(peerId, entry);
+    dropPose(entry);
     try { entry.pc.close(); } catch {}
+  }
+
+  // Opus as music: stereo, 192 kbps, variable rate. The line says what this end wants to receive, so both the
+  // sharer's offer and the watcher's answer carry it.
+  function enhanceOpusStereoSdp(sdp) {
+    const pts = [...String(sdp).matchAll(/^a=rtpmap:(\d+) opus\/48000/gim)].map(m => m[1]);
+    const want = { stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '256000', cbr: '0' };
+    let out = String(sdp);
+    for (const pt of pts) {
+      const fmtp = new RegExp(`^a=fmtp:${pt} ([^\r\n]*)`, 'm');
+      const found = fmtp.exec(out);
+      const params = (found ? found[1].split(';') : []).map(p => p.trim()).filter(p => p && !(p.split('=')[0] in want));
+      const line = `a=fmtp:${pt} ${params.concat(Object.entries(want).map(([k, v]) => `${k}=${v}`)).join(';')}`;
+      out = found ? out.replace(fmtp, line)
+        : out.replace(new RegExp(`^(a=rtpmap:${pt} opus/[^\r\n]*)(\r?\n)`, 'im'), `$1$2${line}$2`);
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ positions: 'house-pose'
+  // Unordered and never retransmitted: a late position is worth nothing. Only on connections that exist
+  // anyway (voice, a shared screen, photos); everyone else is reached through the relay.
+
+  const POSE_LABEL = 'house-pose', POSE_PING_MS = 5000, POSE_BACKLOG = 16384;
+  let poseListener = null, poseTimer = 0;
+  const poseClock = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+  const poseOpen = entry => !!entry && !!entry.pose && entry.pose.readyState === 'open';
+
+  // One side of each pair opens it: the host, and between two guests the lower id.
+  const opensPose = (from, to) => from === 'host' || (!!opts.hostPeerId && to !== opts.hostPeerId && opts.peerId < to);
+
+  function pingPose(entry) {
+    if (!poseOpen(entry)) return;
+    try { entry.pose.send(JSON.stringify({ t: 'ping', ts: poseClock() })); } catch { /* next time */ }
+  }
+  function attachPose(peerId, entry, dc) {
+    entry.pose = dc;
+    const mine = () => conns.get(peerId) === entry && entry.pose === dc;
+    dc.onopen = () => {
+      if (!mine()) return;
+      if (!poseTimer && typeof setInterval === 'function') poseTimer = setInterval(() => { for (const e of conns.values()) pingPose(e); }, POSE_PING_MS);
+      pingPose(entry);
+    };
+    dc.onmessage = event => {
+      const data = event && event.data;
+      if (!mine() || typeof data !== 'string' || data.length > 1024) return;
+      let msg;
+      try { msg = JSON.parse(data); } catch { return; }
+      if (msg?.t === 'ping') {
+        try { dc.send(JSON.stringify({ t: 'pong', ts: msg.ts })); } catch {}
+      } else if (msg?.t === 'pong') {
+        const sample = poseClock() - msg.ts;
+        if (Number.isFinite(sample) && sample >= 0) {
+          entry.poseRtt = entry.poseRtt === null ? sample : entry.poseRtt * 0.6 + sample * 0.4;
+          changed();
+        }
+      } else if (poseListener) {
+        try { poseListener(peerId, msg); } catch { /* the listener's own fault */ }
+      }
+    };
+    dc.onclose = () => { if (mine()) { entry.pose = null; entry.poseRtt = null; changed(); } };
+    dc.onerror = () => {};
+    if (dc.readyState === 'open') dc.onopen();
+  }
+  function openPose(peerId, entry) {
+    if (entry.pose || typeof entry.pc.createDataChannel !== 'function'
+        || !opensPose(opts.role === 'host' ? 'host' : opts.peerId, peerId)) return;
+    try { attachPose(peerId, entry, entry.pc.createDataChannel(POSE_LABEL, { ordered: false, maxRetransmits: 0 })); } catch {}
+  }
+  function dropPose(entry) {
+    const dc = entry && entry.pose;
+    if (!dc) return;
+    entry.pose = null;
+    entry.poseRtt = null;
+    dc.onopen = dc.onmessage = dc.onclose = null;
+    try { dc.close(); } catch {}
+  }
+  // To every open channel `allow` accepts; returns the peer ids it went to.
+  function sendPose(text, allow) {
+    const sent = [];
+    for (const [peerId, entry] of conns) {
+      if (!poseOpen(entry) || (allow && !allow(peerId)) || entry.pose.bufferedAmount > POSE_BACKLOG) continue;
+      try { entry.pose.send(text); sent.push(peerId); } catch { /* the relay carries this one */ }
+    }
+    return sent;
+  }
+  function onPose(cb) { poseListener = typeof cb === 'function' ? cb : null; }
+  // Round trip in ms: to the host when that is direct, else the mean of what is; null when nothing is.
+  function p2pRtt() {
+    const known = [...conns.values()].filter(e => poseOpen(e) && e.poseRtt !== null);
+    if (!known.length) return null;
+    const host = known.find(e => e.peerId === opts?.hostPeerId);
+    return host ? host.poseRtt : known.reduce((sum, e) => sum + e.poseRtt, 0) / known.length;
   }
 
   // ------------------------------------------------------------ photo DataChannel
@@ -419,8 +513,9 @@
   async function sendDescription(peerId, entry) {
     const desc = entry.pc.localDescription;
     if (!desc || !desc.sdp) return;
-    if (bytes(desc.sdp) > limits().maxSdpBytes) return;     // too big for the relay; drop silently
-    signal({ type: desc.type === 'answer' ? 'rtc_answer' : 'rtc_offer', to: peerId, sdp: desc.sdp });
+    const sdp = sharing || [...remote.values()].some(r => r.sharing) ? enhanceOpusStereoSdp(desc.sdp) : desc.sdp;
+    if (bytes(sdp) > limits().maxSdpBytes) return;     // too big for the relay; drop silently
+    signal({ type: desc.type === 'answer' ? 'rtc_answer' : 'rtc_offer', to: peerId, sdp });
   }
 
   async function setLocal(pc, kind) {
@@ -445,6 +540,7 @@
       pendingIce: buffered.slice(0, 64), iceOut: [], iceTimer: 0,
       audioSender: null, screenSenders: [], audio: null, meter: null, screen: null, streams: new Map(),
       scaleDown: 1, statPrev: null, badTicks: 0, healthySince: 0, dc: null, dcRetries: 0, dcRetryTimer: 0,
+      pose: null, poseRtt: null,
     };
     conns.set(peerId, entry);
     remoteOf(peerId);
@@ -473,6 +569,13 @@
     pc.ondatachannel = event => {
       const dc = event && event.channel;
       if (!dc) return;
+      if (dc.label === POSE_LABEL) {
+        const from = opts && peerId === opts.hostPeerId ? 'host' : peerId;
+        if (!opts || conns.get(peerId) !== entry || !opensPose(from, opts.peerId)) { try { dc.close(); } catch {} return; }
+        dropPose(entry);
+        attachPose(peerId, entry, dc);
+        return;
+      }
       // Only the known host opens channels, and only the photo channel is accepted.
       if (!opts || opts.role === 'host' || (opts.hostPeerId && peerId !== opts.hostPeerId)
           || dc.label !== DATA_LABEL || conns.get(peerId) !== entry) {
@@ -492,6 +595,7 @@
     if (micTrack) addMicTrack(entry);
     if (sharing && screenStream) addScreenTracks(entry);
     if (opts.role === 'host' && dataWanted.has(peerId)) openData(peerId, entry);
+    openPose(peerId, entry);
     changed();
     return entry;
   }
@@ -1611,6 +1715,8 @@
     micOpen = ptt = false;
     dataWanted.clear();
     for (const id of [...conns.keys()]) closeEntry(id);
+    if (poseTimer) clearInterval(poseTimer);
+    poseTimer = 0;
     prePeerIce.clear();
     remote.clear();
     if (meterTimer) clearInterval(meterTimer);
@@ -1635,7 +1741,7 @@
     toggleMic, setMic, setPushToTalk, setPeerMuted, setPeerVolume,
     setRelayOnly, startScreenShare, startVideoElementShare, startExternalStream, stopScreenShare,
     setVideoQuality, setContentHint, adaptPolicy, debugStats,
-    setDataPeer, sendData, dataChannel, dataMaxMessageSize,
+    setDataPeer, sendData, dataChannel, dataMaxMessageSize, sendPose, onPose, p2pRtt,
     setRadio, toggleRadio, refreshVoiceGate, getAudioContext: ctx,
     state: snapshot, reset,
   });

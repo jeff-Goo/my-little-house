@@ -1967,17 +1967,34 @@ document.getElementById('barMic')?.addEventListener?.('click', async () => {
   paintBarMic();
   frameEl.contentWindow?.focus?.();
 });
-let tableUnsubs = [];
+let tableUnsubs = [], tableGame = '', voiceTimer = 0, voiceLit = false;
+// Who is talking on the house voice, so a game can light their seat. ~6 Hz while anyone is, once after.
+function relayVoiceSpeaking() {
+  const state = typeof window !== 'undefined' ? window.houseRtc?.state?.() : null;
+  if (!state) return;
+  const speakingPeers = (state.remotePeers || []).filter(p => p.speaking && !p.muted).map(p => p.peerId);
+  const lit = !!state.speaking || speakingPeers.length > 0;
+  if (lit || voiceLit) toGame({ v: 1, type: 'house-voice-speaking', speakingPeers, localSpeaking: !!state.speaking });
+  voiceLit = lit;
+}
 const tableNet = () => typeof houseNet !== 'undefined' && houseNet.getTableContext ? houseNet : null;
 const toGame = data => { if (playing) frameEl.contentWindow?.postMessage?.(data, '*'); };
 function unbridgeTable() {
   for (const off of tableUnsubs.splice(0)) off();
+  if (voiceTimer) clearInterval(voiceTimer);
+  voiceTimer = 0;
+  voiceLit = false;
+  if (tableGame) tableNet()?.leaveTable?.(tableGame);
+  tableGame = '';
 }
 // Online table channel: relay <-> the open game, only for the game that is open.
 function bridgeTable() {
   unbridgeTable();
   const net = tableNet();
   if (!net) return;
+  tableGame = playingId;
+  net.enterTable?.(tableGame);                 // before `init`, so the context already names the table host
+  if (typeof setInterval === 'function') voiceTimer = setInterval(relayVoiceSpeaking, 160);
   tableUnsubs = [
     net.onTableMsg(msg => { if (msg.game === playingId) toGame({ v: 1, type: 'table_recv', msg }); }),
     net.onTableContext(ctx => toGame({ v: 1, type: 'net_ctx', net: ctx, parentMicOn: parentMicOn() })),
@@ -2570,6 +2587,8 @@ function loop(now) {
         gl.uniformMatrix4fv(U.viewProj, false, projection);
         houseChristmas.drawSnow(cam, clock);
       }
+      // Candle flames, golden motes and the wand's light (hogwarts-magic.js), queued for drawLight().
+      if (typeof houseWizardry !== 'undefined') houseWizardry.drawGlow(cam, clock);
       perfPhase('kid', drawCharacters);
       perfPhase(inRoom() ? 'scene' : 'house', drawLight);
       if (wallCutout) {

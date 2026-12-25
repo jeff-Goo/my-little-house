@@ -404,6 +404,129 @@ test('the prompt is redrawn only when the target changes, and hides when not imm
   assert.equal(h.nodes.usePrompt.classList.contains('show'), false);
 });
 
+// ---------------------------------------------------------------- the wand, the wizardry switch, the tunnel, the photo buttons
+const withMagic = () => {
+  const h = house();
+  vm.runInContext(file('arcade/hogwarts-magic.js'), h.env);
+  h.enter();
+  return h;
+};
+
+test('the holly wand: E 荧光闪烁 at its stand, after doors, gifts and stereo, before everything else', () => {
+  const h = withMagic(), { STAND } = h.env.houseWizardry;
+  assert.equal(h.interact.current(), null, 'nothing in the middle of the hall');
+  Object.assign(h.env.kid, { x: STAND.x + 1, z: STAND.z });
+  h.tick();
+  assert.deepEqual([h.interact.current().id, h.interact.current().verb], ['wizard:lumos', '荧光闪烁']);
+  assert.equal(h.nodes.usePrompt.textContent, 'E荧光闪烁');
+  assert.equal(h.env.houseWizardry.lumosPulse(), 0);
+  assert.equal(h.fire('keydown', { code: 'KeyE' }).defaultPrevented, true);
+  h.wait(900);
+  assert.ok(h.env.houseWizardry.lumosPulse() > .9, 'E casts it');
+  h.env.calls_ = () => {};
+  for (const name of ['door', 'lantern', 'stereo']) {
+    SITUATIONS[name](h.env);
+    assert.ok(h.interact.current().id.startsWith(name), name + ' keeps its place');
+    Object.assign(h.env, { nearbyDoor: () => undefined, houseLanterns: undefined, houseStereo: undefined });
+    assert.equal(h.interact.current().id, 'wizard:lumos', 'and gives it back');
+  }
+  SITUATIONS.seat(h.env);
+  h.env.kid.seated = { id: 'sofa' };
+  assert.notEqual(h.interact.current()?.id, 'wizard:lumos', 'someone seated only gets up');
+  h.env.kid.seated = null;
+  h.env.indoorFocus = () => null;
+  h.env.houseWizardry.setEnabled(false);
+  assert.equal(h.interact.current(), null, 'switched off: no prompt');
+});
+
+// A stand-in for holiday-christmas.js that remembers its switch.
+const fakeChristmas = on => ({ isEnabled: () => on, setEnabled(next) { on = next; return on; },
+  OUTFITS: [], currentOutfit: () => 0, closeBag() {} });
+
+test('one master switch ✨ 奇幻圣诞 in the hub: it turns the holiday and the wizardry on and off together', () => {
+  const h = withMagic(), W = h.env.houseWizardry, X = h.env.houseChristmas = fakeChristmas(true);
+  const acts = () => h.buttons().map(b => b.dataset.act), find = () => h.buttons().find(b => b.dataset.act === 'xmas');
+  const both = () => [X.isEnabled(), W.isEnabled()];
+  h.macEscape(); h.tick();
+  assert.ok(!acts().includes('wizardry'), 'no second switch');
+  assert.equal(h.buttons().filter(b => /奇幻圣诞|魔法氛围|圣诞装饰/.test(b.textContent)).length, 1);
+  assert.deepEqual([find().attrs.role, find().attrs['aria-checked']], ['switch', 'true']);
+  assert.ok(find().textContent.includes('✨ 奇幻圣诞') && find().textContent.includes('开'));
+  find().click();
+  assert.deepEqual(both(), [false, false]);
+  assert.equal(find().attrs['aria-checked'], 'false');
+  assert.ok(find().textContent.includes('关'));
+  assert.equal(h.immersion.hubOpen, true, 'the menu stays');
+  find().click();
+  assert.deepEqual(both(), [true, true]);
+  // Out of step (set apart by hand): one press brings them together.
+  W.setEnabled(false);
+  find().click();
+  assert.deepEqual(both(), [false, false]);
+  W.setEnabled(true);
+  find().click();
+  assert.deepEqual(both(), [true, true]);
+  // After the holiday, without its file, the same row is the wizardry's switch.
+  h.env.houseChristmas = undefined;
+  h.immersion.closeHub(); h.tick(); h.immersion.openHub(); h.tick();
+  find().click();
+  assert.equal(W.isEnabled(), false);
+  assert.doesNotMatch(file('arcade/immersion.js') + file('arcade/index.html'), /魔法氛围|圣诞装饰|hub-wizardry/);
+});
+
+test('at startup the wizardry follows a Christmas that is off, unless the player chose it', () => {
+  const src = file('arcade/immersion.js'), from = src.indexOf('  function syncFestive()');
+  const sync = src.slice(from, src.indexOf('\n  }\n', from) + 4);
+  assert.equal(src.split('syncFestive();').length, 2, 'called once');
+  for (const [christmas, stored, expected] of [[false, null, false], [false, 'on', true], [true, null, true], [true, 'off', false], [null, null, true]]) {
+    const store = new Map(stored ? [['house.wizardry.v1', stored]] : []);
+    const env = vm.createContext({ performance: { now: () => 0 },
+      localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) } });
+    env.window = env;
+    vm.runInContext(file('arcade/hogwarts-magic.js'), env);
+    env.houseWizardry ??= vm.runInContext('houseWizardry', env);
+    if (christmas !== null) env.houseChristmas = fakeChristmas(christmas);
+    vm.runInContext(sync + '\nsyncFestive();', env);
+    assert.equal(env.houseWizardry.isEnabled(), expected, `${christmas} ${stored}`);
+  }
+});
+
+test('Esc while the mouse is locked in the memory tunnel never skips the ride and opens no menu', () => {
+  const h = house();
+  h.enter();
+  let riding = true;
+  const done = { then: ok => { done.end = ok; } };
+  h.env.galleryTransitionRiding = () => (riding ? done : null);
+  h.macEscape(); h.tick();
+  assert.deepEqual([riding, h.immersion.hubOpen, h.locked()], [true, false, false]);
+  riding = false; done.end();                              // the ride ran to its end
+  h.wait(350);
+  assert.equal(h.locked(), true, 'and the mouse is back in the room');
+  h.macEscape(); h.tick();
+  assert.equal(h.immersion.hubOpen, true, 'the next Esc is the menu, as ever');
+});
+
+test('#photoButtons lie above the open menu, close it on the first click, and stay hidden while the mouse is locked', () => {
+  const index = file('arcade/index.html'), gallery = file('arcade/gallery.js');
+  const z = id => +index.match(new RegExp(`#${id} \\{[^}]*z-index: (\\d+)`))[1];
+  assert.equal(z('photoButtons'), 48);
+  assert.ok(z('photoButtons') > z('houseHub'));
+  assert.match(index, /body\.mouse-locked[^{]*#photoButtons[^{]*\{[^}]*(display: none|visibility: hidden|opacity: 0)/);
+  // The listener itself, run: it closes the menu before the button's own click handler, and never eats the click.
+  const line = gallery.split('\n').find(l => /buttons\.addEventListener\('click'/.test(l));
+  assert.ok(line, 'one listener on the row');
+  const h = house(), on = {};
+  h.env.houseWizardry = undefined;
+  h.enter(); h.macEscape(); h.tick();
+  h.env.buttons = { addEventListener: (type, fn, capture) => { on[type] = fn; assert.equal(capture, true, 'before the button itself'); } };
+  vm.runInContext(line, h.env);
+  assert.equal(h.immersion.hubOpen, true);
+  on.click({ preventDefault() { throw new Error('the click goes on'); }, stopPropagation() { throw new Error('the click goes on'); } });
+  assert.equal(h.immersion.hubOpen, false);
+  h.env.houseImmersion = undefined;
+  on.click({});
+});
+
 // ---------------------------------------------------------------- alerts
 function withKnock() {
   const h = house();
@@ -504,6 +627,7 @@ test('no innerHTML, eval or blur filter; no leftover "Esc 回…" copy', () => {
   const index = file('arcade/index.html');
   assert.ok(!between(index, '/* immersion.js:', '#room {').includes('backdrop-filter:'));
   assert.ok(index.includes('<script src="home.js"></script>\n<script src="immersion.js"></script>'));
+  assert.ok(index.includes('<script src="touch.js"></script>\n<script src="hogwarts-magic.js"></script>'), 'the wizardry loads after touch.js');
   for (const name of ['home', 'cinema', 'webroom', 'magic', 'gallery'])
     assert.ok(!/Esc 回大厅|Esc 回相册走廊/.test(file(`arcade/${name}.js`)), name);
 });
