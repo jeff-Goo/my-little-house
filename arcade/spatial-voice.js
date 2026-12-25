@@ -19,7 +19,7 @@
   try { radioFilter = root.localStorage?.getItem(FILTER_KEY) !== '0'; } catch { /* storage blocked */ }
 
   const clamp01 = v => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
-  const neverShared = () => root.houseNetProtocol?.NEVER_SHARED || ['日记室', '编程室'];
+  const neverShared = () => root.houseNetProtocol?.NEVER_SHARED || [];
 
   // ------------------------------------------------------------ pure maths
 

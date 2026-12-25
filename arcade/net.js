@@ -11,7 +11,7 @@
   const clockMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const SEATS = ['seat-0', 'seat-1', 'seat-2', 'seat-3', 'seat-4', 'seat-5'];
   const BASE_ROOMS = ['大厅', '影院'];
-  const EXTRA_ROOMS = ['花园', '网络房', '音乐室', '游戏室', '照片厅', '回忆馆'];
+  const EXTRA_ROOMS = ['花园', '网络房', '音乐室', '游戏室', '照片厅', '回忆馆', '日记室', '编程室'];
   const PHOTO_ROOMS = ['照片厅', '回忆馆'];   // opt-in per room session, photos travel P2P only
   const GALLERY_ROOM = '照片厅';
   const MUSIC_ROOM = '音乐室', CINEMA_ROOM = '影院';
@@ -352,7 +352,7 @@
   // The relay's rule about who may see where someone is, kept on the direct path too: never a private room;
   // the host sends a guest only rooms open to that guest; guests send each other only the rooms always open.
   function mayPose(id, room) {
-    const never = protocol()?.NEVER_SHARED || ['日记室', '编程室'];
+    const never = protocol()?.NEVER_SHARED || [];
     if (!room || never.includes(room) || !peers.has(id)) return false;
     if (!isHost() && peers.get(id).role === 'host') return true;
     return BASE_ROOMS.includes(room) || (isHost() && peerAllowedRooms(id).includes(room));
@@ -731,7 +731,7 @@
     lastCatAt = t;
     const state = companionApi()?.exportState?.();
     if (!state) return;
-    const never = protocol()?.NEVER_SHARED || ['日记室', '编程室'];
+    const never = protocol()?.NEVER_SHARED || [];
     const next = never.includes(state.room) ? { room: '', x: 0, z: 0, y: 0, face: 0, petting: false } : state;
     const sig = JSON.stringify(next);
     if (sig !== lastCatSig && send({ type: 'cat_state', ...next })) lastCatSig = sig;
@@ -782,7 +782,7 @@
     if (!isHost()) return true;
     const room = lastState ? String(lastState.room ?? '')
       : String(typeof currentRoomName === 'function' ? currentRoomName() ?? '' : '');
-    const never = protocol()?.NEVER_SHARED || ['日记室', '编程室'];
+    const never = protocol()?.NEVER_SHARED || [];
     if (!room || never.includes(room)) return false;
     return BASE_ROOMS.includes(room) || peerAllowedRooms(id).includes(room);
   }
@@ -1466,7 +1466,7 @@
   function cleanRooms(list) {
     const p = protocol();
     const known = (p && p.OPTIONAL_ROOMS) || BASE_ROOMS.concat(EXTRA_ROOMS);
-    const never = (p && p.NEVER_SHARED) || ['日记室', '编程室'];
+    const never = (p && p.NEVER_SHARED) || [];
     const raw = Array.isArray(list) ? list : [];
     return known.filter(room => !never.includes(room) && (BASE_ROOMS.includes(room) || raw.includes(room)));
   }
@@ -1982,7 +1982,7 @@
       el('legend', { text: legend }),
       el('div', { className: 'mp-pills' }, [
         ...boxes.map(box => el('label', { className: 'mp-check' }, [box, el('span', { text: box.value })])),
-        ...(protocol()?.NEVER_SHARED || ['日记室', '编程室']).map(room => el('span', { className: 'mp-private', text: `${room} 🔒 始终私密` })),
+        ...(protocol()?.NEVER_SHARED || []).map(room => el('span', { className: 'mp-private', text: `${room} 🔒 始终私密` })),
       ]),
       note && el('p', { className: 'mp-muted', text: note }),
     ]);
@@ -2170,7 +2170,7 @@
       },
     }));
     return page('settings', [
-      roomGrid(roomBoxes, '开放区域（随时可开关）', '照片厅、回忆馆默认关闭；照片只通过点对点通道直接发给朋友，不经过服务器。书房、编程室永不开放。'),
+      roomGrid(roomBoxes, '开放区域（随时可开关）', '所有扩展房间默认关闭，勾选即可随时开放参观；照片仅点对点直传，日记与本地代码不会上传。'),
       el('section', { className: 'mp-group' }, [el('h3', { text: '影院遥控器' }), el('label', {}, [el('input', {
         type: 'checkbox', checked: cinemaShared, onchange: e => setCinemaSharedControl(e.target.checked),
       }), el('span', { text: ' 朋友也可以换片、暂停、调进度' })])]),

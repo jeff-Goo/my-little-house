@@ -3,9 +3,9 @@
 
   const VERSION = 1;
   const PUBLIC_ROOMS = Object.freeze(['大厅', '影院']);
-  const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房', '音乐室', '游戏室', '照片厅', '回忆馆']);
-  // Private rooms that no host setting, admit list or live toggle can ever open to guests.
-  const NEVER_SHARED = Object.freeze(['日记室', '编程室']);
+  const OPTIONAL_ROOMS = Object.freeze([...PUBLIC_ROOMS, '花园', '网络房', '音乐室', '游戏室', '照片厅', '回忆馆', '日记室', '编程室']);
+  // All optional rooms (including 日记室 / 编程室) default to closed and can be toggled by the host at any time.
+  const NEVER_SHARED = Object.freeze([]);
   const Z_MIN = -60, Z_MAX = 80;   // presence z: garden (north) .. storybook town (south)
   const MAX_SUB = 19;   // gallery album index (20 albums): presence 'sub' inside 照片厅
   const RTC_LIMITS = Object.freeze({

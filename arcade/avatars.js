@@ -68,7 +68,7 @@
   // Jump height above the floor.
   const cleanY = v => Math.max(0, Math.min(8, num(v, 0)));
   const AIR = 0.08;
-  const NEVER = () => root.houseNetProtocol?.NEVER_SHARED || ['日记室', '编程室'];
+  const NEVER = () => root.houseNetProtocol?.NEVER_SHARED || [];
 
   const cleanPs = v => (v === 1 || v === 2 ? v : 0);
   const PUNCH_S = 0.36;
