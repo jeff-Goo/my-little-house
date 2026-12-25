@@ -37,7 +37,8 @@ const houseStereo = (() => {
   let audioEl = null, audioUrl = '', playToken = 0;
   // Shared jukebox. Host: what is tapped for the broadcast. Guest: the host's live stream as heard here.
   const juke = { tap: null, retryAt: 0, quietAt: 0, holdUntil: 0 };
-  const heard = { stream: null, el: null, handle: null, yielded: false, muted: false, volume: 0.85, timer: 0, unlock: null };
+  // `carrier`: the host's id while they carry it (手持低音炮); '' = the hall's stage, as it always starts.
+  const heard = { stream: null, el: null, handle: null, yielded: false, muted: false, volume: 0.85, timer: 0, unlock: null, carrier: '', fadeIn: false };
   // The house's virtual speakers and meters (audio-stage.js); without it everything plays as before.
   const audioStage = () => (typeof window !== 'undefined' ? window.houseAudioStage : null) || null;
   const bands = new Float32Array(16);
@@ -1151,17 +1152,58 @@ const houseStereo = (() => {
   // ------------------------------------------------------------ shared jukebox: a guest listening
   const jukeboxAudible = () => !!(heard.stream && !heard.yielded && !heard.muted);
   const jukeboxState = () => ({ auto: jukeboxAuto(), listening: !!heard.stream, yielded: heard.yielded, muted: heard.muted,
-    volume: heard.volume, staged: !!heard.handle });
+    volume: heard.volume, staged: !!heard.handle, boombox: !!(heard.stream && heard.carrier) });
+  const carriedSound = () => (typeof window !== 'undefined' ? window.houseSpatialVoice : null) || null;
+  const CARRIED_LEVEL = 0.6;       // the plain element, where the carried speaker cannot be placed in 3D
+  // The hall's stage in or out over a fifth of a second, so changing speakers never clicks.
+  function rampHall(handle, from, to, going, done) {
+    let i = typeof setTimeout === 'function' ? 0 : 6;
+    const step = () => {
+      if (!going()) return;
+      handle.setVolume(i < 6 ? from + (to - from) * i / 6 : to);
+      if (i++ < 6) setTimeout(step, 30); else done?.();
+    };
+    step();
+  }
+  // Out of the hall's loudspeakers and into the host's hands: one place at a time, never both.
+  function driveCarried() {
+    const V = carriedSound(), silent = heard.yielded || heard.muted;
+    if (heard.handle) {
+      const old = heard.handle;
+      heard.handle = null;
+      rampHall(old, silent ? 0 : heard.volume, 0, () => true, () => old.detach?.());
+    }
+    V?.attachBoombox?.(heard.carrier, heard.stream, silent ? 0 : heard.volume);
+    if (heard.el) {
+      const inHall = typeof scene !== 'undefined' && scene === '大厅';
+      heard.el.muted = !!V?.boomboxLive?.() || silent || !inHall;
+      heard.el.volume = heard.volume * CARRIED_LEVEL;
+    }
+  }
+  // net.js: the host has picked the music up (their peer id) or put it down ('').
+  function setHostBoombox(peerId) {
+    const next = typeof peerId === 'string' ? peerId : '';
+    if (next === heard.carrier) return false;
+    heard.carrier = next;
+    if (!next) { heard.fadeIn = !!heard.stream; carriedSound()?.detachBoombox?.(); }
+    driveRemote();
+    refreshUi();
+    return true;
+  }
   // Through the hall's stage (6.1, head tracking, the doors and the distance) when it runs; else the element itself.
   function driveRemote() {
     if (!heard.stream) return;
+    if (heard.carrier) { driveCarried(); return; }
     const inHall = typeof scene !== 'undefined' && scene === '大厅';
     const otherRoom = typeof scene !== 'undefined' && !!scene && !inHall;
     const silent = heard.yielded || heard.muted;
     const S = audioStage();
     if (!heard.handle && !silent && !otherRoom && S?.attachStream) heard.handle = S.attachStream(heard.stream, 'hall');
     if (heard.handle) {
-      heard.handle.setVolume(silent || otherRoom ? 0 : heard.volume);
+      const handle = heard.handle;
+      if (heard.fadeIn && !silent && !otherRoom) rampHall(handle, 0, heard.volume, () => heard.handle === handle && !heard.muted && !heard.yielded);
+      else handle.setVolume(silent || otherRoom ? 0 : heard.volume);
+      heard.fadeIn = false;
       if (inHall && !silent) S.setRoom?.('hall');
     }
     if (heard.el) {
@@ -1188,9 +1230,10 @@ const houseStereo = (() => {
     if (heard.timer) { clearInterval(heard.timer); heard.timer = 0; }
     dropUnlock();
     heard.handle?.detach?.();
+    carriedSound()?.detachBoombox?.();
     if (heard.el) { try { heard.el.pause(); heard.el.srcObject = null; } catch {} }
     heard.stream = heard.el = heard.handle = null;
-    heard.yielded = false;
+    heard.yielded = heard.fadeIn = false;
   }
   // net.js: the host's broadcast arrived (a MediaStream) or ended (null).
   function attachRemoteStream(stream) {
@@ -1239,6 +1282,12 @@ const houseStereo = (() => {
     const top = box('deck-juke-top', u.juke);
     if (host) {
       j.toggle = mk('button', '📡 全房广播 256k 立体声', top, () => setJukeboxBroadcast(!jukeboxAuto()), 'deck-chip');
+      j.boombox = mk('button', '🔊 手持低音炮', top, () => {
+        const net = houseNetwork();
+        net?.setBoombox?.(!net.isBoombox?.());
+        refreshUi();
+      }, 'deck-chip');
+      j.boombox.title = '打开后，朋友听到的音乐会跟着你走；关闭时只从大厅音响播放';
       j.status = box('deck-juke-status', top, 'span');
     } else {
       j.status = box('deck-juke-status', top, 'span');
@@ -1281,12 +1330,14 @@ const houseStereo = (() => {
     const j = u.card;
     if (host) {
       j.toggle.setAttribute('aria-pressed', String(jukeboxAuto()));
-      setText(j.status, net.isMusicBroadcasting?.() ? `已向 ${count - 1} 位好友广播 256k 立体声`
+      const carrying = !!net.isBoombox?.();
+      j.boombox.setAttribute('aria-pressed', String(carrying));
+      setText(j.status, net.isMusicBroadcasting?.() ? `已向 ${count - 1} 位好友广播 256k 立体声${carrying ? ' · 音乐跟着你走' : ''}`
         : jukeboxAuto() ? '大厅放歌时自动广播' : '广播已关闭');
     } else {
       const on = !!heard.stream;
       setText(j.status, !on ? '房主放歌时会自动在大厅响起' : heard.yielded ? '房主点歌机已静音，你在听自己的音乐'
-        : '🎧 正在收听房主 256k 立体声' + (heard.handle ? ' · 6.1 声场' : ''));
+        : heard.carrier ? '🔊 房主正拿着低音炮，走近听更清楚' : '🎧 正在收听房主 256k 立体声' + (heard.handle ? ' · 6.1 声场' : ''));
       j.volume.hidden = j.mute.hidden = !on || heard.yielded;
       j.back.hidden = !(on && heard.yielded);
       setText(j.mute, heard.muted ? '取消静音' : '静音');
@@ -2198,7 +2249,7 @@ const houseStereo = (() => {
     projectWallQuad, parkWall, handleEscape, wallKey, closeWall, welcome, fireTarget, tickFire, lightFire, nativeState, onNativeStatus, connectionStatus, onWebVinylState, applyRemoteState, broadcastStereo, pauseLocal, isPlaying,
     arbitrateAudio, externalSounding, preferredSource: () => preferred,
     broadcastSource, getBroadcastStream, tickJukebox, setJukeboxBroadcast, playRequest,
-    attachRemoteStream, useHostJukebox, setJukeboxVolume, jukeboxState, refreshJukebox: () => refreshUi(),
+    attachRemoteStream, setHostBoombox, useHostJukebox, setJukeboxVolume, jukeboxState, refreshJukebox: () => refreshUi(),
     trackFormat, trackNames, importFiles, playlist: () => st.files.map(({ name, artist, format, lossless }) => ({ name, artist, format, lossless })),
     get playing() { return isPlaying(); },
     performAction: () => openDesk(),

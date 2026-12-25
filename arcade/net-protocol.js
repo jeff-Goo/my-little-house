@@ -255,12 +255,14 @@
           || typeof raw.sharing !== 'boolean'
           || (raw.radio !== undefined && typeof raw.radio !== 'boolean')) return invalid;
         Object.assign(msg, { mic: raw.mic, speaking: raw.speaking, sharing: raw.sharing, radio: raw.radio === true });
-        // Hall music broadcast (optional): the flag and the MediaStream id the music arrives under.
+        // Hall music broadcast (optional): the flag, the MediaStream and track ids the music arrives under, and
+        // whether the host carries it around (手持低音炮) instead of leaving it to the hall's stage.
         msg.musicSharing = Boolean(raw.musicSharing);
-        {
-          const id = sanitizeText(raw.musicStreamId, 80);
-          msg.musicStreamId = /^[a-zA-Z0-9_-]{1,80}$/.test(id) ? id : '';
+        for (const field of ['musicStreamId', 'musicTrackId']) {
+          const id = sanitizeText(raw[field], 80);
+          msg[field] = /^[a-zA-Z0-9_-]{1,80}$/.test(id) ? id : '';
         }
+        msg.boombox = msg.musicSharing && raw.boombox === true;
         break;
       case 'stereo_request': {
         const link = sanitizeMediaUrl(raw.url);

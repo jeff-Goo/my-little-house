@@ -32,7 +32,7 @@
         x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, walk: 0, ps: 0, pn: 0, blend: 0, punch: 0,
         from: { x: 0, z: 0, y: 0, yaw: 0 }, y: 0, receivedAt: 0, radio: false,
         chat: '', chatUntil: 0, emote: '', emoteUntil: 0, el: null,
-        mic: false, speaking: false, sharing: false, hat: 0 };
+        mic: false, speaking: false, sharing: false, boombox: false, hat: 0 };
       peers.set(data.peerId, peer);
     }
     if (data.name !== undefined) peer.name = cleanText(data.name, 24);
@@ -48,6 +48,7 @@
       peer.y = peer.from.y = cleanY(data.y);
       peer.mic = !!data.mic;
       peer.radio = !!data.radio;
+      peer.boombox = data.boombox === true;
       peer.lv = cleanLv(data.lv);
       peer.moving = !!data.moving;
       peer.ps = cleanPs(data.ps);
@@ -200,6 +201,7 @@
     peer.speaking = !!state.speaking;
     peer.sharing = !!state.sharing;
     if (state.radio !== undefined) peer.radio = !!state.radio;
+    if (state.boombox !== undefined) peer.boombox = state.boombox === true;
   }
 
   const peerRoom = peerId => (peers.get(peerId) || {}).room || '';
@@ -230,6 +232,19 @@
     }
   }
 
+  // 手持低音炮: a charcoal box by the right hand, a handle on top, two brass cones facing out. `y`: its middle.
+  function drawBoombox(base, y) {
+    const box = (px, py, pz, w, h, d, c, turn = 0) =>
+      draw(CUBE, chain(base, translate(px, py, pz), rotX(turn), scale(w, h, d)), rgb(c));
+    box(0.64, y, 0.04, 0.2, 0.32, 0.62, '#2b2d31');
+    for (const pz of [-0.14, 0.22]) box(0.64, y + 0.19, pz, 0.05, 0.08, 0.05, '#8a8d93');
+    box(0.64, y + 0.24, 0.04, 0.06, 0.04, 0.42, '#8a8d93');
+    for (const pz of [-0.12, 0.2]) {
+      for (const turn of [0, Math.PI / 4]) box(0.75, y - 0.02, pz, 0.03, 0.19, 0.19, '#c9983f', turn);
+      box(0.76, y - 0.02, pz, 0.05, 0.08, 0.08, '#16121c');
+    }
+  }
+
   // Same proportions as drawKid() in room.js. `off` moves a peer in another visible room into place.
   function drawAvatar(peer, at, seat, off = HERE) {
     const px = seat ? seat.x : at.x;
@@ -246,9 +261,12 @@
     if ((peer.blend > 0 || peer.punch > 0) && typeof drawKidRig === 'function') {
       drawKidRig({ x, y: yOff, z, face, shirt: peer.shirt, blend: seat ? 0 : peer.blend, punch: peer.punch,
         walk: peer.walk, moving: walking, air, seated: !!seat, hat: peer.hat });
+      // Set down beside a friend who crouches or crawls.
+      if (peer.boombox) drawBoombox(chain(translate(x, yOff, z), rotY(face)), peer.blend > 0.5 && !seat ? 0.17 : 0.46);
       return;
     }
     const base = chain(translate(x, yOff, z), rotY(face));
+    if (peer.boombox) drawBoombox(base, 0.46);
     const part = (px, py, pz, w, h, d, c) =>
       draw(CUBE, chain(base, translate(px, py, pz), scale(w, h, d)), rgb(c));
     const limb = (px, py, len, angle, c, end) => {

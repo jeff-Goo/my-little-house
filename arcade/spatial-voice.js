@@ -7,10 +7,12 @@
   const root = typeof window !== 'undefined' ? window : globalThis;
 
   const FILTER_KEY = 'house-radio-filter';
-  const SMOOTH = 0.055, STATIC_GAIN = 0.0045, EAR = 1.5, STEP_S = 0.05, DOOR_HEARD = 0.15;
+  const SMOOTH = 0.025, STATIC_GAIN = 0.0045, EAR = 1.5, STEP_S = 0.033, DOOR_HEARD = 0.15;
   const HIGH = 350, LOW = 3100;
+  const BOOM_LEVEL = 0.6, BOOM_HEIGHT = 0.6, BOOM_FADE_MS = 160;   // the carried speaker: never louder than this, at hip height
 
   const peers = new Map();         // peerId -> graph and state
+  let boom = null;                 // the host's 手持低音炮: its own graph, never a voice
   let context = null, noise = null, curve = null, armed = false, waited = 0, localTx = false;
   let listener = null, facing = null;
   let radioFilter = true, inGame = false;   // inGame: playing a cabinet or town game together
@@ -121,19 +123,13 @@
     p.hiss = null;
   }
 
-  // Warmth and level for quiet voices, ahead of distance and direction: the browser's noise suppression thins
-  // them. Whatever this audio engine lacks is left out.
+  // A little warmth ahead of distance and direction: the browser's noise suppression thins voices. No compressor:
+  // its look-ahead delays every word, and the browser's own gain control has already evened the level.
   function vocalChain(ac) {
-    const chain = [], shelf = filter(ac, 'lowshelf', 180, 0.7);
-    if (shelf.gain) { shelf.gain.value = 2.5; chain.push(shelf); }
-    if (typeof ac.createDynamicsCompressor === 'function') {
-      const comp = ac.createDynamicsCompressor(), makeup = ac.createGain();
-      for (const [key, value] of [['threshold', -24], ['knee', 18], ['ratio', 3.5], ['attack', 0.008], ['release', 0.18]]) {
-        if (comp[key]) comp[key].value = value;
-      }
-      makeup.gain.value = 1.45;
-      chain.push(comp, makeup);
-    }
+    const chain = [], shelf = filter(ac, 'lowshelf', 180, 0.7), level = ac.createGain();
+    if (shelf.gain) { shelf.gain.value = 1.5; chain.push(shelf); }
+    level.gain.value = 1.05;
+    chain.push(level);
     return chain;
   }
 
@@ -223,7 +219,7 @@
   function arm() {
     if (armed || typeof document === 'undefined' || !document.addEventListener) return;
     armed = true;
-    const wake = () => { if (peers.size && context?.state === 'suspended') context.resume?.()?.catch?.(() => {}); };
+    const wake = () => { if ((peers.size || boom) && context?.state === 'suspended') context.resume?.()?.catch?.(() => {}); };
     for (const type of ['pointerdown', 'keydown', 'touchend']) document.addEventListener(type, wake, true);
   }
 
@@ -280,6 +276,78 @@
     if (tx) playSquelchStart(1);
     else if (radio) playRogerBeep(1);
   }
+
+  // ------------------------------------------------------------ 手持低音炮: the hall music, carried by the host
+
+  // Placed at the host's side, softer through walls and with distance like a voice, but its own chain and a low ceiling.
+  function applyBoom() {
+    const b = boom;
+    if (!b) return;
+    listener = readListener() || listener;
+    const pose = root.houseAvatars?.voicePose?.(b.peerId) || null, room = pose?.room || '';
+    const hidden = !room || !listener || (neverShared().includes(room) && room !== listener.room);
+    const at = hidden ? null : worldPosition(room, pose, origins), ear = listener && worldPosition(listener.room, listener, origins);
+    const acoustic = hidden ? { mode: 'private', gain: 0, frequency: 550 }
+      : computeAcoustics(listener, { room, sub: pose.sub }, worldInfo());
+    const far = at && ear ? distanceAcoustics(Math.hypot(at.x - ear.x, at.y - ear.y, at.z - ear.z))
+      : { gain: room === listener?.room ? 1 : 0, airHz: 20000 };
+    if (at) place(b, { x: at.x, y: at.y - BOOM_HEIGHT, z: at.z });
+    const frequency = Math.min(acoustic.frequency, far.airHz), gain = BOOM_LEVEL * acoustic.gain * far.gain * b.volume;
+    if (b.frequency !== frequency) { glide(b.lowpass.frequency, frequency, b.ac); b.frequency = frequency; }
+    if (b.gain !== gain) { glide(b.out.gain, gain, b.ac); b.gain = gain; }
+    b.mode = acoustic.mode;
+  }
+
+  // `fade`: let the last note die away before the graph goes.
+  function detachBoombox(fade = true) {
+    const b = boom;
+    if (!b) return false;
+    boom = null;
+    const cut = () => { for (const node of [b.source, b.bass, b.lowpass, b.panner, b.out]) drop(node); };
+    if (!fade || typeof setTimeout !== 'function') { cut(); return true; }
+    try { glide(b.out.gain, 0, b.ac); } catch { /* the engine is gone */ }
+    setTimeout(cut, BOOM_FADE_MS);
+    return true;
+  }
+
+  // false: this page cannot place it, so the caller plays the stream some other way.
+  function attachBoombox(peerId, stream, volume = 1) {
+    if (boom && boom.peerId === peerId && boom.stream === stream) { setBoomboxVolume(volume); return true; }
+    detachBoombox();
+    try {
+      const ac = root.houseRtc?.getAudioContext?.();
+      if (!ac || ac.state === 'closed' || !peerId || !stream || !ac.createPanner) return false;
+      context = ac;
+      if (ac.state === 'suspended') ac.resume?.()?.catch?.(() => {});
+      const b = { ac, peerId, stream, volume: clamp01(volume), source: ac.createMediaStreamSource(stream), bass: filter(ac, 'peaking', 120, 0.8),
+        lowpass: filter(ac, 'lowpass', 20000, 0.7), panner: ac.createPanner(), out: ac.createGain(), gain: null, frequency: 0, mode: '' };
+      if (b.bass.gain) b.bass.gain.value = 2;
+      try { b.panner.panningModel = 'HRTF'; } catch { b.panner.panningModel = 'equalpower'; }
+      Object.assign(b.panner, { distanceModel: 'linear', refDistance: 1, maxDistance: 10000, rolloffFactor: 0 });
+      b.out.gain.value = 0;
+      b.source.connect(b.bass);
+      b.bass.connect(b.lowpass);
+      b.lowpass.connect(b.panner);
+      b.panner.connect(b.out);
+      b.out.connect(ac.destination);
+      boom = b;
+      applyBoom();
+      arm();
+      return true;
+    } catch {
+      detachBoombox(false);
+      return false;
+    }
+  }
+
+  function setBoomboxVolume(volume) {
+    if (!boom) return false;
+    boom.volume = clamp01(volume);
+    try { applyBoom(); } catch { detachBoombox(false); return false; }
+    return true;
+  }
+  const boomboxLive = () => !!boom && running(boom.ac);
+  const inspectBoombox = () => (boom ? { peerId: boom.peerId, output: boom.gain, volume: boom.volume, mode: boom.mode, frequency: boom.frequency } : null);
 
   // ------------------------------------------------------------ walkie-talkie sounds
 
@@ -357,7 +425,7 @@
   }
 
   function update(dt, view) {
-    if (!peers.size) return;
+    if (!peers.size && !boom) return;
     waited += Number.isFinite(dt) ? dt : STEP_S;
     if (waited < STEP_S) return;
     waited = 0;
@@ -369,6 +437,7 @@
     for (const [peerId, p] of peers) {
       try { apply(peerId, p); } catch { detach(peerId); }
     }
+    try { applyBoom(); } catch { detachBoombox(false); }
   }
 
   function setRadioFilter(on) {
@@ -391,6 +460,7 @@
 
   function reset() {
     for (const peerId of [...peers.keys()]) detach(peerId);
+    detachBoombox(false);
     context = noise = listener = facing = null;
     localTx = false;
     waited = 0;
@@ -404,6 +474,7 @@
 
   root.houseSpatialVoice = Object.freeze({
     attach, detach, setPeer, setLocal, live, update, reset, inspect,
+    attachBoombox, detachBoombox, setBoomboxVolume, boomboxLive, inspectBoombox,
     radioFilter: () => radioFilter, setRadioFilter, setInGame, playSquelchStart, playRogerBeep,
     computeAcoustics, distanceAcoustics, worldPosition,
   });

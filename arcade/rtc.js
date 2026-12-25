@@ -39,7 +39,8 @@
   // Hall music broadcast: its own stream and senders, independent of the screen share and the mic.
   // musicStream names the broadcast (its id is what guests match); musicTrack is what is being sent now.
   let musicStream = null, musicTrack = null, musicOwnsTracks = false, musicOnStop = null;
-  const MUSIC_BITRATE = 256_000;
+  const MUSIC_BITRATE = 256_000, VOICE_BITRATE = 48_000;
+  let boombox = false;             // host's wish to carry the music around (手持低音炮); off = the hall's stage only
   const STREAM_ID = /^[a-zA-Z0-9_-]{1,80}$/;
   let speaking = false, speakUntil = 0;
   let radio = false;               // walkie-talkie mode: heard everywhere, never on by itself
@@ -90,7 +91,7 @@
     let r = remote.get(peerId);
     if (!r) {
       r = { mic: false, speaking: false, sharing: false, radio: false, muted: false, volume: 1, localSpeaking: false, speakUntil: 0,
-        musicSharing: false, musicStreamId: '' };
+        musicSharing: false, musicStreamId: '', musicTrackId: '', boombox: false };
       remote.set(peerId, r);
     }
     return r;
@@ -104,9 +105,10 @@
       mic: !!(micTrack && micTrack.enabled),
       micOpen, ptt, speaking, sharing, radio, relayOnly: relayOnly && hasTurn, hasTurn,
       shareKind: sharing ? (film ? 'film' : (external ? external.kind : 'screen')) : '',
-      videoQuality, musicSharing: !!musicTrack,
+      videoQuality, musicSharing: !!musicTrack, boombox,
       remotePeers: [...remote].map(([peerId, r]) => ({
         peerId, mic: !!r.mic, speaking: !!(r.speaking || r.localSpeaking), sharing: !!r.sharing, musicSharing: !!r.musicSharing,
+        boombox: !!r.boombox,
         muted: !!r.muted, volume: r.volume, connected: conns.has(peerId), radio: !!r.radio,
       })),
     };
@@ -120,9 +122,10 @@
 
   function publishState() {
     const s = { mic: !!(micTrack && micTrack.enabled), speaking, sharing, radio,
-      musicSharing: !!musicTrack, musicStreamId: musicTrack && STREAM_ID.test(musicStream.id) ? musicStream.id : '' };
+      musicSharing: !!musicTrack, musicStreamId: musicTrack && STREAM_ID.test(musicStream.id) ? musicStream.id : '',
+      musicTrackId: musicTrack && STREAM_ID.test(musicTrack.id || '') ? musicTrack.id : '', boombox: !!musicTrack && boombox };
     spatialCall('setLocal', { radio, speaking });
-    const key = `${s.mic}|${s.speaking}|${s.sharing}|${s.radio}|${s.musicSharing}|${s.musicStreamId}`;
+    const key = `${s.mic}|${s.speaking}|${s.sharing}|${s.radio}|${s.musicSharing}|${s.musicStreamId}|${s.musicTrackId}|${s.boombox}`;
     if (key === lastSentState) return;
     lastSentState = key;
     signal({ type: 'rtc_state', ...s });
@@ -168,7 +171,9 @@
     if (audioCtx) return audioCtx;
     const AC = root.AudioContext || root.webkitAudioContext;
     if (typeof AC !== 'function') return null;
-    try { audioCtx = new AC(); } catch { audioCtx = null; }
+    try { audioCtx = new AC({ latencyHint: 'interactive' }); } catch {
+      try { audioCtx = new AC(); } catch { audioCtx = null; }      // an engine that takes no options
+    }
     return audioCtx;
   }
 
@@ -320,21 +325,59 @@
     try { entry.pc.close(); } catch {}
   }
 
-  // Opus as music: stereo, 192 kbps, variable rate. The line says what this end wants to receive, so both the
-  // sharer's offer and the watcher's answer carry it.
-  function enhanceOpusStereoSdp(sdp) {
-    const pts = [...String(sdp).matchAll(/^a=rtpmap:(\d+) opus\/48000/gim)].map(m => m[1]);
-    const want = { stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '256000', cbr: '0' };
-    let out = String(sdp);
-    for (const pt of pts) {
+  // The m-sections of a description. `streamId` / `trackId` come from a=msid: the sender's own names for what the
+  // section carries, which stay true where the browser renames event.streams[0] on arrival (WebKit).
+  function sdpSections(sdp) {
+    return String(sdp || '').split(/^(?=m=)/m).filter(text => text.startsWith('m=')).map(text => {
+      const msid = /^a=msid:(\S+)(?: (\S+))?/m.exec(text);
+      return { kind: /^m=(\w*)/.exec(text)[1], mid: (/^a=mid:(\S+)/m.exec(text) || [])[1] || '',
+        streamId: msid && msid[1] !== '-' ? msid[1] : '', trackId: (msid && msid[2]) || '',
+        stereo: /^a=fmtp:\d+ (?:[^\r\n]*;)?\s*stereo=1/m.test(text) };
+    });
+  }
+  const remoteSections = entry => { try { return sdpSections(entry.pc.remoteDescription?.sdp); } catch { return []; } };
+  const isMusicSection = (section, state) => !!((state.musicStreamId && section.streamId === state.musicStreamId)
+    || (state.musicTrackId && section.trackId === state.musicTrackId));
+
+  // Opus as music: stereo, 256 kbps, variable rate. Opus as speech: mono, short packets, error correction. The line
+  // says what this end wants to receive, so both the sharer's offer and the watcher's answer carry it.
+  const MUSIC_FMTP = { stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '256000', cbr: '0' };
+  const VOICE_FMTP = { minptime: '10', useinbandfec: '1', stereo: '0' };
+  function tuneOpusSection(section, music) {
+    const want = music ? MUSIC_FMTP : VOICE_FMTP;
+    const replaced = music ? MUSIC_FMTP : { ...MUSIC_FMTP, ...VOICE_FMTP };
+    let out = section;
+    for (const [, pt] of section.matchAll(/^a=rtpmap:(\d+) opus\/48000/gim)) {
       const fmtp = new RegExp(`^a=fmtp:${pt} ([^\r\n]*)`, 'm');
       const found = fmtp.exec(out);
-      const params = (found ? found[1].split(';') : []).map(p => p.trim()).filter(p => p && !(p.split('=')[0] in want));
+      const params = (found ? found[1].split(';') : []).map(p => p.trim()).filter(p => p && !(p.split('=')[0] in replaced));
       const line = `a=fmtp:${pt} ${params.concat(Object.entries(want).map(([k, v]) => `${k}=${v}`)).join(';')}`;
       out = found ? out.replace(fmtp, line)
         : out.replace(new RegExp(`^(a=rtpmap:${pt} opus/[^\r\n]*)(\r?\n)`, 'im'), `$1$2${line}$2`);
     }
     return out;
+  }
+  // Each m=audio by its own use (the payload number repeats in every one of them). musicMids null: all of them are music.
+  function enhanceOpusStereoSdp(sdp, musicMids) {
+    return String(sdp).split(/^(?=m=)/m).map(part => {
+      if (!part.startsWith('m=audio')) return part;
+      const mid = (/^a=mid:(\S+)/m.exec(part) || [])[1];
+      return tuneOpusSection(part, !musicMids || musicMids.has(mid));
+    }).join('');
+  }
+  // The sections that carry the hall music or a shared screen's sound: what this end sends that way, and what the
+  // host sends here. A guest also follows a line the host itself marked stereo (its rtc_state may still be on the way).
+  function stereoMids(entry) {
+    const mids = new Set(), sending = [...entry.musicSenders, ...entry.screenSenders];
+    for (const t of entry.pc.getTransceivers()) if (t.mid && sending.includes(t.sender)) mids.add(String(t.mid));
+    if (opts && opts.hostPeerId && entry.peerId === opts.hostPeerId) {
+      const theirs = remoteSections(entry), state = remoteOf(entry.peerId);
+      const filmed = new Set(theirs.filter(s => s.kind === 'video' && s.streamId).map(s => s.streamId));
+      for (const s of theirs) {
+        if (s.kind === 'audio' && s.streamId && (s.stereo || filmed.has(s.streamId) || isMusicSection(s, state))) mids.add(s.mid);
+      }
+    }
+    return mids;
   }
 
   // ------------------------------------------------------------ positions: 'house-pose'
@@ -529,8 +572,10 @@
   async function sendDescription(peerId, entry) {
     const desc = entry.pc.localDescription;
     if (!desc || !desc.sdp) return;
-    const stereo = sharing || musicTrack || [...remote.values()].some(r => r.sharing || r.musicSharing);
-    const sdp = stereo ? enhanceOpusStereoSdp(desc.sdp) : desc.sdp;
+    // Without a way to tell the sections apart, all are music while anything is shared and speech otherwise.
+    const shared = sharing || musicTrack || [...remote.values()].some(r => r.sharing || r.musicSharing);
+    const mapped = typeof entry.pc.getTransceivers === 'function' && /^a=mid:/m.test(desc.sdp);
+    const sdp = enhanceOpusStereoSdp(desc.sdp, mapped ? stereoMids(entry) : shared ? null : new Set());
     if (bytes(sdp) > limits().maxSdpBytes) return;     // too big for the relay; drop silently
     signal({ type: desc.type === 'answer' ? 'rtc_answer' : 'rtc_offer', to: peerId, sdp });
   }
@@ -559,6 +604,7 @@
       scaleDown: 1, statPrev: null, badTicks: 0, healthySince: 0, dc: null, dcRetries: 0, dcRetryTimer: 0,
       pose: null, poseRtt: null,
       musicSenders: [], musicSpare: null, music: null, musicKeys: new Set(), voiceKey: '',
+      arrivals: new Map(), hurried: new Set(),   // stream key -> [{ track, receiver, transceiver }]; receivers set to low delay
     };
     conns.set(peerId, entry);
     remoteOf(peerId);
@@ -641,7 +687,10 @@
     if (entry.audioSender && entry.sent === track) return;
     try {
       if (entry.audioSender) entry.audioSender.replaceTrack(track).catch(() => {});
-      else entry.audioSender = entry.pc.addTrack(track, micStream);
+      else {
+        entry.audioSender = entry.pc.addTrack(track, micStream);
+        tuneAudioSender(entry.audioSender, VOICE_BITRATE);
+      }
       entry.sent = track;
     } catch {}
   }
@@ -746,18 +795,23 @@
 
   // ------------------------------------------------------------ hall music broadcast (host only)
 
-  // 256 kbps stereo Opus. Encodings may not exist before the first negotiation: called again after it.
-  function tuneMusicSender(sender) {
+  // 256 kbps stereo Opus for music; a voice stays small even on a line the other way of which carries music.
+  // Encodings may not exist before the first negotiation: called again after it.
+  function tuneAudioSender(sender, bitrate) {
     if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
     try {
       const params = sender.getParameters();
       if (!params || !Array.isArray(params.encodings) || !params.encodings.length) return;
-      params.encodings[0].maxBitrate = MUSIC_BITRATE;
+      params.encodings[0].maxBitrate = bitrate;
       const p = sender.setParameters(params);
       if (p && p.catch) p.catch(() => {});
-    } catch { /* the SDP line still asks for 256 kbps */ }
+    } catch { /* the SDP line still asks for the right rate */ }
   }
-  const retuneMusic = entry => { if (entry) for (const sender of entry.musicSenders) tuneMusicSender(sender); };
+  function retuneAudio(entry) {
+    if (!entry) return;
+    for (const sender of entry.musicSenders) tuneAudioSender(sender, MUSIC_BITRATE);
+    tuneAudioSender(entry.audioSender, VOICE_BITRATE);
+  }
 
   function addMusicTracks(entry) {
     if (!musicTrack || entry.musicSenders.length) return;
@@ -775,7 +829,7 @@
       } else sender = entry.pc.addTrack(musicTrack, musicStream);
       entry.musicSpare = null;
       entry.musicSenders.push(sender);
-      tuneMusicSender(sender);
+      tuneAudioSender(sender, MUSIC_BITRATE);
     } catch {}
   }
 
@@ -828,6 +882,15 @@
     publishState();
     changed();
     return true;
+  }
+
+  // The host carries the music (手持低音炮) instead of leaving it to the hall's stage. Only ever a choice, never kept.
+  function setBoombox(on) {
+    if (!opts || opts.role !== 'host') return false;
+    boombox = !!on;
+    publishState();
+    changed();
+    return boombox;
   }
 
   // ------------------------------------------------------------ adaptive share quality
@@ -1046,11 +1109,33 @@
     const s = stream || (typeof MediaStream === 'function' ? new MediaStream([track]) : null);
     if (!s) return;
     entry.streams.set(key, s);
+    entry.arrivals.set(key, (entry.arrivals.get(key) || []).filter(a => a.track !== track)
+      .concat({ track, receiver: event.receiver || null, transceiver: event.transceiver || null }));
     // Classify once every track of this negotiation has arrived.
     setTimeout(() => classify(peerId, entry), 0);
     const onGone = () => setTimeout(() => classify(peerId, entry), 0);
     track.addEventListener && track.addEventListener('ended', onGone);
     if (s.addEventListener) s.addEventListener('removetrack', onGone);
+  }
+
+  // A voice is played as soon as it arrives; music and film sound keep the browser's own, smoother buffer.
+  function hurry(entry, receiver, on) {
+    if (!receiver || entry.hurried.has(receiver) === on) return;
+    if (on) entry.hurried.add(receiver); else entry.hurried.delete(receiver);
+    for (const [name, values] of [['playoutDelayHint', on ? [0, 0.02] : [null]], ['jitterBufferTarget', on ? [0] : [null]]]) {
+      if (!(name in receiver)) continue;
+      for (const value of values) { try { receiver[name] = value; break; } catch { /* the next best */ } }
+    }
+  }
+
+  // What was playing as this friend's voice is not one: silence it here and in the 3D voice graph.
+  function releaseVoice(peerId, entry) {
+    entry.voiceKey = '';
+    if (entry.audio) { try { entry.audio.pause(); entry.audio.srcObject = null; } catch {} }
+    if (entry.meter) entry.meter.stop();
+    entry.meter = null;
+    if (entry.spatial) spatialCall('detach', peerId);
+    entry.spatial = false;
   }
 
   function classify(peerId, entry) {
@@ -1059,34 +1144,42 @@
     const audio = [];
     for (const [key, s] of entry.streams) {
       const tracks = s.getTracks().filter(t => t.readyState !== 'ended');
-      if (!tracks.length) { entry.streams.delete(key); continue; }
+      if (!tracks.length) { entry.streams.delete(key); entry.arrivals.delete(key); continue; }
       if (tracks.some(t => t.kind === 'video')) screen = s;
       else audio.push([key, s]);
     }
-    // The hall broadcast comes from the host only: by its published stream id, else (ids rewritten on the way)
-    // the audio stream that is not the voice while the host's mic is off.
+    // The hall broadcast comes from the host only: by its published stream or track id, on the stream itself or in the
+    // a=msid of the line it came in on (the id may be rewritten on the way), whatever it was taken for before.
     const state = remoteOf(peerId);
     if (opts && peerId === opts.hostPeerId && state.musicSharing) {
-      const hit = audio.find(([key]) => key === state.musicStreamId)
-        || (!state.mic && audio.filter(([key]) => key !== entry.voiceKey).pop())
+      const sections = remoteSections(entry);
+      const lines = key => (entry.arrivals.get(key) || []).map(a => sections.find(s => (a.transceiver && a.transceiver.mid != null
+        ? s.mid === String(a.transceiver.mid) : !!s.trackId && s.trackId === a.track.id))).filter(Boolean);
+      const isMusic = ([key]) => key === state.musicStreamId || lines(key).some(s => isMusicSection(s, state))
+        || (!!state.musicTrackId && (entry.arrivals.get(key) || []).some(a => a.track.id === state.musicTrackId));
+      // The host named its music, and this line names something else.
+      const isOther = ([key]) => !!state.musicStreamId && lines(key).some(s => s.streamId && !isMusicSection(s, state));
+      const named = audio.find(isMusic), maybe = audio.filter(a => !isOther(a));
+      const stereo = maybe.filter(([key]) => lines(key).some(s => s.stereo));
+      const hit = named
+        || (!state.mic && maybe.filter(([key]) => key !== entry.voiceKey).pop())
+        || maybe.find(([, s]) => s === entry.music)
+        || (stereo.length === 1 && stereo[0])
         || audio.find(([key]) => entry.musicKeys.has(key));
       if (hit) {
         music = hit[1];
-        // Only the published id is remembered: a guess may turn out to be the muted mic, arriving first.
-        if (hit[0] === state.musicStreamId) entry.musicKeys.add(hit[0]);
+        // Only what the host named is remembered: a guess may turn out to be the muted mic, arriving first.
+        if (named) entry.musicKeys.add(hit[0]);
       }
     }
+    // Music taken for a voice before the host said what it was: let go of it before anything else plays.
+    if (entry.voiceKey && (entry.musicKeys.has(entry.voiceKey) || (music && entry.streams.get(entry.voiceKey) === music))) releaseVoice(peerId, entry);
     // A stream that once carried music is never a voice, even in the moment after the broadcast ends.
-    const spoken = audio.find(([key, s]) => s !== music && !entry.musicKeys.has(key));
+    const ended = music || state.mic ? null : entry.music;
+    const spoken = audio.find(([key, s]) => s !== music && s !== ended && !entry.musicKeys.has(key));
     if (spoken) { voice = spoken[1]; entry.voiceKey = spoken[0]; }
-    else if (entry.audio && [...entry.musicKeys].some(key => key === entry.voiceKey)) {
-      // It was taken for a voice before the host said it was music: let go of it.
-      entry.voiceKey = '';
-      try { entry.audio.pause(); entry.audio.srcObject = null; } catch {}
-      if (entry.meter) entry.meter.stop();
-      entry.meter = null;
-      if (entry.spatial) spatialCall('detach', peerId);
-      entry.spatial = false;
+    for (const [key, list] of entry.arrivals) {
+      for (const a of list) if (a.track.kind !== 'video') hurry(entry, a.receiver, !!voice && entry.streams.get(key) === voice);
     }
     if (music && entry.music !== music) {
       entry.music = music;
@@ -1154,7 +1247,7 @@
       if (conns.get(from) === entry) {
         await sendDescription(from, entry);
         retuneEntry(entry);
-        retuneMusic(entry);
+        retuneAudio(entry);
       }
     } catch { /* a broken offer just leaves this pair silent */ }
   }
@@ -1169,7 +1262,7 @@
       entry.ignoreOffer = false;
       await drainIce(entry);
       retuneEntry(entry);
-      retuneMusic(entry);
+      retuneAudio(entry);
     } catch {} finally {
       entry.isSettingRemoteAnswerPending = false;
     }
@@ -1209,17 +1302,19 @@
 
   function onPeerRtcState(peerId, state) {
     if (!opts || typeof peerId !== 'string' || peerId === opts.peerId || !state) return;
-    const r = remoteOf(peerId);
+    const r = remoteOf(peerId), wasMic = r.mic;
     r.mic = !!state.mic;
     r.speaking = !!state.speaking && r.mic;
     r.radio = !!state.radio;
     const wasSharing = r.sharing;
     r.sharing = !!state.sharing;
     if (wasSharing && !r.sharing) endRemoteScreen(peerId, conns.get(peerId));
-    const wasMusic = r.musicSharing, wasId = r.musicStreamId;
+    const wasMusic = r.musicSharing, wasId = r.musicStreamId, wasTrack = r.musicTrackId;
     r.musicSharing = !!state.musicSharing;
     r.musicStreamId = r.musicSharing && STREAM_ID.test(state.musicStreamId || '') ? state.musicStreamId : '';
-    if (wasMusic !== r.musicSharing || wasId !== r.musicStreamId) {
+    r.musicTrackId = r.musicSharing && STREAM_ID.test(state.musicTrackId || '') ? state.musicTrackId : '';
+    r.boombox = r.musicSharing && state.boombox === true;
+    if (wasMusic !== r.musicSharing || wasId !== r.musicStreamId || wasTrack !== r.musicTrackId || (r.mic && !wasMic)) {
       const entry = conns.get(peerId);
       if (entry) classify(peerId, entry);       // the tracks may have arrived before this word did
     }
@@ -1278,6 +1373,19 @@
     changed();
   }
 
+  // One channel in short blocks. A browser that refuses those two wishes is asked again without them; a player who
+  // refuses the microphone is not asked twice.
+  const MIC_AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  const MIC_RETRY = ['OverconstrainedError', 'ConstraintNotSatisfiedError', 'NotSupportedError', 'NotReadableError', 'TypeError'];
+  async function openMic(md) {
+    try {
+      return await md.getUserMedia({ audio: { ...MIC_AUDIO, channelCount: 1, latency: 0.01 }, video: false });
+    } catch (error) {
+      if (!MIC_RETRY.includes(error && error.name)) throw error;
+      return md.getUserMedia({ audio: { ...MIC_AUDIO }, video: false });
+    }
+  }
+
   async function acquireMic() {
     if (micTrack) return true;
     if (micPending) return micPending;
@@ -1285,12 +1393,10 @@
     if (!md || typeof md.getUserMedia !== 'function') return false;
     micPending = (async () => {
       try {
-        const stream = await md.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          video: false,
-        });
+        const stream = await openMic(md);
         const track = stream.getAudioTracks()[0];
         if (!track || !opts) { stream.getTracks().forEach(t => t.stop()); return false; }
+        if ('contentHint' in track) { try { track.contentHint = 'speech'; } catch {} }
         if (!micOpen && !ptt) {                 // user let go before permission arrived
           stream.getTracks().forEach(t => t.stop());
           return false;
@@ -1857,6 +1963,7 @@
     sessionGen++;
     shareGen++;
     const hadOpts = !!opts;
+    boombox = false;
     stopScreenShare();
     stopMusicStream();
     stopQualityMonitor();
@@ -1891,7 +1998,7 @@
     toggleMic, setMic, setPushToTalk, setPeerMuted, setPeerVolume,
     setRelayOnly, startScreenShare, startVideoElementShare, startExternalStream, stopScreenShare,
     setVideoQuality, setContentHint, adaptPolicy, debugStats,
-    startMusicStream, stopMusicStream,
+    startMusicStream, stopMusicStream, setBoombox,
     setDataPeer, sendData, dataChannel, dataMaxMessageSize, sendPose, onPose, p2pRtt,
     setRadio, toggleRadio, refreshVoiceGate, getAudioContext: ctx,
     state: snapshot, reset,

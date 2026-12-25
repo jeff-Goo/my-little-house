@@ -581,8 +581,23 @@
     return was;
   }
 
+  // 手持低音炮: off by default, the host's to switch; the music then follows them instead of filling the hall.
+  const isBoombox = () => isHost() && !!rtcState?.boombox;
+  function setBoombox(on) {
+    if (!isHost() || !rtc()?.setBoombox) return false;
+    rtc().setBoombox(!!on);
+    jukeboxChanged();
+    return isBoombox();
+  }
+  // A guest's hall stage hears who carries the music, if anyone does.
+  function syncBoombox(state) {
+    const host = isGuest() && state ? state.remotePeers.find(p => p.boombox && peers.get(p.peerId)?.role === 'host') : null;
+    if (stereoApi()?.setHostBoombox?.(host ? host.peerId : '')) refreshJukeboxPanel();
+  }
+
   function onRemoteMusic(fromPeerId, stream) {
     if (peers.get(fromPeerId)?.role !== 'host' || !stream) return;
+    syncBoombox(rtc()?.state?.());          // first, so it never starts in the wrong place
     stereoApi()?.attachRemoteStream?.(stream);
     refreshJukeboxPanel();
   }
@@ -599,10 +614,12 @@
     const status = isHost()
       ? (musicShare ? `📡 正在广播 256k 立体声 · 已向 ${peers.size} 位好友广播`
         : state.auto === false ? '广播已关闭' : '大厅放歌时会自动广播给朋友')
-      : state.listening ? (state.yielded ? '你正在听自己的音乐，房主点歌机已静音' : '🎧 正在收听房主 256k 立体声 · 6.1 声场')
+      : state.listening ? (state.yielded ? '你正在听自己的音乐，房主点歌机已静音'
+        : state.boombox ? '🔊 房主正拿着低音炮，走近听更清楚' : '🎧 正在收听房主 256k 立体声 · 6.1 声场')
         : '房主放歌时会自动在大厅响起';
     if (panel.status.textContent !== status) panel.status.textContent = status;
     if (panel.toggle) panel.toggle.checked = state.auto !== false;
+    if (panel.boombox) panel.boombox.checked = isBoombox();
     if (panel.back) panel.back.hidden = !(state.listening && state.yielded);
     const rows = jukeboxQueue.map(item => el('li', { className: 'mp-song' }, [
       el('span', { text: `${songName(item)} · ${item.fromName}` }),
@@ -625,14 +642,16 @@
       if ((event.code === 'Enter' || event.code === 'NumpadEnter') && !event.isComposing && event.keyCode !== 229) submit();
     });
     const panel = ui.juke = { status: el('p', { className: 'mp-muted', role: 'status' }), list: el('ul', { className: 'mp-songs' }),
-      toggle: null, back: null, clear: null };
-    let control = null;
+      toggle: null, boombox: null, back: null, clear: null };
+    let control = null, carry = null;
     if (isHost()) {
       panel.toggle = el('input', { type: 'checkbox', onchange: () => {
         stereoApi()?.setJukeboxBroadcast?.(panel.toggle.checked);
         refreshJukeboxPanel();
       } });
       control = el('label', { className: 'mp-check' }, [panel.toggle, el('span', { text: '📡 全房广播 256k 立体声' })]);
+      panel.boombox = el('input', { type: 'checkbox', onchange: () => setBoombox(panel.boombox.checked) });
+      carry = el('label', { className: 'mp-check' }, [panel.boombox, el('span', { text: '🔊 手持低音炮（音乐跟着你走）' })]);
       panel.clear = button('清空点歌单', clearSongQueue);
     } else {
       panel.back = button('切回房主点歌机', () => { stereoApi()?.useHostJukebox?.(); refreshJukeboxPanel(); }, 'mp-primary');
@@ -641,6 +660,7 @@
       el('h3', { text: '🎵 大厅共享点歌机' }),
       panel.status,
       control || panel.back,
+      carry,
       el('div', { className: 'mp-join' }, [input, button('点歌', submit)]),
       panel.list,
       panel.clear,
@@ -817,7 +837,7 @@
     if (avatars() && avatars().setPeerRtc && state) {
       for (const p of state.remotePeers) avatars().setPeerRtc(p.peerId, p);
     }
-    if (state) radioCalls(state);
+    if (state) { radioCalls(state); syncBoombox(state); }
     if (state && wasSharing && !state.sharing && sync() && sync().broadcastLiveStop) sync().broadcastLiveStop();
     wasSharing = !!(state && state.sharing);
     if (!wasSharing) { filmShare = null; tvShare = null; }
@@ -1342,6 +1362,7 @@
     jukeboxQueue = [];
     songDraft = '';
     stereoApi()?.attachRemoteStream?.(null);
+    stereoApi()?.setHostBoombox?.('');
     if (rtc()) rtc().reset();
     if (coop()) coop().reset();
     if (stereoApi() && stereoApi().applyRemoteState) stereoApi().applyRemoteState(null);
@@ -1505,7 +1526,8 @@
       for (const p of Array.isArray(msg.peers) ? msg.peers : []) {
         if (p && peers.has(p.peerId) && (p.mic || p.radio || p.musicSharing)) {
           rtc()?.onPeerRtcState(p.peerId, { mic: !!p.mic, speaking: false, sharing: !!p.sharing, radio: !!p.radio,
-            musicSharing: !!p.musicSharing, musicStreamId: String(p.musicStreamId || '') });
+            musicSharing: !!p.musicSharing, musicStreamId: String(p.musicStreamId || ''),
+            musicTrackId: String(p.musicTrackId || ''), boombox: p.boombox === true });
         }
       }
       applySeats(msg.seats);
@@ -1629,7 +1651,8 @@
     peer_rtc_state(msg) {
       if (!peers.has(msg.peerId)) return;
       const state = { mic: !!msg.mic, speaking: !!msg.speaking, sharing: !!msg.sharing, radio: !!msg.radio,
-        musicSharing: !!msg.musicSharing, musicStreamId: String(msg.musicStreamId || '') };
+        musicSharing: !!msg.musicSharing, musicStreamId: String(msg.musicStreamId || ''),
+        musicTrackId: String(msg.musicTrackId || ''), boombox: msg.boombox === true };
       if (rtc()) rtc().onPeerRtcState(msg.peerId, state);
       else if (avatars() && avatars().setPeerRtc) avatars().setPeerRtc(msg.peerId, state);
     },
@@ -2623,6 +2646,7 @@
     keepAliveTick,
     requestSong, playQueuedSong, removeQueuedSong, clearSongQueue, getSongQueue,
     startMusicBroadcast, stopMusicBroadcast, isMusicBroadcasting, musicShareKind,
+    setBoombox, isBoombox,
     onNotice, pendingKnocks, answerKnock, openPanel, onlineCount: () => (isOnline() ? peers.size + 1 : 0),
     radioOn, toggleRadio, toggleRadioFilter,
     togglePanel, quickChat, mapFriends,

@@ -212,6 +212,7 @@ function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
     info: {
       peerId, name, shirt, role, room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, ps: 0, pn: 0, y: 0,
       mic: false, speaking: false, sharing: false, radio: false, musicSharing: false, musicStreamId: '',
+      musicTrackId: '', boombox: false,
     },
   };
 }
@@ -566,7 +567,8 @@ export function createRelayServer({
       }
       case 'rtc_state': {
         const state = { mic: msg.mic, speaking: msg.speaking, sharing: isHost && msg.sharing, radio: msg.radio,
-          musicSharing: isHost && !!msg.musicSharing, musicStreamId: isHost && msg.musicSharing ? msg.musicStreamId : '' };
+          musicSharing: isHost && !!msg.musicSharing, musicStreamId: isHost && msg.musicSharing ? msg.musicStreamId : '',
+          musicTrackId: isHost && msg.musicSharing ? msg.musicTrackId : '', boombox: isHost && !!msg.musicSharing && msg.boombox === true };
         Object.assign(peer.info, state);
         broadcast(room, 'peer_rtc_state', { peerId, ...state }, ws);
         break;
