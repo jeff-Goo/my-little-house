@@ -200,7 +200,7 @@ function summary(w) {
   const parts = [new Date(w.played || w.created || Date.now()).toLocaleString()];
   if (w.room && w.room.album) parts.push(`in “${w.room.album}”`);
   const mario = Object.values(w.games?.mario || {}).filter(Boolean);
-  if (mario.length) parts.push(`Mario ${Math.max(...mario.map(m => m.level)) + 1}`);
+  if (mario.length) parts.push(`Ravel Run L${Math.max(...mario.map(m => m.level)) + 1}`);
   if (w.games?.snake?.best) parts.push(`Snake best ${w.games.snake.best}`);
   return parts.join('  ·  ');
 }

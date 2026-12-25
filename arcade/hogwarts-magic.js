@@ -534,7 +534,7 @@ const houseWizardry = (() => {
   function action(who, room) {
     if (!isEnabled() || room !== '大厅' || !who || who.level === 1 || who.seated || !(who.z <= STAND.south)) return null;
     if (!(Math.hypot(who.x - STAND.x, who.z - STAND.z) <= STAND.reach)) return null;
-    return { id: 'wizard:lumos', verb: '荧光闪烁', run: castLumos };
+    return { id: 'wizard:lumos', verb: '点亮星光', run: castLumos };
   }
   const hallBlocks = (x, z) => isEnabled() && Math.hypot(x - STAND.x, z - STAND.z) < STAND.solid;
 
