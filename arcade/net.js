@@ -72,6 +72,10 @@
   let guestForcedLive = false;   // a guest pressed 📡 (or the host started the TV by hand): stay live
   let directReadySince = 0;      // first tick the screen became a direct candidate (0 = not a candidate)
   let directCandidateUrl = '';   // canonical URL for the current direct candidate stability window
+  // Shared jukebox: the room's song requests, and the host's own live music broadcast.
+  let jukeboxQueue = [];
+  let musicShare = null;         // { kind: 'local' | 'tap' } while the host's hall music goes out
+  let musicPending = false, musicGen = 0, songDraft = '';
   let tvStartGen = 0;            // invalidated on stop/handoff so stale async b.start() never fires
   let lastTvLiveReqAt = 0;       // host-side cooldown for guest 📡 requests
   const DIRECT_STABLE_MS = 1200; // rapid page transitions must not flap between LIVE and DIRECT
@@ -288,6 +292,7 @@
     sync().tick();
     tickTvShare();
     tickFilmShare();
+    stereoApi()?.tickJukebox?.();
     renderVoice();   // the share button follows the film / site on the wall right away
   }
 
@@ -481,6 +486,169 @@
     });
   }
 
+  // ------------------------------------------------------------ shared jukebox
+
+  const musicBridge = () => root.houseMusicBridge;
+  const isMusicBroadcasting = () => !!musicShare;
+  const musicShareKind = () => (musicShare ? musicShare.kind : '');
+  const getSongQueue = () => jukeboxQueue.map(item => ({ ...item }));
+
+  function jukeboxChanged() {
+    stereoApi()?.refreshJukebox?.();
+    refreshJukeboxPanel();
+  }
+
+  function cleanSong(item) {
+    if (!item || typeof item.id !== 'string') return null;
+    const url = typeof item.url === 'string' && /^https:\/\/(?:[a-z0-9-]+\.)*music\.163\.com(?:[/?#]|$)/i.test(item.url)
+      && item.url.length <= 512 ? item.url : '';
+    const query = clean(item.query, 120);
+    if (!query && !url) return null;
+    return { id: clean(item.id, 40), fromPeerId: clean(item.fromPeerId, 40), fromName: clean(item.fromName, 24) || '朋友', query, url,
+      ts: Number.isFinite(item.ts) ? item.ts : 0 };
+  }
+  const cleanQueue = list => (Array.isArray(list) ? list.slice(-12).map(cleanSong).filter(Boolean) : []);
+  const songName = item => item.query || '网易云链接';
+
+  // A pasted share text carries its link inside: take the link out, keep the words as the title.
+  function requestSong(query, url) {
+    if (!isOnline()) return false;
+    let words = String(query ?? ''), link = String(url ?? '');
+    const found = /https?:\/\/(?:[a-z0-9-]+\.)*music\.163\.com[^\s，。！？"'<>）)】]*/i.exec(words);
+    if (found) {
+      if (!link) link = found[0];
+      words = words.replace(found[0], ' ');
+    }
+    link = link.replace(/^http:\/\//i, 'https://');
+    const message = { type: 'stereo_request', query: clean(words, 120), url: link };
+    const checked = protocol()?.validateClientMessage?.({ v: 1, ...message });
+    if (checked && !checked.ok) return false;
+    return send(checked ? { type: 'stereo_request', query: checked.msg.query, url: checked.msg.url } : message);
+  }
+
+  function queueOp(op, id) {
+    if (!isHost()) return false;
+    return send({ type: 'stereo_queue_op', op, id: String(id ?? '') });
+  }
+  const removeQueuedSong = id => queueOp('remove', id);
+  const clearSongQueue = () => queueOp('clear', '');
+  // The song leaves the list only once the hall's screen has really taken it.
+  function playQueuedSong(id) {
+    const item = jukeboxQueue.find(song => song.id === id);
+    if (!isHost() || !item) return false;
+    if (stereoApi()?.playRequest?.({ ...item }) === false) return false;
+    return queueOp('play', id);
+  }
+
+  async function startMusicBroadcast() {
+    const r = rtc();
+    if (!isHost() || !r?.startMusicStream || musicPending) return false;
+    const source = stereoApi()?.broadcastSource?.() || '';
+    if (!source) return false;
+    const kind = source === 'local' ? 'local' : 'tap';
+    if (musicShare && musicShare.kind === kind) {
+      if (kind === 'tap') musicBridge()?.setSource?.(source);
+      return true;
+    }
+    const gen = ++musicGen, room = roomGen;
+    let stream = null, handle = null;
+    musicPending = true;
+    try {
+      if (kind === 'local') stream = stereoApi()?.getBroadcastStream?.() || null;
+      else {
+        handle = await musicBridge().start({ source, onEnd: () => { if (gen === musicGen) stopMusicBroadcast(); } });
+        stream = handle?.stream || null;
+      }
+    } catch { stream = null; } finally { musicPending = false; }
+    // The room closed, or a stop was pressed, while the Mac was opening the tap.
+    const current = gen === musicGen && room === roomGen && isHost();
+    if (!current || !stream || !r.startMusicStream(stream, { ownsTracks: false, onStop: handle ? () => handle.stop() : null })) {
+      handle?.stop();
+      return false;
+    }
+    musicShare = { kind };
+    jukeboxChanged();
+    return true;
+  }
+
+  function stopMusicBroadcast() {
+    musicGen++;
+    const was = !!musicShare;
+    musicShare = null;
+    if (musicPending) musicBridge()?.stop?.();
+    rtc()?.stopMusicStream?.();
+    if (was) jukeboxChanged();
+    return was;
+  }
+
+  function onRemoteMusic(fromPeerId, stream) {
+    if (peers.get(fromPeerId)?.role !== 'host' || !stream) return;
+    stereoApi()?.attachRemoteStream?.(stream);
+    refreshJukeboxPanel();
+  }
+  function onRemoteMusicEnd() {
+    stereoApi()?.attachRemoteStream?.(null);
+    refreshJukeboxPanel();
+  }
+
+  // The panel's status line and queue are redrawn in place, so a half-typed request is never wiped.
+  function refreshJukeboxPanel() {
+    const panel = ui?.juke;
+    if (!panel || !isOnline()) return;
+    const state = stereoApi()?.jukeboxState?.() || {};
+    const status = isHost()
+      ? (musicShare ? `📡 正在广播 256k 立体声 · 已向 ${peers.size} 位好友广播`
+        : state.auto === false ? '广播已关闭' : '大厅放歌时会自动广播给朋友')
+      : state.listening ? (state.yielded ? '你正在听自己的音乐，房主点歌机已静音' : '🎧 正在收听房主 256k 立体声 · 6.1 声场')
+        : '房主放歌时会自动在大厅响起';
+    if (panel.status.textContent !== status) panel.status.textContent = status;
+    if (panel.toggle) panel.toggle.checked = state.auto !== false;
+    if (panel.back) panel.back.hidden = !(state.listening && state.yielded);
+    const rows = jukeboxQueue.map(item => el('li', { className: 'mp-song' }, [
+      el('span', { text: `${songName(item)} · ${item.fromName}` }),
+      isHost() && button('▶ 播放', () => playQueuedSong(item.id), 'mp-primary'),
+      isHost() && button('✕', () => removeQueuedSong(item.id), 'mp-danger'),
+    ]));
+    panel.list.replaceChildren(...rows);
+    panel.clear && (panel.clear.hidden = !jukeboxQueue.length);
+  }
+
+  function jukeboxSection() {
+    const input = el('input', { type: 'text', maxLength: 512, value: songDraft, placeholder: '输入歌名/歌手或网易云链接…',
+      autocomplete: 'off', 'aria-label': '点歌', oninput: () => { songDraft = input.value; } });
+    const submit = () => {
+      if (!input.value.trim()) return;
+      if (requestSong(input.value)) { input.value = songDraft = ''; toast('🎵 已点歌'); }
+      else toast('点歌没有发出去：请输入歌名或网易云链接');
+    };
+    input.addEventListener('keydown', event => {
+      if ((event.code === 'Enter' || event.code === 'NumpadEnter') && !event.isComposing && event.keyCode !== 229) submit();
+    });
+    const panel = ui.juke = { status: el('p', { className: 'mp-muted', role: 'status' }), list: el('ul', { className: 'mp-songs' }),
+      toggle: null, back: null, clear: null };
+    let control = null;
+    if (isHost()) {
+      panel.toggle = el('input', { type: 'checkbox', onchange: () => {
+        stereoApi()?.setJukeboxBroadcast?.(panel.toggle.checked);
+        refreshJukeboxPanel();
+      } });
+      control = el('label', { className: 'mp-check' }, [panel.toggle, el('span', { text: '📡 全房广播 256k 立体声' })]);
+      panel.clear = button('清空点歌单', clearSongQueue);
+    } else {
+      panel.back = button('切回房主点歌机', () => { stereoApi()?.useHostJukebox?.(); refreshJukeboxPanel(); }, 'mp-primary');
+    }
+    const section = el('section', { className: 'mp-group mp-jukebox' }, [
+      el('h3', { text: '🎵 大厅共享点歌机' }),
+      panel.status,
+      control || panel.back,
+      el('div', { className: 'mp-join' }, [input, button('点歌', submit)]),
+      panel.list,
+      panel.clear,
+    ]);
+    refreshJukeboxPanel();
+    return section;
+  }
+
   // ------------------------------------------------------------ co-op
 
   function allowBurst(kind, windowMs, max) {
@@ -579,7 +747,7 @@
     r.configure(rtcConfig || null, {
       peerId, hostPeerId: hostPeer ? hostPeer.peerId : '', role, send, mayHear,
       onStateChange: onRtcState,
-      onRemoteStream, onRemoteStreamEnd,
+      onRemoteStream, onRemoteStreamEnd, onRemoteMusic, onRemoteMusicEnd,
       // 'house-photos' DataChannel: photos go peer to peer, never through the relay.
       onDataOpen: (id, channel) => photoCall('onDataOpen', id, channel),
       onDataMessage: (id, data) => photoCall('onDataMessage', id, data),
@@ -653,6 +821,7 @@
     if (state && wasSharing && !state.sharing && sync() && sync().broadcastLiveStop) sync().broadcastLiveStop();
     wasSharing = !!(state && state.sharing);
     if (!wasSharing) { filmShare = null; tvShare = null; }
+    if (musicShare && state && state.musicSharing === false) musicShare = null;   // the track ended under us
     renderVoice();
     render();
     renderSelfSpeak();
@@ -1092,10 +1261,56 @@
     if (rtc()) rtc().setPushToTalk(false);
   }
 
+  function setNativeKeepAlive(active) {
+    try {
+      if (root.houseDesktop && root.houseDesktop.native && typeof root.houseDesktop.postMessage === 'function') {
+        root.houseDesktop.postMessage({ action: 'keepAlive', active: !!active });
+      }
+    } catch {}
+  }
+
+  let keepAliveWorker = null, keepAliveUrl = '', lastKeepAlivePingAt = 0;
+  function stopKeepAliveWorker() {
+    if (keepAliveWorker) {
+      try { keepAliveWorker.terminate(); } catch {}
+      keepAliveWorker = null;
+    }
+    if (keepAliveUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try { URL.revokeObjectURL(keepAliveUrl); } catch {}
+      keepAliveUrl = '';
+    }
+  }
+  function keepAliveTick() {
+    if (!isOnline()) return false;
+    const now = Date.now();
+    if (now - lastKeepAlivePingAt >= 8000) {
+      lastKeepAlivePingAt = now;
+      send({ type: 'ping', t0: now });
+    }
+    if (isHost()) tickCinema();
+    return true;
+  }
+  function startKeepAliveWorker() {
+    stopKeepAliveWorker();
+    if (typeof Worker !== 'function' || typeof Blob !== 'function'
+      || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+    try {
+      const blob = new Blob(['setInterval(function(){postMessage(1);},5000);'], { type: 'application/javascript' });
+      keepAliveUrl = URL.createObjectURL(blob);
+      keepAliveWorker = new Worker(keepAliveUrl);
+      keepAliveWorker.onmessage = () => keepAliveTick();
+    } catch {
+      stopKeepAliveWorker();
+    }
+  }
+
   // ------------------------------------------------------------ connection
 
   function teardown(message) {
     const wasOnline = isOnline();
+    stopKeepAliveWorker();
+    setNativeKeepAlive(false);
+    lastKeepAlivePingAt = 0;
     const sock = ws;
     ws = null;
     photoCall('onSessionEnd');          // before rtc().reset(): cancel transfers, leave the host's albums
@@ -1123,6 +1338,10 @@
     cinemaShared = true;
     rtt = null;
     rates = { chat: [], emote: [], piano: [], pet: [] };
+    stopMusicBroadcast();
+    jukeboxQueue = [];
+    songDraft = '';
+    stereoApi()?.attachRemoteStream?.(null);
     if (rtc()) rtc().reset();
     if (coop()) coop().reset();
     if (stereoApi() && stereoApi().applyRemoteState) stereoApi().applyRemoteState(null);
@@ -1202,7 +1421,9 @@
   function startOnline(hello = {}) {
     status = 'online';
     notice = '';
-    const ping = () => send({ type: 'ping', t0: Date.now() });
+    setNativeKeepAlive(true);
+    startKeepAliveWorker();
+    const ping = () => { lastKeepAlivePingAt = Date.now(); send({ type: 'ping', t0: lastKeepAlivePingAt }); };
     ping();
     [300, 600, 900].forEach(ms => timers.push(setTimeout(ping, ms)));
     timers.push(setInterval(ping, 10000));
@@ -1251,6 +1472,7 @@
       expiresAt = msg.expiresAt;
       allowedRooms = Array.isArray(msg.allowedRooms) ? cleanRooms(msg.allowedRooms) : BASE_ROOMS.slice();
       hostAllowed = allowedRooms.slice();
+      jukeboxQueue = cleanQueue(msg.jukeboxQueue);
       startOnline(msg);
       startRtc(msg.rtcConfig);
       applySeats(msg.seats);
@@ -1276,12 +1498,14 @@
       if (avatars()) avatars().clear();
       if (sync()) sync().reset();
       (Array.isArray(msg.peers) ? msg.peers : []).forEach(addPeer);
+      jukeboxQueue = cleanQueue(msg.jukeboxQueue);
       startOnline(msg);
       startRtc(msg.rtcConfig);
       // Who was already on a mic or a walkie-talkie when this guest walked in.
       for (const p of Array.isArray(msg.peers) ? msg.peers : []) {
-        if (p && peers.has(p.peerId) && (p.mic || p.radio)) {
-          rtc()?.onPeerRtcState(p.peerId, { mic: !!p.mic, speaking: false, sharing: !!p.sharing, radio: !!p.radio });
+        if (p && peers.has(p.peerId) && (p.mic || p.radio || p.musicSharing)) {
+          rtc()?.onPeerRtcState(p.peerId, { mic: !!p.mic, speaking: false, sharing: !!p.sharing, radio: !!p.radio,
+            musicSharing: !!p.musicSharing, musicStreamId: String(p.musicStreamId || '') });
         }
       }
       applySeats(msg.seats);
@@ -1404,7 +1628,8 @@
     },
     peer_rtc_state(msg) {
       if (!peers.has(msg.peerId)) return;
-      const state = { mic: !!msg.mic, speaking: !!msg.speaking, sharing: !!msg.sharing, radio: !!msg.radio };
+      const state = { mic: !!msg.mic, speaking: !!msg.speaking, sharing: !!msg.sharing, radio: !!msg.radio,
+        musicSharing: !!msg.musicSharing, musicStreamId: String(msg.musicStreamId || '') };
       if (rtc()) rtc().onPeerRtcState(msg.peerId, state);
       else if (avatars() && avatars().setPeerRtc) avatars().setPeerRtc(msg.peerId, state);
     },
@@ -1455,6 +1680,17 @@
       render();
       toast('🌐 房主在网络房分享了页面，点联机面板可同步打开');
     },
+    stereo_queue(msg) {
+      if (!isOnline()) return;
+      jukeboxQueue = cleanQueue(msg.queue);
+      const latest = cleanSong(msg.latest);
+      if (latest && isHost() && latest.fromPeerId !== peerId) {
+        const text = `🎵 ${latest.fromName} 点歌：《${clean(songName(latest), 40)}》`;
+        root.houseAlerts?.push({ kind: 'jukebox', id: 'jukebox:' + latest.id, text, ttl: 4500 });
+        if (!immersed()) toast(text);
+      }
+      jukeboxChanged();
+    },
     stereo_sync(msg) {
       if (isHost() || !msg) return;
       if (stereoApi() && stereoApi().applyRemoteState) {
@@ -1465,7 +1701,7 @@
         const sig = s.source === 'none' ? '' : `${s.source}|${s.title}|${s.url}`;
         if (s.playing && sig && sig !== lastStereoSig) {
           lastStereoSig = sig;
-          toast(`🎵 房主正在放歌：${clean(s.title, 40) || '音乐'}，点大厅音响可同步收听`);
+          toast(`🎵 房主正在放歌：${clean(s.title, 40) || '音乐'}，${stereoApi()?.jukeboxState?.()?.listening ? '大厅里可以直接听到' : '点大厅音响可同步收听'}`);
         } else if (!sig) {
           lastStereoSig = '';
         }
@@ -1866,10 +2102,11 @@
 
   function sharePage() {
     ui.shareSlot = el('div', { className: 'mp-slot' });
-    if (isHost()) return page('share', [shareTitleField() || el('p', { className: 'mp-muted', text: '这个浏览器不支持直播，在线视频仍会自动同步' })]);
+    if (isHost()) return page('share', [shareTitleField() || el('p', { className: 'mp-muted', text: '这个浏览器不支持直播，在线视频仍会自动同步' }), jukeboxSection()]);
     return page('share', [
       sharedPageButton(),
       el('p', { className: 'mp-muted', text: '房主放的影片和共享的电视，会自动出现在影院和网络房的大屏上。' }),
+      jukeboxSection(),
     ]);
   }
 
@@ -2002,9 +2239,9 @@
     const key = isOnline()
       ? JSON.stringify([role, roomId, hostName, locked, [...knocks], [...peers], allowedRooms, voiceKey(), guestForcedLive, shareMode(),
         lastState?.room === WEB_ROOM, sharedWebRoom && [sharedWebRoom.url, sharedWebRoom.title]]) : `${status}|${notice}`;
-    if (key === ui.renderKey) { dock(); refreshCards(); return; }
+    if (key === ui.renderKey) { dock(); refreshCards(); refreshJukeboxPanel(); return; }
     ui.renderKey = key;
-    ui.cards = ui.photoSlot = ui.shareSlot = ui.filterSlot = null;
+    ui.cards = ui.photoSlot = ui.shareSlot = ui.filterSlot = ui.juke = null;
     ui.pages = {};
     renderStrip();
     let view;
@@ -2383,6 +2620,9 @@
     currentSub, peerAllowedRooms, allowedRoomList, hostPeerId,
     requestLiveTv, isTvHandlingSite,
     sendTableMsg, onTableMsg, onTableContext, getTableContext,
+    keepAliveTick,
+    requestSong, playQueuedSong, removeQueuedSong, clearSongQueue, getSongQueue,
+    startMusicBroadcast, stopMusicBroadcast, isMusicBroadcasting, musicShareKind,
     onNotice, pendingKnocks, answerKnock, openPanel, onlineCount: () => (isOnline() ? peers.size + 1 : 0),
     radioOn, toggleRadio, toggleRadioFilter,
     togglePanel, quickChat, mapFriends,

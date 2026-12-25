@@ -20,6 +20,7 @@
   const BACKDROP = '#0b0910';
 
   let session = null;                 // the one active Shared TV session
+  let music = null;                   // the one active hall music broadcast (its own socket and context)
   let gestureArmed = false;
   const stats = { rx: 0, pulled: 0 };
   if (typeof root === 'object' && root) {
@@ -145,12 +146,13 @@
   }
 
   // Int16LE interleaved stereo -> Float32 L/R, linearly resampled to the bridge context rate.
+  // Shared by the TV (type 0x02) and the hall music broadcast (type 0x03): same header layout.
   function onAudio(s, view) {
     if (!s.ring || view.byteLength < 5) return;
     stats.rx++;
     if (s.ac && s.ac.state !== 'running') wakeAudio();
     const sampleRate = view.getUint32(1, true);
-    if (!(sampleRate >= 8000 && sampleRate <= 96000)) return;
+    if (!(sampleRate >= 8000 && sampleRate <= (s.maxRate || 96000))) return;
     const frames = Math.floor((view.byteLength - 5) / 4);
     if (!frames) return;
     const step = sampleRate / s.ac.sampleRate;    // input samples per output sample
@@ -200,8 +202,9 @@
   }
 
   function wakeAudio() {
-    const s = session;
-    if (s && s.ac && s.ac.state !== 'running' && s.ac.resume) s.ac.resume().catch(() => {});
+    for (const s of [session, music]) {
+      if (s && s.ac && s.ac.state !== 'running' && s.ac.resume) s.ac.resume().catch(() => {});
+    }
   }
 
   // Auto start has no user gesture: the next click or key press wakes a suspended context.
@@ -216,7 +219,7 @@
     if (typeof AC !== 'function') return [];
     let ac = null;
     try {
-      ac = new AC();
+      ac = s.acOptions ? new AC(s.acOptions) : new AC();
       if (typeof ac.createScriptProcessor !== 'function' || typeof ac.createMediaStreamDestination !== 'function') {
         if (ac.close) ac.close().catch(() => {});
         return [];
@@ -410,5 +413,128 @@
     return true;
   }
 
+  // ------------------------------------------------------------ hall music broadcast (audio only)
+
+  const MUSIC_SOURCES = ['web', 'music', 'netease'];
+
+  function musicSupported() {
+    const d = desktop();
+    return !!(d && d.native && d.musicShare && typeof d.tvToken === 'string' && d.tvToken
+      && typeof d.postMessage === 'function');
+  }
+  const musicActive = () => !!music;
+
+  function musicTeardown(s, notifyNative) {
+    if (!s || s.closed) return;
+    s.closed = true;
+    if (music === s) music = null;
+    if (notifyNative) post('stopMusicShare');
+    if (s.abort) s.abort();
+    if (s.ws) {
+      s.ws.onopen = s.ws.onmessage = s.ws.onclose = s.ws.onerror = null;
+      try { s.ws.close(1000); } catch {}
+      s.ws = null;
+    }
+    for (const t of s.tracks) { try { t.stop(); } catch {} }
+    s.tracks = [];
+    if (s.node) {
+      s.node.onaudioprocess = null;
+      try { s.node.disconnect(); } catch {}
+    }
+    if (s.sink) { try { s.sink.disconnect(); } catch {} }
+    if (s.ac && s.ac.close) s.ac.close().catch(() => {});
+    s.ring = null;
+    s.node = s.dest = s.sink = s.ac = null;
+  }
+
+  function musicEnded(s) {
+    if (s.closed) return;
+    const cb = s.onEnd;
+    musicTeardown(s, true);
+    if (typeof cb === 'function') { try { cb(); } catch {} }
+  }
+
+  function musicStop() {
+    const s = music;
+    if (!s) { post('stopMusicShare'); return false; }
+    musicTeardown(s, true);
+    return true;
+  }
+
+  // Which Mac audio is tapped: the hall's wall page, Apple Music or the NetEase app.
+  function musicSetSource(source) {
+    if (!music || !MUSIC_SOURCES.includes(source) || music.source === source) return false;
+    music.source = source;
+    post('startMusicShare', { source });
+    return true;
+  }
+
+  function musicStart(options) {
+    if (!musicSupported()) return Promise.reject(new Error('unsupported'));
+    if (typeof WebSocket !== 'function' || typeof MediaStream !== 'function') return Promise.reject(new Error('unsupported'));
+    if (music) musicTeardown(music, false);
+    const source = options && MUSIC_SOURCES.includes(options.source) ? options.source : '';
+    const s = {
+      ws: null, tracks: [], closed: false, source, maxRate: 192000, acOptions: { sampleRate: 48000 },
+      ac: null, node: null, dest: null, sink: null, ring: null, prime: 0, resample: null,
+      onEnd: options && typeof options.onEnd === 'function' ? options.onEnd : null, abort: null,
+    };
+    const tracks = setupAudio(s);
+    if (!tracks.length) return Promise.reject(new Error('audio'));
+    for (const track of tracks) { if ('contentHint' in track) { try { track.contentHint = 'music'; } catch {} } }
+    s.tracks.push(...tracks);
+    music = s;
+    post('startMusicShare', source ? { source } : undefined);
+    const port = typeof location !== 'undefined' ? String(location.port || '') : '';
+    const url = `ws://127.0.0.1:${port}/music-stream?token=${encodeURIComponent(desktop().tvToken)}`;
+    return new Promise((resolve, reject) => {
+      let settled = false, timer = 0;
+      const fail = () => {
+        clearTimeout(timer);
+        if (settled) { musicEnded(s); return; }
+        settled = true;
+        musicTeardown(s, true);
+        reject(new Error('socket'));
+      };
+      let ws;
+      try { ws = new WebSocket(url); } catch { fail(); return; }
+      ws.binaryType = 'arraybuffer';
+      s.ws = ws;
+      timer = setTimeout(() => { if (!settled) fail(); }, OPEN_TIMEOUT_MS);
+      s.abort = () => {
+        s.abort = null;
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error('stopped'));
+      };
+      ws.onopen = () => {
+        clearTimeout(timer);
+        if (settled || s.closed) return;
+        let stream;
+        try { stream = new MediaStream(tracks); } catch (err) {
+          settled = true;
+          musicTeardown(s, true);
+          reject(err);
+          return;
+        }
+        settled = true;
+        resolve({ stream, stop: () => { if (!s.closed) musicTeardown(s, true); } });
+      };
+      ws.onmessage = event => {
+        if (music !== s || !(event.data instanceof ArrayBuffer)) return;
+        const data = event.data;
+        if (data.byteLength < 2 || data.byteLength > MAX_MESSAGE_BYTES) return;
+        const view = new DataView(data);
+        if (view.getUint8(0) === 0x03) onAudio(s, view);
+      };
+      ws.onerror = fail;
+      ws.onclose = fail;
+    });
+  }
+
   root.houseTvBridge = Object.freeze({ supported, active, start, stop, setQuality });
+  root.houseMusicBridge = Object.freeze({
+    supported: musicSupported, active: musicActive, start: musicStart, stop: musicStop, setSource: musicSetSource,
+  });
 })();

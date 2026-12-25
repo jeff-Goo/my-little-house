@@ -609,6 +609,10 @@ private final class ArcadeServer: @unchecked Sendable {
     private var tvFrameInFlight = false
     private var tvAudioInFlight = 0
     private static let tvAudioBacklog = 8
+    /// The hall music broadcast's own socket, so it never takes Shared TV's place. 20 ms a message.
+    private var musicClient: NWConnection?
+    private var musicAudioInFlight = 0
+    private static let musicAudioBacklog = 16
     private static let wsMaxClientPayload = 65_536
     private static let wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
     private static let mime: [String: String] = [
@@ -685,6 +689,7 @@ private final class ArcadeServer: @unchecked Sendable {
     func stop() {
         queue.async { [self] in
             if let client = tvClient { dropTvClient(client) }
+            if let client = musicClient { dropTvClient(client) }
         }
         listener.cancel()
     }
@@ -741,6 +746,11 @@ private final class ArcadeServer: @unchecked Sendable {
         if target == "/tv-stream" {
             upgradeTv(connection, id, request: request, query: parts.count > 1 ? parts[1] : "",
                       values: values, port: port.rawValue, rest: rest)
+            return
+        }
+        if target == "/music-stream" {
+            upgradeTv(connection, id, request: request, query: parts.count > 1 ? parts[1] : "",
+                      values: values, port: port.rawValue, rest: rest, music: true)
             return
         }
         // Keep the connection only for a plain HTTP/1.1 request without a body.
@@ -851,7 +861,7 @@ private final class ArcadeServer: @unchecked Sendable {
     }
 
     private func upgradeTv(_ connection: NWConnection, _ id: Int, request: [Substring], query: Substring,
-                           values: (String) -> [String], port: UInt16, rest: Data) {
+                           values: (String) -> [String], port: UInt16, rest: Data, music: Bool = false) {
         guard request[0] == "GET", request[2] == "HTTP/1.1" else {
             reply(connection, "400 Bad Request"); return
         }
@@ -877,10 +887,16 @@ private final class ArcadeServer: @unchecked Sendable {
         let accept = Data(Insecure.SHA1.hash(data: Data((keys[0] + Self.wsGUID).utf8))).base64EncodedString()
         // A long-lived socket: the 10-second HTTP idle timeout no longer applies.
         idleTimeouts.removeValue(forKey: id)?.cancel()
-        if let old = tvClient { closeWs(old, code: 1001) }
-        tvClient = connection
-        tvFrameInFlight = false
-        tvAudioInFlight = 0
+        if music {
+            if let old = musicClient { closeWs(old, code: 1001) }
+            musicClient = connection
+            musicAudioInFlight = 0
+        } else {
+            if let old = tvClient { closeWs(old, code: 1001) }
+            tvClient = connection
+            tvFrameInFlight = false
+            tvAudioInFlight = 0
+        }
         let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
             "Sec-WebSocket-Accept: \(accept)\r\n\r\n"
         connection.send(content: Data(response.utf8), completion: .contentProcessed { [weak self] error in
@@ -931,7 +947,7 @@ private final class ArcadeServer: @unchecked Sendable {
 
     /// Reads client frames forever: Close -> Close + cancel, Ping -> Pong, anything else is ignored.
     private func readWs(_ connection: NWConnection, _ pending: Data, ended: Bool) {
-        guard tvClient === connection else { return }
+        guard tvClient === connection || musicClient === connection else { return }
         var buffer = pending
         while true {
             switch Self.parseClientFrame(buffer) {
@@ -1000,6 +1016,10 @@ private final class ArcadeServer: @unchecked Sendable {
     }
 
     private func forgetTvClient(_ connection: NWConnection) {
+        if musicClient === connection {
+            musicClient = nil
+            musicAudioInFlight = 0
+        }
         guard tvClient === connection else { return }
         tvClient = nil
         tvFrameInFlight = false
@@ -1015,6 +1035,29 @@ private final class ArcadeServer: @unchecked Sendable {
     func closeTvClient() {
         queue.async { [self] in
             if let client = tvClient { closeWs(client, code: 1000) }
+        }
+    }
+
+    /// Closes the hall music socket (the native side stopped broadcasting).
+    func closeMusicClient() {
+        queue.async { [self] in
+            if let client = musicClient { closeWs(client, code: 1000) }
+        }
+    }
+
+    /// Thread-safe. PCM as [0x03] + uint32LE(sampleRate) + interleaved Int16LE stereo.
+    func sendMusicAudio(_ pcm: Data, sampleRate: UInt32) {
+        queue.async { [self] in
+            guard let client = musicClient, !pcm.isEmpty, musicAudioInFlight < Self.musicAudioBacklog else { return }
+            musicAudioInFlight += 1
+            let header = Data([0x03, UInt8(sampleRate & 0xFF), UInt8((sampleRate >> 8) & 0xFF),
+                               UInt8((sampleRate >> 16) & 0xFF), UInt8(sampleRate >> 24)])
+            client.send(content: Self.wsFrame(opcode: 0x2, [header, pcm]),
+                        completion: .contentProcessed { [weak self] error in
+                guard let self, self.musicClient === client else { return }
+                self.musicAudioInFlight = max(0, self.musicAudioInFlight - 1)
+                if error != nil { self.dropTvClient(client) }
+            })
         }
     }
 
@@ -1069,6 +1112,7 @@ private struct WallStageRequest: Sendable, Equatable {
     var playing = false
     var meters = false
     var source = "web"            // whose sound is tapped: the wall page, "music" or "netease"
+    var listenOnly = false        // only for the friends' broadcast: never mute or replace the host's own sound
     static let sources: Set<String> = ["web", "music", "netease"]
 }
 
@@ -1178,6 +1222,17 @@ private final class WallStageDSP: @unchecked Sendable {
     private static let earlyShare: Float = 0.25, tailShare: Float = 0.48
     private static let reflectionSigns: [Float] = [1, -1, -1, 1, -1, 1, 1, -1, -1, 1, -1, -1, 1, 1, -1, 1]
 
+    /// Shared jukebox: the dry stereo input, before any processing here, on its way to the host's friends.
+    /// One producer (the audio thread) and one consumer; the two positions cross over through `captureLock`,
+    /// which the audio thread only tries to open.
+    private static let captureFrames = 16384
+    private struct Cursor { var write = 0, read = 0 }
+    private let captureLock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+    private let captureShared = UnsafeMutablePointer<Cursor>.allocate(capacity: 1)
+    private let captureLocal = UnsafeMutablePointer<Cursor>.allocate(capacity: 1)        // the audio thread's own
+    private let captureRing = UnsafeMutablePointer<Int16>.allocate(capacity: WallStageDSP.captureFrames * 2)
+    private let broadcastFlag = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+
     private let rate: Float
     private let live: Bool
     private let lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
@@ -1207,6 +1262,11 @@ private final class WallStageDSP: @unchecked Sendable {
         self.rate = Float(rate)
         self.live = live
         lock.initialize(to: os_unfair_lock())
+        captureLock.initialize(to: os_unfair_lock())
+        captureShared.initialize(to: Cursor())
+        captureLocal.initialize(to: Cursor())
+        captureRing.initialize(repeating: 0, count: Self.captureFrames * 2)
+        broadcastFlag.initialize(to: 0)
         shared.initialize(to: Shared())
         state.initialize(to: State())
         for block in [mail, aim, now, tuned] { block.initialize(repeating: 0, count: P.count) }
@@ -1260,6 +1320,8 @@ private final class WallStageDSP: @unchecked Sendable {
         lock.deallocate(); shared.deallocate(); state.deallocate()
         for block in [mail, aim, now, tuned, rings, shadows, tapGain, damp, tail, tailDamp, ahead, scratch, energy, sharedEnergy] { block.deallocate() }
         filters.deallocate(); sources.deallocate(); tapDelay.deallocate(); tailLength.deallocate()
+        captureLock.deallocate(); captureShared.deallocate(); captureLocal.deallocate()
+        captureRing.deallocate(); broadcastFlag.deallocate()
     }
 
     // MARK: control side
@@ -1290,6 +1352,37 @@ private final class WallStageDSP: @unchecked Sendable {
         out.inputs = seen.inputs
         out.peak = seen.peak
         return out
+    }
+
+    func setBroadcast(_ active: Bool) {
+        if active && broadcastFlag.pointee == 0 {
+            os_unfair_lock_lock(captureLock)
+            captureShared.pointee.read = captureShared.pointee.write      // nothing stale goes out
+            os_unfair_lock_unlock(captureLock)
+        }
+        broadcastFlag.pointee = active ? 1 : 0
+    }
+
+    /// What has arrived since the last call: interleaved Int16LE stereo and its sample rate.
+    func drainBroadcastPcm() -> (Data, UInt32)? {
+        os_unfair_lock_lock(captureLock)
+        let cursor = captureShared.pointee
+        os_unfair_lock_unlock(captureLock)
+        let frames = cursor.write - cursor.read
+        guard frames > 0, frames <= Self.captureFrames else { return nil }
+        var pcm = Data(count: frames * 4)
+        pcm.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Void in
+            let out = raw.bindMemory(to: Int16.self)
+            for n in 0..<frames {
+                let at = (cursor.read + n) % Self.captureFrames * 2
+                out[n * 2] = captureRing[at].littleEndian
+                out[n * 2 + 1] = captureRing[at + 1].littleEndian
+            }
+        }
+        os_unfair_lock_lock(captureLock)
+        captureShared.pointee.read = cursor.write
+        os_unfair_lock_unlock(captureLock)
+        return (pcm, UInt32(rate.rounded()))
     }
 
     private struct Tone {
@@ -1439,9 +1532,34 @@ private final class WallStageDSP: @unchecked Sendable {
         state.pointee.frames = 0
     }
 
+    private static func pcm16(_ value: Float) -> Int16 {
+        value.isFinite ? Int16(max(-1, min(1, value)) * 32767) : 0
+    }
+
+    private func capture(_ source: UnsafeMutablePointer<Float>, _ channels: Int, _ second: Int, _ frames: Int) {
+        if os_unfair_lock_trylock(captureLock) {
+            captureLocal.pointee.read = captureShared.pointee.read
+            os_unfair_lock_unlock(captureLock)
+        }
+        var write = captureLocal.pointee.write
+        let count = min(frames, max(0, Self.captureFrames - (write - captureLocal.pointee.read)))   // full: drop
+        for n in 0..<count {
+            let at = write % Self.captureFrames * 2
+            captureRing[at] = Self.pcm16(source[n * channels])
+            captureRing[at + 1] = Self.pcm16(source[n * channels + second])
+            write += 1
+        }
+        captureLocal.pointee.write = write
+        if os_unfair_lock_trylock(captureLock) {
+            captureShared.pointee.write = write
+            os_unfair_lock_unlock(captureLock)
+        }
+    }
+
     private func process(_ source: UnsafeMutablePointer<Float>, _ channels: Int, _ frames: Int,
                          _ outs: UnsafeMutableAudioBufferListPointer) {
         let second = channels > 1 ? 1 : 0
+        if broadcastFlag.pointee != 0 { capture(source, channels, second, frames) }
         var peak = state.pointee.peak
         for n in 0..<frames { peak = max(peak, max(abs(source[n * channels]), abs(source[n * channels + second]))) }
         state.pointee.peak = peak.isFinite ? peak : 0
@@ -1776,7 +1894,10 @@ private final class NativeWallAudioStage: @unchecked Sendable {
     private let queue = DispatchQueue(label: "house.wall-audio-stage", qos: .userInitiated)
     private let onState: @Sendable (String, String) -> Void
     private let onLevels: @Sendable ([Float]) -> Void
+    private let onPcm: @Sendable (Data, UInt32) -> Void
     // Everything below lives on `queue`.
+    private var broadcasting = false
+    private var pump: DispatchSourceTimer?
     private var request: WallStageRequest?
     private var link: Link?
     private var timer: DispatchSourceTimer?
@@ -1788,9 +1909,11 @@ private final class NativeWallAudioStage: @unchecked Sendable {
     private var nextScan: TimeInterval = 0, nextCheck: TimeInterval = 0
     private var lastState = ""
 
-    init(onState: @escaping @Sendable (String, String) -> Void, onLevels: @escaping @Sendable ([Float]) -> Void) {
+    init(onState: @escaping @Sendable (String, String) -> Void, onLevels: @escaping @Sendable ([Float]) -> Void,
+         onPcm: @escaping @Sendable (Data, UInt32) -> Void) {
         self.onState = onState
         self.onLevels = onLevels
+        self.onPcm = onPcm
     }
 
     /// Safari's audio helper has the same bundle id as ours. Only the system's own record of who is
@@ -1804,6 +1927,8 @@ private final class NativeWallAudioStage: @unchecked Sendable {
 
     func run(_ wanted: WallStageRequest) { queue.async { self.follow(wanted) } }
     func stop() { queue.async { self.halt() } }
+    /// While on, the tapped sound is handed to `onPcm` every 20 ms.
+    func setBroadcast(_ active: Bool) { queue.async { self.broadcast(active) } }
     /// The app is quitting: wait for the tap to go, but never hang on it.
     func shutdown() {
         let done = DispatchSemaphore(value: 0)
@@ -1815,10 +1940,29 @@ private final class NativeWallAudioStage: @unchecked Sendable {
 
     private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    private func broadcast(_ active: Bool) {
+        guard active != broadcasting else { return }
+        broadcasting = active
+        pump?.cancel()
+        pump = nil
+        link?.dsp.setBroadcast(active)
+        guard active else { return }
+        let source = DispatchSource.makeTimerSource(queue: queue)
+        source.schedule(deadline: .now(), repeating: 0.02, leeway: .milliseconds(3))
+        source.setEventHandler { [weak self] in
+            guard let self, let chunk = self.link?.dsp.drainBroadcastPcm() else { return }
+            self.onPcm(chunk.0, chunk.1)
+        }
+        pump = source
+        source.resume()
+    }
+
     private func say(_ state: String, _ detail: String = "") {
-        guard state != lastState else { return }
-        lastState = state
-        onState(state, detail)
+        // A listen-only tap is not the house's stage: it has nothing to report but a missing permission.
+        let shown = request?.listenOnly == true && state != "permission" ? "off" : state
+        guard shown != lastState else { return }
+        lastState = shown
+        onState(shown, detail)
     }
 
     private func follow(_ wanted: WallStageRequest) {
@@ -1832,7 +1976,7 @@ private final class NativeWallAudioStage: @unchecked Sendable {
         if old == nil || wanted.playing && old?.playing == false { retry(after: 0) }
         if old != wanted { link?.dsp.set(wanted) }
         if timer == nil || quick != wanted.meters { startTimer(quick: wanted.meters) }
-        if let old, old.source != wanted.source {        // never go on tapping the app that was left
+        if let old, old.source != wanted.source || old.listenOnly != wanted.listenOnly {   // never go on tapping the app that was left
             probes = 0; failures = 0                     // a new source gets its full set of tries at once
             retry(after: 0)
             lastState = ""
@@ -1887,11 +2031,13 @@ private final class NativeWallAudioStage: @unchecked Sendable {
         if seen.peak > 1e-5 {
             link.heardAt = now
             if !link.live {
-                proven = true
                 allowed = true
                 probes = 0
-                reopen()
-                return
+                if !request.listenOnly {
+                    proven = true
+                    reopen()
+                    return
+                }
             }
         }
         if link.live {
@@ -1935,7 +2081,7 @@ private final class NativeWallAudioStage: @unchecked Sendable {
     }
 
     private func attach(_ processes: Set<AudioObjectID>, _ request: WallStageRequest, _ now: TimeInterval) {
-        let live = proven
+        let live = proven && !request.listenOnly
         let description = CATapDescription(stereoMixdownOfProcesses: Array(processes))
         description.uuid = UUID()
         description.name = "House wall sound"
@@ -1977,6 +2123,7 @@ private final class NativeWallAudioStage: @unchecked Sendable {
         let dsp = WallStageDSP(rate: max(8000, min(192_000, rate)), live: live, request: request)
         let link = Link(tap: tap, device: device, dsp: dsp, live: live, processes: processes, rate: rate, at: now)
         self.link = link                                         // from here on close() takes everything down
+        if broadcasting { dsp.setBroadcast(true) }
         nextCheck = now + 1
         guard rate >= 8000, rate <= 192_000 else { fail("rate"); return }
 
@@ -2144,6 +2291,8 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private let browserData = WKWebsiteDataStore.default()
     private var observations: [NSKeyValueObservation] { get { slot.observations } set { slot.observations = newValue } }
     private var keyMonitor: Any?
+    private var keepAliveActivity: NSObjectProtocol?
+    private var keepAliveTimer: Timer?
     private var browserError: String? { get { slot.browserError } set { slot.browserError = newValue } }
     private var commandURL: URL? { get { slot.commandURL } set { slot.commandURL = newValue } }
     private var parked: Bool { get { slot.parked } set { slot.parked = newValue } }
@@ -2236,6 +2385,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     /// What the house wants done with the wall page's sound (nil: nothing), and the NativeWallAudioStage doing it.
     private var stageRequest: WallStageRequest?
     private var wallStage: AnyObject?
+    private var musicShareSource: String?        // non-nil while the hall music is broadcast to friends
     /// Snapshot width in pixels: 1280 (HD, default) or 960 (smooth), chosen by the house page.
     private var tvTargetWidth: Double = 1280
     // Mouse-look pointer lock (WKWebView has no usable Pointer Lock API of its own).
@@ -2457,7 +2607,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let bridge = """
         Object.defineProperty(window, 'houseDesktop', {
           value: Object.freeze({native: true, cutout: \(cutoutEnabled ? "true" : "false"),
-            tvShare: true, pointerLock: true, stereo: true, audioStage: \(audioStage ? "true" : "false"), tvToken: '\(tvToken)', postMessage(value) {
+            tvShare: true, pointerLock: true, stereo: true, audioStage: \(audioStage ? "true" : "false"), tvToken: '\(tvToken)', musicShare: \(audioStage ? "true" : "false"), postMessage(value) {
             window.webkit.messageHandlers.houseBrowser.postMessage(\(outgoing));
           }}), enumerable: true
         });
@@ -3841,15 +3991,28 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     /// never for the private study. A music app: only while it runs. Neither while Shared TV captures.
     private func syncWallAudio() {
         guard #available(macOS 14.2, *) else { return }
-        guard var request = stageRequest else {
+        var wanted = stageRequest
+        // Friends keep hearing the host's source when the host's own stage would not tap it: the host walked
+        // out of the hall, uses the speakers, or plays without the stage.
+        if let source = musicShareSource,
+           wanted == nil || wanted?.source != source || (source == "web" && wanted?.hall != true) {
+            var listen = WallStageRequest()
+            listen.source = source
+            listen.hall = true
+            listen.listenOnly = true
+            wanted = listen
+        }
+        guard var request = wanted else {
             (wallStage as? NativeWallAudioStage)?.stop()
             return
         }
         let web = request.source == "web"
-        let onWall = slots[activeOwner] ?? slot
+        let shared = musicShareSource == request.source
+        if shared && !web && tvSharing { request.listenOnly = true }     // Shared TV: never mute under its capture
+        let onWall = (request.listenOnly ? slots["stereo"] : nil) ?? slots[activeOwner] ?? slot
         let sounding = web ? onWall.web != nil && !tvSharing && !onWall.isPrivate && !onWall.suspended
                                 && !(onWall.parked && !onWall.keepAudio)
-                           : !tvSharing && musicAppPid(request.source) != nil
+                           : (!tvSharing || shared) && musicAppPid(request.source) != nil
         guard sounding else {
             (wallStage as? NativeWallAudioStage)?.stop()
             return
@@ -3868,10 +4031,60 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                 DispatchQueue.main.async { [weak self] in
                     self?.tellAudioStage(["type": "audioStageLevels", "levels": levels.map { Double($0) }])
                 }
+            }, onPcm: { [server] pcm, sampleRate in
+                server?.sendMusicAudio(pcm, sampleRate: sampleRate)
             })
             wallStage = stage
         }
+        stage.setBroadcast(shared)
         stage.run(request)
+    }
+
+    /// Shared jukebox. `wanted` is the house's hint of what is playing: the wall page or a music app.
+    private func startMusicShare(_ wanted: String?) {
+        guard #available(macOS 14.2, *) else { return }
+        musicShareSource = wanted.flatMap { WallStageRequest.sources.contains($0) ? $0 : nil }
+            ?? stageRequest?.source
+            ?? ["music", "netease"].first(where: { nativeStates[$0] == "playing" && musicAppPid($0) != nil })
+            ?? "web"
+        syncWallAudio()
+    }
+
+    private func stopMusicShare() {
+        guard musicShareSource != nil else { return }
+        musicShareSource = nil
+        if #available(macOS 14.2, *) { (wallStage as? NativeWallAudioStage)?.setBroadcast(false) }
+        server?.closeMusicClient()
+        syncWallAudio()
+    }
+
+    /// Prevents macOS App Nap and WKWebView background throttling while online so a host
+    /// who Alt-Tabs or switches apps during a mini-game never drops the multiplayer room.
+    private func setKeepAlive(_ active: Bool) {
+        if active {
+            if keepAliveActivity == nil {
+                keepAliveActivity = ProcessInfo.processInfo.beginActivity(
+                    options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                    reason: "MyLittleHouse active multiplayer session"
+                )
+            }
+            if keepAliveTimer == nil {
+                let timer = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        _ = try? await self?.house?.evaluateJavaScript("window.houseNet?.keepAliveTick?.()")
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                keepAliveTimer = timer
+            }
+        } else {
+            keepAliveTimer?.invalidate()
+            keepAliveTimer = nil
+            if let activity = keepAliveActivity {
+                ProcessInfo.processInfo.endActivity(activity)
+                keepAliveActivity = nil
+            }
+        }
     }
 
     private func tellAudioStage(_ payload: [String: Any]) {
@@ -4406,6 +4619,9 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             return
         }
         if action == "startTvShare" { startTvShare(width: Self.tvWidth(data["width"])); return }
+        if action == "startMusicShare" { startMusicShare(data["source"] as? String); return }
+        if action == "stopMusicShare" { stopMusicShare(); return }
+        if action == "keepAlive" { setKeepAlive(Self.boolean(data["active"]) ?? false); return }
         if action == "stopTvShare" { stopTvShare(notifyHouse: false); return }
         if action == "tvQuality" { tvTargetWidth = Self.tvWidth(data["width"]); return }
         if action == "wallPerf" { if WallPerf.enabled { wallPerf.report(parked: parked, frameP95: Self.number(data["p95"]) ?? 0) }; return }
@@ -4782,7 +4998,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        if webView === house { unlockPointer(notifyHouse: false) }
+        if webView === house { setKeepAlive(false); stopMusicShare(); unlockPointer(notifyHouse: false) }
         if let owner = slotFor(webView) { withSlot(owner) { browserError = nil; clearScreenMedia(); sendState(webView) } }
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -4836,7 +5052,7 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         showError(error, in: webView)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if webView === house { unlockPointer(notifyHouse: false); closeAllScreens(); house?.reload() }
+        if webView === house { setKeepAlive(false); stopMusicShare(); unlockPointer(notifyHouse: false); closeAllScreens(); house?.reload() }
         if let owner = slotFor(webView) {
             owner.browserError = "页面进程已结束 · 请重新加载"
             withSlot(owner) { sendState(webView) }
@@ -4856,11 +5072,13 @@ private final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) {
+        setKeepAlive(false)
         unlockPointer(notifyHouse: false)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         house?.configuration.userContentController.removeScriptMessageHandler(forName: "houseBrowser")
         closeAllScreens()
         stopWallDisplayLink()
+        musicShareSource = nil
         if #available(macOS 14.2, *) { (wallStage as? NativeWallAudioStage)?.shutdown() }
         server?.stop()
     }

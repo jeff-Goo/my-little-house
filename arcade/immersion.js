@@ -318,11 +318,49 @@ const houseImmersion = (() => {
     wasBlocked = true;
     return open();
   }
+  // Browser-only whole-page fullscreen (hides Safari/Chrome title & tab bars). Native apps use OS fullscreen.
+  const houseFullscreen = (() => {
+    const el = () => doc()?.documentElement || null;
+    const isNative = () => !!(typeof window !== 'undefined' && window.houseDesktop?.native);
+    const supported = () => {
+      if (isNative()) return false;
+      const root = el();
+      return !!(root && (typeof root.requestFullscreen === 'function' || typeof root.webkitRequestFullscreen === 'function'));
+    };
+    const active = () => {
+      const d = doc();
+      return !!(d && (d.fullscreenElement || d.webkitFullscreenElement));
+    };
+    function enterFs() {
+      const root = el();
+      if (!root || !supported()) return false;
+      try {
+        const fn = root.requestFullscreen || root.webkitRequestFullscreen;
+        const p = fn.call(root);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+        return true;
+      } catch { return false; }
+    }
+    function exitFs() {
+      const d = doc();
+      if (!d || !active()) return false;
+      try {
+        const fn = d.exitFullscreen || d.webkitExitFullscreen;
+        const p = fn?.call(d);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+        return true;
+      } catch { return false; }
+    }
+    function toggle() { return active() ? exitFs() : enterFs(); }
+    return Object.freeze({ supported, active, enter: enterFs, exit: exitFs, toggle });
+  })();
+
   const hubActions = {
     resume: () => enter(),
     map: () => enterSurface(() => houseMap()),
     online: () => enterSurface(() => window.houseNet?.openPanel?.(true)),
     view: () => { toggleView(); renderHub(); },
+    fullscreen: () => { houseFullscreen.toggle(); renderHub(); },
     saves: () => { closeHub(); want = false; showMenu(); },
     hall: () => {
       if (albumRoom()) return enterSurface(() => galleryEscape());
@@ -375,6 +413,7 @@ const houseImmersion = (() => {
       where, atHall: !albumRoom() && scene === '大厅',
       music: typeof musicOn === 'undefined' ? true : !!musicOn, game: !window.houseGameSound?.isOff(), soundOpen,
       ambient: window.houseAmbient ? !window.houseAmbient.isOff() : null,
+      fs: houseFullscreen.supported() ? houseFullscreen.active() : null,
       voice: window.houseNet?.isOnline?.()
         ? { radio: !!window.houseNet.radioOn?.(), filter: window.houseSpatialVoice?.radioFilter?.() !== false } : null,
       festive: window.houseChristmas || window.houseWizardry ? festiveOn() : null,
@@ -443,6 +482,10 @@ const houseImmersion = (() => {
     button(grid, 'saves', '存档与备份', '', hubActions.saves);
     button(grid, 'hall', m.where, '', hubActions.hall).disabled = m.atHall;
     button(grid, 'sound', '声音', m.soundOpen ? '▾' : '▸', hubActions.sound).setAttribute('aria-expanded', String(m.soundOpen));
+    if (m.fs !== null) {
+      const fb = button(grid, 'fullscreen', m.fs ? '退出全屏' : '全屏游玩', 'F11', hubActions.fullscreen);
+      fb.setAttribute('aria-pressed', String(m.fs));
+    }
     if (m.soundOpen) {
       const row = make('div', card, 'hub-grid');
       for (const [name, label, on] of [['music', '相册音乐', m.music], ['gameSound', '游戏音效', m.game]]) {
@@ -703,6 +746,11 @@ const houseImmersion = (() => {
     doc()?.body?.classList.toggle('cinema-seated',
       typeof scene !== 'undefined' && scene === '影院' && !!(typeof kid !== 'undefined' && kid?.seated) && !menuOpen && !hubOpen);
     if (hubOpen) renderHub();
+    const fsBtn = byId('houseFsBtn');
+    if (fsBtn) {
+      const showFs = houseFullscreen.supported() && !houseFullscreen.active() && !locked() && !hubOpen && !playingGame();
+      if (fsBtn.hidden === showFs) fsBtn.hidden = !showFs;
+    }
     houseAlerts.tick();
     houseOnboard.tick();
     paintPrompt();
@@ -712,6 +760,11 @@ const houseImmersion = (() => {
     // Capture: the hub and the pills answer before the room, the piano or a wall screen.
     window.addEventListener('keydown', e => {
       houseOnboard.onKey(e);
+      if (e.code === 'F11' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !houseAlerts.typing(e.target) && houseFullscreen.supported()) {
+        e.preventDefault();
+        houseFullscreen.toggle();
+        return;
+      }
       if (hubOpen) return hubKey(e);
       if (!playingGame() && window.houseChristmas?.bagKey?.(e)) return;
       if (bagTab(e)) return;
@@ -732,6 +785,13 @@ const houseImmersion = (() => {
     window.addEventListener('pointerdown', e => {
       if (e.pointerType) { mouse = e.pointerType === 'mouse'; }
     }, true);
+    const fsBtn = byId('houseFsBtn');
+    if (fsBtn && fsBtn.addEventListener) {
+      fsBtn.addEventListener('click', e => { e.stopPropagation(); houseFullscreen.toggle(); });
+    }
+    const syncFs = () => { if (hubOpen) renderHub(); };
+    doc()?.addEventListener?.('fullscreenchange', syncFs);
+    doc()?.addEventListener?.('webkitfullscreenchange', syncFs);
     syncFestive();
     // net.js finishes its own start before this script runs.
     window.houseNet?.onNotice?.(houseAlerts.onNotice);
@@ -742,6 +802,6 @@ const houseImmersion = (() => {
   }
 
   return Object.freeze({ enter, openHub, closeHub, resume: enter, lost, relock, tick, state,
-    immersed: locked, get hubOpen() { return hubOpen; }, get want() { return want; }, onboard: houseOnboard });
+    immersed: locked, get hubOpen() { return hubOpen; }, get want() { return want; }, onboard: houseOnboard, fullscreen: houseFullscreen });
 })();
-if (typeof window !== 'undefined') Object.assign(window, { houseInteract, houseAlerts, houseImmersion, houseOnboard: houseImmersion.onboard });
+if (typeof window !== 'undefined') Object.assign(window, { houseInteract, houseAlerts, houseImmersion, houseOnboard: houseImmersion.onboard, houseFullscreen: houseImmersion.fullscreen });

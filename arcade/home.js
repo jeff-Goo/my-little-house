@@ -1022,8 +1022,12 @@ if (typeof window !== 'undefined' && window.__houseOpening) {
     const a=document.activeElement;
     return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a && a.isContentEditable);
   }
+  // Whole-page fullscreen (documentElement) stays immersed for browser play; only a sub-element
+  // (such as a cinema <video> going fullscreen) takes the cursor away from the house.
+  const fsEl=()=>document.fullscreenElement || document.webkitFullscreenElement || null;
+  const subFullscreen=()=>{ const el=fsEl(); return !!(el && el!==document.documentElement); };
   // Something on screen that wants the cursor; blocked() adds a hidden tab and the Esc hub.
-  const surface=()=>cursorNeeded() || mpBlocking() || editable() || !!document.fullscreenElement;
+  const surface=()=>cursorNeeded() || mpBlocking() || editable() || subFullscreen();
   function blocked() {
     return surface() || document.hidden || !!window.houseImmersion?.hubOpen;
   }
@@ -1086,7 +1090,9 @@ if (typeof window !== 'undefined' && window.__houseOpening) {
     }
   });
   document.addEventListener('pointerlockerror',()=>{ if(mode!=='native') lockedStateOff(); });
-  document.addEventListener('fullscreenchange',()=>{ if(document.fullscreenElement) unlock(); });
+  const onFsChange=()=>{ if(subFullscreen()) unlock(); };
+  document.addEventListener('fullscreenchange',onFsChange);
+  document.addEventListener('webkitfullscreenchange',onFsChange);
 
   function look(dx,dy) {
     if(!locked) return;

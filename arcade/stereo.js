@@ -35,6 +35,9 @@ const houseStereo = (() => {
   };
   let ctx = null, master = null, timer = 0, nextT = 0, step = 0;
   let audioEl = null, audioUrl = '', playToken = 0;
+  // Shared jukebox. Host: what is tapped for the broadcast. Guest: the host's live stream as heard here.
+  const juke = { tap: null, retryAt: 0, quietAt: 0, holdUntil: 0 };
+  const heard = { stream: null, el: null, handle: null, yielded: false, muted: false, volume: 0.85, timer: 0, unlock: null };
   // The house's virtual speakers and meters (audio-stage.js); without it everything plays as before.
   const audioStage = () => (typeof window !== 'undefined' ? window.houseAudioStage : null) || null;
   const bands = new Float32Array(16);
@@ -47,7 +50,7 @@ const houseStereo = (() => {
   // ------------------------------------------------------------ one sound at a time
   // The five sources: 'web' (the big screen's page), 'netease' and 'music' (Mac apps), 'local' (files and
   // album tracks) and 'bgm' (the house's ambient and welcome music, and a photo album's own song).
-  const SOURCE_NAME = Object.freeze({ web: '网易云巨幕', netease: '网易云 App', music: 'Apple Music', local: '无损黑胶', bgm: '小屋 BGM' });
+  const SOURCE_NAME = Object.freeze({ web: '网易云巨幕', netease: '网易云 App', music: 'Apple Music', local: '无损黑胶', bgm: '小屋 BGM', jukebox: '房主点歌机' });
   const SETTLE_MS = 3000;          // a source just paused may still report "playing" this long
   const PENDING_MS = 10000;        // an app just told to play takes this long to say so
   const held = { web: 0, music: 0, netease: 0 };
@@ -91,6 +94,11 @@ const houseStereo = (() => {
       pauseLocal();
     }
     if (winner !== 'bgm' && typeof window !== 'undefined' && window.houseStopWelcomeBgm?.()) paused.push('bgm');
+    if (winner !== 'jukebox' && heard.stream && !heard.yielded) {     // this guest's own music comes first
+      heard.yielded = true;
+      driveRemote();
+      paused.push('jukebox');
+    }
     if (winner === 'web' && wall.mutedByLocal) {          // the page has the hall again: give it back its voice
       wall.keepAudio = true; wall.mutedByLocal = false;
       if (wall.parked && wall.nativeOpened) postWall('park', { keepAudio: true, fillVideo: wall.vinyl, baseWidth: 1280, baseHeight: 720, quad: wall.vinyl ? null : wall.quad });
@@ -824,12 +832,13 @@ const houseStereo = (() => {
   const NETEASE_PAGE = /^https:\/\/(?:[a-z0-9-]+\.)*music\.163\.com(?:[/?#]|$)/i;
   function openSynced(url) {
     const page = NETEASE_PAGE.test(url || '') ? url : NETEASE_URL;
-    if (!wallBridge()) { try { if (typeof window !== 'undefined') window.open(page, '_blank', 'noopener,noreferrer'); } catch {} return; }
+    if (!wallBridge()) { try { if (typeof window !== 'undefined') window.open(page, '_blank', 'noopener,noreferrer'); } catch {} return true; }
     const prevUrl = wall.url;
     const live = wall.nativeOpened && prevUrl !== page;
     wall.url = page;
-    if (!openMusicScreen()) { wall.url = prevUrl; return; }
+    if (!openMusicScreen()) { wall.url = prevUrl; return false; }
     if (live) postWall('navigate', {});   // a page is already up: take it to the host's song
+    return true;
   }
   // Click on the overhead screen (or the 「在顶部大屏打开网易云」 button).
   function openMusicScreen() {
@@ -953,7 +962,7 @@ const houseStereo = (() => {
     music: st.native.music && { ...st.native.music }, netease: st.native.netease && { ...st.native.netease },
     stage: audioStage()?.webStatus?.() || null });
   const nativePlaying = () => ['music', 'netease'].some(a => st.native[a]?.state === 'playing');
-  const isPlaying = () => st.local.on || nativePlaying() || !!(st.webVinyl?.playing && onWall()) || !!remoteTrack()?.playing;
+  const isPlaying = () => st.local.on || nativePlaying() || !!(st.webVinyl?.playing && onWall()) || !!remoteTrack()?.playing || jukeboxAudible();
   // Live music.163.com state pushed by the Mac bridge: title, artist, lyrics, progress and a CORS-safe cover data URL.
   function onWebVinylState(p) {
     if (!p || typeof p !== 'object') return;
@@ -1013,6 +1022,7 @@ const houseStereo = (() => {
   // Host only: at once when the source, song, play state or lyric line changes; else at most every 1.5 s.
   function broadcastStereo() {
     syncWebSound();                                        // every change of what plays passes here
+    tickJukebox();
     const net = typeof window !== 'undefined' ? window.houseNet : null;
     if (!net?.isHost?.() || typeof net.sendStereoState !== 'function') { sent.key = ''; return false; }
     if (st.remote) st.remote = null;
@@ -1060,6 +1070,238 @@ const houseStereo = (() => {
     stage.key = '';
     if (follow.on) driveFollow();
     refreshUi();
+  }
+
+  // ------------------------------------------------------------ shared jukebox: the host's broadcast
+  const JUKEBOX_KEY = 'house-jukebox-broadcast';
+  const jukeboxAuto = () => store.get(JUKEBOX_KEY) !== 'off';      // on unless the host turned it off
+  const houseNetwork = () => (typeof window !== 'undefined' ? window.houseNet : null) || null;
+  const musicTap = () => (typeof window !== 'undefined' ? window.houseMusicBridge : null) || null;
+  // What would go out now: 'local' (this page's player), a Mac source ('web' | 'music' | 'netease'), or ''.
+  function broadcastSource() {
+    if (st.local.on) return 'local';
+    if (!musicTap()?.supported?.()) return '';
+    const chosen = preferred === 'music' || preferred === 'netease' ? st.native[preferred] : null;
+    if (chosen && !chosen.web && chosen.state === 'playing') return preferred;
+    if (st.webVinyl?.playing && onWall()) return 'web';
+    return nativeSource() || '';
+  }
+  // This page's own music as a stereo stream, taken before the listening stage. Calling again only connects what
+  // was not there yet (the element's source appears with the first record).
+  function getBroadcastStream() {
+    if (!ensureAudio() || !ctx.createMediaStreamDestination) return null;
+    try {
+      if (!juke.tap || juke.tap.ctx !== ctx) juke.tap = { ctx, dest: ctx.createMediaStreamDestination(), bgm: false, element: false };
+      const tap = juke.tap;
+      if (!tap.bgm) { master.connect(tap.dest); tap.bgm = true; }
+      if (!tap.element && audioEl) {
+        const have = audioStage()?.tap?.(audioEl);
+        if (have && have.ctx === ctx) { have.source.connect(tap.dest); tap.element = true; }
+        else if (!audioStage() && ctx.state === 'running' && ctx.createMediaElementSource) {
+          const source = ctx.createMediaElementSource(audioEl);
+          source.connect(ctx.destination); source.connect(tap.dest); tap.element = true;
+        }
+      }
+      if (st.local.on && st.local.kind !== 'ambient' && !tap.element) return null;     // try again in a moment
+      return tap.dest.stream;
+    } catch { return null; }
+  }
+  // Host only: the broadcast follows the hall's music.
+  function tickJukebox() {
+    const net = houseNetwork();
+    if (!net?.isHost?.() || typeof net.startMusicBroadcast !== 'function') return;
+    const live = net.isMusicBroadcasting(), now = Date.now();
+    if (!jukeboxAuto()) { if (live) net.stopMusicBroadcast(); return; }
+    const source = broadcastSource();
+    if (!source) {
+      if (!live) return;
+      if (!juke.quietAt) juke.quietAt = now;               // a gap between two songs is not the end
+      if (now - juke.quietAt > 4000 && now > juke.holdUntil) net.stopMusicBroadcast();
+      return;
+    }
+    juke.quietAt = 0;
+    const kind = source === 'local' ? 'local' : 'tap';
+    if (!live || net.musicShareKind() !== kind) {
+      if (now < juke.retryAt) return;
+      juke.retryAt = now + 3000;
+      net.startMusicBroadcast();
+    } else if (kind === 'local') getBroadcastStream();
+    else musicTap()?.setSource?.(source);
+  }
+  function setJukeboxBroadcast(on) {
+    if (on) store.remove(JUKEBOX_KEY); else store.set(JUKEBOX_KEY, 'off');
+    juke.retryAt = juke.quietAt = juke.holdUntil = 0;
+    if (on) tickJukebox(); else houseNetwork()?.stopMusicBroadcast?.();
+    refreshUi();
+  }
+  // The host puts a friend's request on the big screen. false: it could not be opened, so it stays in the queue.
+  function playRequest(item) {
+    const url = NETEASE_PAGE.test(item?.url || '') ? item.url
+      : item?.query ? `https://music.163.com/#/search/m/?s=${encodeURIComponent(item.query)}&type=1` : '';
+    if (!url) return false;
+    if (wallBridge() && (typeof scene === 'undefined' || scene !== '大厅')) { notify('请先走进大厅，再点 ▶ 播放'); return false; }
+    if (!openSynced(url)) return false;
+    juke.holdUntil = Date.now() + 90_000;                  // time to pick the song on the search page
+    juke.quietAt = juke.retryAt = 0;
+    store.remove(JUKEBOX_KEY);
+    tickJukebox();
+    return true;
+  }
+
+  // ------------------------------------------------------------ shared jukebox: a guest listening
+  const jukeboxAudible = () => !!(heard.stream && !heard.yielded && !heard.muted);
+  const jukeboxState = () => ({ auto: jukeboxAuto(), listening: !!heard.stream, yielded: heard.yielded, muted: heard.muted,
+    volume: heard.volume, staged: !!heard.handle });
+  // Through the hall's stage (6.1, head tracking, the doors and the distance) when it runs; else the element itself.
+  function driveRemote() {
+    if (!heard.stream) return;
+    const inHall = typeof scene !== 'undefined' && scene === '大厅';
+    const otherRoom = typeof scene !== 'undefined' && !!scene && !inHall;
+    const silent = heard.yielded || heard.muted;
+    const S = audioStage();
+    if (!heard.handle && !silent && !otherRoom && S?.attachStream) heard.handle = S.attachStream(heard.stream, 'hall');
+    if (heard.handle) {
+      heard.handle.setVolume(silent || otherRoom ? 0 : heard.volume);
+      if (inHall && !silent) S.setRoom?.('hall');
+    }
+    if (heard.el) {
+      heard.el.muted = !!heard.handle || silent || !inHall;
+      heard.el.volume = heard.volume;
+    }
+  }
+  function dropUnlock() {
+    if (!heard.unlock) return;
+    for (const type of ['pointerdown', 'keydown']) document.removeEventListener?.(type, heard.unlock, true);
+    heard.unlock = null;
+  }
+  // Autoplay may be refused until the player has touched the page: then the next click or key starts it.
+  function playRemote() {
+    const el = heard.el;
+    if (!el?.play) return;
+    el.play()?.catch?.(() => {
+      if (heard.el !== el || heard.unlock || typeof document === 'undefined' || !document.addEventListener) return;
+      heard.unlock = () => { dropUnlock(); playRemote(); driveRemote(); };
+      for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, heard.unlock, true);
+    });
+  }
+  function dropRemote() {
+    if (heard.timer) { clearInterval(heard.timer); heard.timer = 0; }
+    dropUnlock();
+    heard.handle?.detach?.();
+    if (heard.el) { try { heard.el.pause(); heard.el.srcObject = null; } catch {} }
+    heard.stream = heard.el = heard.handle = null;
+    heard.yielded = false;
+  }
+  // net.js: the host's broadcast arrived (a MediaStream) or ended (null).
+  function attachRemoteStream(stream) {
+    if (stream && stream === heard.stream) return true;
+    const was = !!heard.stream;
+    dropRemote();
+    if (stream) {
+      const own = externalSounding();                      // the guest's own record or app keeps playing
+      if (!own) {
+        if (st.local.on) pauseLocal();                     // only the ambient or welcome music gives way unasked
+        if (typeof window !== 'undefined') window.houseStopWelcomeBgm?.();
+      }
+      heard.stream = stream;
+      heard.yielded = own;
+      if (typeof Audio === 'function') {
+        try {
+          heard.el = new Audio();
+          heard.el.autoplay = true;
+          heard.el.muted = true;
+          heard.el.srcObject = stream;
+        } catch { heard.el = null; }
+      }
+      driveRemote();
+      playRemote();
+      if (typeof setInterval === 'function') heard.timer = setInterval(driveRemote, 250);
+    }
+    if (was || stream) { stage.key = ''; refreshUi(); }
+    return !!stream;
+  }
+  function useHostJukebox() {
+    if (!heard.stream) return false;
+    arbitrateAudio('jukebox');
+    heard.yielded = heard.muted = false;
+    driveRemote();
+    playRemote();
+    refreshUi();
+    return true;
+  }
+  function setJukeboxVolume(v) { heard.volume = clamp01(v); driveRemote(); }
+
+  // The deck's 好友点歌 card. Built only while in a room, so nothing extra is there offline.
+  function buildJukebox(u, host) {
+    u.juke.replaceChildren();
+    const j = { host, sig: null };
+    mk('h3', '🎵 好友点歌', u.juke);
+    const top = box('deck-juke-top', u.juke);
+    if (host) {
+      j.toggle = mk('button', '📡 全房广播 256k 立体声', top, () => setJukeboxBroadcast(!jukeboxAuto()), 'deck-chip');
+      j.status = box('deck-juke-status', top, 'span');
+    } else {
+      j.status = box('deck-juke-status', top, 'span');
+      j.volume = box('', top, 'input');
+      j.volume.type = 'range'; j.volume.min = '0'; j.volume.max = '100';
+      j.volume.value = String(Math.round(heard.volume * 100));
+      j.volume.setAttribute('aria-label', '房主点歌机音量');
+      j.volume.addEventListener('input', () => setJukeboxVolume(+j.volume.value / 100));
+      j.mute = mk('button', '静音', top, () => { heard.muted = !heard.muted; driveRemote(); refreshUi(); }, 'deck-chip');
+      j.back = mk('button', '切回房主点歌机', top, useHostJukebox, 'deck-primary');
+    }
+    const form = box('deck-juke-form', u.juke);
+    j.input = box('', form, 'input');
+    j.input.type = 'text'; j.input.maxLength = 512; j.input.placeholder = '输入歌名/歌手或网易云链接…';
+    j.input.setAttribute('aria-label', '点歌');
+    const submit = () => {
+      const text = String(j.input.value || '').trim();
+      if (!text) return;
+      if (houseNetwork()?.requestSong?.(text)) j.input.value = '';
+      else notify('点歌没有发出去：请输入歌名或网易云链接');
+    };
+    // Typing a song name must not walk the player around the hall.
+    j.input.addEventListener('keydown', e => {
+      if (e.code === 'Escape') return;
+      e.stopPropagation?.();
+      if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !e.isComposing && e.keyCode !== 229) { e.preventDefault?.(); submit(); }
+    });
+    j.input.addEventListener('keyup', e => { if (e.code !== 'Escape') e.stopPropagation?.(); });
+    mk('button', '点歌', form, submit);
+    j.list = box('deck-juke-list', u.juke, 'ul');
+    return j;
+  }
+  function refreshJuke(u) {
+    if (!u.juke) return;
+    const net = houseNetwork(), count = net?.onlineCount?.() || 0;
+    u.juke.hidden = !(count > 0 && net.getSongQueue);
+    if (u.juke.hidden) return;
+    const host = !!net.isHost?.();
+    if (!u.card || u.card.host !== host) u.card = buildJukebox(u, host);
+    const j = u.card;
+    if (host) {
+      j.toggle.setAttribute('aria-pressed', String(jukeboxAuto()));
+      setText(j.status, net.isMusicBroadcasting?.() ? `已向 ${count - 1} 位好友广播 256k 立体声`
+        : jukeboxAuto() ? '大厅放歌时自动广播' : '广播已关闭');
+    } else {
+      const on = !!heard.stream;
+      setText(j.status, !on ? '房主放歌时会自动在大厅响起' : heard.yielded ? '房主点歌机已静音，你在听自己的音乐'
+        : '🎧 正在收听房主 256k 立体声' + (heard.handle ? ' · 6.1 声场' : ''));
+      j.volume.hidden = j.mute.hidden = !on || heard.yielded;
+      j.back.hidden = !(on && heard.yielded);
+      setText(j.mute, heard.muted ? '取消静音' : '静音');
+    }
+    const queue = net.getSongQueue(), sig = queue.map(item => item.id).join(',');
+    if (sig === j.sig) return;
+    j.sig = sig;
+    j.list.replaceChildren();
+    for (const item of queue) {
+      const row = box('', j.list, 'li');
+      mk('span', `${item.query || '网易云链接'} · ${item.fromName}`, row);
+      if (!host) continue;
+      mk('button', '▶ 播放', row, () => net.playQueuedSong(item.id), 'deck-chip');
+      mk('button', '✕', row, () => net.removeQueuedSong(item.id), 'deck-chip').setAttribute('aria-label', '移除这首点歌');
+    }
   }
 
   // ------------------------------------------------------------ built-in ambient engine (Mode C)
@@ -1515,6 +1757,7 @@ const houseStereo = (() => {
       u.sleeves[id].title = sub + ' · ' + words;
     }
     refreshHost(u);
+    refreshJuke(u);
     refreshPanel(u, link);
     refreshTap(u, link.stage);
     // The big screen's page sends its speakers' levels only when asked: while the deck is there to show them.
@@ -1574,7 +1817,8 @@ const houseStereo = (() => {
     if (!r) return;
     setText(u.hostText, (r.playing ? '🎵 房主正在播：' : '🎵 房主暂停了：') + (r.title || SOURCE[r.source]));
     const page = r.source === 'netease' && r.url;
-    u.hostGo.hidden = !(page || r.source === 'local' && r.title === '小屋 BGM');     // the host's own files stay on their Mac
+    // Nothing to sync by hand while the host's sound itself is coming in.
+    u.hostGo.hidden = jukeboxAudible() || !(page || r.source === 'local' && r.title === '小屋 BGM');     // the host's own files stay on their Mac
     setText(u.hostGo, page ? (wallBridge() ? (follow.on ? '✓ 同步收听中（点此停止）' : '在顶部大屏打开同款网易云') : '在网页里打开同款网易云 ↗') : '同步小屋 BGM');
   }
   function joinHost() {
@@ -1782,6 +2026,8 @@ const houseStereo = (() => {
     u.meterNote = box('deck-note', now, 'p');
     u.panel = box('deck-panel', root, 'section');
     buildStage(root);
+    u.juke = box('deck-juke', root, 'section');
+    u.juke.hidden = true;
     runLevels();
   }
   function onDeskClose() {
@@ -1951,6 +2197,8 @@ const houseStereo = (() => {
     action, draw, openDesk, openMusicScreen, isOpen, isWallDocked, isWallParked: () => wall.parked, dockCamera, syncWallViewport, flushWallQuad,
     projectWallQuad, parkWall, handleEscape, wallKey, closeWall, welcome, fireTarget, tickFire, lightFire, nativeState, onNativeStatus, connectionStatus, onWebVinylState, applyRemoteState, broadcastStereo, pauseLocal, isPlaying,
     arbitrateAudio, externalSounding, preferredSource: () => preferred,
+    broadcastSource, getBroadcastStream, tickJukebox, setJukeboxBroadcast, playRequest,
+    attachRemoteStream, useHostJukebox, setJukeboxVolume, jukeboxState, refreshJukebox: () => refreshUi(),
     trackFormat, trackNames, importFiles, playlist: () => st.files.map(({ name, artist, format, lossless }) => ({ name, artist, format, lossless })),
     get playing() { return isPlaying(); },
     performAction: () => openDesk(),

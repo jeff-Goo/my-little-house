@@ -1061,7 +1061,10 @@ struct DcompShell::Impl {
     // MARK: the house
 
     void create_house() {
-        create_environment(L"house", nullptr, [this](ICoreWebView2Environment* environment) {
+        // Keep the host WebSocket/WebRTC alive when the user Alt-Tabs or minimizes during a game.
+        create_environment(L"house",
+            L"--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows",
+            [this](ICoreWebView2Environment* environment) {
             if (environment == nullptr) { house_failed(); return; }
             house_env = environment;
             create_controller(environment, [this](ICoreWebView2CompositionController* made) {
@@ -1207,6 +1210,11 @@ struct DcompShell::Impl {
         if (action == "tvQuality") { tv_width = tv_width_of(data); return; }
         if (action == "lockPointer") { lock_pointer(number(data.get("id")).value_or(0), data.get("game").as_bool()); return; }
         if (action == "unlockPointer") { unlock_pointer(false); return; }
+        if (action == "keepAlive") {
+            const bool active = data.get("active").as_bool();
+            SetThreadExecutionState(active ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) : ES_CONTINUOUS);
+            return;
+        }
         if (action == "stereo") { music->command(data.get("app").is_string() ? data.get("app").as_string() : "music", data.get("cmd").is_string() ? data.get("cmd").as_string() : "status", number(data.get("value"))); return; }
         if (action == "audioStage") { on_audio_stage(data); return; }
         if (action == "reading") return;                    // Apple Books: nothing to open on Windows

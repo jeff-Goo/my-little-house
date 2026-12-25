@@ -36,6 +36,11 @@
   let micStream = null, micTrack = null, micOpen = false, ptt = false, micPending = null, pttTimer = 0;
   let screenStream = null, sharing = false, sharePending = null;
   let external = null;             // { kind, onStop } while a ready-made stream (Shared TV) is shared
+  // Hall music broadcast: its own stream and senders, independent of the screen share and the mic.
+  // musicStream names the broadcast (its id is what guests match); musicTrack is what is being sent now.
+  let musicStream = null, musicTrack = null, musicOwnsTracks = false, musicOnStop = null;
+  const MUSIC_BITRATE = 256_000;
+  const STREAM_ID = /^[a-zA-Z0-9_-]{1,80}$/;
   let speaking = false, speakUntil = 0;
   let radio = false;               // walkie-talkie mode: heard everywhere, never on by itself
   let audioCtx = null, localMeter = null, meterTimer = 0;
@@ -84,7 +89,8 @@
   function remoteOf(peerId) {
     let r = remote.get(peerId);
     if (!r) {
-      r = { mic: false, speaking: false, sharing: false, radio: false, muted: false, volume: 1, localSpeaking: false, speakUntil: 0 };
+      r = { mic: false, speaking: false, sharing: false, radio: false, muted: false, volume: 1, localSpeaking: false, speakUntil: 0,
+        musicSharing: false, musicStreamId: '' };
       remote.set(peerId, r);
     }
     return r;
@@ -98,9 +104,9 @@
       mic: !!(micTrack && micTrack.enabled),
       micOpen, ptt, speaking, sharing, radio, relayOnly: relayOnly && hasTurn, hasTurn,
       shareKind: sharing ? (film ? 'film' : (external ? external.kind : 'screen')) : '',
-      videoQuality,
+      videoQuality, musicSharing: !!musicTrack,
       remotePeers: [...remote].map(([peerId, r]) => ({
-        peerId, mic: !!r.mic, speaking: !!(r.speaking || r.localSpeaking), sharing: !!r.sharing,
+        peerId, mic: !!r.mic, speaking: !!(r.speaking || r.localSpeaking), sharing: !!r.sharing, musicSharing: !!r.musicSharing,
         muted: !!r.muted, volume: r.volume, connected: conns.has(peerId), radio: !!r.radio,
       })),
     };
@@ -113,9 +119,10 @@
   }
 
   function publishState() {
-    const s = { mic: !!(micTrack && micTrack.enabled), speaking, sharing, radio };
+    const s = { mic: !!(micTrack && micTrack.enabled), speaking, sharing, radio,
+      musicSharing: !!musicTrack, musicStreamId: musicTrack && STREAM_ID.test(musicStream.id) ? musicStream.id : '' };
     spatialCall('setLocal', { radio, speaking });
-    const key = `${s.mic}|${s.speaking}|${s.sharing}|${s.radio}`;
+    const key = `${s.mic}|${s.speaking}|${s.sharing}|${s.radio}|${s.musicSharing}|${s.musicStreamId}`;
     if (key === lastSentState) return;
     lastSentState = key;
     signal({ type: 'rtc_state', ...s });
@@ -305,6 +312,7 @@
       if (entry.audio.remove) entry.audio.remove();
     }
     if (entry.screen) endRemoteScreen(peerId, entry);
+    if (entry.music) endRemoteMusic(peerId, entry);
     if (entry.dcRetryTimer) clearTimeout(entry.dcRetryTimer);
     entry.dcRetryTimer = 0;
     dropData(peerId, entry);
@@ -499,6 +507,14 @@
     }
   }
 
+  function endRemoteMusic(peerId, entry) {
+    if (!entry || !entry.music) return;
+    entry.music = null;
+    if (opts && typeof opts.onRemoteMusicEnd === 'function') {
+      try { opts.onRemoteMusicEnd(peerId); } catch {}
+    }
+  }
+
   function flushIce(peerId) {
     const entry = conns.get(peerId);
     if (!entry) return;
@@ -513,7 +529,8 @@
   async function sendDescription(peerId, entry) {
     const desc = entry.pc.localDescription;
     if (!desc || !desc.sdp) return;
-    const sdp = sharing || [...remote.values()].some(r => r.sharing) ? enhanceOpusStereoSdp(desc.sdp) : desc.sdp;
+    const stereo = sharing || musicTrack || [...remote.values()].some(r => r.sharing || r.musicSharing);
+    const sdp = stereo ? enhanceOpusStereoSdp(desc.sdp) : desc.sdp;
     if (bytes(sdp) > limits().maxSdpBytes) return;     // too big for the relay; drop silently
     signal({ type: desc.type === 'answer' ? 'rtc_answer' : 'rtc_offer', to: peerId, sdp });
   }
@@ -541,6 +558,7 @@
       audioSender: null, screenSenders: [], audio: null, meter: null, screen: null, streams: new Map(),
       scaleDown: 1, statPrev: null, badTicks: 0, healthySince: 0, dc: null, dcRetries: 0, dcRetryTimer: 0,
       pose: null, poseRtt: null,
+      musicSenders: [], musicSpare: null, music: null, musicKeys: new Set(), voiceKey: '',
     };
     conns.set(peerId, entry);
     remoteOf(peerId);
@@ -594,6 +612,7 @@
 
     if (micTrack) addMicTrack(entry);
     if (sharing && screenStream) addScreenTracks(entry);
+    if (musicTrack) addMusicTracks(entry);
     if (opts.role === 'host' && dataWanted.has(peerId)) openData(peerId, entry);
     openPose(peerId, entry);
     changed();
@@ -723,6 +742,92 @@
     entry.statPrev = null;
     entry.badTicks = 0;
     entry.healthySince = 0;
+  }
+
+  // ------------------------------------------------------------ hall music broadcast (host only)
+
+  // 256 kbps stereo Opus. Encodings may not exist before the first negotiation: called again after it.
+  function tuneMusicSender(sender) {
+    if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
+    try {
+      const params = sender.getParameters();
+      if (!params || !Array.isArray(params.encodings) || !params.encodings.length) return;
+      params.encodings[0].maxBitrate = MUSIC_BITRATE;
+      const p = sender.setParameters(params);
+      if (p && p.catch) p.catch(() => {});
+    } catch { /* the SDP line still asks for 256 kbps */ }
+  }
+  const retuneMusic = entry => { if (entry) for (const sender of entry.musicSenders) tuneMusicSender(sender); };
+
+  function addMusicTracks(entry) {
+    if (!musicTrack || entry.musicSenders.length) return;
+    try {
+      // A retired music sender is taken up again, so stopping and starting never grows the SDP past the relay's limit.
+      const spare = entry.musicSpare;
+      const line = spare && typeof spare.replaceTrack === 'function' && typeof spare.setStreams === 'function'
+        && typeof entry.pc.getTransceivers === 'function'
+        ? entry.pc.getTransceivers().find(t => t.sender === spare && !t.stopped) : null;
+      let sender = spare;
+      if (line) {
+        spare.replaceTrack(musicTrack).catch(() => {});
+        spare.setStreams(musicStream);
+        line.direction = 'sendrecv';
+      } else sender = entry.pc.addTrack(musicTrack, musicStream);
+      entry.musicSpare = null;
+      entry.musicSenders.push(sender);
+      tuneMusicSender(sender);
+    } catch {}
+  }
+
+  function removeMusicTracks(entry) {
+    for (const sender of entry.musicSenders) {
+      try { entry.pc.removeTrack(sender); entry.musicSpare = sender; } catch {}
+    }
+    entry.musicSenders = [];
+  }
+
+  // A stream built by the caller (the Mac tap or the local player). Calling again while live swaps the sound in
+  // place: same senders, same published stream id, no renegotiation.
+  function startMusicStream(stream, { ownsTracks = false, onStop = null } = {}) {
+    if (!opts || opts.role !== 'host' || !hasPc()) return false;
+    const track = stream && typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks()[0] : null;
+    if (!track) return false;
+    if ('contentHint' in track) { try { track.contentHint = 'music'; } catch {} }
+    const oldTrack = musicTrack, oldOwns = musicOwnsTracks, oldStop = musicOnStop;
+    if (!musicTrack) musicStream = stream;
+    musicTrack = track;
+    musicOwnsTracks = !!ownsTracks;
+    musicOnStop = typeof onStop === 'function' ? onStop : null;
+    track.addEventListener && track.addEventListener('ended', () => { if (musicTrack === track) stopMusicStream(); });
+    if (oldTrack && oldTrack !== track) {
+      for (const entry of conns.values()) {
+        for (const sender of entry.musicSenders) {
+          try { sender.replaceTrack(track).catch(() => {}); } catch {}
+        }
+      }
+      if (oldOwns) { try { oldTrack.stop(); } catch {} }
+      if (oldStop && oldStop !== musicOnStop) { try { oldStop(); } catch {} }
+    }
+    for (const id of remote.keys()) {
+      const entry = ensureConn(id);
+      if (entry) addMusicTracks(entry);
+    }
+    publishState();
+    changed();
+    return true;
+  }
+
+  function stopMusicStream() {
+    if (!musicTrack) return false;
+    const track = musicTrack, owns = musicOwnsTracks, onStop = musicOnStop;
+    musicStream = musicTrack = musicOnStop = null;
+    musicOwnsTracks = false;
+    for (const entry of conns.values()) removeMusicTracks(entry);
+    if (owns) { try { track.stop(); } catch {} }
+    if (onStop) { try { onStop(); } catch {} }
+    publishState();
+    changed();
+    return true;
   }
 
   // ------------------------------------------------------------ adaptive share quality
@@ -950,12 +1055,46 @@
 
   function classify(peerId, entry) {
     if (conns.get(peerId) !== entry) return;
-    let voice = null, screen = null;
+    let voice = null, screen = null, music = null;
+    const audio = [];
     for (const [key, s] of entry.streams) {
       const tracks = s.getTracks().filter(t => t.readyState !== 'ended');
       if (!tracks.length) { entry.streams.delete(key); continue; }
       if (tracks.some(t => t.kind === 'video')) screen = s;
-      else voice = voice || s;
+      else audio.push([key, s]);
+    }
+    // The hall broadcast comes from the host only: by its published stream id, else (ids rewritten on the way)
+    // the audio stream that is not the voice while the host's mic is off.
+    const state = remoteOf(peerId);
+    if (opts && peerId === opts.hostPeerId && state.musicSharing) {
+      const hit = audio.find(([key]) => key === state.musicStreamId)
+        || (!state.mic && audio.filter(([key]) => key !== entry.voiceKey).pop())
+        || audio.find(([key]) => entry.musicKeys.has(key));
+      if (hit) {
+        music = hit[1];
+        // Only the published id is remembered: a guess may turn out to be the muted mic, arriving first.
+        if (hit[0] === state.musicStreamId) entry.musicKeys.add(hit[0]);
+      }
+    }
+    // A stream that once carried music is never a voice, even in the moment after the broadcast ends.
+    const spoken = audio.find(([key, s]) => s !== music && !entry.musicKeys.has(key));
+    if (spoken) { voice = spoken[1]; entry.voiceKey = spoken[0]; }
+    else if (entry.audio && [...entry.musicKeys].some(key => key === entry.voiceKey)) {
+      // It was taken for a voice before the host said it was music: let go of it.
+      entry.voiceKey = '';
+      try { entry.audio.pause(); entry.audio.srcObject = null; } catch {}
+      if (entry.meter) entry.meter.stop();
+      entry.meter = null;
+      if (entry.spatial) spatialCall('detach', peerId);
+      entry.spatial = false;
+    }
+    if (music && entry.music !== music) {
+      entry.music = music;
+      if (opts && typeof opts.onRemoteMusic === 'function') {
+        try { opts.onRemoteMusic(peerId, music); } catch {}
+      }
+    } else if (!music && entry.music) {
+      endRemoteMusic(peerId, entry);
     }
     // Voice: one hidden <audio> per peer, plus a meter for halos and ducking.
     if (voice && (!entry.audio || entry.audio.srcObject !== voice)) {
@@ -1015,6 +1154,7 @@
       if (conns.get(from) === entry) {
         await sendDescription(from, entry);
         retuneEntry(entry);
+        retuneMusic(entry);
       }
     } catch { /* a broken offer just leaves this pair silent */ }
   }
@@ -1029,6 +1169,7 @@
       entry.ignoreOffer = false;
       await drainIce(entry);
       retuneEntry(entry);
+      retuneMusic(entry);
     } catch {} finally {
       entry.isSettingRemoteAnswerPending = false;
     }
@@ -1075,6 +1216,13 @@
     const wasSharing = r.sharing;
     r.sharing = !!state.sharing;
     if (wasSharing && !r.sharing) endRemoteScreen(peerId, conns.get(peerId));
+    const wasMusic = r.musicSharing, wasId = r.musicStreamId;
+    r.musicSharing = !!state.musicSharing;
+    r.musicStreamId = r.musicSharing && STREAM_ID.test(state.musicStreamId || '') ? state.musicStreamId : '';
+    if (wasMusic !== r.musicSharing || wasId !== r.musicStreamId) {
+      const entry = conns.get(peerId);
+      if (entry) classify(peerId, entry);       // the tracks may have arrived before this word did
+    }
     voiceSync(peerId);
     updateDuck();
     changed();
@@ -1089,7 +1237,7 @@
     for (const id of keep) {
       if (opts && id === opts.peerId) continue;
       remoteOf(id);
-      if (micTrack || sharing) ensureConn(id);
+      if (micTrack || sharing || musicTrack) ensureConn(id);
     }
     changed();
   }
@@ -1097,7 +1245,7 @@
   function onPeerJoined(peerId) {
     if (!opts || typeof peerId !== 'string' || peerId === opts.peerId) return;
     remoteOf(peerId);
-    if (micTrack || sharing) ensureConn(peerId);
+    if (micTrack || sharing || musicTrack) ensureConn(peerId);
     changed();
   }
 
@@ -1107,7 +1255,7 @@
     prePeerIce.delete(peerId);
     remote.delete(peerId);
     // Reclaim freed voice/share slot for any previously skipped peer.
-    if (micTrack || sharing) {
+    if (micTrack || sharing || musicTrack) {
       for (const id of remote.keys()) {
         if (conns.size >= maxPeers()) break;
         if (!conns.has(id)) {
@@ -1698,6 +1846,7 @@
       role: o.role === 'host' ? 'host' : 'guest',
       send: o.send, onStateChange: o.onStateChange, mayHear: o.mayHear,
       onRemoteStream: o.onRemoteStream, onRemoteStreamEnd: o.onRemoteStreamEnd,
+      onRemoteMusic: o.onRemoteMusic, onRemoteMusicEnd: o.onRemoteMusicEnd,
       onDataOpen: o.onDataOpen, onDataMessage: o.onDataMessage, onDataClose: o.onDataClose,
     };
     changed();
@@ -1709,6 +1858,7 @@
     shareGen++;
     const hadOpts = !!opts;
     stopScreenShare();
+    stopMusicStream();
     stopQualityMonitor();
     qualityBusy = false;
     if (micStream || micTrack) releaseMic();
@@ -1741,6 +1891,7 @@
     toggleMic, setMic, setPushToTalk, setPeerMuted, setPeerVolume,
     setRelayOnly, startScreenShare, startVideoElementShare, startExternalStream, stopScreenShare,
     setVideoQuality, setContentHint, adaptPolicy, debugStats,
+    startMusicStream, stopMusicStream,
     setDataPeer, sendData, dataChannel, dataMaxMessageSize, sendPose, onPose, p2pRtt,
     setRadio, toggleRadio, refreshVoiceGate, getAudioContext: ctx,
     state: snapshot, reset,

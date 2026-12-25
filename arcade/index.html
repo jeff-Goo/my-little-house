@@ -41,6 +41,14 @@
     visibility: hidden !important;
     transition: opacity .22s ease, visibility 0s linear .22s;
   }
+  /* Browser-only one-click fullscreen pill (top-right, hidden on native desktop apps or while locked). */
+  #houseFsBtn { position: fixed; top: 12px; right: 14px; z-index: 44; display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 13px; border-radius: 999px; border: 1px solid rgba(246, 233, 210, .24);
+    background: rgba(24, 18, 16, .78); color: #f6e9d2; font: 600 13px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    cursor: pointer; transition: background .15s ease, opacity .15s ease; }
+  #houseFsBtn:hover { background: rgba(48, 36, 28, .92); border-color: #c9a24a; }
+  #houseFsBtn[hidden] { display: none; }
+  body.mouse-locked #houseFsBtn, body.hub-open #houseFsBtn, body.study-bookworld #houseFsBtn { display: none !important; }
   /* immersion.js: walnut, cream and brass. Flat fills only, no backdrop blur. */
   #usePrompt, #houseAlerts, #houseHub { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #f6e9d2; }
   #usePrompt { position: fixed; left: 50%; top: calc(50% + 64px); transform: translateX(-50%); z-index: 45;
@@ -583,6 +591,7 @@
 <div id="usePrompt" aria-hidden="true"></div>
 <div id="houseAlerts" aria-live="polite"></div>
 <div id="houseHub" role="dialog" aria-modal="true" aria-label="我的小屋功能菜单" hidden><div id="houseHubCard"></div></div>
+<button id="houseFsBtn" type="button" hidden title="隐藏浏览器标题栏与标签栏，沉浸式全屏游玩 (F11)">⛶ 全屏游玩</button>
 <div id="photoButtons" hidden>
   <button id="pickFolder">📁 Add folder</button>
   <button id="pickFiles">🖼 Add photos</button>
@@ -801,7 +810,7 @@
     <button id="barMic" type="button" hidden>🎤 点击开麦</button>
   </div>
   <div id="doorLoader" aria-hidden="true"><div class="twinDoor"><div class="glow"></div><div class="leaf l"></div><div class="leaf r"></div></div><span id="doorCopy">正在推开木门…</span></div>
-  <iframe id="game" title="game" allow="autoplay; microphone"></iframe>
+  <iframe id="game" title="game" allow="autoplay; microphone; fullscreen" allowfullscreen></iframe>
 </div>
 <!-- The house's scripts sit in an inert template so the splash paints first; the loader
      below then inserts them, in this order, one task each. -->

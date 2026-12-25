@@ -208,10 +208,10 @@ function makePeer(ws, peerId, role, allowedRooms, { name, shirt }) {
     hatBucket: { tokens: 12, last: performance.now() },
     catBucket: { tokens: 8, last: performance.now() },
     probeBucket: { tokens: 1, last: performance.now() },
-    chatTimes: [], emoteTimes: [], tableTimes: [], arenaTimes: [], seatTimes: [], petTimes: [], roomsTimes: [], lastSeq: 0,
+    chatTimes: [], emoteTimes: [], tableTimes: [], arenaTimes: [], seatTimes: [], petTimes: [], roomsTimes: [], jukeboxTimes: [], lastSeq: 0,
     info: {
       peerId, name, shirt, role, room: PUBLIC_ROOMS[0], sub: -1, x: 0, z: 0, lv: 0, yaw: 0, moving: false, seatId: null, ps: 0, pn: 0, y: 0,
-      mic: false, speaking: false, sharing: false, radio: false,
+      mic: false, speaking: false, sharing: false, radio: false, musicSharing: false, musicStreamId: '',
     },
   };
 }
@@ -279,8 +279,11 @@ export function createRelayServer({
     for (const [ws, session] of sessions) {
       if (!ws.isOpen()) continue;
       if (session.awaitingPong) {
-        ws.close(1001, 'Heartbeat timeout');
-        continue;
+        session.missedPongs = (session.missedPongs || 0) + 1;
+        if (session.missedPongs >= 3) {
+          ws.close(1001, 'Heartbeat timeout');
+          continue;
+        }
       }
       session.awaitingPong = true;
       ws.ping();
@@ -336,6 +339,7 @@ export function createRelayServer({
       xmasSanta: null,                   // { gifts, opened: [ids] } while the host's Santa gifts are out
       tableHosts: {},                    // game -> { hostId, players: Set<peerId> }, in order of arrival
       cinemaSharedControl: true,         // may guests work the cinema remote
+      jukeboxQueue: [],                  // song requests waiting for the host, oldest first
       stereo: { source: 'none', url: '', title: '', artist: '', playing: false, pos: 0, dur: 0, rate: 1, lyricWindow: [], lyricActive: -1, revision: 0, serverTime: Date.now() },
     };
     rooms.set(roomId, room);
@@ -344,7 +348,7 @@ export function createRelayServer({
       rtcConfig: mintTurnCredentials({ peerId, expiresAt, turnSecret, turnUrls }),
       roomId, inviteCode, peerId, expiresAt, allowedRooms: room.allowedRooms,
       seats: room.seats, cinema: room.cinema, webroom: room.webroom, stereo: room.stereo,
-      tableHosts: {}, cinemaSharedControl: true,
+      tableHosts: {}, cinemaSharedControl: true, jukeboxQueue: room.jukeboxQueue,
     });
   }
 
@@ -395,7 +399,7 @@ export function createRelayServer({
       peerId, roomId: room.roomId, role: 'guest', hostName: room.host.info.name,
       allowedRooms: peer.allowedRooms, peers, seats: room.seats, cinema: room.cinema,
       webroom: peer.allowedRooms.includes('网络房') ? room.webroom : null,
-      stereo: room.stereo,
+      stereo: room.stereo, jukeboxQueue: room.jukeboxQueue,
       tableHosts: tableHostMap(room), cinemaSharedControl: room.cinemaSharedControl,
       xmasSanta: peer.allowedRooms.includes('大厅') ? room.xmasSanta : null,
       serverTime: Date.now(),
@@ -469,6 +473,9 @@ export function createRelayServer({
   }
 
   function receive(ws, session, message) {
+    // Any incoming frame proves the socket is alive, even if WebKit delayed a WS control pong in the background.
+    session.awaitingPong = false;
+    session.missedPongs = 0;
     let raw;
     try {
       raw = JSON.parse(message);
@@ -558,7 +565,8 @@ export function createRelayServer({
         break;
       }
       case 'rtc_state': {
-        const state = { mic: msg.mic, speaking: msg.speaking, sharing: isHost && msg.sharing, radio: msg.radio };
+        const state = { mic: msg.mic, speaking: msg.speaking, sharing: isHost && msg.sharing, radio: msg.radio,
+          musicSharing: isHost && !!msg.musicSharing, musicStreamId: isHost && msg.musicSharing ? msg.musicStreamId : '' };
         Object.assign(peer.info, state);
         broadcast(room, 'peer_rtc_state', { peerId, ...state }, ws);
         break;
@@ -736,6 +744,22 @@ export function createRelayServer({
         broadcastRoomAllowed(room, '网络房', 'webroom_sync', { webroom: room.webroom }, ws);
         break;
       }
+      case 'stereo_request': {
+        if (!takeRateSlot(peer.jukeboxTimes, now, 6, 30_000)) break;
+        const latest = { id: hex(4), fromPeerId: peerId, fromName: name, query: msg.query, url: msg.url, ts: Date.now() };
+        room.jukeboxQueue.push(latest);
+        while (room.jukeboxQueue.length > 12) room.jukeboxQueue.shift();
+        // The sender too, so every screen shows the same queue.
+        broadcast(room, 'stereo_queue', { queue: room.jukeboxQueue, latest });
+        break;
+      }
+      case 'stereo_queue_op': {
+        if (!isHost) break;
+        // 'play' and 'remove' both take the song off the waiting list.
+        room.jukeboxQueue = msg.op === 'clear' ? [] : room.jukeboxQueue.filter(item => item.id !== msg.id);
+        broadcast(room, 'stereo_queue', { queue: room.jukeboxQueue, latest: null });
+        break;
+      }
       case 'stereo_state': {
         if (!isHost) break;
         const { source, url, title, artist, playing, pos, dur, rate, lyricWindow, lyricActive } = msg;
@@ -776,7 +800,7 @@ export function createRelayServer({
       session.joinTimer.unref();
     }
     sessions.set(ws, session);
-    ws.on('pong', () => { session.awaitingPong = false; });
+    ws.on('pong', () => { session.awaitingPong = false; session.missedPongs = 0; });
     ws.on('message', message => receive(ws, session, message));
     ws.on('close', () => {
       clearTimeout(session.joinTimer);

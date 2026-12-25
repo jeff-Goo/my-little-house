@@ -255,7 +255,28 @@
           || typeof raw.sharing !== 'boolean'
           || (raw.radio !== undefined && typeof raw.radio !== 'boolean')) return invalid;
         Object.assign(msg, { mic: raw.mic, speaking: raw.speaking, sharing: raw.sharing, radio: raw.radio === true });
+        // Hall music broadcast (optional): the flag and the MediaStream id the music arrives under.
+        msg.musicSharing = Boolean(raw.musicSharing);
+        {
+          const id = sanitizeText(raw.musicStreamId, 80);
+          msg.musicStreamId = /^[a-zA-Z0-9_-]{1,80}$/.test(id) ? id : '';
+        }
         break;
+      case 'stereo_request': {
+        const link = sanitizeMediaUrl(raw.url);
+        const url = link.length <= 512 && /^https:\/\/(?:[a-z0-9-]+\.)*music\.163\.com(?:[/?#]|$)/i.test(link) ? link : '';
+        const query = sanitizeText(raw.query, 120);
+        if (!query && !url) return invalid;
+        Object.assign(msg, { query, url });
+        break;
+      }
+      case 'stereo_queue_op': {
+        if (!['play', 'remove', 'clear'].includes(raw.op)) return invalid;
+        const id = sanitizeText(raw.id, 40);
+        if (raw.op !== 'clear' && !id) return invalid;
+        Object.assign(msg, { op: raw.op, id });
+        break;
+      }
       case 'piano_note':
         if (!Number.isInteger(raw.key) || raw.key < -12 || raw.key > 24) return invalid;
         msg.key = raw.key;
